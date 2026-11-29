@@ -1076,7 +1076,7 @@ def toc_entry_lines(lines: list[str], code: frozenset[int]) -> frozenset[int]:
 
 
 def without_lines(units: list[Unit], drop: frozenset[int]) -> list[Unit]:
-    """The units with the numbered lines removed, the `source` unit kept whole for the `toc` rule."""
+    """The units with the numbered lines removed, the `source` unit kept whole for the `toc` and `home-path` rules."""
     out: list[Unit] = []
     for unit in units:
         if unit.kind == "source" or not drop:

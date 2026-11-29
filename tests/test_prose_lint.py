@@ -3884,8 +3884,19 @@ class TestTocListExemption(BaitCase):
     def test_an_entry_under_the_toc_heading_is_not_read(self) -> None:
         self.assertEqual([], self.kinds(self.doc(self.ENTRY), self.RULES))
 
-    def test_the_same_text_in_a_heading_is_still_flagged(self) -> None:
-        self.assertEqual(["dash", "dupword", "spelling"], self.kinds(f"{self.HEAD}\n", self.RULES))
+    def test_the_same_text_in_a_listed_heading_is_still_flagged(self) -> None:
+        text = self.doc(self.ENTRY).replace("## Fine", self.HEAD)
+        path = self.tmp / "bait.md"
+        path.write_text(text, encoding="utf-8")
+        found = prose_lint.check_file(path, self.RULES)
+        self.assertEqual({7}, {n for n, _kind, _msg in found})
+        self.assertEqual(["dash", "dupword", "spelling"], sorted(k for _n, k, _m in found))
+
+    def test_a_fenced_toc_heading_exempts_nothing(self) -> None:
+        text = f"```md\n## Table of Contents\n```\n\n{self.ENTRY}\n"
+        self.assertIn("dash", self.kinds(text, self.RULES))
+        text = f"## Table of Contents\n\n```md\n{self.ENTRY}\n```\n"
+        self.assertEqual([], self.kinds(text, self.RULES))
 
     def test_the_anchor_list_shape_outside_a_toc_section_is_flagged(self) -> None:
         self.assertIn("dash", self.kinds(self.doc(self.ENTRY, "Links"), self.RULES))
