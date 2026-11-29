@@ -124,8 +124,8 @@ def workspace_fragment_findings(
 ):
     """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
 
-    A fragment the hub cannot supply, missing or not parsing, is added to `unreadable` and skipped.
-    Without that list it raises `FileNotFoundError` naming the fragment.
+    A fragment the reader returns no text for, or whose text does not parse, is added to `unreadable` and skipped.
+    Without that list it raises `ValueError` naming the fragment.
     """
     doc = toc_core().workspace_settings(text)
     if doc is None:
@@ -150,7 +150,7 @@ def workspace_fragment_findings(
             want_settings, want_ext = fragment_requirements(fragment)
         except ValueError as e:
             if unreadable is None:
-                raise FileNotFoundError(name) from e
+                raise ValueError(f"the {name} workspace fragment is unreadable: {e}") from e
             if name not in unreadable:
                 unreadable.append(name)
             continue

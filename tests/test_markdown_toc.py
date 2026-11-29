@@ -665,6 +665,13 @@ class TestWorkspaceFragments(unittest.TestCase):
         self.assertEqual(1, len(drifts))
         self.assertIn("python.jsonc", drifts[0][1])
 
+    def test_without_a_collecting_list_an_unreadable_fragment_raises(self) -> None:
+        for text in (None, "{{{ not json"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "base.jsonc"):
+                self.md.workspace_fragment_findings(
+                    "{}", set(), self.audit.applies, lambda rel_path, t=text: t
+                )
+
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
         on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
