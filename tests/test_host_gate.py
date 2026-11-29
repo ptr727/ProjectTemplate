@@ -2,7 +2,7 @@
 """Tests for scripts/host_gate.py.
 
 Two of these exist because the first live run produced them rather than because they were designed.
-A probe that ran and failed was read as the tool being unreadable rather than absent. The
+A probe that ran and failed was read as the tool being unmatched rather than absent. The
 remedy line under a floor failure was counted as a second issue. Both are cheap to assert and
 neither was visible from reading the code.
 """
@@ -74,8 +74,8 @@ class TestProbe(unittest.TestCase):
     def test_a_failing_probe_is_not_an_answer(self):
         """The live bug: `git restore-mtime --version` prints git's error and exits 1 when absent.
 
-        Reading that as output made the tool report unreadable, whose remedy is to fix the pattern,
-        rather than absent, whose remedy is to install it.
+        Reading that as output made the tool report unmatched rather than absent.
+        Those two states have different remedies.
         """
         self.assertIsNone(
             host_gate.probe([sys.executable, "-c", 'import sys; print("nope"); sys.exit(1)'])
@@ -1371,7 +1371,7 @@ class TestShippedDeclaration(unittest.TestCase):
         The tool serves a repository that keeps its secrets in 1Password rather than a fleet
         procedure. So it is optional and carries no floor, and a host without it is skipped.
         A notice on stderr follows stdout, and a number inside a sentence is not a version line.
-        A pre-release suffix still reads, since an unreadable version fails the gate even here.
+        A pre-release suffix still reads, since an unmatched version fails the gate even here.
         """
         op = {t["name"]: t for t in self.data["tools"]}["op"]
         self.assertIs(op["required"], False)
@@ -1391,8 +1391,8 @@ class TestShippedDeclaration(unittest.TestCase):
         """Stock macOS bash and a Homebrew one each read as their own version.
 
         The floor is for the platform's 3.2, so that banner has to read as below it rather than as
-        unreadable. An unreadable result would send the reader to fix the pattern instead of
-        installing a newer bash.
+        unmatched. An unmatched result would send the reader to install what the pattern names
+        instead of a newer bash.
         """
         bash = {t["name"]: t for t in self.data["tools"]}["bash"]
         self.assertIs(bash["required"], True)
