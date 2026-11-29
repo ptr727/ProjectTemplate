@@ -274,11 +274,11 @@ owns formatting and IDE0055 stays `none`.
    caller's token propagate as `OperationCanceledException` and never translates it. Application
    code lets it propagate too, except at a boundary that returns an outcome, such as the child-tool
    runner. That boundary catches it only `when` a stop or kill token from the lifetime owner is
-   cancelled. It returns a domain result such as a cancelled outcome. A cancellation caught while
-   no such token is cancelled still propagates. A catch at the last frame an exception can reach
-   logs or reports it and does not rethrow, since nothing above it can. Such frames are the entry
-   point's catches, a signal handler, and the unhandled-exception handler's guards. A callback
-   reporting a fault is one too. See "Interrupts in .NET" and "Unhandled Exceptions in .NET".
+   cancelled. It returns a domain result such as a cancelled outcome. A cancellation the filter does
+   not match still propagates. A catch at the last frame an exception can reach logs or reports it
+   and does not rethrow, since nothing above it can. Such frames are the entry point's catches, a
+   signal handler, and the unhandled-exception handler's guards. A callback reporting a fault is
+   one too. See "Interrupts in .NET" and "Unhandled Exceptions in .NET".
 
 ## Code patterns
 
