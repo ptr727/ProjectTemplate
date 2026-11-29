@@ -2860,6 +2860,18 @@ TOOL_CASES = [
         2,
     ),
     (
+        "a wrapped entry is out of shape",
+        TOOLS_HEAD + "- [Widget][widget-link]: A widget\n  that wraps.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "a loose list of one-line entries is in shape",
+        TOOLS_HEAD
+        + "- [cspell][cspell-link]: Spell checker.\n\n- [Widget][widget-link]: A widget.\n"
+        + TOOLS_DEFS,
+        0,
+    ),
+    (
         "prose after the list is not an entry",
         TOOLS_HEAD
         + "- [cspell][cspell-link]: Spell checker.\n\nPer-service tooling is listed elsewhere.\n"

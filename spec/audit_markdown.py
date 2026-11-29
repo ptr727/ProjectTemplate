@@ -460,7 +460,8 @@ def third_party_tool_findings(text, catalog):
     items = [tok for tok in tokens if tok.type == "list_item_open" and tok.map]
     for tok in items:
         ln = lines[tok.map[0]]
-        m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 else None
+        one_line = sum(1 for x in lines[tok.map[0] : tok.map[1]] if x.strip()) == 1
+        m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 and one_line else None
         if not m:
             link = _TOOL_LINK.search(ln)
             if link:

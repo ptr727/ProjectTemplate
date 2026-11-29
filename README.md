@@ -316,32 +316,38 @@ The third-party tools, libraries, and actions this project depends on.
 
 - [actionlint][actionlint-link]: GitHub Actions workflow linter.
 - [Codecov][codecov-link]: Coverage reporting service.
+- [CodeRabbit][coderabbit-link]: AI code review service.
 - [coverage.py][coverage-py-link]: Code coverage tool for Python.
 - [Create Pull Request][create-pull-request-link]: GitHub action that opens a pull request from workspace changes.
+- [CSharpier][csharpier-link]: C# code formatter.
 - [cspell][cspell-link]: Spell checker.
 - [Docker][docker-link]: Container build and runtime platform.
-- [Docker Build Push Action][docker-build-push-action-link]: GitHub action that builds and pushes Docker images.
 - [Docker Hub Description][docker-hub-description-link]: GitHub action that publishes a Docker Hub repository overview.
-- [Docker Login][docker-login-link]: GitHub action that logs in to a container registry.
-- [Docker Setup Buildx][docker-setup-buildx-link]: GitHub action that sets up Docker Buildx.
-- [Docker Setup QEMU][docker-setup-qemu-link]: GitHub action that installs QEMU for multi-platform builds.
+- [EditorConfig][editorconfig-link]: EditorConfig file parser for Python.
 - [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
 - [GH Release][gh-release-link]: GitHub action that creates a release.
 - [GitHub Actions][github-actions-link]: CI and automation runner.
+- [GitHub CLI][github-cli-link]: Command-line client for GitHub.
+- [GitHub Copilot][github-copilot-link]: AI coding assistant and code reviewer.
 - [GitHub Dependabot][dependabot-link]: Dependency update bot.
+- [Husky.Net][husky-net-link]: Git hook manager for .NET.
 - [jq][jq-link]: JSON processor.
-- [Markdown All in One][markdown-all-in-one-link]: Markdown editing extension.
 - [markdown-it-py][markdown-it-py-link]: Markdown parser for Python.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
 - [mypy][mypy-link]: Static type checker for Python.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [PSScriptAnalyzer][psscriptanalyzer-link]: PowerShell script linter.
+- [Pygments][pygments-link]: Syntax highlighter for Python.
 - [pyright][pyright-link]: Static type checker for Python.
+- [pytest][pytest-link]: Test framework for Python.
+- [pytest-cov][pytest-cov-link]: Coverage plugin for pytest.
 - [PyYAML][pyyaml-link]: YAML parser for Python.
+- [Qodo][qodo-link]: AI code review service.
+- [ruamel.yaml][ruamel-yaml-link]: Round-trip YAML parser for Python.
 - [ruff][ruff-link]: Python linter and formatter.
-- [setup-uv][setup-uv-link]: GitHub action that installs uv.
 - [ShellCheck][shellcheck-link]: Shell script linter.
 - [shfmt][shfmt-link]: Shell script formatter.
+- [tomlkit][tomlkit-link]: Style-preserving TOML library for Python.
 - [uv][uv-link]: Python package and project manager.
 
 ## License
@@ -428,31 +434,37 @@ Licensed under the [MIT License][license]\
 
 [actionlint-link]: https://github.com/rhysd/actionlint
 [codecov-link]: https://about.codecov.io/
+[coderabbit-link]: https://www.coderabbit.ai/
 [coverage-link]: https://app.codecov.io/gh/ptr727/ProjectTemplate/tree/main
 [coverage-py-link]: https://coverage.readthedocs.io/
 [create-pull-request-link]: https://github.com/marketplace/actions/create-pull-request
+[csharpier-link]: https://csharpier.com/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
-[docker-build-push-action-link]: https://github.com/marketplace/actions/build-and-push-docker-images
 [docker-hub-description-link]: https://github.com/marketplace/actions/docker-hub-description
 [docker-link]: https://www.docker.com/
-[docker-login-link]: https://github.com/marketplace/actions/docker-login
-[docker-setup-buildx-link]: https://github.com/marketplace/actions/docker-setup-buildx
-[docker-setup-qemu-link]: https://github.com/marketplace/actions/docker-setup-qemu
 [editorconfig-checker-link]: https://github.com/editorconfig-checker/editorconfig-checker
+[editorconfig-link]: https://github.com/editorconfig/editorconfig-core-py
 [gh-release-link]: https://github.com/marketplace/actions/gh-release
 [github-actions-link]: https://github.com/actions
+[github-cli-link]: https://cli.github.com/
+[github-copilot-link]: https://github.com/features/copilot
+[husky-net-link]: https://alirezanet.github.io/Husky.Net/
 [jq-link]: https://jqlang.org/
-[markdown-all-in-one-link]: https://marketplace.visualstudio.com/items?itemName=yzhang.markdown-all-in-one
 [markdown-it-py-link]: https://github.com/executablebooks/markdown-it-py
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [mypy-link]: https://mypy-lang.org/
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [psscriptanalyzer-link]: https://github.com/PowerShell/PSScriptAnalyzer
+[pygments-link]: https://pygments.org/
 [pyright-link]: https://github.com/microsoft/pyright
+[pytest-cov-link]: https://github.com/pytest-dev/pytest-cov
+[pytest-link]: https://docs.pytest.org/
 [pyyaml-link]: https://pyyaml.org/
+[qodo-link]: https://www.qodo.ai/
+[ruamel-yaml-link]: https://yaml.dev/doc/ruamel.yaml/
 [ruff-link]: https://docs.astral.sh/ruff/
-[setup-uv-link]: https://github.com/astral-sh/setup-uv
 [shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh
+[tomlkit-link]: https://github.com/python-poetry/tomlkit
 [uv-link]: https://docs.astral.sh/uv/
