@@ -40,14 +40,18 @@ import yaml
 from audit_markdown import (
     description_findings,
     heading_texts,
+    markdown_toc_findings,
     readme_link_findings,
     readme_section_findings,
     readme_shield_findings,
+    root_workspaces,
     strip_md_links,
     tagline,
     third_party_tool_findings,
     title_and_intro,
+    toc_selftest_cases,
     undeclared_h2_headings,
+    workspace_toc_run_findings,
 )
 from fidelity_text import (
     extract_anchored,
@@ -2696,10 +2700,7 @@ def check_cspell_workspace(run):
     if gh(f"repos/{run.slug}/contents/cspell.json?ref={run.ref}", ok404=True) is None:
         return []
     findings = []
-    for it in gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []:
-        ws_name = it.get("name", "") if isinstance(it, dict) else ""
-        if not ws_name.endswith(".code-workspace"):
-            continue
+    for ws_name in root_workspaces(run, gh):
         ws_text = contents_text(
             gh(f"repos/{run.slug}/contents/{ws_name}?ref={run.ref}", ok404=True)
         )
@@ -2718,6 +2719,14 @@ def check_cspell_workspace(run):
                 )
             )
     return findings
+
+
+def check_markdown_toc(run):
+    return markdown_toc_findings(run, gh)
+
+
+def check_workspace_toc(run):
+    return workspace_toc_run_findings(run, gh)
 
 
 def check_registry_driftnotes(run):
@@ -2762,6 +2771,7 @@ def _selftest_cases():
         ("an undeclared heading", undeclared_h2_headings(doc, ["a"]), ["c"]),
         ("a version literal", version_literals_outside_verbatim("uses 1.2.3\n", []), ["1.2.3"]),
         ("an env or secret file name", len(secret_stem_findings({".secrets/Bad.txt"})), 1),
+        *toc_selftest_cases(),
         ("the selftest flag", parse_args(["--selftest"]).selftest, True),
     ]
     ok = True

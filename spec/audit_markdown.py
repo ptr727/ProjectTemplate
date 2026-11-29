@@ -1,7 +1,10 @@
 """The audit's Markdown reading and its README checks, read with markdown-it-py."""
 
+import functools
+import importlib.util
 import itertools
 import json
+import pathlib
 import re
 import urllib.error
 import urllib.parse
@@ -11,6 +14,102 @@ import fidelity_text
 import markdown_it
 import validate
 from fidelity_text import extract_section, normalize, section_key, strip_sections
+
+TOC_CORE = (
+    pathlib.Path(__file__).resolve().parents[1]
+    / ".github"
+    / "actions"
+    / "prose-gate"
+    / "markdown_toc.py"
+)
+
+
+@functools.cache
+def toc_core():
+    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate."""
+    spec = importlib.util.spec_from_file_location("markdown_toc_core", TOC_CORE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def toc_findings(path, text, levels):
+    """`(line, message)` for each Table of Contents finding in one Markdown file, README.md at the root requiring one."""
+    return [
+        (f.line, f.message)
+        for f in toc_core().check_text(text, levels, require=path == "README.md")
+    ]
+
+
+def workspace_toc_findings(text):
+    """What a workspace file lacks of the pinned Table of Contents settings, as messages."""
+    return toc_core().workspace_findings(text)
+
+
+def root_workspaces(run, gh):
+    """The root `*.code-workspace` file names on the ground-truth branch, sorted, listed once per run."""
+    if not hasattr(run, "workspace_names"):
+        listing = gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
+        run.workspace_names = sorted(
+            it["name"]
+            for it in listing
+            if isinstance(it, dict) and it.get("name", "").endswith(".code-workspace")
+        )
+    return run.workspace_names
+
+
+def markdown_toc_findings(run, gh):
+    """Each Markdown file with a Table of Contents heading keeps its list current and its omit markers placed."""
+    if run.tree is None:
+        return []
+    core = toc_core()
+    levels = core.DEFAULT_LEVELS
+    for name in root_workspaces(run, gh)[:1]:
+        levels = core.levels_from_workspace(run.read_text(name))
+    findings = []
+    for path in sorted(p for p in run.tree if p.endswith(".md")):
+        text = run.docs.get(path) or run.read_text(path)
+        if text is None:
+            findings.append(run.unread("markdown", path, "check its Table of Contents"))
+            continue
+        findings.extend(
+            ("LETTER", f"markdown: {path}:{line}: {message}")
+            for line, message in toc_findings(path, text, levels)
+        )
+    return findings
+
+
+def workspace_toc_run_findings(run, gh):
+    """The workspace file pins the Table of Contents levels and recommends the extension that writes the list."""
+    findings = []
+    for ws_name in root_workspaces(run, gh):
+        ws_text = run.read_text(ws_name)
+        if ws_text is None:
+            findings.append(run.unread("markdown", ws_name, "check its Table of Contents settings"))
+            continue
+        findings.extend(
+            ("LETTER", f"markdown: {ws_name}: {why}") for why in workspace_toc_findings(ws_text)
+        )
+    return findings
+
+
+def toc_selftest_cases():
+    """Selftest cases for the Table of Contents checks, as `(label, got, want)` rows."""
+    omit = "<!-- omit from toc -->"
+    stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
+    pinned = (
+        '{"settings": {"markdown.extension.toc.levels": "2..3"}, // note\n'
+        ' "extensions": {"recommendations": ["YZhang.Markdown-All-In-One",]}}'
+    )
+    return [
+        (
+            "a stale Table of Contents",
+            toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
+            [(3, "Table of Contents is stale, run toc_lint.py --fix")],
+        ),
+        ("a workspace missing the TOC settings", len(workspace_toc_findings("{}")), 2),
+        ("a workspace pinning the TOC settings", workspace_toc_findings(pinned), []),
+    ]
 
 
 def docker_hub_description(slug):

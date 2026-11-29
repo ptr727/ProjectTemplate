@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["markdown-it-py==4.3.0", "mdurl==0.1.2"]
+# ///
+"""Check or regenerate Markdown Tables of Contents, byte-for-byte as the VS Code extension does.
+
+Measures the repository in the current working directory, not the hub this script lives in.
+With no path it reads each tracked `*.md` file that carries a Table of Contents heading.
+It reads the root README.md as well, whether that carries one or not.
+
+- `--check` prints `path:line: message` for each finding and exits 1 when there is one.
+- `--fix` rewrites the omit markers and the first list of in-page links under the heading in place.
+  It removes a later such list and keeps the file's line endings and byte order mark.
+  It exits 1 when a finding remains.
+
+The levels listed come from `markdown.extension.toc.levels` in the root `*.code-workspace` file,
+`2..3` where it sets none.
+
+It needs markdown-it-py, so under a plain `python3` without it the run re-executes itself through
+`uv run --no-project --script`. Help and an unknown argument are answered before that.
+
+On SIGINT or SIGTERM it stops, prints one line naming the signal, and ends by that signal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib.util
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import FrameType, ModuleType
+
+CORE = (
+    Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "markdown_toc.py"
+)
+
+
+def load_core() -> ModuleType:
+    """The action-owned core, loaded by path since this script shares its module name."""
+    spec = importlib.util.spec_from_file_location("markdown_toc_core", CORE)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {CORE}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def git_fields(*args: str) -> list[str]:
+    """Output of a git command in the working directory split on NUL, raising where it fails.
+
+    A name is decoded with surrogateescape, so a byte that is not UTF-8 still round-trips.
+    """
+    done = subprocess.run(["git", *args], capture_output=True, check=False)
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip() or f"exit {done.returncode}"
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
+    return done.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]
+
+
+def toplevel() -> Path | None:
+    """The root of the repository the working directory is in, or None outside one."""
+    done = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
+
+
+def rerun_under_uv(argv: list[str]) -> int:
+    """Run this script again with its declared packages, for a host whose python3 lacks them."""
+    uv = shutil.which("uv")
+    if uv is None:
+        print(
+            "toc_lint.py: markdown-it-py and uv are both missing, so nothing ran.", file=sys.stderr
+        )
+        return 2
+    return subprocess.run(
+        [uv, "run", "--no-project", "--script", str(Path(__file__).resolve()), *argv], check=False
+    ).returncode
+
+
+def shown_path(real: Path) -> str:
+    """A resolved path relative to the resolved working directory, absolute where there is no relation."""
+    try:
+        return os.path.relpath(real, Path.cwd().resolve())
+    except ValueError:
+        return str(real)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace a file's bytes through a sibling temporary file, so an interrupt never leaves it partial."""
+    target = path.resolve()
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="toc_lint.py",
+        description="Check or regenerate Markdown Tables of Contents in the current repository.",
+    )
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="report findings, the default")
+    mode.add_argument(
+        "--fix", action="store_true", help="rewrite omit markers and the stale list in place"
+    )
+    ap.add_argument("paths", nargs="*", help="files to read, default every tracked *.md file")
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    if importlib.util.find_spec("markdown_it") is None:
+        return rerun_under_uv(argv)
+    core = load_core()
+    root = toplevel()
+    if root is None:
+        print("toc_lint.py: not inside a git repository.", file=sys.stderr)
+        return 2
+    levels = core.repo_levels(root)
+    if args.paths:
+        paths = [Path(p) for p in args.paths]
+    else:
+        try:
+            listed = git_fields("ls-files", "-z", "--full-name", "--", ":(top)*.md")
+        except RuntimeError as exc:
+            print(f"toc_lint.py: {exc}", file=sys.stderr)
+            return 2
+        paths = [root / p for p in listed if (root / p).is_file()]
+        readme = root / "README.md"
+        # An untracked root README is read too, since the root README owes a Table of Contents.
+        if readme.is_file() and readme not in paths:
+            paths.append(readme)
+    status = 0
+    for path in paths:
+        try:
+            data = path.read_bytes()
+            data.removeprefix(core.BOM).decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"{path}: cannot read: {exc}", file=sys.stderr)
+            status = 2
+            continue
+        real = Path(os.path.realpath(path.parent)) / path.name
+        require = real == root / "README.md"
+        has_toc = core.toc_index(core.headings(core.split(data)[0])) is not None
+        if not has_toc and not require and not args.paths:
+            continue
+        if args.fix:
+            fixed = core.fix(data, levels)
+            if fixed != data:
+                try:
+                    write_atomic(path, fixed)
+                except OSError as exc:
+                    print(f"{path}: cannot write: {exc}", file=sys.stderr)
+                    status = 2
+                    continue
+                data = fixed
+        shown = shown_path(real)
+        for finding in core.check(data, levels, require):
+            print(f"{shown}:{finding.line}: {finding.message}")
+            status = status or 1
+    return status
+
+
+received: list[int] = []
+
+
+def on_signal(signum: int, frame: FrameType | None) -> None:
+    """Record the signal and raise KeyboardInterrupt, so both signals unwind one path.
+
+    A later signal is passed over, since it would cut the unwinding short.
+    """
+    if received or (frame is not None and frame.f_code is on_signal.__code__):
+        return
+    received.append(signum)
+    raise KeyboardInterrupt
+
+
+def run(argv: list[str]) -> int | signal.Signals:
+    """Run main, returning its status, or the signal that interrupted it."""
+    signal.signal(signal.SIGTERM, on_signal)
+    # A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, on_signal)
+    try:
+        return main(argv)
+    except KeyboardInterrupt:
+        signum = signal.Signals(received[0] if received else signal.SIGINT)
+        print(f"toc_lint.py: interrupted by {signum.name}.", file=sys.stderr)
+        return signum
+
+
+def reraise(signum: signal.Signals) -> None:
+    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    if sys.platform == "win32":
+        sys.exit(130)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+    sys.exit(128 + signum)
+
+
+if __name__ == "__main__":
+    status_code = run(sys.argv[1:])
+    if isinstance(status_code, signal.Signals):
+        reraise(status_code)
+    sys.exit(status_code)
