@@ -434,9 +434,9 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
+_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: ([A-Z0-9].*\.)$")
 
-_TOOL_LINK = re.compile(r"\[([^\]]+)\]\[([^\]]+)\]")
+_TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 
 
 def third_party_tool_findings(text, catalog):
@@ -471,9 +471,9 @@ def third_party_tool_findings(text, catalog):
                 if tok.level != 1
                 else "spans more than one line"
                 if not one_line
-                else "differs from the exact form, a hyphen and one space, the link, a colon and one space, then the description"
+                else "differs from the exact form, a hyphen and one space, the reference link, a colon and one space, then a description opening with a capital and closing with a full stop"
             )
-            link = _TOOL_LINK.search(ln)
+            link = _TOOL_LINK.match(ln)
             if link and tok.level == 1:
                 listed.append(link.group(1))
             findings.append(

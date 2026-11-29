@@ -2741,7 +2741,7 @@ TOOL_CASES = [
     ),
     (
         "a tool the catalog does not name is not judged on its wording",
-        TOOLS_HEAD + "- [Widget][widget-link]: whatever this repo calls it\n" + TOOLS_DEFS,
+        TOOLS_HEAD + "- [Widget][widget-link]: Whatever this repo calls it.\n" + TOOLS_DEFS,
         0,
     ),
     (
@@ -2863,6 +2863,25 @@ TOOL_CASES = [
         "an in-shape parent holding a nested entry is one finding, for the nesting",
         TOOLS_HEAD
         + "- [Widget][widget-link]: A widget.\n  - [cspell][cspell-link]: Spell checker.\n"
+        + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "an uncataloged description that is not a sentence is out of shape",
+        TOOLS_HEAD + "- [Widget][widget-link]: whatever this repo calls it\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "an inline-linked entry is out of shape and still ordered",
+        TOOLS_HEAD
+        + "- [ruff](https://docs.astral.sh/ruff/): Python linter and formatter.\n- [cspell][cspell-link]: Spell checker.\n"
+        + TOOLS_DEFS,
+        2,
+    ),
+    (
+        "a link later on the line does not name the entry",
+        TOOLS_HEAD
+        + "- [cspell][cspell-link]: Spell checker.\n- Docker with [Compose][widget-link]\n"
         + TOOLS_DEFS,
         1,
     ),
