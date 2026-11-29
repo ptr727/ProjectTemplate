@@ -94,12 +94,12 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    or ends**, per "Dispatching a Worker". Only an `**Owed action:**` issue that names the action
    and the pull request owing it holds it. A later pull request owing the same step gets an issue of its own. "Needs the Maintainer" under "Away Mode" defines such an issue.
    "Ranking" never ranks one, so no `Closes on promotion:` line closes it. The orchestrator files one where none holds it. The issue names
-   the pull request owing the action. It says whose step it is, any promotion or release it waits on, and each step's command in order. Attended, where the step is the maintainer's, it first offers the maintainer a
-   walk-through instead. It gives one step at a time, each confirmed done before the next. An action that needs a promotion or a release first is filed
-   rather than offered. Every owed action gets one issue, an action already done included, so each has exactly one holder.
+   the pull request owing the action. It says whose step it is, any promotion or release it waits on, and each step's command in order. Every owed action gets one issue, an action already done included, so each has exactly one holder.
+   Attended, where the step is the maintainer's, the orchestrator also offers the maintainer a walk-through. It gives one step at a time,
+   each confirmed done before the next. An action that needs a promotion or a release first gets no offer.
    Where the maintainer confirmed the step done, in a walk-through or otherwise, a comment on the issue says so and it is closed.
-   An action the run only believes done keeps its issue open. Its comment says why the run believes so, and claims no confirmation.
-   A declined or unfinished walk-through leaves it open.
+   Any other issue stays open with no done comment, so the maintainer confirms the step there. That includes an action the run only
+   believes done, and a declined or unfinished walk-through.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". Then run steps 1 to 3 afresh for the free slots and dispatch the
