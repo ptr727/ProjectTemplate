@@ -642,11 +642,48 @@ class TestWorkspaceFragments(unittest.TestCase):
         self.assertEqual({"catalog/snippets/vscode/base.jsonc"}, set(seen))
 
     def test_an_unreadable_fragment_is_a_hub_side_drift_not_a_workspace_letter(self) -> None:
-        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: None)
+        got = self.run_for({"X.code-workspace": "{}"}, {"docs"}, lambda rel_path: None)
         self.assertEqual(1, len(got))
         self.assertEqual("DRIFT", got[0][0])
         self.assertIn("base.jsonc", got[0][1])
         self.assertNotIn("X.code-workspace", got[0][1])
+
+    def test_a_malformed_fragment_is_a_drift_per_fragment_not_a_crash(self) -> None:
+        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: "{{{ not json")
+        self.assertEqual(2, len(got))
+        self.assertTrue(all(g[0] == "DRIFT" for g in got))
+        for name in ("base.jsonc", "python.jsonc"):
+            self.assertEqual(1, sum(name in g[1] for g in got), name)
+
+    def test_an_unreadable_fragment_keeps_earlier_findings_and_reports_once(self) -> None:
+        def reader(rel_path: str) -> str | None:
+            return None if rel_path.endswith("python.jsonc") else '{"settings": {"a": 1}}'
+
+        got = self.run_for({"A.code-workspace": "{}", "B.code-workspace": "{}"}, {"python"}, reader)
+        letters = [g for g in got if g[0] == "LETTER"]
+        drifts = [g for g in got if g[0] == "DRIFT"]
+        self.assertEqual(2, len(letters))
+        self.assertEqual(1, len(drifts))
+        self.assertIn("python.jsonc", drifts[0][1])
+
+    def test_without_a_collecting_list_an_unreadable_fragment_raises(self) -> None:
+        for text in (None, "{{{ not json"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "base.jsonc"):
+                self.md.workspace_fragment_findings(
+                    "{}", set(), self.audit.applies, lambda rel_path, t=text: t
+                )
+
+    def test_the_checkout_reader_returns_none_for_an_absent_file(self) -> None:
+        self.assertIsNone(self.md.checkout_fragment("catalog/snippets/vscode/absent.jsonc"))
+        collected: list[str] = []
+        self.md.workspace_fragment_findings(
+            "{}",
+            set(),
+            self.audit.applies,
+            lambda rel_path: self.md.checkout_fragment(rel_path + ".absent"),
+            collected,
+        )
+        self.assertEqual(["base.jsonc"], collected)
 
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}

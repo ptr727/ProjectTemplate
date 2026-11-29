@@ -115,12 +115,22 @@ def missing_settings(want, have, path=""):
 
 
 def checkout_fragment(rel_path):
-    """The text of one hub file in this checkout, the reader the tests and selftest use in place of the hub's main."""
-    return (VSCODE_FRAGMENTS.parents[2] / rel_path).read_text(encoding="utf-8")
+    """The text of one hub file in this checkout, or None where it is absent.
+
+    The tests and selftest read through it in place of the hub's main.
+    """
+    path = VSCODE_FRAGMENTS.parents[2] / rel_path
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def workspace_fragment_findings(text, sel, applies, read_fragment=checkout_fragment):
-    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages."""
+def workspace_fragment_findings(
+    text, sel, applies, read_fragment=checkout_fragment, unreadable=None
+):
+    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
+
+    A fragment the reader returns no text for, or whose text does not parse, is added to `unreadable` and skipped.
+    Without that list it raises `ValueError` naming the fragment.
+    """
     doc = toc_core().workspace_settings(text)
     if doc is None:
         return ["the workspace file does not parse as JSON with comments"]
@@ -138,9 +148,16 @@ def workspace_fragment_findings(text, sel, applies, read_fragment=checkout_fragm
         if not applies(applies_to, sel):
             continue
         fragment = read_fragment(f"catalog/snippets/vscode/{name}")
-        if fragment is None:
-            raise FileNotFoundError(name)
-        want_settings, want_ext = fragment_requirements(fragment)
+        try:
+            if fragment is None:
+                raise ValueError("the hub returned no text")
+            want_settings, want_ext = fragment_requirements(fragment)
+        except ValueError as e:
+            if unreadable is None:
+                raise ValueError(f"the {name} workspace fragment is unreadable: {e}") from e
+            if name not in unreadable:
+                unreadable.append(name)
+            continue
         for path, value in missing_settings(want_settings, settings):
             out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
         out.extend(
@@ -154,6 +171,7 @@ def workspace_fragment_findings(text, sel, applies, read_fragment=checkout_fragm
 def workspace_fragment_run_findings(run, gh, applies, read_fragment):
     """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
     findings = []
+    unreadable = []
     for ws_name in root_workspaces(run, gh):
         ws_text = run.read_text(ws_name)
         if ws_text is None:
@@ -161,16 +179,15 @@ def workspace_fragment_run_findings(run, gh, applies, read_fragment):
                 run.unread("markdown", ws_name, "check it against the workspace fragments")
             )
             continue
-        try:
-            whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment)
-        except FileNotFoundError as e:
-            return [
-                (
-                    "DRIFT",
-                    f"markdown: the {e} workspace fragment is unreadable from the hub (spec error?)",
-                )
-            ]
+        whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment, unreadable)
         findings.extend(("LETTER", f"markdown: {ws_name}: {why}") for why in whys)
+    findings.extend(
+        (
+            "DRIFT",
+            f"markdown: the {name} workspace fragment is unreadable from the hub (spec error?)",
+        )
+        for name in unreadable
+    )
     return findings
 
 
