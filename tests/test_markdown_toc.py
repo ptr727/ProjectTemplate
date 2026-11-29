@@ -642,11 +642,28 @@ class TestWorkspaceFragments(unittest.TestCase):
         self.assertEqual({"catalog/snippets/vscode/base.jsonc"}, set(seen))
 
     def test_an_unreadable_fragment_is_a_hub_side_drift_not_a_workspace_letter(self) -> None:
-        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: None)
+        got = self.run_for({"X.code-workspace": "{}"}, {"docs"}, lambda rel_path: None)
         self.assertEqual(1, len(got))
         self.assertEqual("DRIFT", got[0][0])
         self.assertIn("base.jsonc", got[0][1])
         self.assertNotIn("X.code-workspace", got[0][1])
+
+    def test_a_malformed_fragment_is_one_drift_not_a_crash(self) -> None:
+        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: "{{{ not json")
+        self.assertEqual(2, len(got))
+        self.assertTrue(all(g[0] == "DRIFT" for g in got))
+        self.assertIn("base.jsonc", got[0][1])
+
+    def test_an_unreadable_fragment_keeps_earlier_findings_and_reports_once(self) -> None:
+        def reader(rel_path: str) -> str | None:
+            return None if rel_path.endswith("python.jsonc") else '{"settings": {"a": 1}}'
+
+        got = self.run_for({"A.code-workspace": "{}", "B.code-workspace": "{}"}, {"python"}, reader)
+        letters = [g for g in got if g[0] == "LETTER"]
+        drifts = [g for g in got if g[0] == "DRIFT"]
+        self.assertEqual(2, len(letters))
+        self.assertEqual(1, len(drifts))
+        self.assertIn("python.jsonc", drifts[0][1])
 
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
