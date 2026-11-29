@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
+from host_capability import requires_symlink
 
 OMIT = "<!-- omit from toc -->"
 DOC = (
@@ -478,6 +479,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(2, status)
         self.assertIn("boom", stderr.getvalue())
 
+    @unittest.skipIf(sys.platform == "win32", "chmod sets only the read-only bit there")
     def test_fix_keeps_the_mode_and_leaves_no_temporary_file(self) -> None:
         root = self.repo({"README.md": b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"})
         (root / "README.md").chmod(0o640)
@@ -485,6 +487,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(0o640, (root / "README.md").stat().st_mode & 0o777)
         self.assertEqual(["README.md"], sorted(p.name for p in root.iterdir() if p.is_file()))
 
+    @requires_symlink
     def test_fix_writes_through_a_symlink_and_keeps_the_link(self) -> None:
         root = self.repo({"real.md": b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"})
         (root / "README.md").symlink_to("real.md")
@@ -492,6 +495,15 @@ class TestCli(unittest.TestCase):
         self.assertEqual(0, self.run_cli(root, "--fix").returncode)
         self.assertTrue((root / "README.md").is_symlink())
         self.assertIn(b"- [A](#a)", (root / "real.md").read_bytes())
+
+    @requires_symlink
+    def test_a_symlinked_root_readme_without_a_toc_is_still_a_finding(self) -> None:
+        root = self.repo({"real.md": b"# T\n"})
+        (root / "README.md").symlink_to("real.md")
+        subprocess.run(["git", "add", "README.md"], cwd=root, check=True)
+        done = self.run_cli(root)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("carries no Table of Contents", done.stdout)
 
     def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
         sys.path.insert(0, str(REPO / "scripts"))

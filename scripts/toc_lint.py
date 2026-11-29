@@ -146,7 +146,7 @@ def main(argv: list[str]) -> int:
             print(f"{path}: cannot read: {exc}", file=sys.stderr)
             status = 2
             continue
-        require = path.resolve() == root / "README.md"
+        require = Path(os.path.abspath(path)) == root / "README.md"
         has_toc = core.toc_index(core.headings(core.split(data)[0])) is not None
         if not has_toc and not require and not args.paths:
             continue
