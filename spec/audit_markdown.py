@@ -114,7 +114,12 @@ def missing_settings(want, have, path=""):
     return out
 
 
-def workspace_fragment_findings(text, sel, applies, fragment_dir=VSCODE_FRAGMENTS):
+def checkout_fragment(rel_path):
+    """The text of one hub file in this checkout, the reader the tests and selftest use in place of the hub's main."""
+    return (VSCODE_FRAGMENTS.parents[2] / rel_path).read_text(encoding="utf-8")
+
+
+def workspace_fragment_findings(text, sel, applies, read_fragment=checkout_fragment):
     """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages."""
     doc = toc_core().workspace_settings(text)
     if doc is None:
@@ -132,9 +137,11 @@ def workspace_fragment_findings(text, sel, applies, fragment_dir=VSCODE_FRAGMENT
     for name, applies_to in WORKSPACE_FRAGMENTS:
         if not applies(applies_to, sel):
             continue
-        want_settings, want_ext = fragment_requirements(
-            (fragment_dir / name).read_text(encoding="utf-8")
-        )
+        fragment = read_fragment(f"catalog/snippets/vscode/{name}")
+        if fragment is None:
+            out.append(f"the {name} fragment could not be read from the hub's main")
+            continue
+        want_settings, want_ext = fragment_requirements(fragment)
         for path, value in missing_settings(want_settings, settings):
             out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
         out.extend(
@@ -145,7 +152,7 @@ def workspace_fragment_findings(text, sel, applies, fragment_dir=VSCODE_FRAGMENT
     return out
 
 
-def workspace_fragment_run_findings(run, gh, applies):
+def workspace_fragment_run_findings(run, gh, applies, read_fragment):
     """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
     findings = []
     for ws_name in root_workspaces(run, gh):
@@ -157,7 +164,7 @@ def workspace_fragment_run_findings(run, gh, applies):
             continue
         findings.extend(
             ("LETTER", f"markdown: {ws_name}: {why}")
-            for why in workspace_fragment_findings(ws_text, run.sel, applies)
+            for why in workspace_fragment_findings(ws_text, run.sel, applies, read_fragment)
         )
     return findings
 

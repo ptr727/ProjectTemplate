@@ -2726,7 +2726,7 @@ def check_markdown_toc(run):
 
 
 def check_workspace_fragments(run):
-    return workspace_fragment_run_findings(run, gh, applies)
+    return workspace_fragment_run_findings(run, gh, applies, canonical_current_text)
 
 
 def check_registry_driftnotes(run):

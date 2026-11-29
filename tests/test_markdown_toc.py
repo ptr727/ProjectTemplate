@@ -580,6 +580,25 @@ class TestWorkspaceFragments(unittest.TestCase):
         )
         self.assertFalse([g for g in got if "must be {" in g])
 
+    def test_fragments_come_from_the_injected_reader(self) -> None:
+        seen: list[str] = []
+
+        def reader(rel_path: str) -> str | None:
+            seen.append(rel_path)
+            return None if rel_path.endswith("python.jsonc") else '{"settings": {"a": 1}}'
+
+        got = self.md.workspace_fragment_findings("{}", {"python"}, self.audit.applies, reader)
+        self.assertEqual(
+            [
+                'settings["a"] must be 1 (from base.jsonc)',
+                "the python.jsonc fragment could not be read from the hub's main",
+            ],
+            got,
+        )
+        self.assertEqual(
+            ["catalog/snippets/vscode/base.jsonc", "catalog/snippets/vscode/python.jsonc"], seen
+        )
+
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
         on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
