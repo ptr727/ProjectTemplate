@@ -1044,39 +1044,8 @@ TAG = re.compile(r"<[^<>]*>")
 BLOCK_PARENTS = (["paragraph_open"], ["th_open"], ["td_open"])
 
 
-TOC_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-TOC_ENTRY = re.compile(r"^\s*[-*+] \[.*\]\(#[^)\s]*\)\s*$")
-
-
-def toc_entry_lines(lines: list[str], code: frozenset[int]) -> frozenset[int]:
-    """The numbers of the generated list lines under the first `Table of Contents` heading.
-
-    The list is the run of entries after the heading, blank lines allowed. An entry's text is a
-    heading's text, which the heading line already answers for. This is a small copy of the
-    recognizer in `markdown_toc.py`, since a gate copy may run without that sibling.
-    """
-    for i, line in enumerate(lines):
-        found = TOC_HEADING.match(line) if i + 1 not in code else None
-        if (
-            found
-            and re.sub(r"<!--.*?-->", "", found.group(1)).strip().lower() == "table of contents"
-        ):
-            break
-    else:
-        return frozenset()
-    out: set[int] = set()
-    for n in range(i + 2, len(lines) + 1):
-        if n in code:
-            break
-        if TOC_ENTRY.match(lines[n - 1]):
-            out.add(n)
-        elif lines[n - 1].strip():
-            break
-    return frozenset(out)
-
-
 def without_lines(units: list[Unit], drop: frozenset[int]) -> list[Unit]:
-    """The units with the numbered lines removed, the `source` unit kept whole for the `toc` and `home-path` rules."""
+    """The units with the numbered lines removed, the `source` unit kept whole for the `toc` and `home-path` rules, which read every line."""
     out: list[Unit] = []
     for unit in units:
         if unit.kind == "source" or not drop:
@@ -1158,7 +1127,7 @@ def extract_markdown(lines: list[str]) -> Extracted:
         *blocks("markup", sorted(markup, key=lambda m: m.number)),
         *([Unit("command", tuple(sorted(commands)))] if commands else []),
     ]
-    return without_lines(units, toc_entry_lines(lines, skip)), skip, False
+    return units, skip, False
 
 
 COMMANDS = BASE["commands"]
@@ -1735,6 +1704,27 @@ def toc_module() -> Any:
 def toc_levels(root: str) -> tuple[int, int]:
     """The heading levels the repository's workspace file lists in a Table of Contents."""
     return toc_module().repo_levels(Path(root))  # type: ignore[no-any-return]
+
+
+def generated_toc_lines(text: str, root: Path | None) -> frozenset[int]:
+    """The numbers of the list lines that equal the entry `markdown_toc` generates at their position.
+
+    A hand-written or stale entry is not exempt. Nor is any line when the sibling module is absent,
+    so a gate copy without it reads every line as before.
+    """
+    try:
+        toc = toc_module()
+    except ImportError:
+        return frozenset()
+    levels = toc_levels(str(root)) if root else toc.DEFAULT_LEVELS
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    parsed = toc.parse(lines)
+    if parsed.toc_at is None or not parsed.list_spans:
+        return frozenset()
+    start, end = parsed.list_spans[0]
+    owed = toc.expected_entries(parsed.headings, parsed.toc_at, levels)
+    shown = [n for n in range(start, end) if lines[n].strip()]
+    return frozenset(n + 1 for n, entry in zip(shown, owed) if lines[n] == entry)
 
 
 def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
@@ -2714,6 +2704,8 @@ def check_file(
     config = config_for(str(root) if root else None)
     ctx = Context(judged, root, fenced, language_of(lexer) or {}, config, allowed)
     units = [without_metadata_blocks(unit, ctx) for unit in units]
+    if judged.suffix.lower() == ".md" and rules - {"toc"}:
+        units = without_lines(units, generated_toc_lines(text, root))
     passes: dict[Rule, set[str]] = {}
     for name in RULE_TABLE:
         if name in rules:

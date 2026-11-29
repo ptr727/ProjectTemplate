@@ -3872,42 +3872,46 @@ class TestTocRule(unittest.TestCase):
 
 
 class TestTocListExemption(BaitCase):
-    """A generated Table of Contents entry is the heading's text, so only `toc` reads it."""
+    """A TOC line is skipped only where it is exactly the entry `markdown_toc` generates."""
 
     RULES: ClassVar[set[str]] = {"dash", "spelling", "sentence-length", "dupword", "charset"}
     ENTRY = "- [Colour - the the tone](#colour---the-the-tone)"
     HEAD = "## Colour - the the tone"
 
     def doc(self, entry: str, heading: str = "Table of Contents") -> str:
-        return f"# T\n\n## {heading}\n\n{entry}\n\n## Fine\n\nText.\n"
+        return f"# T <!-- omit from toc -->\n\n## {heading}\n\n{entry}\n\n{self.HEAD}\n\nText.\n"
 
-    def test_an_entry_under_the_toc_heading_is_not_read(self) -> None:
-        self.assertEqual([], self.kinds(self.doc(self.ENTRY), self.RULES))
-
-    def test_the_same_text_in_a_listed_heading_is_still_flagged(self) -> None:
-        text = self.doc(self.ENTRY).replace("## Fine", self.HEAD)
+    def lines(self, text: str, rules: set[str] | None = None) -> set[int]:
         path = self.tmp / "bait.md"
         path.write_text(text, encoding="utf-8")
-        found = prose_lint.check_file(path, self.RULES)
-        self.assertEqual({7}, {n for n, _kind, _msg in found})
-        self.assertEqual(["dash", "dupword", "spelling"], sorted(k for _n, k, _m in found))
+        found = prose_lint.check_file(path, rules or self.RULES)
+        return {n for n, _kind, _msg in found}
 
-    def test_a_fenced_toc_heading_exempts_nothing(self) -> None:
-        text = f"```md\n## Table of Contents\n```\n\n{self.ENTRY}\n"
-        self.assertIn("dash", self.kinds(text, self.RULES))
-        text = f"## Table of Contents\n\n```md\n{self.ENTRY}\n```\n"
-        self.assertEqual([], self.kinds(text, self.RULES))
+    def test_the_exact_generated_entry_is_not_read(self) -> None:
+        self.assertEqual({7}, self.lines(self.doc(self.ENTRY)))
+
+    def test_the_listed_heading_is_still_flagged_on_its_own_line(self) -> None:
+        path = self.tmp / "bait.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        kinds = sorted(k for n, k, _m in prose_lint.check_file(path, self.RULES) if n == 7)
+        self.assertEqual(["dash", "dupword", "spelling"], kinds)
+
+    def test_a_stale_or_hand_edited_entry_is_still_read(self) -> None:
+        stale = self.ENTRY.replace("tone", "tune")
+        self.assertEqual({5, 7}, self.lines(self.doc(stale)))
+        edited = self.ENTRY.replace("#colour---the-the-tone", "#colour")
+        self.assertEqual({5, 7}, self.lines(self.doc(edited)))
 
     def test_the_anchor_list_shape_outside_a_toc_section_is_flagged(self) -> None:
-        self.assertIn("dash", self.kinds(self.doc(self.ENTRY, "Links"), self.RULES))
+        self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY, "Links")))
 
-    def test_a_nested_entry_and_a_blank_line_stay_in_the_list(self) -> None:
-        text = f"## Table of Contents\n\n- [A](#a)\n\n  {self.ENTRY}\n"
-        self.assertEqual([], self.kinds(text, self.RULES))
+    def test_a_fenced_toc_heading_exempts_nothing(self) -> None:
+        text = f"```md\n## Table of Contents\n```\n\n{self.ENTRY}\n\n{self.HEAD}\n"
+        self.assertEqual({5, 7}, self.lines(text))
 
-    def test_prose_after_the_list_ends_the_exemption(self) -> None:
-        text = f"## Table of Contents\n\n- [A](#a)\n\nText.\n\n{self.ENTRY}\n"
-        self.assertIn("dash", self.kinds(text, self.RULES))
+    def test_a_missing_sibling_exempts_nothing(self) -> None:
+        with mock.patch.object(prose_lint, "toc_module", side_effect=ImportError("markdown_toc")):
+            self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY)))
 
     def test_the_toc_rule_still_reads_the_entry(self) -> None:
         text = (
