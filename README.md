@@ -314,6 +314,7 @@ Changes land the same way every fleet change does: a feature branch and a squash
 
 The third-party tools, libraries, and actions this project depends on.
 
+- [1Password CLI][1password-cli-link]: Command-line client for 1Password.
 - [actionlint][actionlint-link]: GitHub Actions workflow linter.
 - [Codecov][codecov-link]: Coverage reporting service.
 - [CodeRabbit][coderabbit-link]: AI code review service.
@@ -336,6 +337,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
 - [mypy][mypy-link]: Static type checker for Python.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
+- [pre-commit][pre-commit-link]: Git hook manager.
 - [PSScriptAnalyzer][psscriptanalyzer-link]: PowerShell script linter.
 - [Pygments][pygments-link]: Syntax highlighter for Python.
 - [pyright][pyright-link]: Static type checker for Python.
@@ -432,6 +434,7 @@ Licensed under the [MIT License][license]\
 
 <!-- External -->
 
+[1password-cli-link]: https://developer.1password.com/docs/cli/
 [actionlint-link]: https://github.com/rhysd/actionlint
 [codecov-link]: https://about.codecov.io/
 [coderabbit-link]: https://www.coderabbit.ai/
@@ -455,6 +458,7 @@ Licensed under the [MIT License][license]\
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [mypy-link]: https://mypy-lang.org/
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
+[pre-commit-link]: https://pre-commit.com/
 [psscriptanalyzer-link]: https://github.com/PowerShell/PSScriptAnalyzer
 [pygments-link]: https://pygments.org/
 [pyright-link]: https://github.com/microsoft/pyright

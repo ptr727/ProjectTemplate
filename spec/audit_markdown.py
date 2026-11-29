@@ -463,13 +463,20 @@ def third_party_tool_findings(text, catalog):
         one_line = sum(1 for x in lines[tok.map[0] : tok.map[1]] if x.strip()) == 1
         m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 and one_line else None
         if not m:
+            why = (
+                "is nested inside another item"
+                if tok.level != 1
+                else "spans more than one line"
+                if not one_line
+                else "is not a hyphen bullet, the link, a colon, and a description"
+            )
             link = _TOOL_LINK.search(ln)
             if link:
                 listed.append(link.group(1))
             findings.append(
                 (
                     "LETTER",
-                    f"readme: 3rd Party Tools entry `{ln.strip()}` is not in the fleet shape `- [Name][name-link]: Description.` (spec/readme-structure.md)",
+                    f"readme: 3rd Party Tools entry `{ln.strip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
                 )
             )
             continue
