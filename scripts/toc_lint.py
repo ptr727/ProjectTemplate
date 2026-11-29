@@ -43,7 +43,7 @@ CORE = (
 
 
 def load_core() -> ModuleType:
-    """The action-owned core, loaded by path since this script shares its module name."""
+    """The action-owned core, loaded by path since the prose-gate action directory is not on `sys.path`."""
     spec = importlib.util.spec_from_file_location("markdown_toc_core", CORE)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {CORE}")
