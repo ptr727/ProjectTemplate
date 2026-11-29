@@ -511,6 +511,20 @@ class TestWorkspaceFragments(unittest.TestCase):
         )
         self.assertFalse([g for g in got if "formatOnSave" in g])
 
+    def test_a_number_is_not_a_boolean(self) -> None:
+        doc = self.base_doc()
+        doc["settings"]["git.alwaysSignOff"] = 1
+        doc["settings"]["[markdown]"]["files.trimTrailingWhitespace"] = 0
+        self.assertEqual(2, len(self.findings(doc)))
+
+    def test_a_malformed_extensions_or_settings_block_is_a_finding_not_a_crash(self) -> None:
+        for bad in (["x"], "x", None, 3):
+            with self.subTest(bad=bad):
+                doc = self.base_doc()
+                doc["extensions"] = bad
+                doc["settings"] = bad
+                self.assertEqual(11, len(self.findings(doc)))
+
     def test_repository_additions_are_allowed(self) -> None:
         doc = self.base_doc()
         doc["folders"] = [{"path": "."}]

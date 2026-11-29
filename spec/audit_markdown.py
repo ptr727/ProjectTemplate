@@ -93,7 +93,7 @@ def fragment_requirements(fragment_text):
 def missing_settings(want, have, path=""):
     """Each key path of `want` that `have` lacks or holds a different value for, nested objects compared as subsets."""
     if not isinstance(want, dict):
-        return [] if have == want else [(path, want)]
+        return [] if json.dumps(have) == json.dumps(want) else [(path, want)]
     if not isinstance(have, dict):
         return [(path, want)]
     out = []
@@ -113,7 +113,8 @@ def workspace_fragment_findings(text, sel, applies, fragment_dir=VSCODE_FRAGMENT
         return ["the workspace file does not parse as JSON with comments"]
     settings = doc.get("settings")
     settings = settings if isinstance(settings, dict) else {}
-    recommended = (doc.get("extensions") or {}).get("recommendations")
+    extensions = doc.get("extensions")
+    recommended = extensions.get("recommendations") if isinstance(extensions, dict) else None
     have_ext = (
         {r.lower() for r in recommended if isinstance(r, str)}
         if isinstance(recommended, list)
