@@ -66,8 +66,11 @@ def compare(found: tuple[int, ...], floor: tuple[int, ...]) -> int:
     return (a > b) - (a < b)
 
 
-def probe(argv: list[str]) -> str | None:
+def probe(argv: list[str], cwd: Path | None = None) -> str | None:
     """The combined output of one probe, or None where the probe did not answer.
+
+    The probe runs in `cwd`, the repository tree under measurement, or in the gate's own working directory where none is given.
+    A tool whose answer depends on its directory, as `dotnet --version` does through global.json, then answers for that tree.
 
     stderr is joined in deliberately, since a version banner on stderr is as good an answer as one on
     stdout. Reading only stdout would report a working tool as unreadable.
@@ -83,6 +86,7 @@ def probe(argv: list[str]) -> str | None:
         p = run_with_deadline(
             argv,
             20,
+            cwd=cwd,
             encoding="utf-8",
             # A decode failure here is a ValueError that neither handler below catches.
             # A probe answering in some other encoding is unreadable rather than fatal.
@@ -95,12 +99,13 @@ def probe(argv: list[str]) -> str | None:
     return f"{p.stdout}\n{p.stderr}"
 
 
-def read_tool(tool: dict) -> tuple[str, str | None, str | None]:
+def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str | None]:
     """One tool's state as (status, version, detail).
 
-    Status is `absent` where no probe ran, `unreadable` where one ran but the pattern did not match,
-    and `read` otherwise. The three are kept apart because they have different remedies: install it,
-    fix this file's pattern, or act on the version.
+    Status is `absent` where no probe ran and `unreadable` where a pattern does not compile.
+    It is `unmatched` where a probe ran and a compiling pattern matched none of the output, and `read` otherwise.
+    They have different remedies: install the tool, fix this file's pattern, install what the pattern names, or act on the version.
+    The probes run in `cwd`.
     """
     # Every probe that answered is remembered, rather than any one of them standing for the rest.
     # Naming a probe that never ran sends the reader to fix a pattern against output they cannot reproduce.
@@ -109,7 +114,7 @@ def read_tool(tool: dict) -> tuple[str, str | None, str | None]:
     # Picking the first or the last is a guess either way.
     answered: list[str] = []
     for argv in tool["probes"]:
-        out = probe(argv)
+        out = probe(argv, cwd)
         if out is None:
             continue
         answered.append(" ".join(argv))
@@ -125,7 +130,7 @@ def read_tool(tool: dict) -> tuple[str, str | None, str | None]:
         return "absent", None, None
     # A plain separator, since the caller is what decides how a command is marked up.
     # Doing it here nests the caller's own backticks inside these.
-    return "unreadable", None, ", ".join(answered)
+    return "unmatched", None, ", ".join(answered)
 
 
 REQUIRED_FIELDS = ("name", "probes", "pattern", "minimum", "why")
@@ -524,7 +529,7 @@ def overlay_above(start: Path) -> Path | None:
     return None
 
 
-def check(tools: list[dict]) -> list[str]:
+def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
     """Every declared tool against its floor, returning one line per failure.
 
     An entry whose `platforms` leaves this platform out is noted rather than read. A reader here
@@ -539,7 +544,7 @@ def check(tools: list[dict]) -> list[str]:
             )
             continue
         required = tool.get("required", True)
-        status, version, how = read_tool(tool)
+        status, version, how = read_tool(tool, cwd)
 
         if status == "absent":
             if required:
@@ -559,6 +564,17 @@ def check(tools: list[dict]) -> list[str]:
                 )
             else:
                 NOTES.append(f"{name} is absent and optional, so nothing was read for it")
+            continue
+
+        if status == "unmatched":
+            src = platform_field(tool, "source")
+            rem = platform_field(tool, "remedy")
+            issues.append(
+                f"{name} ran via `{how}` and its pattern matched nothing, so the version it names is not installed or the pattern does not fit this output"
+                + f"\nWHY: {tool['why']}"
+                + (f"\nINSTALL FROM: {src}" if src else "")
+                + (f"\nREMEDY: {resolve_remedy(rem)}" if rem else "")
+            )
             continue
 
         if status == "unreadable" or version is None:
@@ -652,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         skipped = overlay_above(Path.cwd())
 
     # The contract is read after layering, since neither file can see what the other adds to it.
-    issues = rejected + contract_problems(tools) + check(tools)
+    issues = rejected + contract_problems(tools) + check(tools, REMEDY_REPO)
     status = "FAIL" if issues else "ok"
     print(f"[{status:4}] host-tools  {len(issues)} issue(s) over {len(tools)} declared tool(s)")
     for i in issues:
