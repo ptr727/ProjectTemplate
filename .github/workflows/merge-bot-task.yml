@@ -137,9 +137,9 @@ jobs:
           passing_since=0
           while :; do
             read_pr
-            read_api "the head's check runs" "checks: read" gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '.check_runs[] | {id, name, status, conclusion}'
-            # A re-run leaves its earlier attempt on the head, so only the newest run of each name counts.
-            runs=$(jq -sc 'group_by(.name) | map(max_by(.id))[]' <<<"$out")
+            read_api "the head's check runs" "checks: read" gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '.check_runs[] | {id, name, status, conclusion, app: .app.id}'
+            # A re-run leaves its earlier attempt on the head, so only the newest run of each App and name counts, since another App's passing run of the same name must not hide a failure.
+            runs=$(jq -sc 'group_by([.app, .name]) | map(max_by(.id))[]' <<<"$out")
             read_api "the head's commit statuses" "statuses: read" gh api --paginate "repos/$REPO/commits/$HEAD_SHA/status?per_page=100" --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "pending" else "completed" end), conclusion: .state}'
             # This workflow's own jobs post on the head too, as a caller job name, a slash, and the job name, so the wait leaves them out.
             checks=$(jq -sc --argjson own "$OWN_JOBS" '
