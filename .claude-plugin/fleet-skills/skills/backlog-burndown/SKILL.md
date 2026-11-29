@@ -335,10 +335,10 @@ for, and it binds harder than any throughput target.
   every group. So ask the maintainer what that branch holds, per "Raising a Blocked Question".
 - **A file a parked group claims can pass to a live group**, which then need not wait for it. It
   passes only where the parked branch, read live, holds no commit touching that file. After the prune
-  fetch above, run `git log --full-history --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
+  fetch above, run `git log --full-history --no-merges --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
   bullet above gives it. Run it for `<branch>` and for `origin/<branch>`, whichever exist. Run it with `git -C "<clone>"`
   for `<branch>` in a standalone clone the claim comment names, too. Each exiting 0 and printing nothing is that read.
-  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file. The `--full-history` flag keeps a merge from hiding a side-branch commit it resolved back out.
+  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file. The `--full-history` flag keeps a merge from hiding a side-branch commit it resolved back out. The `--no-merges` flag keeps a merge of `<base>` into the branch from counting as an edit.
   The parked branch's checkouts must also hold no uncommitted change to the file. They are the worktree
   `git worktree list --porcelain` shows holding `<branch>`, and any standalone clone the claim comment names.
   So `git -C "<checkout>" status --porcelain --untracked-files=all -- "<file>"` exits 0 and prints nothing in each.
@@ -834,10 +834,11 @@ its own line out.
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where an action
-has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does. That issue says
+has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done needs no issue. That issue says
 whose step it is, any promotion or release it waits on, and each step's command in order. This
 catches a worker that merged after the run stopped collecting it. Its `Closes on promotion:`
 line closes the source issue, so nothing else would then hold the action.
+Run it again whenever the range changes after the pull request opens, a freeze fix included.
 
 Run the mechanical closing-set check that `branching-and-release-model` states in its
 negated-keyword bullet, at each point that bullet names. A body naming a deferral issue
@@ -1145,7 +1146,8 @@ reason that holds it back. **Only what needs the maintainer is reported as needi
 maintainer.** That is an open `decision` issue, a group parked on one, and a parked dirty tree.
 It is also a worker named as uncollected, since no later run resumes its group. Where such a worker
 merges later, its owed actions sit under its pull request's `## Owed actions` heading.
-The next promotion's assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body". It is also a
+The next promotion's assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
+A promotion opened without that assembly does not, so the report names such a worker. It is also a
 missing or wrong shared git hook a worker reported, per `repo-worktree` "Preparing Git Hooks". It
 also covers an issue held back for a setting, a credential, a host, or the agent-safety tree,
 reported as needing the maintainer present. An outsider's issue awaiting acceptance is reported
