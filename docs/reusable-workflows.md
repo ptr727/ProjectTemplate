@@ -648,7 +648,7 @@ jobs:
       - name: Checkout global.json step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: global.json
+          sparse-checkout: /global.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Download build artifacts step

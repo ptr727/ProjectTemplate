@@ -3004,10 +3004,21 @@ class DotnetBaselineLiteralCase(unittest.TestCase):
         setup = yaml_step(job, "Setup .NET SDK step")
         failures = []
         names = re.findall(r"(?m)^ *- name: (.+)$", job)
-        checkout, download = "Checkout global.json step", "Download build artifacts step"
+        checkout = "Checkout global.json step"
         if checkout not in names:
             failures.append("has no checkout step for global.json")
-        elif download in names and names.index(checkout) > names.index(download):
+        else:
+            step = yaml_step(job, checkout)
+            if not (yaml_value(step, "uses") or "").startswith("actions/checkout@"):
+                failures.append("checkout step does not use actions/checkout")
+            if yaml_value(step, "with", "sparse-checkout") != "/global.json":
+                failures.append("checkout step does not sparse-check-out /global.json")
+            if yaml_value(step, "with", "path") is not None:
+                failures.append("checkout step writes outside the workspace root")
+        downloads = [n for n in names if "uses: actions/download-artifact@" in yaml_step(job, n)]
+        if len(downloads) != 1:
+            failures.append("has no single download-artifact step")
+        elif checkout in names and names.index(checkout) > names.index(downloads[0]):
             failures.append("checks out after the download, which empties the downloaded files")
         if yaml_value(setup, "with", "dotnet-version") is not None:
             failures.append("carries a dotnet-version literal")
@@ -3077,11 +3088,34 @@ class DotnetBaselineLiteralCase(unittest.TestCase):
             self.publish_failures(workflow.replace("Checkout global.json step", "Checkout step")),
             ["has no checkout step for global.json"],
         )
-        first, second = "Checkout global.json step", "Download build artifacts step"
-        swapped = workflow.replace(first, "@@").replace(second, first).replace("@@", second)
+        download = re.search(
+            r"      - name: Download build artifacts step\n(?:        .*\n)+", workflow
+        )
+        checkout = re.search(
+            r"      - name: Checkout global.json step\n(?:        .*\n)+", workflow
+        )
+        assert download is not None
+        assert checkout is not None
+        misordered = workflow.replace(checkout.group(0), "").replace(
+            download.group(0),
+            download.group(0).replace("Download build", "Fetch build") + checkout.group(0),
+        )
         self.assertEqual(
-            self.publish_failures(swapped),
+            self.publish_failures(misordered),
             ["checks out after the download, which empties the downloaded files"],
+        )
+        wrong_file = workflow.replace(
+            "sparse-checkout: /global.json", "sparse-checkout: /other.json"
+        )
+        self.assertEqual(
+            self.publish_failures(wrong_file),
+            ["checkout step does not sparse-check-out /global.json"],
+        )
+        moved = workflow.replace(
+            "persist-credentials: false", "path: src\n          persist-credentials: false", 1
+        )
+        self.assertEqual(
+            self.publish_failures(moved), ["checkout step writes outside the workspace root"]
         )
         image = self.DEVCONTAINER.read_text(encoding="utf-8").replace(
             f"dotnet:2-{major}.0", f"dotnet:2-{lagging}.0"
