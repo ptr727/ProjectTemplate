@@ -338,6 +338,10 @@ class TestFix(unittest.TestCase):
             self.fixed_once(text).decode(),
         )
 
+    def test_a_first_entry_one_level_deeper_keeps_the_extensions_indent(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n### A\n\n### B\n\n## C\n"
+        self.assertIn("\n  - [A](#a)\n  - [B](#b)\n- [C](#c)\n", self.fixed_once(text).decode())
+
     def test_an_ordered_list_of_anchors_is_replaced_in_place(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n1. [Old](#old)\n\n## A\n"
         once = self.fixed_once(text).decode()
@@ -473,6 +477,30 @@ class TestCli(unittest.TestCase):
             status = toc_lint.main([])
         self.assertEqual(2, status)
         self.assertIn("boom", stderr.getvalue())
+
+    def test_fix_keeps_the_mode_and_leaves_no_temporary_file(self) -> None:
+        root = self.repo({"README.md": b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"})
+        (root / "README.md").chmod(0o640)
+        self.assertEqual(0, self.run_cli(root, "--fix").returncode)
+        self.assertEqual(0o640, (root / "README.md").stat().st_mode & 0o777)
+        self.assertEqual(["README.md"], sorted(p.name for p in root.iterdir() if p.is_file()))
+
+    def test_an_interrupted_write_leaves_the_file_and_no_temporary(self) -> None:
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import toc_lint
+        finally:
+            sys.path.remove(str(REPO / "scripts"))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = root / "a.md"
+        target.write_bytes(b"old")
+        with (
+            unittest.mock.patch.object(toc_lint.os, "replace", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            toc_lint.write_atomic(target, b"new")
+        self.assertEqual(b"old", target.read_bytes())
+        self.assertEqual(["a.md"], sorted(p.name for p in root.iterdir()))
 
     def test_root_readme_without_toc_is_a_finding(self) -> None:
         root = self.repo({"README.md": b"# T\n"})

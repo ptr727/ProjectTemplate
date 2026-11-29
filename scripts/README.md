@@ -570,11 +570,11 @@ python3 scripts/toc_lint.py --check
 python3 scripts/toc_lint.py --fix README.md
 ```
 
-With no path it reads each tracked `*.md` file carrying a Table of Contents heading. It reads the root `README.md` as well, whether that carries one or not. The levels listed come from `markdown.extension.toc.levels` in the root `*.code-workspace` file, `2..3` where it sets none. `--fix` rewrites the list directly after the heading and leaves other content there alone. It also adds, respells, or removes each `<!-- omit from toc -->` marker the rules call for, keeping a file's line endings and byte order mark. A second run changes nothing. The same check is the opt-in `toc` rule of `prose_lint.py` and the audit's `markdown.toc` check. All three read the one module beside the prose gate. The script needs markdown-it-py, and re-runs itself through `uv run --no-project --script` where `python3` lacks it.
+With no path it reads each tracked `*.md` file carrying a Table of Contents heading. It reads the root `README.md` as well, whether that carries one or not. The levels listed come from `markdown.extension.toc.levels` in the root `*.code-workspace` file, `2..3` where it sets none. `--fix` rewrites the first list of in-page links under the heading, removes a later one, and leaves other content there alone. It also adds, respells, or removes each `<!-- omit from toc -->` marker the rules call for, keeping a file's line endings and byte order mark. A second run changes nothing. The same check is the opt-in `toc` rule of `prose_lint.py` and the audit's `markdown.toc` check. All three read the one module beside the prose gate. The script needs markdown-it-py, and re-runs itself through `uv run --no-project --script` where `python3` lacks it.
 
 - It exits `0` when no finding remains.
 - It exits `1` when a finding remains, printed as `path:line: message`.
-- It exits `2` on a file it cannot read or a working directory outside a repository.
+- It exits `2` on a file it cannot read, a working directory outside a repository, or a failed `git ls-files`.
 
 <!-- Internal -->
 

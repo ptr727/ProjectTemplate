@@ -32,6 +32,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import FrameType, ModuleType
 
@@ -88,6 +89,20 @@ def rerun_under_uv(argv: list[str]) -> int:
     ).returncode
 
 
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace a file's bytes through a sibling temporary file, so an interrupt never leaves it partial."""
+    target = path.resolve()
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="toc_lint.py",
@@ -137,7 +152,7 @@ def main(argv: list[str]) -> int:
         if args.fix:
             fixed = core.fix(data, levels)
             if fixed != data:
-                path.write_bytes(fixed)
+                write_atomic(path, fixed)
                 data = fixed
         shown = os.path.relpath(path)
         for finding in core.check(data, levels, require):

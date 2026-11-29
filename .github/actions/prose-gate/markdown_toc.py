@@ -254,11 +254,11 @@ def expected_entries(found: list[Heading], index: int, levels: tuple[int, int]) 
         i for i, h in enumerate(found) if i > index and low <= h.level <= high and not h.omitted
     ]
     base = max([low, min((found[i].level for i in listed), default=low)])
-    # The first entry is flush, since an indented first line after a blank line is a code block.
-    return [
-        f"{'  ' * (found[i].level - base if n else 0)}- [{found[i].entry}](#{anchors[i]})"
-        for n, i in enumerate(listed)
-    ]
+    indents = [2 * (found[i].level - base) for i in listed]
+    # Four spaces on the first line after a blank line make a code block, so only that case starts flush.
+    if indents and indents[0] >= 4:
+        indents[0] = 0
+    return [f"{' ' * n}- [{found[i].entry}](#{anchors[i]})" for n, i in zip(indents, listed)]
 
 
 LIST_START = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:\s|$)")
