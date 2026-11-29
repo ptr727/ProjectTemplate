@@ -96,7 +96,7 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    "Ranking" never ranks one, so no `Closes on promotion:` line closes it. The orchestrator files one where none holds it. The issue says
    whose step it is, any promotion or release it waits on, and each step's command in order. Attended, where the step is the maintainer's, it first offers the maintainer a
    walk-through instead. It gives one step at a time, each confirmed done before the next. An action that needs a promotion or a release first is filed
-   rather than offered. Only an action walked through to done needs no issue, so a declined or
+   rather than offered. Only an action already done, by a walk-through or any other route, needs no open issue. A declined or
    unfinished walk-through files one.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
@@ -834,7 +834,7 @@ its own line out.
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where an action
-has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done is filed all the same, and its issue is closed on sight. A duplicate costs one close, where a missed action is lost. That issue says
+has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done is filed all the same, and its issue is closed on sight. A duplicate costs one close, where a missed action is lost. A promotion worker returns each issue it files in its outcome. That issue says
 whose step it is, any promotion or release it waits on, and each step's command in order. This
 catches a worker that merged after the run stopped collecting it. Its `Closes on promotion:`
 line closes the source issue, so nothing else would then hold the action.
