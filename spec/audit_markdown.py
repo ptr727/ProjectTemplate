@@ -482,7 +482,7 @@ def third_party_tool_findings(text, catalog):
             findings.append(
                 (
                     "LETTER",
-                    f"readme: 3rd Party Tools entry `{ln.strip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
+                    f"readme: 3rd Party Tools entry `{ln.rstrip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
                 )
             )
             continue
