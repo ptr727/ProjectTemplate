@@ -834,7 +834,7 @@ its own line out.
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where an action
-has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action a closed `**Owed action:**` issue names is done, as is one this run walked through to done. File nothing for either. That issue says
+has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done is filed all the same, and its issue is closed on sight. A duplicate costs one close, where a missed action is lost. That issue says
 whose step it is, any promotion or release it waits on, and each step's command in order. This
 catches a worker that merged after the run stopped collecting it. Its `Closes on promotion:`
 line closes the source issue, so nothing else would then hold the action.
