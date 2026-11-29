@@ -157,7 +157,7 @@
         { "name": "UN M.49 region codes", "link": "https://unstats.un.org/unsd/methodology/m49/", "description": "Region code standard." },
         { "name": "Utf8JsonAsyncStreamReader", "link": "https://github.com/gragra33/Utf8JsonAsyncStreamReader", "description": "Streaming JSON reader for .NET." },
         { "name": "uv", "link": "https://docs.astral.sh/uv/", "description": "Python package and project manager." },
-        { "name": "Vantage Design Center", "link": "https://www.legrand.us/resources/software%20downloads/?q=%3Arelevance%3AlrProductLine%3AVantage", "description": "Vantage controller programming software." },
+        { "name": "Vantage Design Center", "link": "https://www.legrand.us/resources/software%20downloads?q=%3Arelevance%3AlrProductLine%3AVantage", "description": "Vantage controller programming software." },
         { "name": "Whisper", "link": "https://github.com/Softcatala/whisper-ctranslate2", "description": "Speech recognition transcriber." },
         { "name": "Wisenet WAVE", "link": "https://wavevms.com/", "description": "Video management system from Hanwha Vision, built on Nx Witness." },
         { "name": "WLED", "link": "https://kno.wled.ge/", "description": "Firmware for controlling addressable LEDs." },
