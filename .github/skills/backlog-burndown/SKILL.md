@@ -335,10 +335,10 @@ for, and it binds harder than any throughput target.
   every group. So ask the maintainer what that branch holds, per "Raising a Blocked Question".
 - **A file a parked group claims can pass to a live group**, which then need not wait for it. It
   passes only where the parked branch, read live, holds no commit touching that file. After the prune
-  fetch above, run `git log --full-history --no-merges --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
+  fetch above, run `git log --full-history --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
   bullet above gives it. Run it for `<branch>` and for `origin/<branch>`, whichever exist. Run it with `git -C "<clone>"`
   for `<branch>` in a standalone clone the claim comment names, too. Each exiting 0 and printing nothing is that read.
-  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file. The `--full-history` flag keeps a merge from hiding a side-branch commit it resolved back out. The `--no-merges` flag keeps a merge of `<base>` into the branch from counting as an edit.
+  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file. The `--full-history` flag keeps a merge from hiding a side-branch commit it resolved back out. A merge of `<base>` into the branch can list too, which errs toward keeping the file with the parked group.
   The parked branch's checkouts must also hold no uncommitted change to the file. They are the worktree
   `git worktree list --porcelain` shows holding `<branch>`, and any standalone clone the claim comment names.
   So `git -C "<checkout>" status --porcelain --untracked-files=all -- "<file>"` exits 0 and prints nothing in each.
