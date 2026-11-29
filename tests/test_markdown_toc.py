@@ -485,6 +485,34 @@ class TestCli(unittest.TestCase):
         self.assertEqual(0o640, (root / "README.md").stat().st_mode & 0o777)
         self.assertEqual(["README.md"], sorted(p.name for p in root.iterdir() if p.is_file()))
 
+    def test_fix_writes_through_a_symlink_and_keeps_the_link(self) -> None:
+        root = self.repo({"real.md": b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"})
+        (root / "README.md").symlink_to("real.md")
+        subprocess.run(["git", "add", "README.md"], cwd=root, check=True)
+        self.assertEqual(0, self.run_cli(root, "--fix").returncode)
+        self.assertTrue((root / "README.md").is_symlink())
+        self.assertIn(b"- [A](#a)", (root / "real.md").read_bytes())
+
+    def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import toc_lint
+        finally:
+            sys.path.remove(str(REPO / "scripts"))
+        stale = b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"
+        root = self.repo({"README.md": stale, "b.md": stale})
+        stderr = io.StringIO()
+        with (
+            contextlib.chdir(root),
+            unittest.mock.patch.object(toc_lint, "toplevel", return_value=root.resolve()),
+            unittest.mock.patch.object(toc_lint, "write_atomic", side_effect=OSError("disk full")),
+            contextlib.redirect_stderr(stderr),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            status = toc_lint.main(["--fix"])
+        self.assertEqual(2, status)
+        self.assertEqual(2, stderr.getvalue().count("cannot write: disk full"))
+
     def test_an_interrupted_write_leaves_the_file_and_no_temporary(self) -> None:
         sys.path.insert(0, str(REPO / "scripts"))
         try:

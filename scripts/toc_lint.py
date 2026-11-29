@@ -10,8 +10,9 @@ With no path it reads each tracked `*.md` file that carries a Table of Contents 
 It reads the root README.md as well, whether that carries one or not.
 
 - `--check` prints `path:line: message` for each finding and exits 1 when there is one.
-- `--fix` rewrites the omit markers and each stale list in place, keeping the file's line endings
-  and byte order mark. It exits 1 when a finding remains.
+- `--fix` rewrites the omit markers and the first list of in-page links under the heading in place.
+  It removes a later such list and keeps the file's line endings and byte order mark.
+  It exits 1 when a finding remains.
 
 The levels listed come from `markdown.extension.toc.levels` in the root `*.code-workspace` file,
 `2..3` where it sets none.
@@ -111,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="report findings, the default")
     mode.add_argument(
-        "--fix", action="store_true", help="rewrite omit markers and stale lists in place"
+        "--fix", action="store_true", help="rewrite omit markers and the stale list in place"
     )
     ap.add_argument("paths", nargs="*", help="files to read, default every tracked *.md file")
     return ap
@@ -152,7 +153,12 @@ def main(argv: list[str]) -> int:
         if args.fix:
             fixed = core.fix(data, levels)
             if fixed != data:
-                write_atomic(path, fixed)
+                try:
+                    write_atomic(path, fixed)
+                except OSError as exc:
+                    print(f"{path}: cannot write: {exc}", file=sys.stderr)
+                    status = 2
+                    continue
                 data = fixed
         shown = os.path.relpath(path)
         for finding in core.check(data, levels, require):
