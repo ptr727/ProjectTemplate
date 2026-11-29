@@ -26,7 +26,7 @@ def tool(name, minimum=None, required=True, probes=None, pattern=r"v(\d+(?:\.\d+
 
     The default probe is a Python one-liner rather than `true`, for two reasons. `true` is not a
     binary on native Windows, and it prints nothing. A case that forgot to override `probes`
-    would therefore read as `unreadable` and pass or fail for a reason unrelated to what it tests.
+    would therefore read as `unmatched` and pass or fail for a reason unrelated to what it tests.
     This one exists wherever the tests run and answers the default pattern.
     """
     entry = {
@@ -179,6 +179,41 @@ class TestProbeDirectory(unittest.TestCase):
             host_gate.NOTES.clear()
             self.assertEqual(host_gate.check([entry], Path(tmp)), [])
             self.assertTrue(any("where 1 meets" in n for n in host_gate.NOTES))
+
+
+class TestMainProbeDirectory(unittest.TestCase):
+    """The --repo tree, not the working directory, is where main() runs each probe."""
+
+    def run_main(self, extra):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as spec_dir:
+            spec = Path(spec_dir) / "host-tools.json"
+            entry = tool(
+                "where",
+                minimum="1",
+                pattern=r"(?m)^(\d+)$",
+                source={"linux": "x", "macos": "x", "windows": "x"},
+                probes=[[sys.executable, "-c", "import os; print(len(os.listdir('.')))"]],
+            )
+            spec.write_text(json.dumps({"tools": [entry]}), encoding="utf-8")
+            Path(repo, "marker-a").write_text("x", encoding="utf-8")
+            Path(repo, "marker-b").write_text("x", encoding="utf-8")
+            args = ["--spec", str(spec), "--no-local", *extra(repo)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = host_gate.main(args)
+            return code, out.getvalue()
+
+    def test_repo_names_the_probe_directory(self):
+        code, out = self.run_main(lambda repo: ["--repo", repo])
+        self.assertEqual(code, 0, out)
+        self.assertIn("where 2 meets", out)
+
+    def test_a_repo_that_is_not_a_directory_still_runs_the_probes(self):
+        code, out = self.run_main(lambda repo: ["--repo", str(Path(repo, "marker-a"))])
+        self.assertEqual(code, 0, out)
 
 
 class TestCheck(unittest.TestCase):
@@ -724,6 +759,9 @@ class TestDotnetSnippet(unittest.TestCase):
         assert found is not None
         self.assertEqual(found.group(1), "10.0.7")
         self.assertIsNone(re.search(entry["pattern"], "Microsoft.NETCore.App 11.0.0 [/x]"))
+        self.assertIsNone(
+            re.search(entry["pattern"], "Microsoft.NETCore.App 10.0.0-rc.2.25502.107 [/x]")
+        )
 
 
 class TestUncompilablePatternAtReadTime(unittest.TestCase):

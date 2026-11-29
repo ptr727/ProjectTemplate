@@ -73,13 +73,13 @@ def probe(argv: list[str], cwd: Path | None = None) -> str | None:
     A tool whose answer depends on its directory, as `dotnet --version` does through global.json, then answers for that tree.
 
     stderr is joined in deliberately, since a version banner on stderr is as good an answer as one on
-    stdout. Reading only stdout would report a working tool as unreadable.
+    stdout. Reading only stdout would report a working tool as unmatched.
 
     A non-zero exit is not an answer, and reading it as one is a mistake this made on its first run.
     It happened like this: `git restore-mtime --version` on a host without the tool prints git's
     own "not a git command" text and exits 1. That counted as the probe having run and reported the tool
-    as unreadable rather than absent. Those two have opposite remedies. Unreadable means fix this
-    file, and absent means install the tool. The exit code therefore decides, and a failing probe falls through to the next
+    as unmatched rather than absent. Those two have different remedies. Unmatched means the output did not fit,
+    and absent means install the tool. The exit code therefore decides, and a failing probe falls through to the next
     one.
     """
     try:
@@ -89,7 +89,6 @@ def probe(argv: list[str], cwd: Path | None = None) -> str | None:
             cwd=cwd,
             encoding="utf-8",
             # A decode failure here is a ValueError that neither handler below catches.
-            # A probe answering in some other encoding is unreadable rather than fatal.
             errors="replace",
         )
     except (OSError, subprocess.SubprocessError):
@@ -668,7 +667,11 @@ def main(argv: list[str] | None = None) -> int:
         skipped = overlay_above(Path.cwd())
 
     # The contract is read after layering, since neither file can see what the other adds to it.
-    issues = rejected + contract_problems(tools) + check(tools, REMEDY_REPO)
+    issues = (
+        rejected
+        + contract_problems(tools)
+        + check(tools, REMEDY_REPO if REMEDY_REPO.is_dir() else None)
+    )
     status = "FAIL" if issues else "ok"
     print(f"[{status:4}] host-tools  {len(issues)} issue(s) over {len(tools)} declared tool(s)")
     for i in issues:

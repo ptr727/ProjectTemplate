@@ -1,5 +1,5 @@
 {
-    "note": "A .NET repository copies these entries into its own host-tools.json and sets its own line and floor. The dotnet entry reads the SDK that the repository's global.json selects, because the gate runs each probe in the tree named by --repo. A host whose SDKs do not satisfy that global.json makes dotnet --version exit non-zero, and the gate then reports the SDK as not installed. The dotnet-runtime-10 entry is the shape for a lower target framework line of a multi-targeted repository. Copy it once per line, rename it, and set its pattern and floor to that line. Drop it where the repository targets one line.",
+    "note": "A .NET repository copies these entries into its own host-tools.json and sets its own line and floor. The dotnet entry reads the SDK that the repository's global.json selects, because the gate runs each probe in the tree named by --repo. A host whose SDKs do not satisfy that global.json makes dotnet --version exit non-zero, and the gate then reports the SDK as not installed. The dotnet-runtime-10 entry shows the shape for a runtime line the SDK does not carry, such as a lower target framework of a multi-targeted repository. Copy it once per such line, rename it, and set its pattern and floor to that line. Drop it where the repository targets one line.",
     "tools": [
         {
             "name": "dotnet",
@@ -9,20 +9,24 @@
             "minimum": "10.0",
             "why": "The build toolchain, and the clean-compile verification runs through it. The floor is the target framework line rather than a measured breakage one version below it. The probe runs in the repository tree, so a host without an SDK that satisfies global.json reports the SDK as not installed.",
             "source": {
-                "linux": "The Microsoft package repository per https://learn.microsoft.com/dotnet/core/install/linux, or the dotnet-install script, and not a distribution package that trails upstream.",
+                "linux": "The distribution feed where it carries an SDK, otherwise the Microsoft package repository per https://learn.microsoft.com/dotnet/core/install/linux. Never mix the two feeds on one host.",
                 "macos": "The installer from https://dotnet.microsoft.com/download, or the dotnet-install script, installed beside any newer SDK.",
                 "windows": "winget (Microsoft.DotNet.SDK.10), or the installer from https://dotnet.microsoft.com/download."
+            },
+            "remedy": {
+                "linux": "host-setup/linux/install-tools.sh --install dotnet",
+                "windows": "host-setup/windows/install-tools.ps1 -Install dotnet"
             }
         },
         {
             "name": "dotnet-runtime-10",
             "required": true,
             "probes": [["dotnet", "--list-runtimes"]],
-            "pattern": "Microsoft\\.NETCore\\.App (10\\.\\d+\\.\\d+)",
+            "pattern": "Microsoft\\.NETCore\\.App (10\\.\\d+\\.\\d+) ",
             "minimum": "10.0",
             "why": "A lower target framework line runs its tests on its own runtime, and a newer SDK does not carry the older runtime. The pattern captures this line alone, so a host listing only other lines reads as this runtime not installed.",
             "source": {
-                "linux": "The Microsoft package repository per https://learn.microsoft.com/dotnet/core/install/linux, or the dotnet-install script with its runtime option.",
+                "linux": "The distribution feed where it carries the runtime, otherwise the Microsoft package repository per https://learn.microsoft.com/dotnet/core/install/linux. Never mix the two feeds on one host.",
                 "macos": "The runtime installer from https://dotnet.microsoft.com/download, or the dotnet-install script with its runtime option.",
                 "windows": "winget (Microsoft.DotNet.Runtime.10), or the runtime installer from https://dotnet.microsoft.com/download."
             }
