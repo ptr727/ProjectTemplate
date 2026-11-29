@@ -75,7 +75,7 @@ The spec rework and its audit check shipped. What remains is the per-repo confor
   - **Settled** - Twelve tools already appear in more than one repo. That is what makes the catalog worth having before the 17 repos owing the section write their own wording for each.
   - **Settled** - Four tools are already linked by two different URLs across the fleet, and the catalog picks one each. GitHub Actions takes `github.com/actions`, and Dependabot takes `github.com/dependabot`. Nerdbank.GitVersioning takes the project repo rather than its marketplace action, and uv takes `docs.astral.sh/uv/` to match ruff. The hub was the outlier on the first two and is fixed.
   - **Settled** - PlexCleaner lists Bring Your Own Badge as a tool, so the retired badge service has a fourth touchpoint beyond the three rendering it. That entry goes with the same deletion.
-  - **Settled** - The catalog is a standard set and not a complete one, so a tool only one repo uses is unaudited. Of the 36 tools the fleet lists today, 24 are used by exactly one repo. Those 24 are declared only so the second adopter copies rather than invents.
+  - **Settled** - The catalog is a standard set and not a complete one. So a tool only one repo uses is checked for its shape and order alone. Of the 36 tools the fleet lists today, 24 are used by exactly one repo. Those 24 are declared only so the second adopter copies rather than invents.
 
 - **Work off the reference-link naming and grouping backlog.** Measured across all 22 repos on 2026-08-08: 55 letter findings on naming and 27 drift findings on grouping.
   - **Blocked by** - Nothing, and each repo's block is one edit.

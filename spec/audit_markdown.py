@@ -460,7 +460,10 @@ def third_party_tool_findings(text, catalog):
     items = [tok for tok in tokens if tok.type == "list_item_open" and tok.map]
     for tok in items:
         ln = lines[tok.map[0]]
-        one_line = sum(1 for x in lines[tok.map[0] : tok.map[1]] if x.strip()) == 1
+        own_end = min(
+            [t.map[0] for t in items if tok.map[0] < t.map[0] < tok.map[1]] or [tok.map[1]]
+        )
+        one_line = sum(1 for x in lines[tok.map[0] : own_end] if x.strip()) == 1
         m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 and one_line else None
         if not m:
             why = (
@@ -471,7 +474,7 @@ def third_party_tool_findings(text, catalog):
                 else "is not a hyphen bullet, the link, a colon, and a description"
             )
             link = _TOOL_LINK.search(ln)
-            if link:
+            if link and tok.level == 1:
                 listed.append(link.group(1))
             findings.append(
                 (

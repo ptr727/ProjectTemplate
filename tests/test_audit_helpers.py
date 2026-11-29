@@ -2860,6 +2860,13 @@ TOOL_CASES = [
         2,
     ),
     (
+        "an in-shape parent holding a nested entry is one finding, for the nesting",
+        TOOLS_HEAD
+        + "- [Widget][widget-link]: A widget.\n  - [cspell][cspell-link]: Spell checker.\n"
+        + TOOLS_DEFS,
+        1,
+    ),
+    (
         "a wrapped entry is out of shape",
         TOOLS_HEAD + "- [Widget][widget-link]: A widget\n  that wraps.\n" + TOOLS_DEFS,
         1,
