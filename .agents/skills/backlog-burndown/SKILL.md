@@ -1146,8 +1146,8 @@ reason that holds it back. **Only what needs the maintainer is reported as needi
 maintainer.** That is an open `decision` issue, a group parked on one, and a parked dirty tree.
 It is also a worker named as uncollected, since no later run resumes its group. Where such a worker
 merges later, its owed actions sit under its pull request's `## Owed actions` heading.
-The next promotion's assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
-A promotion pull request already open when such a worker merges is not reassembled once no run remains. The report names the worker so the maintainer can read that heading. It is also a
+Where this skill assembles the next promotion, that assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
+A promotion opened elsewhere, or already open when such a worker merges and not reassembled once no run remains, files none. The report names the worker so the maintainer can read that heading. It is also a
 missing or wrong shared git hook a worker reported, per `repo-worktree` "Preparing Git Hooks". It
 also covers an issue held back for a setting, a credential, a host, or the agent-safety tree,
 reported as needing the maintainer present. An outsider's issue awaiting acceptance is reported
@@ -1188,7 +1188,7 @@ The run ends at one of the points below, and they are different endings.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. List each owed action with the issue holding it,
-or as walked through to done. Give the net-flow counts "The Round" step 8
+or as already done. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.
 
