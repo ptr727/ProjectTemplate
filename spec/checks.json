@@ -35,7 +35,7 @@
         { "id": "readme.sections", "family": "readme", "description": "The README's sections, in order.", "spec": "spec/readme-sections.json", "hub": true, "scope": "repo" },
         { "id": "readme.shields", "family": "readme", "description": "The README's shields, by class and placement.", "spec": "spec/readme-sections.json", "hub": true, "scope": "repo" },
         { "id": "readme.links", "family": "readme", "description": "The README's reference links, by name, group, and order.", "spec": "spec/readme-sections.json", "hub": true, "scope": "repo" },
-        { "id": "readme.tools", "family": "readme", "description": "Each cataloged tool the README lists carries the catalog's link and description.", "spec": "spec/third-party-tools.json", "hub": true, "scope": "repo" },
+        { "id": "readme.tools", "family": "readme", "description": "The 3rd Party Tools section is a bullet list of `- [Name][name-link]: Description.` entries, and each cataloged tool carries the catalog's link and description.", "spec": "spec/third-party-tools.json", "hub": true, "scope": "repo" },
         { "id": "cspell.workspace", "family": "cspell", "description": "No workspace file duplicates cspell.json's word list.", "spec": "CODESTYLE.md", "hub": true, "scope": "repo" },
         { "id": "registry.driftnotes", "family": "registry", "description": "Each driftNote's check id and pending claim, read against the findings before it.", "spec": "registry/repos.json", "hub": true, "scope": "repo" }
     ]

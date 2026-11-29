@@ -2845,6 +2845,21 @@ TOOL_CASES = [
         1,
     ),
     (
+        "an ordered list is out of shape rather than prose",
+        TOOLS_HEAD + "1. [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "an indented entry is out of shape",
+        TOOLS_HEAD + "  - [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "a nested entry is out of shape, as is its parent",
+        TOOLS_HEAD + "- Linters:\n  - [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
+        2,
+    ),
+    (
         "prose after the list is not an entry",
         TOOLS_HEAD
         + "- [cspell][cspell-link]: Spell checker.\n\nPer-service tooling is listed elsewhere.\n"

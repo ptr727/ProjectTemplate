@@ -434,11 +434,9 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-_TOOL_BULLET = re.compile(r"^[-*+]\s+(.*)$")
-
 _TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
 
-_TOOL_LINK = re.compile(r"^\[([^\]]+)\]\[([^\]]+)\]")
+_TOOL_LINK = re.compile(r"\[([^\]]+)\]\[([^\]]+)\]")
 
 
 def third_party_tool_findings(text, catalog):
@@ -446,7 +444,8 @@ def third_party_tool_findings(text, catalog):
     body = readme_region(text, "3rd Party Tools")
     if body is None:
         return []  # the absent section is already one finding from readme_section_findings
-    if any(tok.type == "table_open" for tok in _MD.parse(body)):
+    tokens = _MD.parse(body)
+    if any(tok.type == "table_open" for tok in tokens):
         return [
             (
                 "LETTER",
@@ -457,12 +456,13 @@ def third_party_tool_findings(text, catalog):
     defs = reference_table(text)
     findings = []
     listed = []
-    for ln in body.split("\n"):
-        if not _TOOL_BULLET.match(ln):
-            continue
-        m = _TOOL_ENTRY.match(ln.rstrip())
+    lines = body.split("\n")
+    items = [tok for tok in tokens if tok.type == "list_item_open" and tok.map]
+    for tok in items:
+        ln = lines[tok.map[0]]
+        m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 else None
         if not m:
-            link = _TOOL_LINK.match(_TOOL_BULLET.match(ln).group(1))
+            link = _TOOL_LINK.search(ln)
             if link:
                 listed.append(link.group(1))
             findings.append(
