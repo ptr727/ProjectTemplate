@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -41,7 +42,7 @@ def messages(text: str, **kwargs: object) -> list[str]:
 
 class TestSlugs(unittest.TestCase):
     def slug(self, text: str) -> str:
-        return toc.slug_base(toc.headings([f"## {text}"])[0])
+        return toc.slugs(toc.headings([f"## {text}"]))[0]
 
     def test_punctuation_is_dropped_and_spaces_become_hyphens(self) -> None:
         self.assertEqual(
@@ -64,15 +65,30 @@ class TestSlugs(unittest.TestCase):
         self.assertEqual("see-httpsexampleinvalid", self.slug("See <https://example.invalid>"))
         self.assertEqual("emphasis-and-text", self.slug("_Emphasis_ and <b>text</b>"))
 
-    def test_comment_is_removed(self) -> None:
-        self.assertEqual("name", self.slug(f"Name {OMIT}"))
+    def test_comment_is_removed_but_not_the_space_before_it(self) -> None:
+        self.assertEqual("name-", self.slug(f"Name {OMIT}"))
 
     def test_unicode_letters_are_kept(self) -> None:
         self.assertEqual("café-menu", self.slug("Café: Menu"))
 
     def test_duplicates_count_in_document_order(self) -> None:
         found = toc.headings(["## Same", "## Same", "## Same", "## Same-1"])
-        self.assertEqual(["same", "same-1", "same-2", "same-1-1"], toc.slugs(found))
+        self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
+
+
+class TestExtensionParity(unittest.TestCase):
+    def test_every_heading_matches_what_the_extension_wrote(self) -> None:
+        path = REPO / "tests" / "fixtures" / "toc_extension_parity.json"
+        cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+        self.assertGreaterEqual(len(cases), 50)
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                found = toc.headings(case["markdown"])
+                got = [
+                    {"level": h.level, "omitted": h.omitted, "text": h.entry, "slug": slug}
+                    for h, slug in zip(found, toc.slugs(found))
+                ]
+                self.assertEqual(case["headings"], got)
 
 
 class TestHeadings(unittest.TestCase):
@@ -87,6 +103,19 @@ class TestHeadings(unittest.TestCase):
     def test_first_toc_heading_counts_case_insensitively(self) -> None:
         found = toc.headings(["# A", "## table of CONTENTS <!-- x -->", "## Table of Contents"])
         self.assertEqual(1, toc.toc_index(found))
+
+
+class TestHeadingSource(unittest.TestCase):
+    def test_a_lone_carriage_return_does_not_shift_the_entry_source(self) -> None:
+        found = toc.headings(["a\rb", "## First", "", "## Second"])
+        self.assertEqual(["First", "Second"], [h.entry for h in found])
+
+    def test_only_a_plain_title_is_the_toc_heading(self) -> None:
+        for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):
+            with self.subTest(title=title):
+                self.assertIsNone(toc.toc_index(toc.headings([f"## {title}"])))
+        self.assertIsNone(toc.toc_index(toc.headings(["Intro", "Table of Contents", "---"])))
+        self.assertEqual(0, toc.toc_index(toc.headings([f"## Table of Contents {OMIT}"])))
 
 
 class TestCheck(unittest.TestCase):
@@ -303,7 +332,7 @@ class TestFix(unittest.TestCase):
         )
         once = self.fixed_once(text).decode()
         self.assertIn("- [1.0.0 - 2026-01-01](#100---2026-01-01)\n", once)
-        self.assertIn("- [[Plain]](#plain)\n", once)
+        self.assertIn("- [\\[Plain\\]](#plain)\n", once)
 
     def test_a_collapsed_reference_link_heading_converges(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## [Doc][]\n\n[doc]: https://x.invalid/a\n"
@@ -320,24 +349,21 @@ class TestFix(unittest.TestCase):
         cases = {
             "Contact <me@x.invalid>": "- [Contact me@x.invalid](#contact-mexinvalid)",
             "[Note]: x": "- [Note: x](#note-x)",
-            "[a [b] c](https://x.invalid/u)": "- [a [b] c](#a-b-c)",
+            "[a [b] c](https://x.invalid/u)": "- [a \\[b\\] c](#a-b-c)",
             "Use `[x](y)` here": "- [Use `[x](y)` here](#use-xy-here)",
-            "Ranges [0, 1)": "- [Ranges [0, 1)](#ranges-0-1)",
-            "Path C:\\": "- [Path C:\\](#path-c)",
-            "Step 1] Setup": "- [Step 1] Setup](#step-1-setup)",
-            "Escaped \\[x\\](y) &amp; more": "- [Escaped \\[x\\](y) &amp; more](#escaped-xy--more)",
+            "Ranges [0, 1)": "- [Ranges \\[0, 1)](#ranges-0-1)",
+            "Path C:\\": "- [Path C:\\\\](#path-c)",
+            "Step 1] Setup": "- [Step 1\\] Setup](#step-1-setup)",
+            "Escaped \\[x\\](y) &amp; more": "- [Escaped \\[x\\](y) \\& more](#escaped-xy--more)",
         }
         for heading, entry in cases.items():
             with self.subTest(heading=heading):
                 text = f"{head}## {heading}\n\n[note]: https://x.invalid/n\n"
                 self.assertIn(f"\n{entry}\n", self.fixed_once(text).decode())
 
-    def test_a_tag_spanning_setext_lines_is_one_entry_line(self) -> None:
+    def test_a_setext_heading_reads_its_last_line_as_the_extension_does(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\nFoo <span\nclass=a>bar</span>\n---\n"
-        self.assertIn(
-            "\n- [Foo <span class=a>bar</span>](#foo-bar)\n",
-            self.fixed_once(text).decode(),
-        )
+        self.assertIn("\n- [class=a\\>bar](#classabar)\n", self.fixed_once(text).decode())
 
     def test_a_first_entry_one_level_deeper_keeps_the_extensions_indent(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n### A\n\n### B\n\n## C\n"
