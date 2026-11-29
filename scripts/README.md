@@ -574,7 +574,7 @@ With no path it reads each tracked `*.md` file carrying a Table of Contents head
 
 - It exits `0` when no finding remains.
 - It exits `1` when a finding remains, printed as `path:line: message`.
-- It exits `2` on a file it cannot read or write, a working directory outside a repository, or a failed `git ls-files`.
+- It exits `2` when it cannot read or write a file, runs outside a repository, fails `git ls-files`, or finds neither markdown-it-py nor uv.
 
 <!-- Internal -->
 

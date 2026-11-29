@@ -84,7 +84,7 @@ def rerun_under_uv(argv: list[str]) -> int:
         print(
             "toc_lint.py: markdown-it-py and uv are both missing, so nothing ran.", file=sys.stderr
         )
-        return 1
+        return 2
     return subprocess.run(
         [uv, "run", "--no-project", "--script", str(Path(__file__).resolve()), *argv], check=False
     ).returncode
@@ -146,7 +146,7 @@ def main(argv: list[str]) -> int:
             print(f"{path}: cannot read: {exc}", file=sys.stderr)
             status = 2
             continue
-        require = Path(os.path.abspath(path)) == root / "README.md"
+        require = Path(os.path.realpath(path.parent)) / path.name == root / "README.md"
         has_toc = core.toc_index(core.headings(core.split(data)[0])) is not None
         if not has_toc and not require and not args.paths:
             continue
@@ -160,7 +160,7 @@ def main(argv: list[str]) -> int:
                     status = 2
                     continue
                 data = fixed
-        shown = os.path.relpath(path)
+        shown = os.path.relpath(path, Path.cwd().resolve())
         for finding in core.check(data, levels, require):
             print(f"{shown}:{finding.line}: {finding.message}")
             status = status or 1

@@ -505,6 +505,18 @@ class TestCli(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("carries no Table of Contents", done.stdout)
 
+    @requires_symlink
+    def test_an_explicit_path_through_a_symlinked_directory_still_requires_the_root_readme(
+        self,
+    ) -> None:
+        root = self.repo({"README.md": b"# T\n"})
+        link = root.parent / f"{root.name}-link"
+        link.symlink_to(root, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        done = self.run_cli(root, str(link / "README.md"))
+        self.assertEqual(1, done.returncode)
+        self.assertIn("carries no Table of Contents", done.stdout)
+
     def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
         sys.path.insert(0, str(REPO / "scripts"))
         try:
