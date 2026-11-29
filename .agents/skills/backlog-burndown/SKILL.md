@@ -94,7 +94,7 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    or ends**, per "Dispatching a Worker". Only an `**Owed action:**` issue that names the action
    and the pull request owing it holds it. A later pull request owing the same step gets an issue of its own. "Needs the Maintainer" under "Away Mode" defines such an issue.
    "Ranking" never ranks one, so no `Closes on promotion:` line closes it. The orchestrator files one where none holds it. The issue names
-   the pull request owing the action. It says whose step it is, any promotion or release it waits on, and each step's command in order. Every owed action gets one issue, an action already done included, so each has exactly one holder.
+   the pull request owing the action. It says whose step it is, any promotion or release it waits on, and each step's command in order. Every owed action the run collects gets one issue, an action already done included.
    Attended, where the step is the maintainer's, the orchestrator also offers the maintainer a walk-through. It gives one step at a time,
    each confirmed done before the next. An action that needs a promotion or a release first gets no offer.
    Where the maintainer confirmed the step done, in a walk-through or otherwise, a comment on the issue says so and it is closed.
