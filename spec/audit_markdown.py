@@ -471,7 +471,7 @@ def third_party_tool_findings(text, catalog):
                 if tok.level != 1
                 else "spans more than one line"
                 if not one_line
-                else "is not a hyphen bullet, the link, a colon, and a description"
+                else "differs from the exact form, a hyphen and one space, the link, a colon and one space, then the description"
             )
             link = _TOOL_LINK.search(ln)
             if link and tok.level == 1:
