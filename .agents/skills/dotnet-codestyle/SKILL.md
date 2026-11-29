@@ -270,15 +270,15 @@ owns formatting and IDE0055 stays `none`.
    ```
 
 5. **Exceptions**: do not swallow exceptions. Either log and rethrow them or translate them.
-   Translate a fault into a domain-specific exception. A library lets
-   `OperationCanceledException` propagate and never translates it. Application code lets it
-   propagate too, except at a boundary that returns an outcome, such as the child-tool runner. That
-   boundary catches it only `when` a token held by the lifetime owner is cancelled, and returns a
-   domain result such as a cancelled outcome. A cancellation raised while no such token is
-   cancelled still propagates. A catch at the last frame an exception can reach logs or reports it
-   and does not rethrow, since nothing above it can. Such frames are the entry point's final catch,
-   a signal handler, and the unhandled-exception handler's guards. A callback reporting a fault is
-   one too. See "Interrupts in .NET" and "Unhandled Exceptions in .NET".
+   Translate a fault into a domain-specific exception. A library lets a cancellation of its
+   caller's token propagate as `OperationCanceledException` and never translates it. Application
+   code lets it propagate too, except at a boundary that returns an outcome, such as the child-tool
+   runner. That boundary catches it only `when` a stop or kill token from the lifetime owner is
+   cancelled. It returns a domain result such as a cancelled outcome. A cancellation caught while
+   no such token is cancelled still propagates. A catch at the last frame an exception can reach
+   logs or reports it and does not rethrow, since nothing above it can. Such frames are the entry
+   point's catches, a signal handler, and the unhandled-exception handler's guards. A callback
+   reporting a fault is one too. See "Interrupts in .NET" and "Unhandled Exceptions in .NET".
 
 ## Code patterns
 
