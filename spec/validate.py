@@ -253,7 +253,7 @@ TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
 
 def is_sentence(text):
     """True where text opens with a capital and closes with a full stop, the form a tool description takes."""
-    return bool(text) and text[0].isupper() and text.endswith(".")
+    return text[0].isupper() and text.endswith(".")
 
 
 def _bracket_matches(text, open_char, close_char):

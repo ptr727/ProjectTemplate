@@ -457,7 +457,7 @@ def third_party_tool_findings(text, catalog):
     findings = []
     listed = []
     lines = body.split("\n")
-    items = [tok for tok in tokens if tok.type == "list_item_open" and tok.map]
+    items = [tok for tok in tokens if tok.type == "list_item_open"]
     for tok in items:
         ln = lines[tok.map[0]]
         own_end = min(
