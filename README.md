@@ -314,15 +314,29 @@ Changes land the same way every fleet change does: a feature branch and a squash
 
 The third-party tools, libraries, and actions this project depends on.
 
-| Tool | Role |
-| --- | --- |
-| [cspell][cspell-link] | Spell checker. |
-| [editorconfig-checker][editorconfig-checker-link] | Line-ending and whitespace linter. |
-| [GitHub Actions][github-actions-link] | CI and automation runner. |
-| [GitHub Dependabot][dependabot-link] | Dependency update bot. |
-| [Markdown All in One][markdown-all-in-one-link] | Markdown editing extension. |
-| [markdownlint-cli2][markdownlint-link] | Markdown linter. |
-| [Nerdbank.GitVersioning][nbgv-link] | Version computation from git height. |
+- [actionlint][actionlint-link]: GitHub Actions workflow linter.
+- [Codecov][codecov-link]: Coverage reporting service.
+- [coverage.py][coverage-py-link]: Code coverage tool for Python.
+- [Create Pull Request][create-pull-request-link]: GitHub action that opens a pull request from workspace changes.
+- [cspell][cspell-link]: Spell checker.
+- [Docker Build Push Action][docker-build-push-action-link]: GitHub action that builds and pushes Docker images.
+- [Docker Hub Description][docker-hub-description-link]: GitHub action that publishes a Docker Hub repository overview.
+- [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
+- [GH Release][gh-release-link]: GitHub action that creates a release.
+- [GitHub Actions][github-actions-link]: CI and automation runner.
+- [GitHub Dependabot][dependabot-link]: Dependency update bot.
+- [jq][jq-link]: JSON processor.
+- [Markdown All in One][markdown-all-in-one-link]: Markdown editing extension.
+- [markdown-it-py][markdown-it-py-link]: Markdown parser for Python.
+- [markdownlint-cli2][markdownlint-link]: Markdown linter.
+- [mypy][mypy-link]: Static type checker for Python.
+- [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
+- [pyright][pyright-link]: Static type checker for Python.
+- [PyYAML][pyyaml-link]: YAML parser for Python.
+- [ruff][ruff-link]: Python linter and formatter.
+- [ShellCheck][shellcheck-link]: Shell script linter.
+- [shfmt][shfmt-link]: Shell script formatter.
+- [uv][uv-link]: Python package and project manager.
 
 ## License
 
@@ -405,12 +419,27 @@ Licensed under the [MIT License][license]\
 [workflow]: ./WORKFLOW.md
 
 <!-- External -->
-
+[actionlint-link]: https://github.com/rhysd/actionlint
+[codecov-link]: https://about.codecov.io/
 [coverage-link]: https://app.codecov.io/gh/ptr727/ProjectTemplate/tree/main
+[coverage-py-link]: https://coverage.readthedocs.io/
+[create-pull-request-link]: https://github.com/marketplace/actions/create-pull-request
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
+[docker-build-push-action-link]: https://github.com/marketplace/actions/build-and-push-docker-images
+[docker-hub-description-link]: https://github.com/marketplace/actions/docker-hub-description
 [editorconfig-checker-link]: https://github.com/editorconfig-checker/editorconfig-checker
+[gh-release-link]: https://github.com/marketplace/actions/gh-release
 [github-actions-link]: https://github.com/actions
+[jq-link]: https://jqlang.org/
 [markdown-all-in-one-link]: https://marketplace.visualstudio.com/items?itemName=yzhang.markdown-all-in-one
+[markdown-it-py-link]: https://github.com/executablebooks/markdown-it-py
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
+[mypy-link]: https://mypy-lang.org/
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
+[pyright-link]: https://github.com/microsoft/pyright
+[pyyaml-link]: https://pyyaml.org/
+[ruff-link]: https://docs.astral.sh/ruff/
+[shellcheck-link]: https://www.shellcheck.net/
+[shfmt-link]: https://github.com/mvdan/sh
+[uv-link]: https://docs.astral.sh/uv/

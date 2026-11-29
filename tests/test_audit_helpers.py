@@ -2721,16 +2721,12 @@ TOOLS_DEFS = "\n[cspell-link]: https://cspell.org\n[widget-link]: https://widget
 TOOL_CASES = [
     (
         "a catalog tool matching the catalog",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n"
-        + TOOLS_DEFS,
+        TOOLS_HEAD + "- [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
         0,
     ),
     (
         "a catalog tool described differently",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell-checks README.md in CI. |\n"
-        + TOOLS_DEFS,
+        TOOLS_HEAD + "- [cspell][cspell-link]: Spell-checks README.md in CI.\n" + TOOLS_DEFS,
         1,
     ),
     (
@@ -2740,22 +2736,33 @@ TOOL_CASES = [
     ),
     (
         "a catalog tool linked by another URL",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][widget-link] | Spell checker. |\n"
-        + TOOLS_DEFS,
+        TOOLS_HEAD + "- [cspell][widget-link]: Spell checker.\n" + TOOLS_DEFS,
         1,
     ),
     (
-        "a tool the catalog does not name is not judged",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [Widget][widget-link] | whatever this repo calls it |\n"
-        + TOOLS_DEFS,
+        "a tool the catalog does not name is not judged on its wording",
+        TOOLS_HEAD + "- [Widget][widget-link]: whatever this repo calls it\n" + TOOLS_DEFS,
         0,
     ),
     (
-        "the bullet form is read like the table form",
+        "a dash separator is out of shape",
         TOOLS_HEAD + "- [cspell][cspell-link] - Spell checker.\n" + TOOLS_DEFS,
-        0,
+        1,
+    ),
+    (
+        "a bare space separator is out of shape",
+        TOOLS_HEAD + "- [cspell][cspell-link] Spell checker.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "an asterisk bullet is out of shape",
+        TOOLS_HEAD + "* [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "a bullet with no link is out of shape",
+        TOOLS_HEAD + "- Docker with Compose.\n" + TOOLS_DEFS,
+        1,
     ),
     (
         "no section yields nothing, since its absence is already reported",
@@ -2767,24 +2774,22 @@ TOOL_CASES = [
     (
         "a fenced sample does not supply a tool link",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n"
+        + "- [cspell][cspell-link]: Spell checker.\n"
         + "\n```md\n[cspell-link]: https://wrong.example/\n```\n"
         + TOOLS_DEFS,
         0,
     ),
-    # A tool table shown as a sample inside the section is markup, not entries.
     (
-        "a fenced tool table is not read as entries",
+        "a fenced entry is not read as an entry",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n\n```md\n| [cspell][cspell-link] | wrong description |\n```\n"
+        + "- [cspell][cspell-link]: Spell checker.\n\n```md\n- [cspell][cspell-link]: wrong description\n```\n"
         + TOOLS_DEFS,
         0,
     ),
-    # The list is alphabetized, which spec/readme-structure.md states and nothing checked until now.
     (
         "an unsorted tool list is reported",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [markdownlint-cli2][md-link] | Markdown linter. |\n| [cspell][cspell-link] | Spell checker. |\n"
+        + "- [markdownlint-cli2][md-link]: Markdown linter.\n- [cspell][cspell-link]: Spell checker.\n"
         + TOOLS_DEFS
         + "[md-link]: https://github.com/DavidAnson/markdownlint-cli2\n",
         1,
@@ -2792,100 +2797,58 @@ TOOL_CASES = [
     (
         "a sorted tool list is not",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n| [markdownlint-cli2][md-link] | Markdown linter. |\n"
+        + "- [cspell][cspell-link]: Spell checker.\n- [markdownlint-cli2][md-link]: Markdown linter.\n"
         + TOOLS_DEFS
         + "[md-link]: https://github.com/DavidAnson/markdownlint-cli2\n",
         0,
     ),
-    # GitHub's Markdown makes both outer pipes optional, so a row written without either is an entry rather than a non-row.
-    # Requiring them read such a table as empty, which scores as clean rather than as unread.
     (
-        "a row with no trailing pipe is read",
+        "an out-of-shape entry still counts toward the ordering",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker.\n"
-        + TOOLS_DEFS,
-        0,
-    ),
-    (
-        "a row with no trailing pipe is judged like any other",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell-checks the README in CI.\n"
-        + TOOLS_DEFS,
-        1,
-    ),
-    (
-        "a whole table with no trailing pipes is ordered",
-        TOOLS_HEAD
-        + "| Tool | Role\n| --- | ---\n| [markdownlint-cli2][md-link] | Markdown linter.\n| [cspell][cspell-link] | Spell checker.\n"
+        + "- [markdownlint-cli2][md-link] - Markdown linter.\n- [cspell][cspell-link]: Spell checker.\n"
         + TOOLS_DEFS
         + "[md-link]: https://github.com/DavidAnson/markdownlint-cli2\n",
-        1,
-    ),
-    (
-        "a row with no leading pipe is read",
-        TOOLS_HEAD
-        + "Tool | Role |\n--- | --- |\n[cspell][cspell-link] | Spell checker. |\n"
-        + TOOLS_DEFS,
-        0,
-    ),
-    (
-        "a table with neither outer pipe is judged",
-        TOOLS_HEAD
-        + "Tool | Role\n--- | ---\n[cspell][cspell-link] | Spell-checks the README in CI.\n"
-        + TOOLS_DEFS,
-        1,
-    ),
-    # The License column is forbidden by spec/readme-structure.md, and project-types.json asserted that as `letter` before anything read it.
-    # One finding is raised for the table, read off its header, rather than one per row.
-    (
-        "a License column is reported once",
-        TOOLS_HEAD
-        + "| Tool | Role | License |\n| --- | --- | --- |\n| [cspell][cspell-link] | Spell checker. | MIT |\n| [markdownlint-cli2][md-link] | Markdown linter. | MIT |\n"
-        + TOOLS_DEFS
-        + "[md-link]: https://github.com/DavidAnson/markdownlint-cli2\n",
-        1,
-    ),
-    (
-        "a License column does not stop the rows being read",
-        TOOLS_HEAD
-        + "| Tool | Role | License |\n| --- | --- | --- |\n| [cspell][cspell-link] | Spell-checks the README in CI. | MIT |\n"
-        + TOOLS_DEFS,
         2,
     ),
     (
-        "a table with no License column is not reported",
+        "a table is reported once",
         TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n"
-        + TOOLS_DEFS,
-        0,
-    ),
-    # A tool whose own role is the word license must not read as the column, since the header is a header.
-    (
-        "a row cell reading License is not the column",
-        TOOLS_HEAD
-        + "| Tool | Role |\n| --- | --- |\n| [Widget][widget-link] | License |\n"
-        + TOOLS_DEFS,
-        0,
+        + "| Tool | Role |\n| --- | --- |\n| [markdownlint-cli2][md-link] | Lints. |\n| [cspell][cspell-link] | Spell-checks. |\n"
+        + TOOLS_DEFS
+        + "[md-link]: https://github.com/DavidAnson/markdownlint-cli2\n",
+        1,
     ),
     (
-        "a License column with no outer pipes is reported",
+        "a table with neither outer pipe is reported",
         TOOLS_HEAD
-        + "Tool | Role | License\n--- | --- | ---\n[cspell][cspell-link] | Spell checker. | MIT\n"
+        + "Tool | Role\n--- | ---\n[cspell][cspell-link] | Spell checker.\n"
         + TOOLS_DEFS,
         1,
     ),
-    # A thematic break carries no pipe, so it is not a one-cell delimiter row and the paragraph above it is not a header.
     (
-        "a thematic break is not a delimiter row",
+        "a table with a License column is still one finding",
         TOOLS_HEAD
-        + "Licensing notes follow.\n\n---\n\n| Tool | Role |\n| --- | --- |\n| [cspell][cspell-link] | Spell checker. |\n"
+        + "| Tool | Role | License |\n| --- | --- | --- |\n| [cspell][cspell-link] | Spell checker. | MIT |\n"
+        + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "a thematic break is not a table",
+        TOOLS_HEAD
+        + "Licensing notes follow.\n\n---\n\n- [cspell][cspell-link]: Spell checker.\n"
         + TOOLS_DEFS,
         0,
     ),
-    # Prose mentioning a tool is not a row, since a link alone does not make one.
     (
-        "prose naming a cataloged tool is not a row",
+        "prose naming a cataloged tool holds no entries",
         TOOLS_HEAD + "We run [cspell][cspell-link] in CI.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
+        "prose after the list is not an entry",
+        TOOLS_HEAD
+        + "- [cspell][cspell-link]: Spell checker.\n\nPer-service tooling is listed elsewhere.\n"
+        + TOOLS_DEFS,
         0,
     ),
 ]

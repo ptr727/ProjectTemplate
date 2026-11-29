@@ -130,6 +130,7 @@
     "Serilog",
     "settingsfile",
     "shellcheck",
+    "shfmt",
     "signingkey",
     "signum",
     "slnx",
