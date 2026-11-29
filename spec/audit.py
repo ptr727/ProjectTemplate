@@ -51,7 +51,7 @@ from audit_markdown import (
     title_and_intro,
     toc_selftest_cases,
     undeclared_h2_headings,
-    workspace_toc_run_findings,
+    workspace_fragment_run_findings,
 )
 from fidelity_text import (
     extract_anchored,
@@ -2725,8 +2725,8 @@ def check_markdown_toc(run):
     return markdown_toc_findings(run, gh)
 
 
-def check_workspace_toc(run):
-    return workspace_toc_run_findings(run, gh)
+def check_workspace_fragments(run):
+    return workspace_fragment_run_findings(run, gh, applies)
 
 
 def check_registry_driftnotes(run):

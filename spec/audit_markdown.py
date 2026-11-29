@@ -24,6 +24,16 @@ TOC_CORE = (
 )
 
 
+VSCODE_FRAGMENTS = TOC_CORE.parents[3] / "catalog" / "snippets" / "vscode"
+
+WORKSPACE_FRAGMENTS = (
+    ("base.jsonc", "*"),
+    ("dotnet.jsonc", ["csharp"]),
+    ("python.jsonc", ["python"]),
+    ("docker.jsonc", ["docker"]),
+)
+
+
 @functools.cache
 def toc_core():
     """The action-owned Table of Contents module, which ships to downstream repositories beside the gate."""
@@ -39,11 +49,6 @@ def toc_findings(path, text, levels):
         (f.line, f.message)
         for f in toc_core().check_text(text, levels, require=path == "README.md")
     ]
-
-
-def workspace_toc_findings(text):
-    """What a workspace file lacks of the pinned Table of Contents settings, as messages."""
-    return toc_core().workspace_findings(text)
 
 
 def root_workspaces(run, gh):
@@ -79,16 +84,71 @@ def markdown_toc_findings(run, gh):
     return findings
 
 
-def workspace_toc_run_findings(run, gh):
-    """The workspace file pins the Table of Contents levels and recommends the extension that writes the list."""
+def fragment_requirements(fragment_text):
+    """`(settings, recommendations)` a parsed workspace fragment asks for, each empty where it asks for none."""
+    doc = json.loads(toc_core().strip_jsonc(fragment_text))
+    return doc.get("settings", {}), doc.get("extensions", {}).get("recommendations", [])
+
+
+def missing_settings(want, have, path=""):
+    """Each key path of `want` that `have` lacks or holds a different value for, nested objects compared as subsets."""
+    if not isinstance(want, dict):
+        return [] if have == want else [(path, want)]
+    if not isinstance(have, dict):
+        return [(path, want)]
+    out = []
+    for key, value in want.items():
+        sub = f"{path}[{json.dumps(key)}]"
+        if key not in have:
+            out.append((sub, value))
+        else:
+            out.extend(missing_settings(value, have[key], sub))
+    return out
+
+
+def workspace_fragment_findings(text, sel, applies, fragment_dir=VSCODE_FRAGMENTS):
+    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages."""
+    doc = toc_core().workspace_settings(text)
+    if doc is None:
+        return ["the workspace file does not parse as JSON with comments"]
+    settings = doc.get("settings")
+    settings = settings if isinstance(settings, dict) else {}
+    recommended = (doc.get("extensions") or {}).get("recommendations")
+    have_ext = (
+        {r.lower() for r in recommended if isinstance(r, str)}
+        if isinstance(recommended, list)
+        else set()
+    )
+    out = []
+    for name, applies_to in WORKSPACE_FRAGMENTS:
+        if not applies(applies_to, sel):
+            continue
+        want_settings, want_ext = fragment_requirements(
+            (fragment_dir / name).read_text(encoding="utf-8")
+        )
+        for path, value in missing_settings(want_settings, settings):
+            out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
+        out.extend(
+            f"extensions.recommendations must list {ext} (from {name})"
+            for ext in want_ext
+            if ext.lower() not in have_ext
+        )
+    return out
+
+
+def workspace_fragment_run_findings(run, gh, applies):
+    """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
     findings = []
     for ws_name in root_workspaces(run, gh):
         ws_text = run.read_text(ws_name)
         if ws_text is None:
-            findings.append(run.unread("markdown", ws_name, "check its Table of Contents settings"))
+            findings.append(
+                run.unread("markdown", ws_name, "check it against the workspace fragments")
+            )
             continue
         findings.extend(
-            ("LETTER", f"markdown: {ws_name}: {why}") for why in workspace_toc_findings(ws_text)
+            ("LETTER", f"markdown: {ws_name}: {why}")
+            for why in workspace_fragment_findings(ws_text, run.sel, applies)
         )
     return findings
 
@@ -97,18 +157,29 @@ def toc_selftest_cases():
     """Selftest cases for the Table of Contents checks, as `(label, got, want)` rows."""
     omit = "<!-- omit from toc -->"
     stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
-    pinned = (
-        '{"settings": {"markdown.extension.toc.levels": "2..3"}, // note\n'
-        ' "extensions": {"recommendations": ["YZhang.Markdown-All-In-One",]}}'
+    base = json.dumps(
+        toc_core().workspace_settings((VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8"))
     )
+
+    def only_base(applies_to, sel):
+        return applies_to == "*"
+
     return [
         (
             "a stale Table of Contents",
             toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
             [(3, "Table of Contents is stale, run toc_lint.py --fix")],
         ),
-        ("a workspace missing the TOC settings", len(workspace_toc_findings("{}")), 2),
-        ("a workspace pinning the TOC settings", workspace_toc_findings(pinned), []),
+        (
+            "a workspace missing the base fragment",
+            len(workspace_fragment_findings("{}", set(), only_base)),
+            11,
+        ),
+        (
+            "a workspace carrying the base fragment",
+            workspace_fragment_findings(base, set(), only_base),
+            [],
+        ),
     ]
 
 
