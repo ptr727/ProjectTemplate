@@ -24,7 +24,7 @@ TOC_CORE = (
 )
 
 
-VSCODE_FRAGMENTS = TOC_CORE.parents[3] / "catalog" / "snippets" / "vscode"
+VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
 
 WORKSPACE_FRAGMENTS = (
     ("base.jsonc", "*"),
@@ -86,8 +86,21 @@ def markdown_toc_findings(run, gh):
 
 def fragment_requirements(fragment_text):
     """`(settings, recommendations)` a parsed workspace fragment asks for, each empty where it asks for none."""
-    doc = json.loads(toc_core().strip_jsonc(fragment_text))
+    doc = toc_core().workspace_settings(fragment_text)
+    if doc is None:
+        raise ValueError("a workspace fragment does not parse as JSON with comments")
     return doc.get("settings", {}), doc.get("extensions", {}).get("recommendations", [])
+
+
+def override_block(have, key):
+    """The settings `have` holds under a language key, `[a]` read from `[a][b]` entries too, or None when it holds none."""
+    if not key.startswith("["):
+        return have.get(key)
+    merged = None
+    for name, block in have.items():
+        if isinstance(block, dict) and (name == key or key in re.findall(r"\[[^\]]*\]", name)):
+            merged = {**(merged or {}), **block}
+    return merged
 
 
 def missing_settings(want, have, path=""):
@@ -99,10 +112,11 @@ def missing_settings(want, have, path=""):
     out = []
     for key, value in want.items():
         sub = f"{path}[{json.dumps(key)}]"
-        if key not in have:
+        held = override_block(have, key)
+        if held is None and not isinstance(value, dict):
             out.append((sub, value))
         else:
-            out.extend(missing_settings(value, have[key], sub))
+            out.extend(missing_settings(value, {} if held is None else held, sub))
     return out
 
 
@@ -158,9 +172,9 @@ def toc_selftest_cases():
     """Selftest cases for the Table of Contents checks, as `(label, got, want)` rows."""
     omit = "<!-- omit from toc -->"
     stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
-    base = json.dumps(
-        toc_core().workspace_settings((VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8"))
-    )
+    base_text = (VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8")
+    base_settings, base_recommendations = fragment_requirements(base_text)
+    base = json.dumps(toc_core().workspace_settings(base_text))
 
     def only_base(applies_to, sel):
         return applies_to == "*"
@@ -174,7 +188,7 @@ def toc_selftest_cases():
         (
             "a workspace missing the base fragment",
             len(workspace_fragment_findings("{}", set(), only_base)),
-            11,
+            len(missing_settings(base_settings, {})) + len(base_recommendations),
         ),
         (
             "a workspace carrying the base fragment",

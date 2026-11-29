@@ -458,6 +458,12 @@ class TestWorkspaceFragments(unittest.TestCase):
         text = raw if raw is not None else json.dumps(doc)
         return self.md.workspace_fragment_findings(text, set(selectors), self.audit.applies)
 
+    def leaf_count(self) -> int:
+        def leaves(value: object) -> int:
+            return sum(leaves(v) for v in value.values()) if isinstance(value, dict) else 1
+
+        return leaves(self.base["settings"]) + len(self.base["extensions"]["recommendations"])
+
     def base_doc(self) -> dict[str, Any]:
         return json.loads(json.dumps(self.base))
 
@@ -523,7 +529,7 @@ class TestWorkspaceFragments(unittest.TestCase):
                 doc = self.base_doc()
                 doc["extensions"] = bad
                 doc["settings"] = bad
-                self.assertEqual(11, len(self.findings(doc)))
+                self.assertEqual(self.leaf_count(), len(self.findings(doc)))
 
     def test_repository_additions_are_allowed(self) -> None:
         doc = self.base_doc()
@@ -551,6 +557,35 @@ class TestWorkspaceFragments(unittest.TestCase):
         )
         self.assertEqual([], self.findings(None, raw=raw))
         self.assertEqual(1, len(self.findings(None, raw="{")))
+
+    def test_the_fragment_table_maps_each_fragment_to_its_selector(self) -> None:
+        self.assertEqual(
+            {
+                "base.jsonc": "*",
+                "dotnet.jsonc": ["csharp"],
+                "python.jsonc": ["python"],
+                "docker.jsonc": ["docker"],
+            },
+            dict(self.md.WORKSPACE_FRAGMENTS),
+        )
+        for name, _ in self.md.WORKSPACE_FRAGMENTS:
+            text = (self.md.VSCODE_FRAGMENTS / name).read_text(encoding="utf-8")
+            self.assertIsInstance(self.md.fragment_requirements(text), tuple, name)
+
+    def test_a_wholly_missing_block_reports_each_leaf(self) -> None:
+        doc = self.base_doc()
+        got = self.findings(doc, "python")
+        self.assertIn(
+            'settings["[python]"]["editor.formatOnSave"] must be true (from python.jsonc)', got
+        )
+        self.assertFalse([g for g in got if "must be {" in g])
+
+    def test_a_combined_language_key_satisfies_each_language(self) -> None:
+        doc = self.base_doc()
+        del doc["settings"]["[markdown]"]
+        del doc["settings"]["[plaintext]"]
+        doc["settings"]["[markdown][plaintext]"] = {"files.trimTrailingWhitespace": False}
+        self.assertEqual([], self.findings(doc))
 
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
