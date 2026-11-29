@@ -13,7 +13,7 @@ The rules:
 - Every H1 and every heading above the TOC heading, itself included, carries the marker.
 - A heading after the TOC heading at an included level carries none.
 - The list holds each unmarked heading after the TOC heading within the included levels.
-- Only the list directly after the TOC heading is rewritten, and other content there stays.
+- The first list of in-page links under the TOC heading is rewritten, a later one removed, and other content there stays.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 MARKDOWN = MarkdownIt("commonmark").disable("text_join")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
 OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
-ANCHOR_ITEM = re.compile(r"^\s*[-*+] \[.*\]\(#[^)\s]*\)\s*$")
+ANCHOR_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)]) \[.*\]\(#[^)\s]*\)\s*$")
 LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
 LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
 # What github-slugger keeps, besides a hyphen and a space.
@@ -186,7 +186,8 @@ def entry_source(content: str, children: list[Any]) -> str:
     for tok in children:
         if tok.type == "html_inline":
             if not tok.content.startswith("<!--"):
-                out.append(tok.content)
+                # A tag can span lines, and an entry is one line.
+                out.append(tok.content.replace("\n", " "))
         elif tok.type == "code_inline":
             # The parser trims a code span's padding, so the span is taken from the source as written.
             fence = re.escape(tok.markup)
@@ -253,7 +254,11 @@ def expected_entries(found: list[Heading], index: int, levels: tuple[int, int]) 
         i for i, h in enumerate(found) if i > index and low <= h.level <= high and not h.omitted
     ]
     base = max([low, min((found[i].level for i in listed), default=low)])
-    return [f"{'  ' * (found[i].level - base)}- [{found[i].entry}](#{anchors[i]})" for i in listed]
+    # The first entry is flush, since an indented first line after a blank line is a code block.
+    return [
+        f"{'  ' * (found[i].level - base if n else 0)}- [{found[i].entry}](#{anchors[i]})"
+        for n, i in enumerate(listed)
+    ]
 
 
 LIST_START = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:\s|$)")

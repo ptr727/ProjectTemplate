@@ -6,6 +6,8 @@ Run as `python3 tests/test_markdown_toc.py`, or under `python3 -m unittest disco
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -329,6 +331,27 @@ class TestFix(unittest.TestCase):
                 text = f"{head}## {heading}\n\n[note]: https://x.invalid/n\n"
                 self.assertIn(f"\n{entry}\n", self.fixed_once(text).decode())
 
+    def test_a_tag_spanning_setext_lines_is_one_entry_line(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\nFoo <span\nclass=a>bar</span>\n---\n"
+        self.assertIn(
+            "\n- [Foo <span class=a>bar</span>](#foo-bar)\n",
+            self.fixed_once(text).decode(),
+        )
+
+    def test_an_ordered_list_of_anchors_is_replaced_in_place(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n1. [Old](#old)\n\n## A\n"
+        once = self.fixed_once(text).decode()
+        self.assertIn("\n- [A](#a)\n", once)
+        self.assertNotIn("Old", once)
+
+    def test_a_first_entry_deeper_than_a_later_one_stays_flush(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n#### Deep\n\n## Top\n"
+        data = text.encode()
+        once = toc.fix(data, (2, 4))
+        self.assertEqual([], toc.check(once, (2, 4)))
+        self.assertEqual(once, toc.fix(once, (2, 4)))
+        self.assertIn("\n- [Deep](#deep)\n- [Top](#top)\n", once.decode())
+
     def test_a_list_is_recognized_by_the_shape_of_its_lines(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A [b]](#a)\n  - [c](#c)\n\n## A\n"
         self.assertEqual([(4, 6)], toc.parse(text.split("\n")).list_spans)
@@ -434,16 +457,22 @@ class TestCli(unittest.TestCase):
         self.assertIn("README.md:3:", done.stdout)
 
     def test_a_failed_listing_is_exit_two_naming_the_failure(self) -> None:
-        with unittest.mock.patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess([], 128, b"", b"boom")
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import toc_lint
+        finally:
+            sys.path.remove(str(REPO / "scripts"))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        failure = subprocess.CompletedProcess([], 128, b"", b"boom")
+        stderr = io.StringIO()
+        with (
+            unittest.mock.patch.object(toc_lint, "toplevel", return_value=root),
+            unittest.mock.patch.object(subprocess, "run", return_value=failure),
+            contextlib.redirect_stderr(stderr),
         ):
-            sys.path.insert(0, str(REPO / "scripts"))
-            try:
-                import toc_lint
-            finally:
-                sys.path.remove(str(REPO / "scripts"))
-            with self.assertRaisesRegex(RuntimeError, "boom"):
-                toc_lint.git_fields("ls-files")
+            status = toc_lint.main([])
+        self.assertEqual(2, status)
+        self.assertIn("boom", stderr.getvalue())
 
     def test_root_readme_without_toc_is_a_finding(self) -> None:
         root = self.repo({"README.md": b"# T\n"})
