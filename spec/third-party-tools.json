@@ -7,6 +7,7 @@
         { "name": "actionlint", "link": "https://github.com/rhysd/actionlint", "description": "GitHub Actions workflow linter." },
         { "name": "AwesomeAssertions", "link": "https://awesomeassertions.org/", "description": "Assertion library for .NET tests." },
         { "name": "Caddy", "link": "https://caddyserver.com", "description": "Web server." },
+        { "name": "check-jsonschema", "link": "https://github.com/python-jsonschema/check-jsonschema", "description": "JSON Schema validator for files." },
         { "name": "CliWrap", "link": "https://github.com/Tyrrrz/CliWrap", "description": "Process execution library for .NET." },
         { "name": "Codecov", "link": "https://about.codecov.io/", "description": "Coverage reporting service." },
         { "name": "CodeRabbit", "link": "https://www.coderabbit.ai/", "description": "AI code review service." },

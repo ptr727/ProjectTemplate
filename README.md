@@ -316,6 +316,7 @@ The third-party tools, libraries, and actions this project depends on.
 
 - [1Password CLI][1password-cli-link]: Command-line client for 1Password.
 - [actionlint][actionlint-link]: GitHub Actions workflow linter.
+- [check-jsonschema][check-jsonschema-link]: JSON Schema validator for files.
 - [Codecov][codecov-link]: Coverage reporting service.
 - [CodeRabbit][coderabbit-link]: AI code review service.
 - [coverage.py][coverage-py-link]: Code coverage tool for Python.
@@ -436,6 +437,7 @@ Licensed under the [MIT License][license]\
 
 [1password-cli-link]: https://developer.1password.com/docs/cli/
 [actionlint-link]: https://github.com/rhysd/actionlint
+[check-jsonschema-link]: https://github.com/python-jsonschema/check-jsonschema
 [codecov-link]: https://about.codecov.io/
 [coderabbit-link]: https://www.coderabbit.ai/
 [coverage-link]: https://app.codecov.io/gh/ptr727/ProjectTemplate/tree/main
