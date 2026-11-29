@@ -610,19 +610,43 @@ class TestWorkspaceFragments(unittest.TestCase):
 
         def reader(rel_path: str) -> str | None:
             seen.append(rel_path)
-            return None if rel_path.endswith("python.jsonc") else '{"settings": {"a": 1}}'
+            return '{"settings": {"a": 1}}'
 
         got = self.md.workspace_fragment_findings("{}", {"python"}, self.audit.applies, reader)
-        self.assertEqual(
-            [
-                'settings["a"] must be 1 (from base.jsonc)',
-                "the python.jsonc fragment could not be read from the hub's main",
-            ],
-            got,
-        )
+        self.assertEqual('settings["a"] must be 1 (from base.jsonc)', got[0])
         self.assertEqual(
             ["catalog/snippets/vscode/base.jsonc", "catalog/snippets/vscode/python.jsonc"], seen
         )
+
+    def run_for(self, texts: dict[str, str | None], sel: set[str], reader: Any) -> list[Any]:
+        run = unittest.mock.Mock(sel=sel, workspace_names=sorted(texts))
+        run.read_text.side_effect = texts.get
+        run.unread.return_value = ("DRIFT", "unread")
+        return self.md.workspace_fragment_run_findings(run, None, self.audit.applies, reader)
+
+    def test_the_run_path_labels_findings_and_uses_its_reader_and_selectors(self) -> None:
+        seen: list[str] = []
+
+        def reader(rel_path: str) -> str | None:
+            seen.append(rel_path)
+            return '{"settings": {"a": 1}}'
+
+        got = self.run_for({"X.code-workspace": "{}", "Y.code-workspace": None}, {"docs"}, reader)
+        self.assertEqual(
+            [
+                ("LETTER", 'markdown: X.code-workspace: settings["a"] must be 1 (from base.jsonc)'),
+                ("DRIFT", "unread"),
+            ],
+            got,
+        )
+        self.assertEqual({"catalog/snippets/vscode/base.jsonc"}, set(seen))
+
+    def test_an_unreadable_fragment_is_a_hub_side_drift_not_a_workspace_letter(self) -> None:
+        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: None)
+        self.assertEqual(1, len(got))
+        self.assertEqual("DRIFT", got[0][0])
+        self.assertIn("base.jsonc", got[0][1])
+        self.assertNotIn("X.code-workspace", got[0][1])
 
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}

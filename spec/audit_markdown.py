@@ -139,8 +139,7 @@ def workspace_fragment_findings(text, sel, applies, read_fragment=checkout_fragm
             continue
         fragment = read_fragment(f"catalog/snippets/vscode/{name}")
         if fragment is None:
-            out.append(f"the {name} fragment could not be read from the hub's main")
-            continue
+            raise FileNotFoundError(name)
         want_settings, want_ext = fragment_requirements(fragment)
         for path, value in missing_settings(want_settings, settings):
             out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
@@ -162,10 +161,16 @@ def workspace_fragment_run_findings(run, gh, applies, read_fragment):
                 run.unread("markdown", ws_name, "check it against the workspace fragments")
             )
             continue
-        findings.extend(
-            ("LETTER", f"markdown: {ws_name}: {why}")
-            for why in workspace_fragment_findings(ws_text, run.sel, applies, read_fragment)
-        )
+        try:
+            whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment)
+        except FileNotFoundError as e:
+            return [
+                (
+                    "DRIFT",
+                    f"markdown: the {e} workspace fragment is unreadable from the hub (spec error?)",
+                )
+            ]
+        findings.extend(("LETTER", f"markdown: {ws_name}: {why}") for why in whys)
     return findings
 
 
