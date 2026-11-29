@@ -101,7 +101,7 @@ not read as a shared requirement:
   block stays inline. See `references/markdown-links.md` for the full grouping and naming
   convention.
 - **Table of Contents**: generated, never hand-authored or hand-edited. The Markdown All in One
-  extension rebuilds it on save, and the hub-hosted `scripts/markdown_toc.py --fix` writes the
+  extension rebuilds it on save, and the hub-hosted `scripts/toc_lint.py --fix` writes the
   same list for an agent. The `<!-- omit from toc -->` marker goes on the H1, on every heading
   above the Table of Contents, and on the Table of Contents heading itself. It goes on no heading
   below it at a level the list includes. This holds for any Markdown file carrying a `Table of

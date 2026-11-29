@@ -32,7 +32,11 @@ PROVENANCE_VAR = "PROSE_GATE_PROVENANCE"
 PROSE_GATE_PATH = ".github/actions/prose-gate/prose_lint.py"
 # The files a script reads or imports from the hub tree, fetched before it runs.
 COMPANIONS = {
-    PROSE_GATE_PATH: (".github/actions/prose-gate/prose-gate.json",),
+    PROSE_GATE_PATH: (
+        ".github/actions/prose-gate/prose-gate.json",
+        ".github/actions/prose-gate/markdown_toc.py",
+    ),
+    "scripts/toc_lint.py": (".github/actions/prose-gate/markdown_toc.py",),
     "scripts/docker_lint.py": (".github/actions/docker-lint-pins/Dockerfile",),
 }
 LOOKUP_TIMEOUT = 5

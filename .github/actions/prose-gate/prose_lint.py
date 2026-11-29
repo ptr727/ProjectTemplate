@@ -35,7 +35,6 @@ import argparse
 import contextlib
 import functools
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -53,6 +52,7 @@ from typing import Any, NamedTuple
 
 MISSING = ""
 try:
+    import markdown_toc
     from markdown_it import MarkdownIt
     from markdown_it.common.html_re import HTML_TAG_RE
     from markdown_it.token import Token
@@ -1678,21 +1678,9 @@ def rule_dead_path(unit: Unit, ctx: Context) -> list[Finding]:
 
 
 @functools.cache
-def toc_core() -> Any:
-    """The sibling Table of Contents module, loaded by path so no other `markdown_toc` shadows it."""
-    path = Path(__file__).resolve().with_name("markdown_toc.py")
-    spec = importlib.util.spec_from_file_location("markdown_toc_core", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@functools.cache
 def toc_levels(root: str) -> tuple[int, int]:
     """The heading levels the repository's workspace file lists in a Table of Contents."""
-    return toc_core().repo_levels(Path(root))  # type: ignore[no-any-return]
+    return markdown_toc.repo_levels(Path(root))  # type: ignore[no-any-return]
 
 
 def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
@@ -1702,14 +1690,13 @@ def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
     """
     if ctx.path.suffix.lower() != ".md":
         return []
-    core = toc_core()
     root = ctx.root
-    levels = toc_levels(str(root)) if root else core.DEFAULT_LEVELS
+    levels = toc_levels(str(root)) if root else markdown_toc.DEFAULT_LEVELS
     top = root is not None and ctx.path.resolve() == (root / "README.md").resolve()
-    lines = [line.text for line in unit.lines]
+    text = "\n".join(line.text for line in unit.lines)
     return [
         finding(f.line, "toc", "toc", detail=f.message)
-        for f in core.check_lines(lines, levels, top)
+        for f in markdown_toc.check_text(text, levels, top)
     ]
 
 

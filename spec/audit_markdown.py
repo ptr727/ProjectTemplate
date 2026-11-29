@@ -37,7 +37,7 @@ def toc_findings(path, text, levels):
     """`(line, message)` for each Table of Contents finding in one Markdown file, README.md at the root requiring one."""
     return [
         (f.line, f.message)
-        for f in toc_core().check(text.encode("utf-8"), levels, require=path == "README.md")
+        for f in toc_core().check_text(text, levels, require=path == "README.md")
     ]
 
 
@@ -47,13 +47,15 @@ def workspace_toc_findings(text):
 
 
 def root_workspaces(run, gh):
-    """The root `*.code-workspace` file names on the ground-truth branch, sorted."""
-    listing = gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
-    return sorted(
-        it["name"]
-        for it in listing
-        if isinstance(it, dict) and it.get("name", "").endswith(".code-workspace")
-    )
+    """The root `*.code-workspace` file names on the ground-truth branch, sorted, listed once per run."""
+    if not hasattr(run, "workspace_names"):
+        listing = gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
+        run.workspace_names = sorted(
+            it["name"]
+            for it in listing
+            if isinstance(it, dict) and it.get("name", "").endswith(".code-workspace")
+        )
+    return run.workspace_names
 
 
 def markdown_toc_findings(run, gh):
@@ -103,7 +105,7 @@ def toc_selftest_cases():
         (
             "a stale Table of Contents",
             toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
-            [(3, "Table of Contents is stale, run markdown_toc.py --fix")],
+            [(3, "Table of Contents is stale, run toc_lint.py --fix")],
         ),
         ("a workspace missing the TOC settings", len(workspace_toc_findings("{}")), 2),
         ("a workspace pinning the TOC settings", workspace_toc_findings(pinned), []),

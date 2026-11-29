@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPT = REPO / "scripts" / "markdown_toc.py"
+SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
 
@@ -36,7 +36,7 @@ def messages(text: str, **kwargs: object) -> list[str]:
 
 class TestSlugs(unittest.TestCase):
     def slug(self, text: str) -> str:
-        return toc.slug_base(toc.Heading(1, 2, text, False, False))
+        return toc.slug_base(toc.headings([f"## {text}"])[0])
 
     def test_punctuation_is_dropped_and_spaces_become_hyphens(self) -> None:
         self.assertEqual(
@@ -51,6 +51,13 @@ class TestSlugs(unittest.TestCase):
         self.assertEqual(
             "run-the-tool-now", self.slug("Run **the** [tool](https://example.invalid) `now`")
         )
+
+    def test_rendered_text_decides_the_slug(self) -> None:
+        self.assertEqual("the-__init__-method", self.slug("The `__init__` Method"))
+        self.assertEqual("a--b", self.slug("A &amp; B"))
+        self.assertEqual("co-levels-", self.slug("CO\u2082 Levels \u00bd"))
+        self.assertEqual("see-httpsexampleinvalid", self.slug("See <https://example.invalid>"))
+        self.assertEqual("emphasis-and-text", self.slug("_Emphasis_ and <b>text</b>"))
 
     def test_comment_is_removed(self) -> None:
         self.assertEqual("name", self.slug(f"Name {OMIT}"))
@@ -80,7 +87,7 @@ class TestHeadings(unittest.TestCase):
 class TestCheck(unittest.TestCase):
     def test_stale_list_is_reported_on_the_heading(self) -> None:
         found = toc.check(DOC.encode())
-        self.assertEqual([(3, "Table of Contents is stale, run markdown_toc.py --fix")], found)
+        self.assertEqual([(3, "Table of Contents is stale, run toc_lint.py --fix")], found)
 
     def test_current_list_is_clean(self) -> None:
         self.assertEqual([], messages(FIXED))
@@ -136,7 +143,7 @@ class TestFix(unittest.TestCase):
         self.assertNotIn(b"\n", fixed.replace(b"\r\n", b""))
 
     def test_empty_and_hand_written_regions_are_replaced(self) -> None:
-        for body in ("", "\n", "Some words.\n\n", "- [x](#x)\n"):
+        for body in ("", "\n", "- [x](#x)\n", "\n\n- [x](#x)\n\n"):
             text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n{body}\n## A\n"
             want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n"
             with self.subTest(body=body):
@@ -150,6 +157,65 @@ class TestFix(unittest.TestCase):
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n- old\n\n#### Deep\n"
         want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n#### Deep\n"
         self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_content_beside_the_list_is_kept(self) -> None:
+        head = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n"
+        for extra in ("Some words.\n", "<!-- markdownlint-disable MD033 -->\n"):
+            text = f"{head}{extra}\n## A\n"
+            want = f"{head}- [A](#a)\n\n{extra}\n## A\n"
+            with self.subTest(extra=extra):
+                self.assertEqual(want.encode(), toc.fix(text.encode()))
+                self.assertEqual(want.encode(), toc.fix(want.encode()))
+        text = f"{head}- [Old](#old)\n\nKept.\n\n## A\n"
+        self.assertEqual(f"{head}- [A](#a)\n\nKept.\n\n## A\n".encode(), toc.fix(text.encode()))
+
+    def test_setext_headings_are_read_and_marked_on_the_text_line(self) -> None:
+        text = f"Title\n=====\n\n## Table of Contents {OMIT}\n\nSection\n-------\n"
+        want = (
+            f"Title {OMIT}\n=====\n\n## Table of Contents {OMIT}\n\n"
+            "- [Section](#section)\n\nSection\n-------\n"
+        )
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+        self.assertEqual(want.encode(), toc.fix(want.encode()))
+
+    def test_html_blocks_comments_and_details_hold_no_headings(self) -> None:
+        text = (
+            f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n<!--\n## Hidden\n-->\n\n"
+            "<details>\n\n## In Details\n\n</details>\n\n<div>\n## Raw\n</div>\n\n## Real\n"
+        )
+        self.assertEqual(
+            ["Table of Contents", "Real"],
+            [h.raw.replace(OMIT, "").strip() for h in toc.headings(text.split("\n"))][1:2]
+            + ["Real"],
+        )
+        listed = [
+            line for line in toc.fix(text.encode()).decode().split("\n") if line.startswith("- [")
+        ]
+        self.assertEqual(["- [In Details](#in-details)", "- [Real](#real)"], listed)
+
+    def test_marker_line_above_a_heading_omits_it_once(self) -> None:
+        text = f"# T {OMIT}\n\n{OMIT}\n## Intro\n\n## Table of Contents {OMIT}\n\n## Keep\n"
+        want = f"# T {OMIT}\n\n{OMIT}\n## Intro\n\n## Table of Contents {OMIT}\n\n- [Keep](#keep)\n\n## Keep\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+        self.assertEqual([], toc.check(want.encode()))
+
+    def test_marker_line_above_is_respelled_and_counts_above_the_toc(self) -> None:
+        text = "<!-- omit in toc -->\n# T\n\n<!-- omit in toc -->\n## Table of Contents\n"
+        want = f"{OMIT}\n# T\n\n{OMIT}\n## Table of Contents\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_marker_line_above_an_included_heading_is_deleted(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n{OMIT}\n## A\n"
+        want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_indent_counts_from_the_shallowest_level_listed(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n### A\n\n#### B\n"
+        self.assertIn(b"- [A](#a)\n  - [B](#b)\n", toc.fix(text.encode(), (2, 4)))
+        flat = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\n\n### B\n"
+        self.assertIn(b"\n- [A](#a)\n  - [B](#b)\n", toc.fix(flat.encode(), (1, 3)))
+        only3 = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n### A\n\n### B\n"
+        self.assertIn(b"\n- [A](#a)\n- [B](#b)\n", toc.fix(only3.encode(), (2, 3)))
 
     def test_file_without_toc_is_unchanged(self) -> None:
         self.assertEqual(b"# T\n\n## A\n", toc.fix(b"# T\n\n## A\n"))
@@ -241,7 +307,7 @@ class TestCli(unittest.TestCase):
         checked = self.run_cli(root, "--check")
         self.assertEqual(1, checked.returncode)
         self.assertEqual(
-            "README.md:3: Table of Contents is stale, run markdown_toc.py --fix\n", checked.stdout
+            "README.md:3: Table of Contents is stale, run toc_lint.py --fix\n", checked.stdout
         )
         fixed = self.run_cli(root, "--fix")
         self.assertEqual((0, ""), (fixed.returncode, fixed.stdout))
@@ -261,6 +327,15 @@ class TestCli(unittest.TestCase):
         self.assertEqual(0, self.run_cli(root, "--fix").returncode)
         self.assertIn(b"    - [D](#d)", (root / "README.md").read_bytes())
 
+    def test_a_non_ascii_file_name_is_read(self) -> None:
+        name = "r\u00e9sum\u00e9.md"
+        root = self.repo({"README.md": FIXED.encode(), name: DOC.encode()})
+        done = self.run_cli(root, "--check")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(
+            f"{name}:3: Table of Contents is stale, run toc_lint.py --fix\n", done.stdout
+        )
+
     def test_unknown_argument_is_refused(self) -> None:
         done = self.run_cli(REPO, "--bogus")
         self.assertEqual(2, done.returncode)
@@ -269,7 +344,19 @@ class TestCli(unittest.TestCase):
     def test_help_exits_zero(self) -> None:
         done = self.run_cli(REPO, "--help")
         self.assertEqual(0, done.returncode)
-        self.assertTrue(done.stdout.startswith("usage: markdown_toc.py"))
+        self.assertTrue(done.stdout.startswith("usage: toc_lint.py"))
+
+
+class TestOneEntryPoint(unittest.TestCase):
+    def test_gate_and_cli_agree_when_the_toc_heading_is_last(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n"
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = root / "DOC.md"
+        path.write_text(text, encoding="utf-8")
+        import prose_lint
+
+        self.assertEqual([], prose_lint.check_file(path, {"toc"}, root))
+        self.assertEqual([], toc.check(text.encode()))
 
 
 class TestHubReadme(unittest.TestCase):

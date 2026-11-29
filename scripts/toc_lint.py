@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["markdown-it-py==4.3.0", "mdurl==0.1.2"]
+# ///
 """Check or regenerate Markdown Tables of Contents, byte-for-byte as the VS Code extension does.
 
 Measures the repository in the current working directory, not the hub this script lives in.
@@ -12,6 +16,9 @@ It reads the root README.md as well, whether that carries one or not.
 The levels listed come from `markdown.extension.toc.levels` in the root `*.code-workspace` file,
 `2..3` where it sets none.
 
+It needs markdown-it-py, so under a plain `python3` without it the run re-executes itself through
+`uv run --no-project --script`. Help and an unknown argument are answered before that.
+
 On SIGINT or SIGTERM it stops, prints one line naming the signal, and ends by that signal.
 """
 
@@ -21,6 +28,7 @@ import argparse
 import contextlib
 import importlib.util
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -43,17 +51,45 @@ def load_core() -> ModuleType:
     return module
 
 
-def git_lines(*args: str) -> list[str] | None:
-    """Output lines of a git command in the working directory, or None where it fails."""
+def git_fields(*args: str) -> list[str] | None:
+    """Output of a git command in the working directory split on NUL, or None where it fails.
+
+    A name is decoded with surrogateescape, so a byte that is not UTF-8 still round-trips.
+    """
+    done = subprocess.run(["git", *args], capture_output=True, check=False)
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]
+
+
+def toplevel() -> Path | None:
+    """The root of the repository the working directory is in, or None outside one."""
     done = subprocess.run(
-        ["git", *args], capture_output=True, text=True, encoding="utf-8", check=False
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
-    return done.stdout.split("\n")[:-1] if done.returncode == 0 else None
+    return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
+
+
+def rerun_under_uv(argv: list[str]) -> int:
+    """Run this script again with its declared packages, for a host whose python3 lacks them."""
+    uv = shutil.which("uv")
+    if uv is None:
+        print(
+            "toc_lint.py: markdown-it-py and uv are both missing, so nothing ran.", file=sys.stderr
+        )
+        return 1
+    return subprocess.run(
+        [uv, "run", "--no-project", "--script", str(Path(__file__).resolve()), *argv], check=False
+    ).returncode
 
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        prog="markdown_toc.py",
+        prog="toc_lint.py",
         description="Check or regenerate Markdown Tables of Contents in the current repository.",
     )
     mode = ap.add_mutually_exclusive_group()
@@ -67,17 +103,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
+    if importlib.util.find_spec("markdown_it") is None:
+        return rerun_under_uv(argv)
     core = load_core()
-    top = git_lines("rev-parse", "--show-toplevel")
-    if not top:
-        print("markdown_toc.py: not inside a git repository.", file=sys.stderr)
+    root = toplevel()
+    if root is None:
+        print("toc_lint.py: not inside a git repository.", file=sys.stderr)
         return 2
-    root = Path(top[0]).resolve()
     levels = core.repo_levels(root)
     if args.paths:
         paths = [Path(p) for p in args.paths]
     else:
-        listed = git_lines("ls-files", "--full-name", "*.md") or []
+        listed = git_fields("ls-files", "-z", "--full-name", "*.md") or []
         paths = [root / p for p in listed if (root / p).is_file()]
     status = 0
     for path in paths:
@@ -128,7 +165,7 @@ def run(argv: list[str]) -> int | signal.Signals:
         return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        print(f"markdown_toc.py: interrupted by {signum.name}.", file=sys.stderr)
+        print(f"toc_lint.py: interrupted by {signum.name}.", file=sys.stderr)
         return signum
 
 

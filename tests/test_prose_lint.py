@@ -3846,9 +3846,7 @@ class TestTocRule(unittest.TestCase):
 
     def test_a_stale_list_is_flagged_on_the_heading(self) -> None:
         found = prose_lint.check_file(self.write("DOC.md", self.STALE), {"toc"}, self.tmp)
-        self.assertEqual(
-            [(3, "toc", "Table of Contents is stale, run markdown_toc.py --fix")], found
-        )
+        self.assertEqual([(3, "toc", "Table of Contents is stale, run toc_lint.py --fix")], found)
 
     def test_a_current_list_and_a_non_markdown_file_are_clean(self) -> None:
         fixed = self.STALE.replace("- [Old](#old)", "- [A](#a)")
@@ -6858,6 +6856,7 @@ class TestCli(unittest.TestCase):
             "    if sys.argv[2] == 'packages':\n"
             "        sys.modules['markdown_it'] = None\n"
             "        shutil.copy(sys.argv[1].replace('prose_lint.py', 'prose-gate.json'), tmp)\n"
+            "        shutil.copy(sys.argv[1].replace('prose_lint.py', 'markdown_toc.py'), tmp)\n"
             "    try:\n"
             "        runpy.run_path(script, run_name='__main__')\n"
             "    except SystemExit as exc:\n"
@@ -8013,7 +8012,7 @@ class TestTheVerdictNamesTheCopyThatRaisedIt(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         (root / "seed.txt").write_text("seed\n", encoding="utf-8")
         script = root / "prose_lint.py"
-        for name in ("prose_lint.py", "prose-gate.json"):
+        for name in ("prose_lint.py", "prose-gate.json", "markdown_toc.py"):
             (root / name).write_text(
                 (PROSE_LINT_SCRIPT.parent / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
@@ -8121,7 +8120,7 @@ class TestTheVerdictNamesTheCopyThatRaisedIt(unittest.TestCase):
         """The plain case, a copy extracted to a scratch directory, which the runbook documents."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         script = tmp / "prose_lint.py"
-        for name in ("prose_lint.py", "prose-gate.json"):
+        for name in ("prose_lint.py", "prose-gate.json", "markdown_toc.py"):
             (tmp / name).write_text(
                 (PROSE_LINT_SCRIPT.parent / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
@@ -9175,6 +9174,8 @@ def held(*args, **kwargs):
 
 subprocess.run = held
 sys.argv = [sys.argv[1], *sys.argv[3:]]
+# A script run directly has its own directory first on the path, which run_path does not do.
+sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 

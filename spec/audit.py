@@ -44,6 +44,7 @@ from audit_markdown import (
     readme_link_findings,
     readme_section_findings,
     readme_shield_findings,
+    root_workspaces,
     strip_md_links,
     tagline,
     third_party_tool_findings,
@@ -2699,10 +2700,7 @@ def check_cspell_workspace(run):
     if gh(f"repos/{run.slug}/contents/cspell.json?ref={run.ref}", ok404=True) is None:
         return []
     findings = []
-    for it in gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []:
-        ws_name = it.get("name", "") if isinstance(it, dict) else ""
-        if not ws_name.endswith(".code-workspace"):
-            continue
+    for ws_name in root_workspaces(run, gh):
         ws_text = contents_text(
             gh(f"repos/{run.slug}/contents/{ws_name}?ref={run.ref}", ok404=True)
         )

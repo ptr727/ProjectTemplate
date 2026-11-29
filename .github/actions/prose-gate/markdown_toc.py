@@ -4,15 +4,16 @@ The fleet's READMEs keep their Table of Contents with the Markdown All in One ex
 regenerates it on save. An agent never saves in VS Code, so a list goes stale or stays empty.
 This module produces the same list, so a later save in the editor changes nothing.
 
-Standard library only, since it ships inside the prose-gate composite action beside `prose_lint.py`.
+It reads headings with markdown-it-py, the parser `prose_lint.py` declares beside it.
 
 The rules:
 
-- The TOC heading is the first ATX heading reading "Table of Contents", HTML comments aside.
-- A heading carries `<!-- omit from toc -->` at its end to stay out of the list.
+- The TOC heading is the first heading reading "Table of Contents", HTML comments aside.
+- A heading carries `<!-- omit from toc -->` at its end, or alone on the line above it, to stay out.
 - Every H1 and every heading above the TOC heading, itself included, carries the marker.
 - A heading after the TOC heading at an included level carries none.
 - The list holds each unmarked heading after the TOC heading within the included levels.
+- Only the list directly after the TOC heading is rewritten, and other content there stays.
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ import json
 import re
 import unicodedata
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
+
+from markdown_it import MarkdownIt
 
 DEFAULT_LEVELS = (2, 3)
 TOC_TITLE = "table of contents"
@@ -30,24 +33,40 @@ BOM = b"\xef\xbb\xbf"
 WORKSPACE_KEY = "markdown.extension.toc.levels"
 RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 
-ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
-CLOSING_HASHES = re.compile(r"(?:^|[ \t]+)#+$")
+MARKDOWN = MarkdownIt("commonmark")
 COMMENT = re.compile(r"<!--.*?-->")
 OMIT_AT_END = re.compile(r"<!--\s*omit\s+(from|in)\s+toc\s*-->\s*$", re.IGNORECASE)
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+OMIT_ALONE = re.compile(r"<!--\s*omit\s+(from|in)\s+toc\s*-->", re.IGNORECASE)
 LINK = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
-TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
+LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
+# What github-slugger keeps, besides a hyphen and a space.
+SLUG_CATEGORIES = frozenset({"Nd", "Nl", "Pc"})
 
 
 class Heading(NamedTuple):
-    """One ATX heading outside a fence, its line 1-based."""
+    """One top-level heading, its line 1-based and the rest 0-based line indexes."""
 
     line: int
     level: int
     raw: str
+    plain: str
     omitted: bool
-    legacy_marker: bool
+    legacy: bool
+    inline: bool
+    atx: bool
+    edit_line: int
+    above_line: int | None
+    above_legacy: bool
+
+
+class Parsed(NamedTuple):
+    """The headings of a file, where its TOC heading ends, and its list's lines if it has one."""
+
+    headings: list[Heading]
+    toc_at: int | None
+    head_end: int
+    list_span: tuple[int, int] | None
 
 
 class Finding(NamedTuple):
@@ -57,43 +76,79 @@ class Finding(NamedTuple):
     message: str
 
 
-def fence_state(line: str, open_fence: tuple[str, int] | None) -> tuple[str, int] | None:
-    """The fence still open after `line`, given the one open before it."""
-    m = FENCE.match(line)
-    if m is None:
-        return open_fence
-    marks, rest = m.group(1), m.group(2)
-    if open_fence is None:
-        # A backtick fence cannot carry a backtick in its info string.
-        return None if marks[0] == "`" and "`" in rest else (marks[0], len(marks))
-    closes = marks[0] == open_fence[0] and len(marks) >= open_fence[1] and not rest.strip()
-    return None if closes else open_fence
+def plain_text(children: list[Any]) -> str:
+    """The rendered text of inline tokens, as a browser shows it, and without raw HTML."""
+    out: list[str] = []
+    for child in children:
+        if child.type in ("text", "text_special", "code_inline"):
+            out.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            out.append(" ")
+        elif child.type == "image":
+            out.append(plain_text(child.children or []))
+    return "".join(out).strip()
+
+
+def parse(lines: list[str]) -> Parsed:
+    """Every top-level heading of `lines`, setext ones included, and the TOC list after its heading."""
+    source = list(lines)
+    if source and source[0] == "---":
+        # Front matter reads as a setext heading to the parser, so its lines are blanked.
+        for j in range(1, len(source)):
+            if source[j] in ("---", "..."):
+                source[: j + 1] = [""] * (j + 1)
+                break
+    tokens = MARKDOWN.parse("\n".join(source))
+    alone: dict[int, tuple[int, bool]] = {}
+    found: list[Heading] = []
+    opens: list[int] = []
+    for i, token in enumerate(tokens):
+        if token.level != 0 or token.map is None:
+            continue
+        if token.type == "html_block":
+            m = OMIT_ALONE.fullmatch(token.content.strip())
+            if m:
+                alone[token.map[1]] = (token.map[0], m.group(1).lower() == "in")
+        elif token.type == "heading_open":
+            inline = tokens[i + 1]
+            raw = inline.content.replace("\n", " ").strip()
+            marker = OMIT_AT_END.search(raw)
+            above = alone.get(token.map[0])
+            atx = token.markup.startswith("#")
+            found.append(
+                Heading(
+                    token.map[0] + 1,
+                    int(token.tag[1]),
+                    raw,
+                    plain_text(inline.children or []),
+                    marker is not None or above is not None,
+                    (marker is not None and marker.group(1).lower() == "in")
+                    or (above is not None and above[1]),
+                    marker is not None,
+                    atx,
+                    token.map[0] if atx else token.map[1] - 2,
+                    above[0] if above else None,
+                    above is not None and above[1],
+                )
+            )
+            opens.append(i)
+    index = toc_index(found)
+    if index is None:
+        return Parsed(found, None, 0, None)
+    after = next((t for t in tokens[opens[index] + 3 :] if t.level == 0 and t.map), None)
+    span = None
+    if after is not None and after.type in LIST_OPENERS and after.map is not None:
+        start, end = after.map
+        while end > start and not lines[end - 1].strip():
+            end -= 1
+        span = (start, end)
+    head_map = tokens[opens[index]].map
+    return Parsed(found, index, head_map[1] if head_map else 0, span)
 
 
 def headings(lines: list[str]) -> list[Heading]:
-    """Every ATX heading in `lines` that is not inside a fenced code block."""
-    out: list[Heading] = []
-    open_fence: tuple[str, int] | None = None
-    for number, line in enumerate(lines, 1):
-        was_open = open_fence is not None
-        open_fence = fence_state(line, open_fence)
-        if was_open or open_fence is not None:
-            continue
-        m = ATX.match(line)
-        if m is None:
-            continue
-        body = CLOSING_HASHES.sub("", m.group(2) or "").rstrip()
-        marker = OMIT_AT_END.search(body)
-        out.append(
-            Heading(
-                number,
-                len(m.group(1)),
-                body,
-                marker is not None,
-                marker is not None and marker.group(1).lower() == "in",
-            )
-        )
-    return out
+    """Every top-level heading in `lines`."""
+    return parse(lines).headings
 
 
 def entry_text(heading: Heading) -> str:
@@ -103,13 +158,12 @@ def entry_text(heading: Heading) -> str:
 
 def slug_base(heading: Heading) -> str:
     """The GitHub anchor of a heading before any duplicate suffix."""
-    text = TAG.sub("", entry_text(heading))
-    text = text.replace("`", "").replace("*", "")
-    text = re.sub(r"(?<!\w)_+(.+?)_+(?!\w)", r"\1", text).lower()
     kept = [
         c
-        for c in text
-        if c in "- _" or unicodedata.category(c)[0] in "LMN" or unicodedata.category(c) == "Pc"
+        for c in heading.plain.lower()
+        if c in "- "
+        or unicodedata.category(c)[0] in "LM"
+        or unicodedata.category(c) in SLUG_CATEGORIES
     ]
     return "".join(kept).replace(" ", "-")
 
@@ -139,21 +193,36 @@ def toc_index(found: list[Heading]) -> int | None:
 
 
 def expected_entries(found: list[Heading], index: int, levels: tuple[int, int]) -> list[str]:
-    """The list lines owed after the TOC heading at `index`."""
+    """The list lines owed after the TOC heading at `index`.
+
+    Indentation counts from the shallowest level listed, so a document with no H2 starts flush.
+    """
     anchors = slugs(found)
     low, high = levels
+    listed = [
+        i for i, h in enumerate(found) if i > index and low <= h.level <= high and not h.omitted
+    ]
+    base = max([low, min((found[i].level for i in listed), default=low)])
     return [
-        f"{'  ' * (h.level - low)}- [{entry_text(h)}](#{anchors[i]})"
-        for i, h in enumerate(found)
-        if i > index and low <= h.level <= high and not h.omitted
+        f"{'  ' * (found[i].level - base)}- [{entry_text(found[i])}](#{anchors[i]})" for i in listed
     ]
 
 
-def region(lines: list[str], found: list[Heading], index: int) -> tuple[int, int]:
-    """The 0-based slice of `lines` after the TOC heading and before the next heading."""
-    start = found[index].line
-    end = found[index + 1].line - 1 if index + 1 < len(found) else len(lines)
-    return start, end
+def laid_out(lines: list[str], parsed: Parsed, levels: tuple[int, int]) -> list[str]:
+    """`lines` with only the TOC list replaced, one blank line on each side, or inserted if absent."""
+    if parsed.toc_at is None:
+        return lines
+    entries = expected_entries(parsed.headings, parsed.toc_at, levels)
+    end = parsed.list_span[1] if parsed.list_span else parsed.head_end
+    rest = lines[end:]
+    while rest and not rest[0].strip():
+        rest = rest[1:]
+    out = lines[: parsed.head_end]
+    if entries:
+        out += ["", *entries]
+    if rest:
+        out += ["", *rest]
+    return out
 
 
 def check_lines(
@@ -165,14 +234,14 @@ def check_lines(
 
     `require` makes a missing TOC heading a finding, for a repository's root README.
     """
-    found = headings(lines)
-    index = toc_index(found)
+    parsed = parse(lines)
+    found, index = parsed.headings, parsed.toc_at
     if index is None:
         return [Finding(1, "README.md carries no Table of Contents heading")] if require else []
     out: list[Finding] = []
     low, high = levels
     for i, h in enumerate(found):
-        if h.legacy_marker:
+        if h.legacy:
             out.append(
                 Finding(h.line, "use <!-- omit from toc --> rather than <!-- omit in toc -->")
             )
@@ -184,33 +253,27 @@ def check_lines(
             )
         elif i > index and h.level > 1 and low <= h.level <= high and h.omitted:
             out.append(Finding(h.line, f"heading at an included level must not carry {OMIT}"))
-    start, end = region(lines, found, index)
-    want = want_region(expected_entries(found, index, levels), end == len(lines))
-    if lines[start:end] != want:
-        out.append(
-            Finding(found[index].line, "Table of Contents is stale, run markdown_toc.py --fix")
-        )
+    if laid_out(lines, parsed, levels) != lines:
+        out.append(Finding(found[index].line, "Table of Contents is stale, run toc_lint.py --fix"))
     return out
 
 
-def want_region(entries: list[str], at_end: bool) -> list[str]:
-    """The lines owed between the TOC heading and the next heading, or the end of the file."""
-    if not entries:
-        return [] if at_end else [""]
-    return ["", *entries] if at_end else ["", *entries, ""]
+def check_text(
+    text: str, levels: tuple[int, int] = DEFAULT_LEVELS, require: bool = False
+) -> list[Finding]:
+    """The findings for a file's text, the one entry point the CLI, the gate, and the audit share."""
+    return check_lines(split_text(text)[0], levels, require)
 
 
 def check(
     data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS, require: bool = False
 ) -> list[Finding]:
     """The findings for a file's bytes."""
-    lines, _ = split(data)
-    return check_lines(lines, levels, require)
+    return check_text(data.removeprefix(BOM).decode("utf-8"), levels, require)
 
 
-def split(data: bytes) -> tuple[list[str], str]:
-    """The lines of `data` without endings, and the ending the file uses."""
-    text = data.removeprefix(BOM).decode("utf-8")
+def split_text(text: str) -> tuple[list[str], str]:
+    """The lines of `text` without endings, and the ending the file uses."""
     eol = "\r\n" if "\r\n" in text else "\n"
     lines = text.split("\n")
     if lines and lines[-1] == "":
@@ -218,27 +281,48 @@ def split(data: bytes) -> tuple[list[str], str]:
     return [line.removesuffix("\r") for line in lines], eol
 
 
-def fix_markers(lines: list[str], levels: tuple[int, int]) -> list[str]:
-    """`lines` with each omit marker added, respelled, or removed where the rules say.
+def split(data: bytes) -> tuple[list[str], str]:
+    """The lines of `data` without endings, and the ending the file uses."""
+    return split_text(data.removeprefix(BOM).decode("utf-8"))
 
-    Only the heading lines change, so the line numbers of every heading stay as they were.
-    """
-    found = headings(lines)
-    index = toc_index(found)
+
+def fix_markers(lines: list[str], levels: tuple[int, int]) -> list[str]:
+    """`lines` with each omit marker added, respelled, or removed where the rules say."""
+    parsed = parse(lines)
+    index = parsed.toc_at
     if index is None:
         return lines
     low, high = levels
-    out = list(lines)
-    for i, h in enumerate(found):
+    edits: dict[int, str | None] = {}
+    for i, h in enumerate(parsed.headings):
         hashes = "#" * h.level
+        text = lines[h.edit_line]
         if h.level == 1 or i <= index:
+            if h.above_line is not None and h.above_legacy:
+                edits[h.above_line] = OMIT
             if not h.omitted:
-                out[h.line - 1] = f"{hashes} {h.raw} {OMIT}".replace("#  ", "# ", 1).rstrip()
-            elif h.legacy_marker:
-                out[h.line - 1] = f"{hashes} {OMIT_AT_END.sub(OMIT, h.raw)}"
+                edits[h.edit_line] = (
+                    " ".join(p for p in (hashes, h.raw, OMIT) if p)
+                    if h.atx
+                    else f"{text.rstrip()} {OMIT}"
+                )
+            elif h.inline and h.legacy:
+                edits[h.edit_line] = (
+                    " ".join(p for p in (hashes, OMIT_AT_END.sub(OMIT, h.raw)) if p)
+                    if h.atx
+                    else OMIT_AT_END.sub(OMIT, text.rstrip())
+                )
         elif low <= h.level <= high and h.omitted:
-            out[h.line - 1] = f"{hashes} {OMIT_AT_END.sub('', h.raw).rstrip()}".rstrip()
-    return out
+            if h.above_line is not None:
+                edits[h.above_line] = None
+            if h.inline:
+                cut = OMIT_AT_END.sub("", h.raw).rstrip()
+                edits[h.edit_line] = (
+                    " ".join(p for p in (hashes, cut) if p)
+                    if h.atx
+                    else OMIT_AT_END.sub("", text).rstrip()
+                )
+    return [edits.get(n, line) for n, line in enumerate(lines) if edits.get(n, line) is not None]  # type: ignore[misc]
 
 
 def fix(data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS) -> bytes:
@@ -247,15 +331,9 @@ def fix(data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS) -> bytes:
     A file with no TOC heading comes back unchanged.
     """
     lines, eol = split(data)
-    lines = fix_markers(lines, levels)
-    found = headings(lines)
-    index = toc_index(found)
-    if index is None:
-        return data
-    start, end = region(lines, found, index)
-    new = want_region(expected_entries(found, index, levels), end == len(lines))
-    out = [*lines[:start], *new, *lines[end:]]
-    if out == split(data)[0]:
+    marked = fix_markers(lines, levels)
+    out = laid_out(marked, parse(marked), levels)
+    if out == lines:
         return data
     final = data.endswith(b"\n")
     body = eol.join(out) + (eol if final else "")

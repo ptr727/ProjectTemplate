@@ -93,6 +93,7 @@ RECORD = (
 )
 RAISE = b"raise RuntimeError('gate crashed')\n"
 DATA_PATH = ".github/actions/prose-gate/prose-gate.json"
+TOC_PATH = ".github/actions/prose-gate/markdown_toc.py"
 RATE_LIMITED = urllib.error.HTTPError("u", 403, "rate limit", {}, None)  # type: ignore[arg-type]
 ENV_KEYS = ("PROSE_GATE_PROVENANCE", "GH_TOKEN", "GITHUB_TOKEN")
 
@@ -207,9 +208,10 @@ class ProvenanceTests(unittest.TestCase):
                 self.assertIn(cause, line)
                 self.assertIn("git ls-remote exit 128", line)
                 self.assertEqual(line.count("\n"), 1, line)
-                self.assertTrue(self.urls()[-2].endswith(f"/main/{DATA_PATH}"), self.urls())
+                self.assertTrue(self.urls()[-3].endswith(f"/main/{DATA_PATH}"), self.urls())
+                self.assertTrue(self.urls()[-2].endswith(f"/main/{TOC_PATH}"), self.urls())
                 self.assertTrue(self.urls()[-1].endswith(f"/main/{PROSE_PATH}"), self.urls())
-                self.assertEqual(len(self.urls()), 5, self.urls())
+                self.assertEqual(len(self.urls()), 7, self.urls())
 
     def test_git_fallback_pins_the_script_and_its_data_to_one_commit(self) -> None:
         """A rate-limited API lookup still fetches both files at one commit, so they pair."""
@@ -221,6 +223,7 @@ class ProvenanceTests(unittest.TestCase):
             fetched,
             [
                 f"{hub.HUB_RAW_BASE}/{GIT_SHA}/{DATA_PATH}",
+                f"{hub.HUB_RAW_BASE}/{GIT_SHA}/{TOC_PATH}",
                 f"{hub.HUB_RAW_BASE}/{GIT_SHA}/{PROSE_PATH}",
             ],
         )
@@ -251,7 +254,7 @@ class ProvenanceTests(unittest.TestCase):
     def test_a_pinned_commit_is_fetched_once(self) -> None:
         self.run_main()
         fetched = [u for u in self.urls() if u != hub.HUB_MAIN_SHA_URL]
-        self.assertEqual(len(fetched), 2)
+        self.assertEqual(len(fetched), 3)
 
     def test_git_fallback_is_not_run_when_the_api_resolves(self) -> None:
         self.assertEqual(self.run_main(), RESOLVED)
@@ -296,7 +299,8 @@ class ProvenanceTests(unittest.TestCase):
         """The gate reads its data file beside itself, so a single-file fetch cannot run it."""
         self.run_main()
         data = ".github/actions/prose-gate/prose-gate.json"
-        self.assertTrue(self.urls()[-2].endswith(f"/{SHA}/{data}"), self.urls())
+        self.assertTrue(self.urls()[-3].endswith(f"/{SHA}/{data}"), self.urls())
+        self.assertTrue(self.urls()[-2].endswith(f"/{SHA}/{TOC_PATH}"), self.urls())
 
     def test_the_script_runs_through_uv_with_no_project(self) -> None:
         """A project sync would write a lock file and an environment into the caller's tree."""
