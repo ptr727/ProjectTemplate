@@ -54,9 +54,19 @@ sys.exit(subprocess.run(["jq", "-rc", expr], input=json.dumps(response["json"]),
 
 
 def check_run(
-    name: str, status: str = "completed", conclusion: str | None = "success", run_id: int = 1
+    name: str,
+    status: str = "completed",
+    conclusion: str | None = "success",
+    run_id: int = 1,
+    app_id: int = 1,
 ) -> dict[str, Any]:
-    return {"id": run_id, "name": name, "status": status, "conclusion": conclusion}
+    return {
+        "id": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"id": app_id},
+    }
 
 
 def runs(*checks: dict[str, Any]) -> dict[str, Any]:
@@ -327,6 +337,15 @@ class MergeStepCase(unittest.TestCase):
         result, calls = self.merge(UNREQUIRED, [runs(check_run("Lint job", run_id=2), failed)])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(1, len(self.merges(calls)))
+
+    def test_a_passing_run_of_another_app_does_not_hide_a_failed_one(self) -> None:
+        failed = check_run("Lint job", conclusion="failure", run_id=1, app_id=1)
+        result, calls = self.merge(
+            UNREQUIRED, [runs(check_run("Lint job", run_id=2, app_id=2), failed)]
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Lint job (failure)", result.stdout + result.stderr)
+        self.assertEqual(0, len(self.merges(calls)))
 
     def test_a_pull_request_closed_during_the_merge_retry_ends_without_failing(self) -> None:
         refused = {"error": "GraphQL: Pull request is closed"}
