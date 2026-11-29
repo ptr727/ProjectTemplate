@@ -1,4 +1,4 @@
-# Hub-Hosted Reusable Workflows (Hub-Only)
+# Hub-Hosted Reusable Workflows (Hub-Only) <!-- omit from toc -->
 
 The design for moving the fleet's standard GitHub Actions workflows out of every repo and into the hub, once. They become reusable workflows a downstream repo reaches rather than carries. This doc is **hub-only** and is not carried downstream. It states the target model, the hook contract, and the pin and secrets policy. It also states the staged rollout with its completion state, and the measurement that tracks the burn-down. [GOVERNANCE.md "Hub-Hosted Tooling"][governance-hub-hosted-tooling] is the law this doc applies to workflows. [WORKFLOW.md][workflow] keeps the CI/CD contract every hosted workflow still has to satisfy.
 
@@ -644,17 +644,24 @@ jobs:
       contents: read
       actions: write
     steps:
+      # The checkout comes first because it empties a workspace holding no repository, which would delete the download.
+      - name: Checkout global.json step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /global.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Download build artifacts step
         id: download
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: nuget-build-${{ github.ref_name }}
           path: ./nuget
-      # This job checks out nothing, so no global.json selects the line, and dotnet nuget push runs the same on every SDK line.
+      # Only global.json is read, so the job installs the repository's own SDK line rather than a literal that lags it.
       - name: Setup .NET SDK step
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.x
+          global-json-file: global.json
       # Trades the GitHub OIDC token for a short-lived NuGet key, so there is no stored API key.
       - name: NuGet login step
         id: nuget-login

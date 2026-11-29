@@ -1,4 +1,4 @@
-# Token Efficiency Plan
+# Token Efficiency Plan <!-- omit from toc -->
 
 The rollout plan for [issue #766][issue-766], optimizing the fleet instruction set for effective
 token cost and behavioral accuracy. The objectives come from the issue and its maintainer
@@ -24,7 +24,17 @@ only trustworthy while that rule holds.
 - [Gap Analysis](#gap-analysis)
 - [Rollout Plan](#rollout-plan)
 - [Phased Delivery](#phased-delivery)
+  - [Phase 0: First Structural Reduction (complete)](#phase-0-first-structural-reduction-complete)
+  - [Phase 1: Baseline and Benchmark](#phase-1-baseline-and-benchmark)
+  - [Phase 2: Skill Body Progressive Disclosure](#phase-2-skill-body-progressive-disclosure)
+  - [Phase 3: Copilot Runbook Reduction](#phase-3-copilot-runbook-reduction)
+  - [Phase 4: Downstream and Provider Measurement](#phase-4-downstream-and-provider-measurement)
+  - [Phase 5: Skill Description Compression](#phase-5-skill-description-compression)
+  - [Phase 6: AGENTS.md Reduction Decision](#phase-6-agentsmd-reduction-decision)
+  - [Phase 7: Skill Boundary Review](#phase-7-skill-boundary-review)
 - [Metrics](#metrics)
+  - [Baseline at 5b8e008](#baseline-at-5b8e008)
+  - [Re-measure Log](#re-measure-log)
 - [Findings Register](#findings-register)
 - [Non-Goals and Invariants](#non-goals-and-invariants)
 

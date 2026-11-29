@@ -143,6 +143,7 @@ NO_REQUIRED_ARGUMENT = frozenset(
         "scripts/skills_install.ps1",
         "scripts/skills_install.py",
         "scripts/skills_install.sh",
+        "scripts/toc_lint.py",
         "spec/audit.py",
         "spec/fidelity_honesty.py",
         "spec/validate.py",

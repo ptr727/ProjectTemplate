@@ -1,7 +1,10 @@
 """The audit's Markdown reading and its README checks, read with markdown-it-py."""
 
+import functools
+import importlib.util
 import itertools
 import json
+import pathlib
 import re
 import urllib.error
 import urllib.parse
@@ -11,6 +14,211 @@ import fidelity_text
 import markdown_it
 import validate
 from fidelity_text import extract_section, normalize, section_key, strip_sections
+
+TOC_CORE = (
+    pathlib.Path(__file__).resolve().parents[1]
+    / ".github"
+    / "actions"
+    / "prose-gate"
+    / "markdown_toc.py"
+)
+
+
+VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
+
+WORKSPACE_FRAGMENTS = (
+    ("base.jsonc", "*"),
+    ("dotnet.jsonc", ["csharp"]),
+    ("python.jsonc", ["python"]),
+    ("docker.jsonc", ["docker"]),
+)
+
+
+@functools.cache
+def toc_core():
+    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate."""
+    spec = importlib.util.spec_from_file_location("markdown_toc_core", TOC_CORE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def toc_findings(path, text, levels):
+    """`(line, message)` for each Table of Contents finding in one Markdown file, README.md at the root requiring one."""
+    return [
+        (f.line, f.message)
+        for f in toc_core().check_text(text, levels, require=path == "README.md")
+    ]
+
+
+def root_workspaces(run, gh):
+    """The root `*.code-workspace` file names on the ground-truth branch, sorted, listed once per run."""
+    if not hasattr(run, "workspace_names"):
+        listing = gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
+        run.workspace_names = sorted(
+            it["name"]
+            for it in listing
+            if isinstance(it, dict) and it.get("name", "").endswith(".code-workspace")
+        )
+    return run.workspace_names
+
+
+def markdown_toc_findings(run, gh):
+    """Each Markdown file with a Table of Contents heading keeps its list current and its omit markers placed."""
+    if run.tree is None:
+        return []
+    core = toc_core()
+    levels = core.DEFAULT_LEVELS
+    for name in root_workspaces(run, gh)[:1]:
+        levels = core.levels_from_workspace(run.read_text(name))
+    findings = []
+    for path in sorted(p for p in run.tree if p.endswith(".md")):
+        text = run.docs.get(path) or run.read_text(path)
+        if text is None:
+            findings.append(run.unread("markdown", path, "check its Table of Contents"))
+            continue
+        findings.extend(
+            ("LETTER", f"markdown: {path}:{line}: {message}")
+            for line, message in toc_findings(path, text, levels)
+        )
+    return findings
+
+
+def fragment_requirements(fragment_text):
+    """`(settings, recommendations)` a parsed workspace fragment asks for, each empty where it asks for none."""
+    doc = toc_core().workspace_settings(fragment_text)
+    if doc is None:
+        raise ValueError("a workspace fragment does not parse as JSON with comments")
+    return doc.get("settings", {}), doc.get("extensions", {}).get("recommendations", [])
+
+
+def missing_settings(want, have, path=""):
+    """Each key path of `want` that `have` lacks or holds a different value for, nested objects compared as subsets."""
+    if not isinstance(want, dict):
+        return (
+            []
+            if json.dumps(have, sort_keys=True) == json.dumps(want, sort_keys=True)
+            else [(path, want)]
+        )
+    if not isinstance(have, dict):
+        return [(path, want)]
+    out = []
+    for key, value in want.items():
+        sub = f"{path}[{json.dumps(key)}]"
+        if key in have:
+            out.extend(missing_settings(value, have[key], sub))
+        elif isinstance(value, dict) and value:
+            out.extend(missing_settings(value, {}, sub))
+        else:
+            out.append((sub, value))
+    return out
+
+
+def checkout_fragment(rel_path):
+    """The text of one hub file in this checkout, or None where it is absent.
+
+    The tests and selftest read through it in place of the hub's main.
+    """
+    path = VSCODE_FRAGMENTS.parents[2] / rel_path
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def workspace_fragment_findings(
+    text, sel, applies, read_fragment=checkout_fragment, unreadable=None
+):
+    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
+
+    A fragment the reader returns no text for, or whose text does not parse, is added to `unreadable` and skipped.
+    Without that list it raises `ValueError` naming the fragment.
+    """
+    doc = toc_core().workspace_settings(text)
+    if doc is None:
+        return ["the workspace file does not parse as JSON with comments"]
+    settings = doc.get("settings")
+    settings = settings if isinstance(settings, dict) else {}
+    extensions = doc.get("extensions")
+    recommended = extensions.get("recommendations") if isinstance(extensions, dict) else None
+    have_ext = (
+        {r.lower() for r in recommended if isinstance(r, str)}
+        if isinstance(recommended, list)
+        else set()
+    )
+    out = []
+    for name, applies_to in WORKSPACE_FRAGMENTS:
+        if not applies(applies_to, sel):
+            continue
+        fragment = read_fragment(f"catalog/snippets/vscode/{name}")
+        try:
+            if fragment is None:
+                raise ValueError("the hub returned no text")
+            want_settings, want_ext = fragment_requirements(fragment)
+        except ValueError as e:
+            if unreadable is None:
+                raise ValueError(f"the {name} workspace fragment is unreadable: {e}") from e
+            if name not in unreadable:
+                unreadable.append(name)
+            continue
+        for path, value in missing_settings(want_settings, settings):
+            out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
+        out.extend(
+            f"extensions.recommendations must list {ext} (from {name})"
+            for ext in want_ext
+            if ext.lower() not in have_ext
+        )
+    return out
+
+
+def workspace_fragment_run_findings(run, gh, applies, read_fragment):
+    """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
+    findings = []
+    unreadable = []
+    for ws_name in root_workspaces(run, gh):
+        ws_text = run.read_text(ws_name)
+        if ws_text is None:
+            findings.append(
+                run.unread("markdown", ws_name, "check it against the workspace fragments")
+            )
+            continue
+        whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment, unreadable)
+        findings.extend(("LETTER", f"markdown: {ws_name}: {why}") for why in whys)
+    findings.extend(
+        (
+            "DRIFT",
+            f"markdown: the {name} workspace fragment is unreadable from the hub (spec error?)",
+        )
+        for name in unreadable
+    )
+    return findings
+
+
+def toc_selftest_cases():
+    """Selftest cases for the Table of Contents checks, as `(label, got, want)` rows."""
+    omit = "<!-- omit from toc -->"
+    stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
+    base_text = (VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8")
+    base_settings, base_recommendations = fragment_requirements(base_text)
+    base = json.dumps(toc_core().workspace_settings(base_text))
+
+    def only_base(applies_to, sel):
+        return applies_to == "*"
+
+    return [
+        (
+            "a stale Table of Contents",
+            toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
+            [(3, "Table of Contents is stale, run toc_lint.py --fix")],
+        ),
+        (
+            "a workspace missing the base fragment",
+            len(workspace_fragment_findings("{}", set(), only_base)),
+            len(missing_settings(base_settings, {})) + len(base_recommendations),
+        ),
+        (
+            "a workspace carrying the base fragment",
+            workspace_fragment_findings(base, set(), only_base),
+            [],
+        ),
+    ]
 
 
 def docker_hub_description(slug):
@@ -434,37 +642,59 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-# A tool row is read as text for its reference name, with the outer pipes optional as GitHub's Markdown makes them.
-_TOOL_ROW = re.compile(r"^\|?\s*\[([^\]]+)\]\[([^\]]+)\]\s*\|\s*([^|]*?)\s*(?:\||$)")
+_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
 
-_TOOL_BULLET = re.compile(r"^[-*]\s*\[([^\]]+)\]\[([^\]]+)\]\s*(.*)$")
+_TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 
 
 def third_party_tool_findings(text, catalog):
-    """A repo's 3rd Party Tools entries against the shared catalog in spec/third-party-tools.json."""
+    """A repo's 3rd Party Tools entries against the fleet bullet form and the shared catalog in spec/third-party-tools.json."""
     body = readme_region(text, "3rd Party Tools")
     if body is None:
         return []  # the absent section is already one finding from readme_section_findings
+    tokens = _MD.parse(body)
+    if any(tok.type == "table_open" for tok in tokens):
+        return [
+            (
+                "LETTER",
+                "readme: 3rd Party Tools is a table where the fleet form is a bullet list, `- [Name][name-link]: Description.` - one shape everywhere lets a reader and a copy between repos skip translating (spec/readme-structure.md)",
+            )
+        ]
     declared = {t["name"].lower(): t for t in catalog["tools"]}
     defs = reference_table(text)
     findings = []
     listed = []
-    in_head = False
-    for tok in _MD.parse(body):
-        if tok.type in ("thead_open", "thead_close"):
-            in_head = tok.type == "thead_open"
-        elif in_head and tok.type == "inline" and tok.content.strip().lower() == "license":
+    lines = body.split("\n")
+    items = [tok for tok in tokens if tok.type == "list_item_open"]
+    for tok in items:
+        ln = lines[tok.map[0]]
+        own_end = min(
+            [t.map[0] for t in items if tok.map[0] < t.map[0] < tok.map[1]] or [tok.map[1]]
+        )
+        one_line = sum(1 for x in lines[tok.map[0] : own_end] if x.strip()) == 1
+        nested = any(t.map[0] < tok.map[0] < t.map[1] for t in items)
+        m = _TOOL_ENTRY.match(ln.rstrip()) if not nested and one_line else None
+        if m and not validate.is_sentence(m.group(3)):
+            m = None
+        if not m:
+            why = (
+                "is nested inside another item"
+                if nested
+                else "spans more than one line"
+                if not one_line
+                else "differs from the exact form, a hyphen and one space, the reference link, a colon and one space, then a description opening with a capital and closing with a full stop"
+            )
+            link = _TOOL_LINK.match(ln)
+            if link and not nested:
+                listed.append(link.group(1))
             findings.append(
                 (
                     "LETTER",
-                    "readme: 3rd Party Tools carries a License column - a license belongs to the dependency and is authoritative at its source, so restating it adds a maintenance obligation and no information (spec/readme-structure.md)",
+                    f"readme: 3rd Party Tools entry `{ln.rstrip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
                 )
             )
-    for ln in body.split("\n"):
-        m = _TOOL_ROW.match(ln.strip()) or _TOOL_BULLET.match(ln.strip())
-        if not m:
             continue
-        name, ref, desc = m.group(1), m.group(2), m.group(3).strip(" -:")
+        name, ref, desc = m.group(1), m.group(2), m.group(3)
         listed.append(name)
         want = declared.get(name.lower())
         if want is None:
@@ -478,13 +708,19 @@ def third_party_tool_findings(text, catalog):
                 )
             )
         if desc != want["description"]:
-            shown = f"'{desc}'" if desc else "no description"
             findings.append(
                 (
                     "LETTER",
-                    f"readme: 3rd Party Tools describes {name} as {shown} where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)",
+                    f"readme: 3rd Party Tools describes {name} as '{desc}' where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)",
                 )
             )
+    if not listed and not findings:
+        return [
+            (
+                "LETTER",
+                "readme: 3rd Party Tools holds no entries - the section is a bullet list of tools, `- [Name][name-link]: Description.`, not prose about them (spec/readme-structure.md)",
+            )
+        ]
     # Ordering covers every tool listed, not only the cataloged ones, since a reader scans the whole list.
     if listed != sorted(listed, key=str.lower):
         first = next(
