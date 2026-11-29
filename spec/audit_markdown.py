@@ -533,37 +533,59 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-# A tool row is read as text for its reference name, with the outer pipes optional as GitHub's Markdown makes them.
-_TOOL_ROW = re.compile(r"^\|?\s*\[([^\]]+)\]\[([^\]]+)\]\s*\|\s*([^|]*?)\s*(?:\||$)")
+_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
 
-_TOOL_BULLET = re.compile(r"^[-*]\s*\[([^\]]+)\]\[([^\]]+)\]\s*(.*)$")
+_TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 
 
 def third_party_tool_findings(text, catalog):
-    """A repo's 3rd Party Tools entries against the shared catalog in spec/third-party-tools.json."""
+    """A repo's 3rd Party Tools entries against the fleet bullet form and the shared catalog in spec/third-party-tools.json."""
     body = readme_region(text, "3rd Party Tools")
     if body is None:
         return []  # the absent section is already one finding from readme_section_findings
+    tokens = _MD.parse(body)
+    if any(tok.type == "table_open" for tok in tokens):
+        return [
+            (
+                "LETTER",
+                "readme: 3rd Party Tools is a table where the fleet form is a bullet list, `- [Name][name-link]: Description.` - one shape everywhere lets a reader and a copy between repos skip translating (spec/readme-structure.md)",
+            )
+        ]
     declared = {t["name"].lower(): t for t in catalog["tools"]}
     defs = reference_table(text)
     findings = []
     listed = []
-    in_head = False
-    for tok in _MD.parse(body):
-        if tok.type in ("thead_open", "thead_close"):
-            in_head = tok.type == "thead_open"
-        elif in_head and tok.type == "inline" and tok.content.strip().lower() == "license":
+    lines = body.split("\n")
+    items = [tok for tok in tokens if tok.type == "list_item_open"]
+    for tok in items:
+        ln = lines[tok.map[0]]
+        own_end = min(
+            [t.map[0] for t in items if tok.map[0] < t.map[0] < tok.map[1]] or [tok.map[1]]
+        )
+        one_line = sum(1 for x in lines[tok.map[0] : own_end] if x.strip()) == 1
+        nested = any(t.map[0] < tok.map[0] < t.map[1] for t in items)
+        m = _TOOL_ENTRY.match(ln.rstrip()) if not nested and one_line else None
+        if m and not validate.is_sentence(m.group(3)):
+            m = None
+        if not m:
+            why = (
+                "is nested inside another item"
+                if nested
+                else "spans more than one line"
+                if not one_line
+                else "differs from the exact form, a hyphen and one space, the reference link, a colon and one space, then a description opening with a capital and closing with a full stop"
+            )
+            link = _TOOL_LINK.match(ln)
+            if link and not nested:
+                listed.append(link.group(1))
             findings.append(
                 (
                     "LETTER",
-                    "readme: 3rd Party Tools carries a License column - a license belongs to the dependency and is authoritative at its source, so restating it adds a maintenance obligation and no information (spec/readme-structure.md)",
+                    f"readme: 3rd Party Tools entry `{ln.rstrip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
                 )
             )
-    for ln in body.split("\n"):
-        m = _TOOL_ROW.match(ln.strip()) or _TOOL_BULLET.match(ln.strip())
-        if not m:
             continue
-        name, ref, desc = m.group(1), m.group(2), m.group(3).strip(" -:")
+        name, ref, desc = m.group(1), m.group(2), m.group(3)
         listed.append(name)
         want = declared.get(name.lower())
         if want is None:
@@ -577,13 +599,19 @@ def third_party_tool_findings(text, catalog):
                 )
             )
         if desc != want["description"]:
-            shown = f"'{desc}'" if desc else "no description"
             findings.append(
                 (
                     "LETTER",
-                    f"readme: 3rd Party Tools describes {name} as {shown} where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)",
+                    f"readme: 3rd Party Tools describes {name} as '{desc}' where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)",
                 )
             )
+    if not listed and not findings:
+        return [
+            (
+                "LETTER",
+                "readme: 3rd Party Tools holds no entries - the section is a bullet list of tools, `- [Name][name-link]: Description.`, not prose about them (spec/readme-structure.md)",
+            )
+        ]
     # Ordering covers every tool listed, not only the cataloged ones, since a reader scans the whole list.
     if listed != sorted(listed, key=str.lower):
         first = next(
