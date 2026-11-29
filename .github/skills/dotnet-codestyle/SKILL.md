@@ -269,8 +269,9 @@ owns formatting and IDE0055 stays `none`.
    }
    ```
 
-5. **Exceptions**: do not swallow exceptions, either log and rethrow or translate to a
-   domain-specific exception. A catch at the last frame an exception can reach logs or reports it
+5. **Exceptions**: do not swallow exceptions, either log and rethrow or translate them. Translate
+   into a domain-specific exception or, for a cancellation the code itself requested, into a domain
+   result such as a cancelled outcome. A catch at the last frame an exception can reach logs or reports it
    and does not rethrow, since nothing above it can. Such frames are the entry point's final catch,
    a signal handler, the unhandled-exception handler's guards, and a callback reporting a fault,
    per "Interrupts in .NET" and "Unhandled Exceptions in .NET".
