@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import normalizeReference
 
 DEFAULT_LEVELS = (2, 3)
 TOC_TITLE = "table of contents"
@@ -38,6 +39,8 @@ COMMENT = re.compile(r"<!--.*?-->")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
 OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
 LINK = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
+SHORTCUT = re.compile(r"(?<![\]!\\])\[([^\[\]]+)\](?![(\[:])")
+AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
 LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
 LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
 # What github-slugger keeps, besides a hyphen and a space.
@@ -55,6 +58,7 @@ class Heading(NamedTuple):
     legacy: bool
     inline: bool
     atx: bool
+    entry: str
     edit_line: int
     above_line: int | None
     above_legacy: bool
@@ -98,7 +102,9 @@ def parse(lines: list[str]) -> Parsed:
             if source[j] in ("---", "..."):
                 source[: j + 1] = [""] * (j + 1)
                 break
-    tokens = MARKDOWN.parse("\n".join(source))
+    env: dict[str, Any] = {}
+    tokens = MARKDOWN.parse("\n".join(source), env)
+    defined = set(env.get("references", {}))
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []
@@ -127,6 +133,7 @@ def parse(lines: list[str]) -> Parsed:
                     or (above is not None and above[1]),
                     marker is not None,
                     atx,
+                    reduce_links(raw, defined),
                     token.map[0] if atx else token.map[1] - 2,
                     above[0] if above else None,
                     above is not None and above[1],
@@ -179,9 +186,22 @@ def headings(lines: list[str]) -> list[Heading]:
     return parse(lines).headings
 
 
+def reduce_links(raw: str, defined: set[str]) -> str:
+    """Heading source without comments and with each link reduced to its text.
+
+    Inline, full, and collapsed reference links and autolinks always read as links. A shortcut
+    reference reads as one only where the document defines its label, else it is literal text.
+    """
+    text = LINK.sub(r"\1", COMMENT.sub("", raw))
+    text = SHORTCUT.sub(
+        lambda m: m.group(1) if normalizeReference(m.group(1)) in defined else m.group(0), text
+    )
+    return AUTOLINK.sub(r"\1", text).strip()
+
+
 def entry_text(heading: Heading) -> str:
     """The heading text the list shows, without comments, and with each link reduced to its text."""
-    return LINK.sub(r"\1", COMMENT.sub("", heading.raw)).strip()
+    return heading.entry
 
 
 def slug_base(heading: Heading) -> str:

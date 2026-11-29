@@ -286,6 +286,31 @@ class TestFix(unittest.TestCase):
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n# Late {OMIT}\n"
         self.assertEqual(text.encode(), toc.fix(text.encode(), (1, 3)))
 
+    def fixed_once(self, text: str) -> bytes:
+        once = toc.fix(text.encode())
+        self.assertEqual([], toc.check(once))
+        self.assertEqual(once, toc.fix(once))
+        return once
+
+    def test_a_shortcut_reference_link_heading_converges(self) -> None:
+        text = (
+            f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n"
+            "## [1.0.0] - 2026-01-01\n\n## [Plain]\n\n[1.0.0]: https://x.invalid/a\n"
+        )
+        once = self.fixed_once(text).decode()
+        self.assertIn("- [1.0.0 - 2026-01-01](#100---2026-01-01)\n", once)
+        self.assertIn("- [[Plain]](#plain)\n", once)
+
+    def test_a_collapsed_reference_link_heading_converges(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## [Doc][]\n\n[doc]: https://x.invalid/a\n"
+        self.assertIn("- [Doc](#doc)\n", self.fixed_once(text).decode())
+
+    def test_an_autolink_heading_converges(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## See <https://x.invalid/a>\n"
+        self.assertIn(
+            "- [See https://x.invalid/a](#see-httpsxinvalida)\n", self.fixed_once(text).decode()
+        )
+
     def test_one_fix_converges_with_crlf_and_bom(self) -> None:
         text = "# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A <!-- omit in toc -->\n\n## B <!-- omit from toc -->\n"
         data = toc.BOM + text.replace("\n", "\r\n").encode()
