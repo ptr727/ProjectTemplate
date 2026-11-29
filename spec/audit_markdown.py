@@ -434,7 +434,7 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: ([A-Z0-9].*\.)$")
+_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: ([A-Z].*\.)$")
 
 _TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 

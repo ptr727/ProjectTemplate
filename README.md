@@ -324,8 +324,8 @@ The third-party tools, libraries, and actions this project depends on.
 - [cspell][cspell-link]: Spell checker.
 - [Docker][docker-link]: Container build and runtime platform.
 - [Docker Hub Description][docker-hub-description-link]: GitHub action that publishes a Docker Hub repository overview.
-- [EditorConfig][editorconfig-link]: EditorConfig file parser for Python.
 - [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
+- [editorconfig-core-py][editorconfig-core-py-link]: EditorConfig file parser for Python.
 - [GH Release][gh-release-link]: GitHub action that creates a release.
 - [GitHub Actions][github-actions-link]: CI and automation runner.
 - [GitHub CLI][github-cli-link]: Command-line client for GitHub.
@@ -447,7 +447,7 @@ Licensed under the [MIT License][license]\
 [docker-hub-description-link]: https://github.com/marketplace/actions/docker-hub-description
 [docker-link]: https://www.docker.com/
 [editorconfig-checker-link]: https://github.com/editorconfig-checker/editorconfig-checker
-[editorconfig-link]: https://github.com/editorconfig/editorconfig-core-py
+[editorconfig-core-py-link]: https://github.com/editorconfig/editorconfig-core-py
 [gh-release-link]: https://github.com/marketplace/actions/gh-release
 [github-actions-link]: https://github.com/actions
 [github-cli-link]: https://cli.github.com/
