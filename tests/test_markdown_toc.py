@@ -17,6 +17,8 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "toc_lint.py"
@@ -455,6 +457,212 @@ class TestWorkspace(unittest.TestCase):
         )
         self.assertEqual([], toc.workspace_findings(good))
         self.assertEqual(1, len(toc.workspace_findings("{")))
+
+
+class TestWorkspaceFragments(unittest.TestCase):
+    """The audit's workspace check, run against constructed workspace texts and the hub's own fragments."""
+
+    audit: ModuleType
+    md: ModuleType
+    base: dict[str, Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        sys.path.insert(0, str(REPO / "spec"))
+        try:
+            import audit
+            import audit_markdown
+        finally:
+            sys.path.remove(str(REPO / "spec"))
+        cls.audit = audit
+        cls.md = audit_markdown
+        base = (audit_markdown.VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8")
+        cls.base = json.loads(toc.strip_jsonc(base))
+
+    def findings(self, doc: object, *selectors: str, raw: str | None = None) -> list[str]:
+        text = raw if raw is not None else json.dumps(doc)
+        return self.md.workspace_fragment_findings(text, set(selectors), self.audit.applies)
+
+    def leaf_count(self) -> int:
+        def leaves(value: object) -> int:
+            return sum(leaves(v) for v in value.values()) if isinstance(value, dict) else 1
+
+        return leaves(self.base["settings"]) + len(self.base["extensions"]["recommendations"])
+
+    def base_doc(self) -> dict[str, Any]:
+        return json.loads(json.dumps(self.base))
+
+    def test_a_base_only_workspace_conforms(self) -> None:
+        self.assertEqual([], self.findings(self.base_doc(), "docs"))
+
+    def test_a_missing_base_setting_names_the_key_and_fragment(self) -> None:
+        doc = self.base_doc()
+        del doc["settings"]["git.alwaysSignOff"]
+        self.assertEqual(
+            ['settings["git.alwaysSignOff"] must be true (from base.jsonc)'], self.findings(doc)
+        )
+
+    def test_a_differing_value_is_a_finding(self) -> None:
+        doc = self.base_doc()
+        doc["settings"]["markdown.extension.toc.levels"] = "1..6"
+        self.assertEqual(
+            ['settings["markdown.extension.toc.levels"] must be "2..3" (from base.jsonc)'],
+            self.findings(doc),
+        )
+
+    def test_a_missing_recommendation_is_case_insensitive_and_named(self) -> None:
+        doc = self.base_doc()
+        doc["extensions"]["recommendations"] = [
+            r.upper() for r in doc["extensions"]["recommendations"] if "markdown-all" not in r
+        ]
+        self.assertEqual(
+            ["extensions.recommendations must list yzhang.markdown-all-in-one (from base.jsonc)"],
+            self.findings(doc),
+        )
+
+    def test_a_per_type_recommendation_is_owed_only_where_the_type_applies(self) -> None:
+        doc = self.base_doc()
+        self.assertEqual([], self.findings(doc, "docs", "hugo", "source-only"))
+        for selector, fragment, key in (
+            ("docker", "docker.jsonc", "ms-azuretools.vscode-docker"),
+            ("csharp", "dotnet.jsonc", "ms-dotnettools.csdevkit"),
+            ("python", "python.jsonc", "ms-python.python"),
+        ):
+            with self.subTest(selector=selector):
+                got = self.findings(doc, selector)
+                self.assertIn(f"extensions.recommendations must list {key} (from {fragment})", got)
+
+    def test_a_nested_per_type_setting_is_a_subset_comparison(self) -> None:
+        doc = self.base_doc()
+        doc["settings"]["[python]"] = {"editor.formatOnSave": True}
+        got = self.findings(doc, "python")
+        self.assertIn(
+            'settings["[python]"]["editor.defaultFormatter"] must be "charliermarsh.ruff" (from python.jsonc)',
+            got,
+        )
+        self.assertFalse([g for g in got if "formatOnSave" in g])
+
+    def test_a_number_is_not_a_boolean(self) -> None:
+        doc = self.base_doc()
+        doc["settings"]["git.alwaysSignOff"] = 1
+        doc["settings"]["[markdown]"]["files.trimTrailingWhitespace"] = 0
+        self.assertEqual(2, len(self.findings(doc)))
+
+    def test_a_malformed_extensions_or_settings_block_is_a_finding_not_a_crash(self) -> None:
+        for bad in (["x"], "x", None, 3):
+            with self.subTest(bad=bad):
+                doc = self.base_doc()
+                doc["extensions"] = bad
+                doc["settings"] = bad
+                self.assertEqual(self.leaf_count(), len(self.findings(doc)))
+
+    def test_repository_additions_are_allowed(self) -> None:
+        doc = self.base_doc()
+        doc["folders"] = [{"path": "."}]
+        doc["settings"]["editor.rulers"] = [100]
+        doc["settings"]["[markdown]"]["editor.wordWrap"] = "on"
+        doc["extensions"]["recommendations"].append("acme.extra")
+        self.assertEqual([], self.findings(doc))
+
+    def test_a_nested_markdown_subset_requires_the_fragment_value(self) -> None:
+        doc = self.base_doc()
+        doc["settings"]["[markdown]"] = {"files.trimTrailingWhitespace": True}
+        self.assertEqual(
+            [
+                'settings["[markdown]"]["files.trimTrailingWhitespace"] must be false (from base.jsonc)'
+            ],
+            self.findings(doc),
+        )
+        doc["settings"]["[markdown]"] = {}
+        self.assertEqual(1, len(self.findings(doc)))
+
+    def test_jsonc_comments_and_trailing_commas_read(self) -> None:
+        raw = "// header\n" + json.dumps(self.base_doc(), indent=1).replace(
+            '"git.alwaysSignOff": true', '"git.alwaysSignOff": true, // note'
+        )
+        self.assertEqual([], self.findings(None, raw=raw))
+        self.assertEqual(1, len(self.findings(None, raw="{")))
+
+    def test_the_fragment_table_maps_each_fragment_to_its_selector(self) -> None:
+        self.assertEqual(
+            {
+                "base.jsonc": "*",
+                "dotnet.jsonc": ["csharp"],
+                "python.jsonc": ["python"],
+                "docker.jsonc": ["docker"],
+            },
+            dict(self.md.WORKSPACE_FRAGMENTS),
+        )
+        for name, _ in self.md.WORKSPACE_FRAGMENTS:
+            text = (self.md.VSCODE_FRAGMENTS / name).read_text(encoding="utf-8")
+            self.assertIsInstance(self.md.fragment_requirements(text), tuple, name)
+
+    def test_a_wholly_missing_block_reports_each_leaf(self) -> None:
+        doc = self.base_doc()
+        got = self.findings(doc, "python")
+        self.assertIn(
+            'settings["[python]"]["editor.formatOnSave"] must be true (from python.jsonc)', got
+        )
+        self.assertFalse([g for g in got if "must be {" in g])
+
+    def test_fragments_come_from_the_injected_reader(self) -> None:
+        seen: list[str] = []
+
+        def reader(rel_path: str) -> str | None:
+            seen.append(rel_path)
+            return '{"settings": {"a": 1}}'
+
+        got = self.md.workspace_fragment_findings("{}", {"python"}, self.audit.applies, reader)
+        self.assertEqual('settings["a"] must be 1 (from base.jsonc)', got[0])
+        self.assertEqual(
+            ["catalog/snippets/vscode/base.jsonc", "catalog/snippets/vscode/python.jsonc"], seen
+        )
+
+    def run_for(self, texts: dict[str, str | None], sel: set[str], reader: Any) -> list[Any]:
+        run = unittest.mock.Mock(sel=sel, workspace_names=sorted(texts))
+        run.read_text.side_effect = texts.get
+        run.unread.return_value = ("DRIFT", "unread")
+        return self.md.workspace_fragment_run_findings(run, None, self.audit.applies, reader)
+
+    def test_the_run_path_labels_findings_and_uses_its_reader_and_selectors(self) -> None:
+        seen: list[str] = []
+
+        def reader(rel_path: str) -> str | None:
+            seen.append(rel_path)
+            return '{"settings": {"a": 1}}'
+
+        got = self.run_for({"X.code-workspace": "{}", "Y.code-workspace": None}, {"docs"}, reader)
+        self.assertEqual(
+            [
+                ("LETTER", 'markdown: X.code-workspace: settings["a"] must be 1 (from base.jsonc)'),
+                ("DRIFT", "unread"),
+            ],
+            got,
+        )
+        self.assertEqual({"catalog/snippets/vscode/base.jsonc"}, set(seen))
+
+    def test_an_unreadable_fragment_is_a_hub_side_drift_not_a_workspace_letter(self) -> None:
+        got = self.run_for({"X.code-workspace": "{}"}, {"python"}, lambda rel_path: None)
+        self.assertEqual(1, len(got))
+        self.assertEqual("DRIFT", got[0][0])
+        self.assertIn("base.jsonc", got[0][1])
+        self.assertNotIn("X.code-workspace", got[0][1])
+
+    def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
+        names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
+        on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
+        self.assertEqual(on_disk, names)
+        types = json.loads((REPO / "spec" / "project-types.json").read_text(encoding="utf-8"))
+        for name, applies_to in self.md.WORKSPACE_FRAGMENTS:
+            if applies_to != "*":
+                self.assertTrue(set(applies_to) <= set(types["types"]), name)
+
+    def test_the_hub_workspace_conforms_for_the_hub_types(self) -> None:
+        registry = json.loads((REPO / "registry" / "repos.json").read_text(encoding="utf-8"))
+        entry = next(e for e in registry["repos"] if e["name"] == "ProjectTemplate")
+        sel = self.audit.repo_selectors(entry, registry.get("defaults", {}))
+        text = (REPO / "ProjectTemplate.code-workspace").read_text(encoding="utf-8")
+        self.assertEqual([], self.md.workspace_fragment_findings(text, sel, self.audit.applies))
 
 
 class TestCli(unittest.TestCase):
