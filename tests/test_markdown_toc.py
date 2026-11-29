@@ -517,6 +517,28 @@ class TestCli(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("carries no Table of Contents", done.stdout)
 
+    def test_nothing_installed_is_exit_two(self) -> None:
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import toc_lint
+        finally:
+            sys.path.remove(str(REPO / "scripts"))
+        stderr = io.StringIO()
+        with (
+            unittest.mock.patch.object(toc_lint.importlib.util, "find_spec", return_value=None),
+            unittest.mock.patch.object(toc_lint.shutil, "which", return_value=None),
+            contextlib.redirect_stderr(stderr),
+        ):
+            status = toc_lint.main([])
+        self.assertEqual(2, status)
+        self.assertIn("nothing ran", stderr.getvalue())
+
+    def test_a_relative_explicit_path_prints_relative(self) -> None:
+        root = self.repo({"README.md": DOC.encode()})
+        done = self.run_cli(root, "README.md")
+        self.assertEqual(1, done.returncode)
+        self.assertTrue(done.stdout.startswith("README.md:3:"), done.stdout)
+
     def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
         sys.path.insert(0, str(REPO / "scripts"))
         try:

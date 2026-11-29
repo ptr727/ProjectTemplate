@@ -90,6 +90,14 @@ def rerun_under_uv(argv: list[str]) -> int:
     ).returncode
 
 
+def shown_path(real: Path) -> str:
+    """A resolved path relative to the resolved working directory, absolute where there is no relation."""
+    try:
+        return os.path.relpath(real, Path.cwd().resolve())
+    except ValueError:
+        return str(real)
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     """Replace a file's bytes through a sibling temporary file, so an interrupt never leaves it partial."""
     target = path.resolve()
@@ -146,7 +154,8 @@ def main(argv: list[str]) -> int:
             print(f"{path}: cannot read: {exc}", file=sys.stderr)
             status = 2
             continue
-        require = Path(os.path.realpath(path.parent)) / path.name == root / "README.md"
+        real = Path(os.path.realpath(path.parent)) / path.name
+        require = real == root / "README.md"
         has_toc = core.toc_index(core.headings(core.split(data)[0])) is not None
         if not has_toc and not require and not args.paths:
             continue
@@ -160,7 +169,7 @@ def main(argv: list[str]) -> int:
                     status = 2
                     continue
                 data = fixed
-        shown = os.path.relpath(path, Path.cwd().resolve())
+        shown = shown_path(real)
         for finding in core.check(data, levels, require):
             print(f"{shown}:{finding.line}: {finding.message}")
             status = status or 1
