@@ -33,8 +33,7 @@ BOM = b"\xef\xbb\xbf"
 WORKSPACE_KEY = "markdown.extension.toc.levels"
 RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 
-# Escapes and entities stay their own tokens, so an entry can be written as the source has them.
-MARKDOWN = MarkdownIt("commonmark").disable("text_join")
+MARKDOWN = MarkdownIt("commonmark")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
 OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
 ANCHOR_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)]) \[.*\]\(#[^)\s]*\)\s*$")
@@ -42,6 +41,8 @@ LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
 LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
 # What github-slugger keeps, besides a hyphen and a space.
 SLUG_CATEGORIES = frozenset({"Nd", "Nl", "Pc"})
+ATX_LINE = re.compile(r"^ {0,3}(#{1,6})(.*)$")
+ENTRY_ESCAPE = re.compile(r"[&*<>\[\\\]_`]")
 
 
 class Heading(NamedTuple):
@@ -50,7 +51,7 @@ class Heading(NamedTuple):
     line: int
     level: int
     raw: str
-    plain: str
+    base: str
     omitted: bool
     legacy: bool
     inline: bool
@@ -77,17 +78,51 @@ class Finding(NamedTuple):
     message: str
 
 
-def plain_text(children: list[Any]) -> str:
-    """The rendered text of inline tokens, as a browser shows it, and without raw HTML."""
-    out: list[str] = []
-    for child in children:
-        if child.type in ("text", "text_special", "code_inline"):
-            out.append(child.content)
-        elif child.type in ("softbreak", "hardbreak"):
-            out.append(" ")
-        elif child.type == "image":
-            out.append(plain_text(child.children or []))
-    return "".join(out).strip()
+def raw_content(line: str, atx: bool) -> str:
+    """The heading text the extension reads from its source line, before it parses any inline markup."""
+    text = line if atx else f"# {line}"
+    m = ATX_LINE.match(re.sub(r"[ \t]+$", "", text))
+    if m is None:
+        return ""
+    return re.sub(r"[ \t]+#+[ \t]*$", "", m.group(2).lstrip(" \t"))
+
+
+def reduce_heading(content: str, env: dict[str, Any]) -> tuple[str, str]:
+    """The entry text and the unfiltered slug text of a heading, reduced as the extension does.
+
+    The entry escapes what Markdown would read as markup and keeps emphasis and code markers. The
+    slug text is the plain content. A link keeps its label in both, while an image and inline HTML
+    add nothing to either.
+    """
+    entry: list[str] = []
+    plain: list[str] = []
+    for tok in MARKDOWN.parseInline(content, env)[0].children or []:
+        kind = tok.type
+        if kind == "text":
+            entry.append(ENTRY_ESCAPE.sub(lambda m: "\\" + m.group(), tok.content))
+        elif kind == "code_inline":
+            entry.append(tok.markup + tok.content + tok.markup)
+        elif kind in ("strong_open", "strong_close", "em_open", "em_close"):
+            entry.append(tok.markup)
+        elif kind in ("softbreak", "hardbreak"):
+            entry.append(" ")
+        elif kind not in ("link_open", "link_close", "image", "html_inline"):
+            entry.append(tok.content)
+        if kind not in ("image", "html_inline"):
+            plain.append(tok.content)
+    return "".join(entry), "".join(plain)
+
+
+def slug_base(text: str) -> str:
+    """The anchor of a heading's plain text before any duplicate suffix."""
+    kept = [
+        c
+        for c in text
+        if c in "- "
+        or unicodedata.category(c)[0] in "LM"
+        or unicodedata.category(c) in SLUG_CATEGORIES
+    ]
+    return "".join(kept).lower().replace(" ", "-")
 
 
 def parse(lines: list[str]) -> Parsed:
@@ -99,7 +134,9 @@ def parse(lines: list[str]) -> Parsed:
             if source[j] in ("---", "..."):
                 source[: j + 1] = [""] * (j + 1)
                 break
-    tokens = MARKDOWN.parse("\n".join(source))
+    env: dict[str, Any] = {}
+    tokens = MARKDOWN.parse("\n".join(source), env)
+    parsed_lines = "\n".join(source).replace("\r", "\n").split("\n")
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []
@@ -117,19 +154,21 @@ def parse(lines: list[str]) -> Parsed:
             marker = OMIT_AT_END.search(inline.content.split("\n")[-1].strip())
             above = alone.get(token.map[0])
             atx = token.markup.startswith("#")
+            edit_line = token.map[0] if atx else token.map[1] - 2
+            entry, plain = reduce_heading(raw_content(parsed_lines[edit_line], atx), env)
             found.append(
                 Heading(
                     token.map[0] + 1,
                     int(token.tag[1]),
                     raw,
-                    plain_text(inline.children or []),
+                    slug_base(plain),
                     marker is not None or above is not None,
                     (marker is not None and marker.group(1).lower() == "in")
                     or (above is not None and above[1]),
                     marker is not None,
                     atx,
-                    entry_source(inline.content, inline.children or []),
-                    token.map[0] if atx else token.map[1] - 2,
+                    entry,
+                    edit_line,
                     above[0] if above else None,
                     above is not None and above[1],
                 )
@@ -175,70 +214,29 @@ def headings(lines: list[str]) -> list[Heading]:
     return parse(lines).headings
 
 
-def entry_source(content: str, children: list[Any]) -> str:
-    """The heading as written, without comments and with each link reduced to its text.
-
-    The parser decides what is a link, so inline, reference, shortcut, and autolinks all reduce.
-    Code spans and escapes keep their source spelling.
-    """
-    out: list[str] = []
-    pos = 0
-    for tok in children:
-        if tok.type == "html_inline":
-            if not tok.content.startswith("<!--"):
-                # A tag can span lines, and an entry is one line.
-                out.append(tok.content.replace("\n", " "))
-        elif tok.type == "code_inline":
-            # The parser trims a code span's padding, so the span is taken from the source as written.
-            fence = re.escape(tok.markup)
-            span = re.compile(f"{fence} ?{re.escape(tok.content)} ?{fence}").search(content, pos)
-            out.append(span.group(0) if span else tok.markup + tok.content + tok.markup)
-            pos = span.end() if span else pos
-        elif tok.type in ("softbreak", "hardbreak"):
-            out.append(" ")
-        elif tok.type == "image":
-            out.append(entry_source(content, tok.children or []))
-        elif tok.type in ("link_open", "link_close"):
-            continue
-        elif tok.type == "text_special" or tok.type.endswith(("_open", "_close")):
-            out.append(tok.markup)
-        else:
-            out.append(tok.content)
-    return "".join(out).strip()
-
-
-def slug_base(heading: Heading) -> str:
-    """The GitHub anchor of a heading before any duplicate suffix."""
-    kept = [
-        c
-        for c in heading.plain.lower()
-        if c in "- "
-        or unicodedata.category(c)[0] in "LM"
-        or unicodedata.category(c) in SLUG_CATEGORIES
-    ]
-    return "".join(kept).replace(" ", "-")
-
-
 def slugs(found: list[Heading]) -> list[str]:
-    """The anchor of each heading in document order, a repeat taking `-1`, `-2`, and so on."""
+    """The anchor of each heading in document order, a repeat taking `-1`, `-2`, and so on.
+
+    The extension counts repeats of the base anchor only, so a suffixed anchor can equal another.
+    """
     seen: dict[str, int] = {}
     out: list[str] = []
     for heading in found:
-        base = slug_base(heading)
-        candidate, count = base, seen.get(base, 0)
-        while candidate in seen:
-            count += 1
-            candidate = f"{base}-{count}"
-        seen[base] = count
-        seen[candidate] = 0
-        out.append(candidate)
+        base = heading.base
+        count = seen.get(base)
+        if count is None:
+            seen[base] = 0
+            out.append(base)
+        else:
+            seen[base] = count + 1
+            out.append(f"{base}-{count + 1}")
     return out
 
 
 def toc_index(found: list[Heading]) -> int | None:
     """The index of the first heading reading "Table of Contents", or None."""
     for i, heading in enumerate(found):
-        if heading.entry.lower() == TOC_TITLE:
+        if re.sub(r"<!--.*?-->", "", heading.raw).strip().lower() == TOC_TITLE:
             return i
     return None
 
