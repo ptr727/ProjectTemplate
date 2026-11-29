@@ -130,7 +130,7 @@ jobs:
             exit 0
           fi
 
-          # Auto-merge is armed only where required checks gate it, so on any other base the step waits for the head's checks and merges itself, per D8.1.
+          # Auto-merge is armed only where required checks gate it, so any other base waits for the head's checks and merges itself, per D8.1.
           echo "The $BASE_REF rules require no status checks, so the merge waits for every check on $HEAD_SHA"
           deadline=$((SECONDS + WAIT_LIMIT_SECONDS))
           passing=""
