@@ -48,6 +48,7 @@
     "error-not-a-path": "requested path(s) are not a file or a directory: {paths}. Refusing rather than falling back to the current directory, which would scan one tree and choose the rule set from another.",
     "error-many-repositories": "the requested paths span more than one repository ({roots}). Each declares its own workflow model, so no single rule set is correct for all of them. Run the gate once per repository.",
     "error-override": "{path} {why}.",
+    "error-toc-missing": "the toc rule needs {path} beside the gate, and the file is absent. Refusing rather than reporting a clean run, since a gate that could not read the rule is indistinguishable from one that passed it. Fetch the file with the gate, or resync the repository's hub_fetch_run.py copy.",
     "error-diff-twice": "--diff and --diff-commit each choose the base, so pass one of them.",
     "error-no-diff": "cannot diff against {base!r}, so the run cannot be scoped to changed lines. Refusing to scan the whole tree instead, since that reports the existing backlog as though this change introduced it. Check the ref exists and that the checkout carries its history.",
     "error-unread-diff": "the diff against {base!r} names {count} readable file(s) this run was asked about, and the scan matched none of them: {paths}. Refusing to report a clean run, since a gate that read nothing is indistinguishable from a gate with nothing to read. Check that the run starts at the repository top level and that the requested paths cover the change.",

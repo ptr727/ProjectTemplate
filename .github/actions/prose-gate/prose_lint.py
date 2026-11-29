@@ -52,7 +52,6 @@ from typing import Any, NamedTuple
 
 MISSING = ""
 try:
-    import markdown_toc
     from markdown_it import MarkdownIt
     from markdown_it.common.html_re import HTML_TAG_RE
     from markdown_it.token import Token
@@ -1677,10 +1676,23 @@ def rule_dead_path(unit: Unit, ctx: Context) -> list[Finding]:
     return out
 
 
+TOC_MODULE = Path(__file__).resolve().with_name("markdown_toc.py")
+
+
+def toc_module() -> Any:
+    """The sibling Table of Contents module, imported only when the `toc` rule runs.
+
+    A downstream copy of the gate may sit beside its data file alone, and every other rule must run there.
+    """
+    import markdown_toc
+
+    return markdown_toc
+
+
 @functools.cache
 def toc_levels(root: str) -> tuple[int, int]:
     """The heading levels the repository's workspace file lists in a Table of Contents."""
-    return markdown_toc.repo_levels(Path(root))  # type: ignore[no-any-return]
+    return toc_module().repo_levels(Path(root))  # type: ignore[no-any-return]
 
 
 def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
@@ -1691,12 +1703,12 @@ def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
     if ctx.path.suffix.lower() != ".md":
         return []
     root = ctx.root
-    levels = toc_levels(str(root)) if root else markdown_toc.DEFAULT_LEVELS
+    levels = toc_levels(str(root)) if root else toc_module().DEFAULT_LEVELS
     top = root is not None and ctx.path.resolve() == (root / "README.md").resolve()
     text = "\n".join(line.text for line in unit.lines)
     return [
         finding(f.line, "toc", "toc", detail=f.message)
-        for f in markdown_toc.check_text(text, levels, top)
+        for f in toc_module().check_text(text, levels, top)
     ]
 
 
@@ -2738,6 +2750,8 @@ def main(argv: list[str] | None = None) -> int:
         return refuse("error-override", path=scan_root / OVERRIDE_NAME, why=exc)
     if a.diff_commit:
         a.diff = commit_base(scan_root)
+    if "toc" in rules and not TOC_MODULE.is_file():
+        return refuse("error-toc-missing", path=TOC_MODULE)
     stand_downs(rules, a, scan_root, in_git)
 
     files = discover(scan_paths, tuple(a.exclude), scan_root, a.skip_generated)

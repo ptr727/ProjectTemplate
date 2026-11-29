@@ -35,8 +35,8 @@ RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 
 MARKDOWN = MarkdownIt("commonmark")
 COMMENT = re.compile(r"<!--.*?-->")
-OMIT_AT_END = re.compile(r"<!--\s*omit\s+(from|in)\s+toc\s*-->\s*$", re.IGNORECASE)
-OMIT_ALONE = re.compile(r"<!--\s*omit\s+(from|in)\s+toc\s*-->", re.IGNORECASE)
+OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
+OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
 LINK = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
 LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
 LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
@@ -66,7 +66,7 @@ class Parsed(NamedTuple):
     headings: list[Heading]
     toc_at: int | None
     head_end: int
-    list_span: tuple[int, int] | None
+    list_spans: list[tuple[int, int]]
 
 
 class Finding(NamedTuple):
@@ -112,7 +112,8 @@ def parse(lines: list[str]) -> Parsed:
         elif token.type == "heading_open":
             inline = tokens[i + 1]
             raw = inline.content.replace("\n", " ").strip()
-            marker = OMIT_AT_END.search(raw)
+            # The marker is one comment on the heading's last line, never one split across lines.
+            marker = OMIT_AT_END.search(inline.content.split("\n")[-1].strip())
             above = alone.get(token.map[0])
             atx = token.markup.startswith("#")
             found.append(
@@ -134,16 +135,43 @@ def parse(lines: list[str]) -> Parsed:
             opens.append(i)
     index = toc_index(found)
     if index is None:
-        return Parsed(found, None, 0, None)
-    after = next((t for t in tokens[opens[index] + 3 :] if t.level == 0 and t.map), None)
-    span = None
-    if after is not None and after.type in LIST_OPENERS and after.map is not None:
-        start, end = after.map
-        while end > start and not lines[end - 1].strip():
-            end -= 1
-        span = (start, end)
-    head_map = tokens[opens[index]].map
-    return Parsed(found, index, head_map[1] if head_map else 0, span)
+        return Parsed(found, None, 0, [])
+    head = opens[index]
+    spans: list[tuple[int, int]] = []
+    n = head + 3
+    while n < len(tokens) and not (tokens[n].type == "heading_open" and tokens[n].level == 0):
+        token = tokens[n]
+        if token.level == 0 and token.type in LIST_OPENERS and token.map is not None:
+            close = next(
+                k
+                for k in range(n + 1, len(tokens))
+                if tokens[k].level == 0 and tokens[k].type == token.type.replace("_open", "_close")
+            )
+            if is_anchor_list(tokens[n:close]):
+                start, end = token.map
+                while end > start and not lines[end - 1].strip():
+                    end -= 1
+                spans.append((start, end))
+            n = close
+        n += 1
+    head_map = tokens[head].map
+    return Parsed(found, index, head_map[1] if head_map else 0, spans)
+
+
+def is_anchor_list(tokens: list[Any]) -> bool:
+    """Whether every item of a list, nested ones included, is one link to an in-page anchor."""
+    inlines = [t for t in tokens if t.type == "inline"]
+    for token in inlines:
+        kids = token.children or []
+        links = [k for k in kids if k.type == "link_open"]
+        if not (
+            len(links) == 1
+            and kids[0].type == "link_open"
+            and kids[-1].type == "link_close"
+            and str(links[0].attrGet("href") or "").startswith("#")
+        ):
+            return False
+    return bool(inlines)
 
 
 def headings(lines: list[str]) -> list[Heading]:
@@ -208,21 +236,58 @@ def expected_entries(found: list[Heading], index: int, levels: tuple[int, int]) 
     ]
 
 
-def laid_out(lines: list[str], parsed: Parsed, levels: tuple[int, int]) -> list[str]:
-    """`lines` with only the TOC list replaced, one blank line on each side, or inserted if absent."""
+LIST_START = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:\s|$)")
+
+
+def splice(lines: list[str], start: int, end: int, new: list[str]) -> list[str]:
+    """`lines` with `[start, end)` replaced, one of two blank lines dropped where a removal joins them."""
+    joins = (
+        0 < start and end < len(lines) and not lines[start - 1].strip() and not lines[end].strip()
+    )
+    if not new and joins:
+        end += 1
+    return [*lines[:start], *new, *lines[end:]]
+
+
+def laid_out(
+    lines: list[str], parsed: Parsed, levels: tuple[int, int]
+) -> tuple[list[str], Finding | None]:
+    """`lines` with the TOC list replaced where it is, or inserted after the heading when absent.
+
+    A second list of in-page links is removed. The second result is a finding where the list cannot
+    be inserted, since the line after the heading would join it.
+    """
     if parsed.toc_at is None:
-        return lines
+        return lines, None
     entries = expected_entries(parsed.headings, parsed.toc_at, levels)
-    end = parsed.list_span[1] if parsed.list_span else parsed.head_end
-    rest = lines[end:]
-    while rest and not rest[0].strip():
-        rest = rest[1:]
-    out = lines[: parsed.head_end]
-    if entries:
-        out += ["", *entries]
-    if rest:
-        out += ["", *rest]
-    return out
+    spans = parsed.list_spans
+    if spans:
+        out = list(lines)
+        for n, (start, end) in reversed(list(enumerate(spans))):
+            new = entries if n == 0 else []
+            if n == 0 and entries:
+                # Blank lines alone around the list collapse to one, other neighbors stay as written.
+                if all(not line.strip() for line in lines[parsed.head_end : start]):
+                    start, new = parsed.head_end, ["", *new]
+                tail = end
+                while tail < len(lines) and not lines[tail].strip():
+                    tail += 1
+                if tail < len(lines) and tail > end:
+                    end, new = tail, [*new, ""]
+            out = splice(out, start, end, new)
+        return out, None
+    if not entries:
+        return lines, None
+    end = parsed.head_end
+    first = end
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    rest = lines[first:]
+    if rest and (rest[0][:1] in (" ", "\t") or LIST_START.match(rest[0])):
+        message = "the Table of Contents list cannot be inserted, since this line would join it"
+        return lines, Finding(first + 1, message)
+    out = [*lines[:end], "", *entries]
+    return (out + ["", *rest] if rest else out), None
 
 
 def check_lines(
@@ -253,7 +318,10 @@ def check_lines(
             )
         elif i > index and h.level > 1 and low <= h.level <= high and h.omitted:
             out.append(Finding(h.line, f"heading at an included level must not carry {OMIT}"))
-    if laid_out(lines, parsed, levels) != lines:
+    laid, refusal = laid_out(lines, parsed, levels)
+    if refusal is not None:
+        out.append(refusal)
+    elif laid != lines:
         out.append(Finding(found[index].line, "Table of Contents is stale, run toc_lint.py --fix"))
     return out
 
@@ -332,7 +400,9 @@ def fix(data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS) -> bytes:
     """
     lines, eol = split(data)
     marked = fix_markers(lines, levels)
-    out = laid_out(marked, parse(marked), levels)
+    out, refusal = laid_out(marked, parse(marked), levels)
+    if refusal is not None:
+        out = marked
     if out == lines:
         return data
     final = data.endswith(b"\n")
