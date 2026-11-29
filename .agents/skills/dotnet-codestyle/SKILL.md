@@ -269,12 +269,15 @@ owns formatting and IDE0055 stays `none`.
    }
    ```
 
-5. **Exceptions**: do not swallow exceptions, either log and rethrow or translate them. Translate
-   into a domain-specific exception or, for a cancellation the code itself requested, into a domain
-   result such as a cancelled outcome. A catch at the last frame an exception can reach logs or reports it
-   and does not rethrow, since nothing above it can. Such frames are the entry point's final catch,
-   a signal handler, the unhandled-exception handler's guards, and a callback reporting a fault,
-   per "Interrupts in .NET" and "Unhandled Exceptions in .NET".
+5. **Exceptions**: do not swallow exceptions. Either log and rethrow them or translate them.
+   Translate into a domain-specific exception. In application code, translate a cancellation of a
+   token its own lifetime owner cancelled into a domain result such as a cancelled outcome. That
+   catch tests the token in its `when` filter, so a cancellation nobody requested still propagates.
+   A library method still throws when its caller's token is cancelled. A catch at the last frame an
+   exception can reach logs or reports it and does not rethrow, since nothing above it can. Such
+   frames are the entry point's final catch, a signal handler, and the unhandled-exception
+   handler's guards. A callback reporting a fault is one too. See "Interrupts in .NET" and
+   "Unhandled Exceptions in .NET".
 
 ## Code patterns
 
