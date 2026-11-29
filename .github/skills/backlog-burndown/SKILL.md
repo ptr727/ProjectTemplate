@@ -90,14 +90,15 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    parked behind another group's file claim, handed back for review, or abandoned.
    The adjudication in "Grouping and File Claims" and a confirmed-gone worker each produce that outcome. Bound this wait per "Bounding the Wait on a Worker".
    The orchestrator records a handed-back pass and continues the same worker.
-   **Each owed action a merged group reports is held by an open issue before the round promotes
-   or ends**, per "Dispatching a Worker". Only an open `**Owed action:**` issue that names the action
-   holds it. "Needs the Maintainer" under "Away Mode" defines such an issue.
+   **Each owed action a merged group reports is held by an issue before the round promotes
+   or ends**, per "Dispatching a Worker". Only an `**Owed action:**` issue that names the action
+   holds it, and it stays open while the step is owed. "Needs the Maintainer" under "Away Mode" defines such an issue.
    "Ranking" never ranks one, so no `Closes on promotion:` line closes it. The orchestrator files one where none holds it. The issue says
    whose step it is, any promotion or release it waits on, and each step's command in order. Attended, where the step is the maintainer's, it first offers the maintainer a
    walk-through instead. It gives one step at a time, each confirmed done before the next. An action that needs a promotion or a release first is filed
-   rather than offered. Only an action already done, by a walk-through or any other route, needs no open issue. A declined or
-   unfinished walk-through files one.
+   rather than offered. Every owed action gets one issue, an action already done included, so each has exactly one holder.
+   Where the maintainer confirmed the step done, in a walk-through or otherwise, a comment on the issue says so and it is closed.
+   An action the run only believes done keeps its issue open with that comment. A declined or unfinished walk-through leaves it open.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". Then run steps 1 to 3 afresh for the free slots and dispatch the
@@ -834,7 +835,7 @@ its own line out.
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where an action
-has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done is filed all the same, since a missed action is lost. Where the run knows the step was taken, it says so in a comment on the new issue. Then `decision-triage` reads it as overtaken rather than asking again. A promotion worker returns each issue it files in its outcome. That issue says
+has no `**Owed action:**` issue naming it, open or closed, file one, as "The Round" step 5 does, without its walk-through offer. A closed one already holds the action, so a rerun never files it twice. An action already done is filed all the same, under step 5's comment rule, since a missed action is lost. A promotion worker returns each issue it files in its outcome. That issue says
 whose step it is, any promotion or release it waits on, and each step's command in order. This
 catches a worker that merged after the run stopped collecting it. That worker's own `Closes on promotion:`
 line closes the source issue, and the new issue is the independent holder, so nothing else would then hold the action.
@@ -1188,7 +1189,7 @@ The run ends at one of the points below, and they are different endings.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. List each owed action with the issue holding it,
-or as already done. Give the net-flow counts "The Round" step 8
+open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.
 
