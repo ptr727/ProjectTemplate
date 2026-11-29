@@ -96,7 +96,7 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    "Ranking" never ranks one, so no `Closes on promotion:` line closes it. The orchestrator files one where none holds it. The issue says
    whose step it is, any promotion or release it waits on, and each step's command in order. Attended, where the step is the maintainer's, it first offers the maintainer a
    walk-through instead. It gives one step at a time, each confirmed done before the next. An action that needs a promotion or a release first is filed
-   rather than offered. Only an action walked through to done needs no issue, so a declined or
+   rather than offered. Only an action already done, by a walk-through or any other route, needs no open issue. A declined or
    unfinished walk-through files one.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
@@ -335,10 +335,10 @@ for, and it binds harder than any throughput target.
   every group. So ask the maintainer what that branch holds, per "Raising a Blocked Question".
 - **A file a parked group claims can pass to a live group**, which then need not wait for it. It
   passes only where the parked branch, read live, holds no commit touching that file. After the prune
-  fetch above, run `git log --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
+  fetch above, run `git log --full-history --format=%H "origin/<base>..<ref>" -- "<file>"`, with `<base>` as the
   bullet above gives it. Run it for `<branch>` and for `origin/<branch>`, whichever exist. Run it with `git -C "<clone>"`
   for `<branch>` in a standalone clone the claim comment names, too. Each exiting 0 and printing nothing is that read.
-  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file.
+  It reads commits rather than the net diff above, so an edit the branch later reverted still holds the file. The `--full-history` flag keeps a merge from hiding a side-branch commit it resolved back out. A merge of `<base>` into the branch can list too, which errs toward keeping the file with the parked group.
   The parked branch's checkouts must also hold no uncommitted change to the file. They are the worktree
   `git worktree list --porcelain` shows holding `<branch>`, and any standalone clone the claim comment names.
   So `git -C "<checkout>" status --porcelain --untracked-files=all -- "<file>"` exits 0 and prints nothing in each.
@@ -832,6 +832,14 @@ freeze. Where it names an issue the body holds a `Fixes` line for, put that line
 rather than editing it. A seat cannot tell that line from one added by hand for a change that left
 its own line out.
 
+**Before the promotion pull request opens, hold every owed action in that range.** Read the
+`## Owed actions` heading of each pull request the range read above printed. Where an action
+has no open `**Owed action:**` issue naming it, file one, as "The Round" step 5 does, without its walk-through offer. An action already done is filed all the same, since a missed action is lost. Where the run knows the step was taken, it says so in a comment on the new issue. Then `decision-triage` reads it as overtaken rather than asking again. A promotion worker returns each issue it files in its outcome. That issue says
+whose step it is, any promotion or release it waits on, and each step's command in order. This
+catches a worker that merged after the run stopped collecting it. That worker's own `Closes on promotion:`
+line closes the source issue, and the new issue is the independent holder, so nothing else would then hold the action.
+Run it again whenever the range changes after the pull request opens, a freeze fix included.
+
 Run the mechanical closing-set check that `branching-and-release-model` states in its
 negated-keyword bullet, at each point that bullet names. A body naming a deferral issue
 in a sentence that negates a keyword still closes that issue, and reading the body misses it.
@@ -1137,7 +1145,9 @@ marks that seat as one that may have. Where that seat was a planner, its claims 
 reason that holds it back. **Only what needs the maintainer is reported as needing the
 maintainer.** That is an open `decision` issue, a group parked on one, and a parked dirty tree.
 It is also a worker named as uncollected, since no later run resumes its group. Where such a worker
-merges later, its owed actions sit only under its pull request's `## Owed actions` heading, as the report says. It is also a
+merges later, its owed actions sit under its pull request's `## Owed actions` heading.
+Where this skill assembles the next promotion, that assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
+A promotion opened elsewhere, or already open when such a worker merges and not reassembled once no run remains, files none. The report names the worker so the maintainer can read that heading. It is also a
 missing or wrong shared git hook a worker reported, per `repo-worktree` "Preparing Git Hooks". It
 also covers an issue held back for a setting, a credential, a host, or the agent-safety tree,
 reported as needing the maintainer present. An outsider's issue awaiting acceptance is reported
@@ -1178,7 +1188,7 @@ The run ends at one of the points below, and they are different endings.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. List each owed action with the issue holding it,
-or as walked through to done. Give the net-flow counts "The Round" step 8
+or as already done. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.
 
