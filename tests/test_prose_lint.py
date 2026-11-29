@@ -3871,6 +3871,52 @@ class TestTocRule(unittest.TestCase):
             )
 
 
+class TestTocListExemption(BaitCase):
+    """A generated Table of Contents entry is the heading's text, so only `toc` reads it."""
+
+    RULES: ClassVar[set[str]] = {"dash", "spelling", "sentence-length", "dupword", "charset"}
+    ENTRY = "- [Colour - the the tone](#colour---the-the-tone)"
+    HEAD = "## Colour - the the tone"
+
+    def doc(self, entry: str, heading: str = "Table of Contents") -> str:
+        return f"# T\n\n## {heading}\n\n{entry}\n\n## Fine\n\nText.\n"
+
+    def test_an_entry_under_the_toc_heading_is_not_read(self) -> None:
+        self.assertEqual([], self.kinds(self.doc(self.ENTRY), self.RULES))
+
+    def test_the_same_text_in_a_heading_is_still_flagged(self) -> None:
+        self.assertEqual(["dash", "dupword", "spelling"], self.kinds(f"{self.HEAD}\n", self.RULES))
+
+    def test_the_anchor_list_shape_outside_a_toc_section_is_flagged(self) -> None:
+        self.assertIn("dash", self.kinds(self.doc(self.ENTRY, "Links"), self.RULES))
+
+    def test_a_nested_entry_and_a_blank_line_stay_in_the_list(self) -> None:
+        text = f"## Table of Contents\n\n- [A](#a)\n\n  {self.ENTRY}\n"
+        self.assertEqual([], self.kinds(text, self.RULES))
+
+    def test_prose_after_the_list_ends_the_exemption(self) -> None:
+        text = f"## Table of Contents\n\n- [A](#a)\n\nText.\n\n{self.ENTRY}\n"
+        self.assertIn("dash", self.kinds(text, self.RULES))
+
+    def test_the_toc_rule_still_reads_the_entry(self) -> None:
+        text = (
+            "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
+            "- [Old](#old)\n\n## A\n"
+        )
+        self.assertEqual(["toc"], self.kinds(text, {"toc"}, name="DOC.md"))
+
+    def test_an_exempt_line_under_a_diff_is_not_reported(self) -> None:
+        path = self.tmp / "DOC.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        with (
+            mock.patch.object(prose_lint, "discover", return_value=[path]),
+            mock.patch.object(prose_lint, "changed_lines", return_value={"DOC.md": {5}}),
+        ):
+            self.assertEqual(
+                0, prose_lint.main(["--check", "dash", "--diff", "HEAD", str(self.tmp)])
+            )
+
+
 class TestDeadPathRule(unittest.TestCase):
     """The `dead-path` rule on Markdown prose units."""
 
