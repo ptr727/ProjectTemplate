@@ -2990,6 +2990,149 @@ class DotnetSdkLineCase(unittest.TestCase):
                 self.assertLess(steps.index("Setup .NET SDK step"), steps.index(default))
 
 
+class DotnetBaselineLiteralCase(unittest.TestCase):
+    """Each literal naming the .NET line outside global.json moves with the baseline."""
+
+    PUBLISH = REPO / "catalog/snippets/workflows/publish-release.yml"
+    DEVCONTAINER = REPO / "catalog/snippets/devcontainer/dotnet/devcontainer.json"
+    DOC = REPO / "docs/devcontainer.md"
+
+    @staticmethod
+    def publish_failures(workflow: str) -> list[str]:
+        """What is wrong with the publish-nuget job's SDK step in `workflow`, empty where it reads global.json."""
+        job = job_texts(workflow)["publish-nuget"]
+        setup = yaml_step(job, "Setup .NET SDK step")
+        failures = []
+        names = re.findall(r"(?m)^ *- name: (.+)$", job)
+        checkout = "Checkout global.json step"
+        if checkout not in names:
+            failures.append("has no checkout step for global.json")
+        else:
+            step = yaml_step(job, checkout)
+            if not (yaml_value(step, "uses") or "").startswith("actions/checkout@"):
+                failures.append("checkout step does not use actions/checkout")
+            if yaml_value(step, "with", "sparse-checkout") != "/global.json":
+                failures.append("checkout step does not sparse-check-out /global.json")
+            if yaml_value(step, "with", "path") is not None:
+                failures.append("checkout step writes outside the workspace root")
+        downloads = [n for n in names if "uses: actions/download-artifact@" in yaml_step(job, n)]
+        if len(downloads) != 1:
+            failures.append("has no single download-artifact step")
+        elif checkout in names and names.index(checkout) > names.index(downloads[0]):
+            failures.append("checks out after the download, which empties the downloaded files")
+        if yaml_value(setup, "with", "dotnet-version") is not None:
+            failures.append("carries a dotnet-version literal")
+        if yaml_value(setup, "with", "global-json-file") != "global.json":
+            failures.append("does not read global-json-file: global.json")
+        return failures
+
+    @staticmethod
+    def image_failures(text: str, major: int) -> list[str]:
+        """What is wrong with the devcontainer image line in `text` for baseline line `major`."""
+        image = f"mcr.microsoft.com/devcontainers/dotnet:2-{major}.0"
+        return [] if f'"image": "{image}"' in text else [f"image is not {image}"]
+
+    @staticmethod
+    def doc_failures(text: str, major: int) -> list[str]:
+        """What is wrong with the devcontainer doc's .NET literals in `text` for baseline line `major`."""
+        image = f"mcr.microsoft.com/devcontainers/dotnet:2-{major}.0"
+        failures = []
+        row = next((line for line in text.splitlines() if "devcontainer/dotnet/" in line), "")
+        if f"`{image}`" not in row:
+            failures.append(f"table row does not name {image}")
+        if f".NET {major} SDK" not in row:
+            failures.append(f"table row does not name .NET {major} SDK")
+        if not re.search(rf"(?m)^dotnet --version\s+# {major}\.x$", text):
+            failures.append(f"dotnet --version comment does not name {major}.x")
+        return failures
+
+    def test_the_publish_snippet_reads_the_repository_line(self) -> None:
+        workflow = self.PUBLISH.read_text(encoding="utf-8")
+        self.assertEqual(
+            self.publish_failures(workflow),
+            [],
+            f"{self.PUBLISH.relative_to(REPO)}: publish-nuget has to read global.json, not name a line",
+        )
+
+    def test_the_devcontainer_image_is_the_baseline_line(self) -> None:
+        major = baseline_line()[0]
+        self.assertEqual(
+            self.image_failures(self.DEVCONTAINER.read_text(encoding="utf-8"), major),
+            [],
+            f"{self.DEVCONTAINER.relative_to(REPO)} has to move with the global.json baseline",
+        )
+
+    def test_the_devcontainer_doc_names_the_baseline_line(self) -> None:
+        major = baseline_line()[0]
+        self.assertEqual(
+            self.doc_failures(self.DOC.read_text(encoding="utf-8"), major),
+            [],
+            f"{self.DOC.relative_to(REPO)} has to move with the global.json baseline",
+        )
+
+    def test_a_literal_that_lags_the_baseline_fails(self) -> None:
+        """Each check fails on a constructed copy whose literal names another line."""
+        major = baseline_line()[0]
+        lagging = major - 1
+        workflow = self.PUBLISH.read_text(encoding="utf-8")
+        pinned = workflow.replace("global-json-file: global.json", f"dotnet-version: {major}.x")
+        self.assertEqual(pinned.count(f"dotnet-version: {major}.x"), 1)
+        self.assertEqual(
+            self.publish_failures(pinned),
+            [
+                "carries a dotnet-version literal",
+                "does not read global-json-file: global.json",
+            ],
+        )
+        self.assertEqual(
+            self.publish_failures(workflow.replace("Checkout global.json step", "Checkout step")),
+            ["has no checkout step for global.json"],
+        )
+        download = re.search(
+            r"      - name: Download build artifacts step\n(?:        .*\n)+", workflow
+        )
+        checkout = re.search(
+            r"      - name: Checkout global.json step\n(?:        .*\n)+", workflow
+        )
+        assert download is not None
+        assert checkout is not None
+        misordered = workflow.replace(checkout.group(0), "").replace(
+            download.group(0),
+            download.group(0).replace("Download build", "Fetch build") + checkout.group(0),
+        )
+        self.assertEqual(
+            self.publish_failures(misordered),
+            ["checks out after the download, which empties the downloaded files"],
+        )
+        wrong_file = workflow.replace(
+            "sparse-checkout: /global.json", "sparse-checkout: /other.json"
+        )
+        self.assertEqual(
+            self.publish_failures(wrong_file),
+            ["checkout step does not sparse-check-out /global.json"],
+        )
+        moved = workflow.replace(
+            "persist-credentials: false", "path: src\n          persist-credentials: false", 1
+        )
+        self.assertEqual(
+            self.publish_failures(moved), ["checkout step writes outside the workspace root"]
+        )
+        image = self.DEVCONTAINER.read_text(encoding="utf-8").replace(
+            f"dotnet:2-{major}.0", f"dotnet:2-{lagging}.0"
+        )
+        self.assertEqual(
+            self.image_failures(image, major),
+            [f"image is not mcr.microsoft.com/devcontainers/dotnet:2-{major}.0"],
+        )
+        doc = (
+            self.DOC.read_text(encoding="utf-8")
+            .replace(f"dotnet:2-{major}.0", f"dotnet:2-{lagging}.0")
+            .replace(f".NET {major} SDK", f".NET {lagging} SDK")
+            .replace(f"# {major}.x", f"# {lagging}.x")
+        )
+        self.assertEqual(len(self.doc_failures(doc, major)), 3)
+
+
 class PythonVersionLineCase(unittest.TestCase):
     """The hub's Python steps run the line the caller's root .python-version selects, else the fallback."""
 

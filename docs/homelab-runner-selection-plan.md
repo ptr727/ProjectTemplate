@@ -1,4 +1,4 @@
-# Homelab Runner Selection Plan
+# Homelab Runner Selection Plan <!-- omit from toc -->
 
 This document tracks the design and rollout for [issue #889][issue-889]. It is a consultation artifact, not an approved implementation contract.
 

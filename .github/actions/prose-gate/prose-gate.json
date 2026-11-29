@@ -15,6 +15,7 @@
     "home-path": { "default": true, "summary": "an absolute home path naming a real account", "file_exemption": "home_path_exempt" },
     "dead-path": { "default": true, "summary": "a mention of a path git once tracked and the tree no longer holds" },
     "issue-ref": { "default": true, "summary": "an issue or pull request reference in a leading comment, a Python docstring, or instruction text" },
+    "toc": { "default": false, "summary": "a Table of Contents that is stale, or a heading whose omit-from-toc marker is missing or misplaced" },
     "paste-safe": { "default": true, "summary": "a bare <placeholder>, a [Placeholder] or [--flag] glob, or an a|b alternation in a Markdown command a reader copies and runs, or in a string that command hands a second shell" }
   },
   "messages": {
@@ -33,6 +34,7 @@
     "spelling": "British spelling '{found}' -> '{us}'",
     "home-path": "absolute home path {path!r} -> use a constructed path, not an observed one",
     "dead-path": "path {token!r} is deleted from this tree -> re-point, rewrite, or remove the stale mention",
+    "toc": "{detail}",
     "issue-ref": "issue or pull request reference {ref!r} -> state the constraint it stands for, or drop the clause",
     "paste-safe": "placeholder {token!r} unquoted in a copy-and-run command, which the shell reads as a redirection -> quote it, as \"{token}\"",
     "paste-safe-bracket": "placeholder {token!r} unquoted in a copy-and-run command, which the shell reads as a glob -> quote it as \"<{name}>\"",
@@ -46,6 +48,7 @@
     "error-not-a-path": "requested path(s) are not a file or a directory: {paths}. Refusing rather than falling back to the current directory, which would scan one tree and choose the rule set from another.",
     "error-many-repositories": "the requested paths span more than one repository ({roots}). Each declares its own workflow model, so no single rule set is correct for all of them. Run the gate once per repository.",
     "error-override": "{path} {why}.",
+    "error-toc-missing": "the toc rule needs {path} beside the gate, and the file is absent. Refusing rather than reporting a clean run, since a gate that could not read the rule is indistinguishable from one that passed it. Fetch the file with the gate, or resync the repository's hub_fetch_run.py copy.",
     "error-diff-twice": "--diff and --diff-commit each choose the base, so pass one of them.",
     "error-no-diff": "cannot diff against {base!r}, so the run cannot be scoped to changed lines. Refusing to scan the whole tree instead, since that reports the existing backlog as though this change introduced it. Check the ref exists and that the checkout carries its history.",
     "error-unread-diff": "the diff against {base!r} names {count} readable file(s) this run was asked about, and the scan matched none of them: {paths}. Refusing to report a clean run, since a gate that read nothing is indistinguishable from a gate with nothing to read. Check that the run starts at the repository top level and that the requested paths cover the change.",
