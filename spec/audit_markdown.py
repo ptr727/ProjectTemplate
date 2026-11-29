@@ -115,8 +115,12 @@ def missing_settings(want, have, path=""):
 
 
 def checkout_fragment(rel_path):
-    """The text of one hub file in this checkout, the reader the tests and selftest use in place of the hub's main."""
-    return (VSCODE_FRAGMENTS.parents[2] / rel_path).read_text(encoding="utf-8")
+    """The text of one hub file in this checkout, or None where it is absent.
+
+    The tests and selftest read through it in place of the hub's main.
+    """
+    path = VSCODE_FRAGMENTS.parents[2] / rel_path
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def workspace_fragment_findings(

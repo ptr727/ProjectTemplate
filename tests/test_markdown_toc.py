@@ -673,6 +673,18 @@ class TestWorkspaceFragments(unittest.TestCase):
                     "{}", set(), self.audit.applies, lambda rel_path, t=text: t
                 )
 
+    def test_the_checkout_reader_returns_none_for_an_absent_file(self) -> None:
+        self.assertIsNone(self.md.checkout_fragment("catalog/snippets/vscode/absent.jsonc"))
+        collected: list[str] = []
+        self.md.workspace_fragment_findings(
+            "{}",
+            set(),
+            self.audit.applies,
+            lambda rel_path: self.md.checkout_fragment(rel_path + ".absent"),
+            collected,
+        )
+        self.assertEqual(["base.jsonc"], collected)
+
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
         on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
