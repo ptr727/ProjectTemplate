@@ -2886,6 +2886,11 @@ TOOL_CASES = [
         1,
     ),
     (
+        "a list inside a blockquote is out of shape rather than nested",
+        TOOLS_HEAD + "> - [cspell][cspell-link]: Spell checker.\n" + TOOLS_DEFS,
+        1,
+    ),
+    (
         "a wrapped entry is out of shape",
         TOOLS_HEAD + "- [Widget][widget-link]: A widget\n  that wraps.\n" + TOOLS_DEFS,
         1,

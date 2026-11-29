@@ -434,7 +434,7 @@ def readme_link_findings(text, model, slug):
     return findings
 
 
-_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: ([A-Z].*\.)$")
+_TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
 
 _TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 
@@ -464,17 +464,20 @@ def third_party_tool_findings(text, catalog):
             [t.map[0] for t in items if tok.map[0] < t.map[0] < tok.map[1]] or [tok.map[1]]
         )
         one_line = sum(1 for x in lines[tok.map[0] : own_end] if x.strip()) == 1
-        m = _TOOL_ENTRY.match(ln.rstrip()) if tok.level == 1 and one_line else None
+        nested = any(t.map[0] < tok.map[0] < t.map[1] for t in items)
+        m = _TOOL_ENTRY.match(ln.rstrip()) if not nested and one_line else None
+        if m and not validate.is_sentence(m.group(3)):
+            m = None
         if not m:
             why = (
                 "is nested inside another item"
-                if tok.level != 1
+                if nested
                 else "spans more than one line"
                 if not one_line
                 else "differs from the exact form, a hyphen and one space, the reference link, a colon and one space, then a description opening with a capital and closing with a full stop"
             )
             link = _TOOL_LINK.match(ln)
-            if link and tok.level == 1:
+            if link and not nested:
                 listed.append(link.group(1))
             findings.append(
                 (
@@ -483,7 +486,7 @@ def third_party_tool_findings(text, catalog):
                 )
             )
             continue
-        name, ref, desc = m.group(1), m.group(2), m.group(3).strip()
+        name, ref, desc = m.group(1), m.group(2), m.group(3)
         listed.append(name)
         want = declared.get(name.lower())
         if want is None:
