@@ -3871,6 +3871,67 @@ class TestTocRule(unittest.TestCase):
             )
 
 
+class TestTocListExemption(BaitCase):
+    """A TOC line is skipped only where it is exactly the entry `markdown_toc` generates."""
+
+    RULES: ClassVar[set[str]] = {"dash", "spelling", "sentence-length", "dupword", "charset"}
+    ENTRY = "- [Colour - the the tone](#colour---the-the-tone)"
+    HEAD = "## Colour - the the tone"
+
+    def doc(self, entry: str, heading: str = "Table of Contents") -> str:
+        return f"# T <!-- omit from toc -->\n\n## {heading}\n\n{entry}\n\n{self.HEAD}\n\nText.\n"
+
+    def lines(self, text: str, rules: set[str] | None = None) -> set[int]:
+        path = self.tmp / "bait.md"
+        path.write_text(text, encoding="utf-8")
+        found = prose_lint.check_file(path, rules or self.RULES)
+        return {n for n, _kind, _msg in found}
+
+    def test_the_exact_generated_entry_is_not_read(self) -> None:
+        self.assertEqual({7}, self.lines(self.doc(self.ENTRY)))
+
+    def test_the_listed_heading_is_still_flagged_on_its_own_line(self) -> None:
+        path = self.tmp / "bait.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        kinds = sorted(k for n, k, _m in prose_lint.check_file(path, self.RULES) if n == 7)
+        self.assertEqual(["dash", "dupword", "spelling"], kinds)
+
+    def test_a_stale_or_hand_edited_entry_is_still_read(self) -> None:
+        stale = self.ENTRY.replace("tone", "tune")
+        self.assertEqual({5, 7}, self.lines(self.doc(stale)))
+        edited = self.ENTRY.replace("#colour---the-the-tone", "#colour")
+        self.assertEqual({5, 7}, self.lines(self.doc(edited)))
+
+    def test_the_anchor_list_shape_outside_a_toc_section_is_flagged(self) -> None:
+        self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY, "Links")))
+
+    def test_a_fenced_toc_heading_exempts_nothing(self) -> None:
+        text = f"```md\n## Table of Contents\n```\n\n{self.ENTRY}\n\n{self.HEAD}\n"
+        self.assertEqual({5, 7}, self.lines(text))
+
+    def test_a_missing_sibling_exempts_nothing(self) -> None:
+        with mock.patch.object(prose_lint, "toc_module", side_effect=ImportError("markdown_toc")):
+            self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY)))
+
+    def test_the_toc_rule_still_reads_the_entry(self) -> None:
+        text = (
+            "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
+            "- [Old](#old)\n\n## A\n"
+        )
+        self.assertEqual(["toc"], self.kinds(text, {"toc"}, name="DOC.md"))
+
+    def test_an_exempt_line_under_a_diff_is_not_reported(self) -> None:
+        path = self.tmp / "DOC.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        with (
+            mock.patch.object(prose_lint, "discover", return_value=[path]),
+            mock.patch.object(prose_lint, "changed_lines", return_value={"DOC.md": {5}}),
+        ):
+            self.assertEqual(
+                0, prose_lint.main(["--check", "dash", "--diff", "HEAD", str(self.tmp)])
+            )
+
+
 class TestDeadPathRule(unittest.TestCase):
     """The `dead-path` rule on Markdown prose units."""
 

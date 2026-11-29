@@ -876,12 +876,12 @@ class TestOneEntryPoint(unittest.TestCase):
 class TestGateWithoutTheSibling(unittest.TestCase):
     """A downstream copy of the gate fetched beside its data file alone."""
 
-    def run_gate(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_gate(self, *args: str, text: str = "A line.\n") -> subprocess.CompletedProcess[str]:
         gate_dir = REPO / ".github" / "actions" / "prose-gate"
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("prose_lint.py", "prose-gate.json"):
             shutil.copy(gate_dir / name, tmp / name)
-        (tmp / "doc.md").write_text("A line.\n", encoding="utf-8")
+        (tmp / "doc.md").write_text(text, encoding="utf-8")
         return subprocess.run(
             [
                 "uv",
@@ -903,6 +903,15 @@ class TestGateWithoutTheSibling(unittest.TestCase):
     def test_the_default_run_succeeds(self) -> None:
         done = self.run_gate()
         self.assertEqual(0, done.returncode, done.stderr)
+
+    def test_a_toc_entry_is_read_as_before(self) -> None:
+        text = (
+            "# T <!-- omit from toc -->\n\n## Table of Contents\n\n"
+            "- [A - b](#a---b)\n\n## A - b\n\nText.\n"
+        )
+        done = self.run_gate("--check", "dash", text=text)
+        self.assertEqual(1, done.returncode, done.stderr)
+        self.assertEqual(2, done.stdout.count("dash"), done.stdout)
 
     def test_the_toc_rule_fails_loudly_naming_the_file(self) -> None:
         done = self.run_gate("--check", "toc")
