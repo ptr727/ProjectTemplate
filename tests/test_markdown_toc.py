@@ -357,6 +357,16 @@ class TestFix(unittest.TestCase):
         self.assertEqual(once, toc.fix(once, (2, 4)))
         self.assertIn("\n- [Deep](#deep)\n- [Top](#top)\n", once.decode())
 
+    def test_a_legacy_marker_below_the_listed_levels_is_respelled(self) -> None:
+        text = (
+            f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\n\n"
+            "#### Deep <!-- omit in toc -->\n\n<!-- omit in toc -->\n##### Deeper\n"
+        )
+        once = self.fixed_once(text).decode()
+        self.assertIn(f"#### Deep {OMIT}\n", once)
+        self.assertIn(f"{OMIT}\n##### Deeper\n", once)
+        self.assertNotIn("omit in toc", once)
+
     def test_a_list_is_recognized_by_the_shape_of_its_lines(self) -> None:
         text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A [b]](#a)\n  - [c](#c)\n\n## A\n"
         self.assertEqual([(4, 6)], toc.parse(text.split("\n")).list_spans)
@@ -452,6 +462,13 @@ class TestCli(unittest.TestCase):
         fixed = self.run_cli(root, "--fix")
         self.assertEqual((0, ""), (fixed.returncode, fixed.stdout))
         self.assertEqual(FIXED.encode(), (root / "README.md").read_bytes())
+
+    def test_an_untracked_root_readme_is_still_read(self) -> None:
+        root = self.repo({"other.md": b"# O\n"})
+        (root / "README.md").write_bytes(b"# T\n")
+        done = self.run_cli(root)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("carries no Table of Contents", done.stdout)
 
     def test_a_run_from_a_subdirectory_reads_every_tracked_file(self) -> None:
         stale = b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"

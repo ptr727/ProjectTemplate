@@ -415,6 +415,16 @@ def fix_markers(lines: list[str], levels: tuple[int, int]) -> list[str]:
                     if h.atx
                     else OMIT_AT_END.sub("", text).rstrip()
                 )
+        elif h.omitted:
+            # Outside the listed levels the marker stays, and only its legacy spelling is respelled.
+            if h.above_line is not None and h.above_legacy:
+                edits[h.above_line] = OMIT
+            if h.inline and h.legacy:
+                edits[h.edit_line] = (
+                    " ".join(p for p in (hashes, OMIT_AT_END.sub(OMIT, h.raw)) if p)
+                    if h.atx
+                    else OMIT_AT_END.sub(OMIT, text.rstrip())
+                )
     return [edits.get(n, line) for n, line in enumerate(lines) if edits.get(n, line) is not None]  # type: ignore[misc]
 
 

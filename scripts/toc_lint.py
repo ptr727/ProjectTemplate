@@ -145,6 +145,10 @@ def main(argv: list[str]) -> int:
             print(f"toc_lint.py: {exc}", file=sys.stderr)
             return 2
         paths = [root / p for p in listed if (root / p).is_file()]
+        readme = root / "README.md"
+        # An untracked root README is read too, since the root README owes a Table of Contents.
+        if readme.is_file() and readme not in paths:
+            paths.append(readme)
     status = 0
     for path in paths:
         try:
