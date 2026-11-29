@@ -16,7 +16,7 @@ python_version = "3.13"
 platform = "linux"
 files = ["spec", "host-setup", "scripts", "tests"]
 mypy_path = [".github/actions/prose-gate", ".github/actions/python-directories", ".github/actions/repo-gate"]
-exclude = 'scripts/(prose_lint|repo_gate)\.py'
+exclude = 'scripts/(prose_lint|repo_gate|markdown_toc)\.py'
 
 # A script declaring a library inline runs through uv.
 # A type check run with no environment of its own does not install it.

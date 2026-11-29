@@ -3824,6 +3824,55 @@ class TestHomePathRule(BaitCase):
                 )
 
 
+class TestTocRule(unittest.TestCase):
+    """The opt-in `toc` rule, which judges a whole Markdown file even under a diff."""
+
+    STALE = (
+        "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
+        "- [Old](#old)\n\n## A\n\nA changed line.\n"
+    )
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.tmp / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_the_rule_is_off_by_default_and_named_in_the_rule_list(self) -> None:
+        self.assertNotIn("toc", prose_lint.DEFAULT_RULES)
+        self.assertIn("toc", prose_lint.RULES)
+
+    def test_a_stale_list_is_flagged_on_the_heading(self) -> None:
+        found = prose_lint.check_file(self.write("DOC.md", self.STALE), {"toc"}, self.tmp)
+        self.assertEqual(
+            [(3, "toc", "Table of Contents is stale, run markdown_toc.py --fix")], found
+        )
+
+    def test_a_current_list_and_a_non_markdown_file_are_clean(self) -> None:
+        fixed = self.STALE.replace("- [Old](#old)", "- [A](#a)")
+        self.assertEqual([], prose_lint.check_file(self.write("DOC.md", fixed), {"toc"}, self.tmp))
+        self.assertEqual(
+            [], prose_lint.check_file(self.write("x.txt", self.STALE), {"toc"}, self.tmp)
+        )
+
+    def test_the_root_readme_must_carry_a_list(self) -> None:
+        found = prose_lint.check_file(self.write("README.md", "# T\n"), {"toc"}, self.tmp)
+        self.assertEqual(["toc"], [kind for _, kind, _ in found])
+
+    def test_a_diff_reports_a_finding_on_a_line_it_did_not_change(self) -> None:
+        """The stale list sits on line 3 and the diff touches line 9 only."""
+        path = self.write("DOC.md", self.STALE)
+        with (
+            mock.patch.object(prose_lint, "discover", return_value=[path]),
+            mock.patch.object(prose_lint, "changed_lines", return_value={"DOC.md": {9}}),
+        ):
+            self.assertEqual(
+                1, prose_lint.main(["--check", "toc", "--diff", "HEAD", str(self.tmp)])
+            )
+
+
 class TestDeadPathRule(unittest.TestCase):
     """The `dead-path` rule on Markdown prose units."""
 

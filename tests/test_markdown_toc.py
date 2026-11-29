@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Drive the Table of Contents generator and checker against constructed Markdown.
+
+Run as `python3 tests/test_markdown_toc.py`, or under `python3 -m unittest discover -s tests`.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRIPT = REPO / "scripts" / "markdown_toc.py"
+sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
+import markdown_toc as toc
+
+OMIT = "<!-- omit from toc -->"
+DOC = (
+    f"# Title {OMIT}\n\n## Table of Contents {OMIT}\n\n- stale\n\n"
+    "## Alpha\n\n### Beta\n\n#### Deep\n\n## Gamma\n"
+)
+FIXED = (
+    f"# Title {OMIT}\n\n## Table of Contents {OMIT}\n\n"
+    "- [Alpha](#alpha)\n  - [Beta](#beta)\n- [Gamma](#gamma)\n\n"
+    "## Alpha\n\n### Beta\n\n#### Deep\n\n## Gamma\n"
+)
+
+
+def messages(text: str, **kwargs: object) -> list[str]:
+    return [f.message for f in toc.check(text.encode(), **kwargs)]  # type: ignore[arg-type]
+
+
+class TestSlugs(unittest.TestCase):
+    def slug(self, text: str) -> str:
+        return toc.slug_base(toc.Heading(1, 2, text, False, False))
+
+    def test_punctuation_is_dropped_and_spaces_become_hyphens(self) -> None:
+        self.assertEqual(
+            "if-publishing-a-package-nuget-or-pypi",
+            self.slug("If Publishing a Package (NuGet or PyPI)"),
+        )
+
+    def test_keeps_underscore_hyphen_and_digits(self) -> None:
+        self.assertEqual("3rd-party_tools-v2", self.slug("3rd Party_Tools-v2"))
+
+    def test_markup_is_reduced_to_text(self) -> None:
+        self.assertEqual(
+            "run-the-tool-now", self.slug("Run **the** [tool](https://example.invalid) `now`")
+        )
+
+    def test_comment_is_removed(self) -> None:
+        self.assertEqual("name", self.slug(f"Name {OMIT}"))
+
+    def test_unicode_letters_are_kept(self) -> None:
+        self.assertEqual("café-menu", self.slug("Café: Menu"))
+
+    def test_duplicates_count_in_document_order(self) -> None:
+        found = toc.headings(["## Same", "## Same", "## Same", "## Same-1"])
+        self.assertEqual(["same", "same-1", "same-2", "same-1-1"], toc.slugs(found))
+
+
+class TestHeadings(unittest.TestCase):
+    def test_fenced_headings_are_not_headings(self) -> None:
+        lines = ["## A", "```", "## B", "```", "~~~~", "## C", "~~~", "## D", "~~~~", "## E"]
+        self.assertEqual(["A", "E"], [h.raw for h in toc.headings(lines)])
+
+    def test_closing_hashes_and_indent(self) -> None:
+        self.assertEqual("A", toc.headings(["  ## A ##"])[0].raw)
+        self.assertEqual([], toc.headings(["    ## code"]))
+
+    def test_first_toc_heading_counts_case_insensitively(self) -> None:
+        found = toc.headings(["# A", "## table of CONTENTS <!-- x -->", "## Table of Contents"])
+        self.assertEqual(1, toc.toc_index(found))
+
+
+class TestCheck(unittest.TestCase):
+    def test_stale_list_is_reported_on_the_heading(self) -> None:
+        found = toc.check(DOC.encode())
+        self.assertEqual([(3, "Table of Contents is stale, run markdown_toc.py --fix")], found)
+
+    def test_current_list_is_clean(self) -> None:
+        self.assertEqual([], messages(FIXED))
+
+    def test_file_without_toc_is_out_of_scope_unless_root_readme(self) -> None:
+        self.assertEqual([], messages("# T\n\n## A\n"))
+        self.assertEqual(
+            ["README.md carries no Table of Contents heading"], messages("# T\n", require=True)
+        )
+
+    def test_h1_and_above_toc_need_the_marker(self) -> None:
+        text = "# T\n\n## Intro\n\n## Table of Contents\n\n## A\n"
+        found = messages(text)
+        self.assertIn(f"H1 heading must end with {OMIT}", found)
+        self.assertIn(f"heading at or above the Table of Contents must end with {OMIT}", found)
+        self.assertEqual(4, len(found))
+
+    def test_included_level_after_toc_must_not_carry_marker(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A {OMIT}\n\n#### D {OMIT}\n"
+        found = messages(text)
+        self.assertIn(f"heading at an included level must not carry {OMIT}", found)
+        self.assertEqual(2, len(found))
+
+    def test_legacy_spelling_is_omitted_but_reported(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A <!-- omit in toc -->\n"
+        found = messages(text)
+        self.assertEqual(
+            [
+                "use <!-- omit from toc --> rather than <!-- omit in toc -->",
+                f"heading at an included level must not carry {OMIT}",
+            ],
+            found,
+        )
+
+    def test_levels_parameter_widens_the_list(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\n\n#### D\n"
+        want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n    - [D](#d)\n\n## A\n\n#### D\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode(), (2, 4)))
+
+
+class TestFix(unittest.TestCase):
+    def test_rewrites_stale_list(self) -> None:
+        self.assertEqual(FIXED.encode(), toc.fix(DOC.encode()))
+
+    def test_is_idempotent(self) -> None:
+        once = toc.fix(DOC.encode())
+        self.assertEqual(once, toc.fix(once))
+
+    def test_crlf_and_bom_are_kept(self) -> None:
+        data = toc.BOM + DOC.replace("\n", "\r\n").encode()
+        fixed = toc.fix(data)
+        self.assertEqual(toc.BOM + FIXED.replace("\n", "\r\n").encode(), fixed)
+        self.assertNotIn(b"\n", fixed.replace(b"\r\n", b""))
+
+    def test_empty_and_hand_written_regions_are_replaced(self) -> None:
+        for body in ("", "\n", "Some words.\n\n", "- [x](#x)\n"):
+            text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n{body}\n## A\n"
+            want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n"
+            with self.subTest(body=body):
+                self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_toc_last_in_file_keeps_final_newline(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n"
+        self.assertEqual(text.encode(), toc.fix(text.encode()))
+
+    def test_list_below_toc_with_no_entries_leaves_one_blank_line(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n- old\n\n#### Deep\n"
+        want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n#### Deep\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_file_without_toc_is_unchanged(self) -> None:
+        self.assertEqual(b"# T\n\n## A\n", toc.fix(b"# T\n\n## A\n"))
+
+    def test_missing_markers_are_added(self) -> None:
+        text = "# T\n\n## Intro\n\n## Table of Contents\n\n## A\n"
+        want = (
+            f"# T {OMIT}\n\n## Intro {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n"
+        )
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_legacy_spelling_is_respelled(self) -> None:
+        text = f"# T <!-- omit in toc -->\n\n## Table of Contents {OMIT}\n"
+        want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_marker_on_an_included_heading_is_removed(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A {OMIT}\n\n#### D {OMIT}\n"
+        want = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n\n#### D {OMIT}\n"
+        self.assertEqual(want.encode(), toc.fix(text.encode()))
+
+    def test_h1_after_the_toc_keeps_its_marker_at_every_level_setting(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n# Late {OMIT}\n"
+        self.assertEqual(text.encode(), toc.fix(text.encode(), (1, 3)))
+
+    def test_one_fix_converges_with_crlf_and_bom(self) -> None:
+        text = "# T\n\n## Table of Contents\n\n- x\n\n## A <!-- omit in toc -->\n\n## B <!-- omit from toc -->\n"
+        data = toc.BOM + text.replace("\n", "\r\n").encode()
+        once = toc.fix(data)
+        self.assertEqual([], toc.check(once))
+        self.assertEqual(once, toc.fix(once))
+        self.assertTrue(once.startswith(toc.BOM))
+        self.assertNotIn(b"\n", once.replace(b"\r\n", b""))
+
+
+class TestWorkspace(unittest.TestCase):
+    JSONC = (
+        '{\n  // note with "quotes"\n  "settings": {"markdown.extension.toc.levels": "2..4", '
+        '"url": "https://example.invalid/a//b",},\n}\n'
+    )
+
+    def test_levels_read_through_comments_and_trailing_commas(self) -> None:
+        self.assertEqual((2, 4), toc.levels_from_workspace(self.JSONC))
+
+    def test_default_when_absent_or_unreadable(self) -> None:
+        for text in (
+            None,
+            "{",
+            '{"settings": {}}',
+            '{"settings": {"markdown.extension.toc.levels": "x"}}',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(toc.DEFAULT_LEVELS, toc.levels_from_workspace(text))
+
+    def test_findings_name_each_missing_setting(self) -> None:
+        self.assertEqual(2, len(toc.workspace_findings('{"settings": {}}')))
+        self.assertEqual(2, len(toc.workspace_findings(self.JSONC)))
+        good = (
+            '{"settings": {"markdown.extension.toc.levels": "2..3"},'
+            ' "extensions": {"recommendations": ["YZhang.Markdown-All-In-One"]}}'
+        )
+        self.assertEqual([], toc.workspace_findings(good))
+        self.assertEqual(1, len(toc.workspace_findings("{")))
+
+
+class TestCli(unittest.TestCase):
+    def run_cli(self, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            check=False,
+            timeout=60,
+        )
+
+    def repo(self, files: dict[str, bytes]) -> Path:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        for name, data in files.items():
+            (root / name).write_bytes(data)
+        subprocess.run(["git", "add", "--", *files], cwd=root, check=True)
+        return root
+
+    def test_check_lists_findings_and_fix_converges(self) -> None:
+        root = self.repo({"README.md": DOC.encode(), "docs.md": b"# Plain\n"})
+        checked = self.run_cli(root, "--check")
+        self.assertEqual(1, checked.returncode)
+        self.assertEqual(
+            "README.md:3: Table of Contents is stale, run markdown_toc.py --fix\n", checked.stdout
+        )
+        fixed = self.run_cli(root, "--fix")
+        self.assertEqual((0, ""), (fixed.returncode, fixed.stdout))
+        self.assertEqual(FIXED.encode(), (root / "README.md").read_bytes())
+
+    def test_root_readme_without_toc_is_a_finding(self) -> None:
+        root = self.repo({"README.md": b"# T\n"})
+        done = self.run_cli(root)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("README.md:1: README.md carries no Table of Contents heading", done.stdout)
+
+    def test_workspace_levels_apply(self) -> None:
+        ws = b'{"settings": {"markdown.extension.toc.levels": "2..4"}}'
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A](#a)\n\n## A\n\n#### D\n"
+        root = self.repo({"README.md": text.encode(), "x.code-workspace": ws})
+        self.assertEqual(1, self.run_cli(root, "--check").returncode)
+        self.assertEqual(0, self.run_cli(root, "--fix").returncode)
+        self.assertIn(b"    - [D](#d)", (root / "README.md").read_bytes())
+
+    def test_unknown_argument_is_refused(self) -> None:
+        done = self.run_cli(REPO, "--bogus")
+        self.assertEqual(2, done.returncode)
+        self.assertIn("--bogus", done.stderr)
+
+    def test_help_exits_zero(self) -> None:
+        done = self.run_cli(REPO, "--help")
+        self.assertEqual(0, done.returncode)
+        self.assertTrue(done.stdout.startswith("usage: markdown_toc.py"))
+
+
+class TestHubReadme(unittest.TestCase):
+    def test_hub_readme_is_a_fixed_point(self) -> None:
+        data = (REPO / "README.md").read_bytes()
+        self.assertEqual([], toc.check(data, toc.repo_levels(REPO), require=True))
+        self.assertEqual(data, toc.fix(data, toc.repo_levels(REPO)))
+
+
+if __name__ == "__main__":
+    unittest.main()

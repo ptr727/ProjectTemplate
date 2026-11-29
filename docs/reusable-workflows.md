@@ -1,4 +1,4 @@
-# Hub-Hosted Reusable Workflows (Hub-Only)
+# Hub-Hosted Reusable Workflows (Hub-Only) <!-- omit from toc -->
 
 The design for moving the fleet's standard GitHub Actions workflows out of every repo and into the hub, once. They become reusable workflows a downstream repo reaches rather than carries. This doc is **hub-only** and is not carried downstream. It states the target model, the hook contract, and the pin and secrets policy. It also states the staged rollout with its completion state, and the measurement that tracks the burn-down. [GOVERNANCE.md "Hub-Hosted Tooling"][governance-hub-hosted-tooling] is the law this doc applies to workflows. [WORKFLOW.md][workflow] keeps the CI/CD contract every hosted workflow still has to satisfy.
 

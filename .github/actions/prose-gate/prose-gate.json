@@ -15,6 +15,7 @@
     "home-path": { "default": true, "summary": "an absolute home path naming a real account", "file_exemption": "home_path_exempt" },
     "dead-path": { "default": true, "summary": "a mention of a path git once tracked and the tree no longer holds" },
     "issue-ref": { "default": true, "summary": "an issue or pull request reference in a leading comment, a Python docstring, or instruction text" },
+    "toc": { "default": false, "summary": "a Table of Contents that is stale, or a heading whose omit-from-toc marker is missing or misplaced" },
     "paste-safe": { "default": true, "summary": "a bare <placeholder>, a [Placeholder] or [--flag] glob, or an a|b alternation in a Markdown command a reader copies and runs, or in a string that command hands a second shell" }
   },
   "messages": {
@@ -33,6 +34,7 @@
     "spelling": "British spelling '{found}' -> '{us}'",
     "home-path": "absolute home path {path!r} -> use a constructed path, not an observed one",
     "dead-path": "path {token!r} is deleted from this tree -> re-point, rewrite, or remove the stale mention",
+    "toc": "{detail}",
     "issue-ref": "issue or pull request reference {ref!r} -> state the constraint it stands for, or drop the clause",
     "paste-safe": "placeholder {token!r} unquoted in a copy-and-run command, which the shell reads as a redirection -> quote it, as \"{token}\"",
     "paste-safe-bracket": "placeholder {token!r} unquoted in a copy-and-run command, which the shell reads as a glob -> quote it as \"<{name}>\"",

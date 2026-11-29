@@ -1,4 +1,4 @@
-# Pull Request Reviewer Evaluation
+# Pull Request Reviewer Evaluation <!-- omit from toc -->
 
 This document measures whether additional automated reviewers improve the fleet's pull request review loop enough to justify their noise and operating cost.
 
@@ -8,6 +8,9 @@ This document measures whether additional automated reviewers improve the fleet'
 - [Evaluation Method](#evaluation-method)
 - [Current Assessment](#current-assessment)
 - [Finding Log](#finding-log)
+  - [2026-08-21: Pull Request #891](#2026-08-21-pull-request-891)
+  - [2026-08-21: Pull Request #892](#2026-08-21-pull-request-892)
+  - [2026-08-21: Pull Request #893](#2026-08-21-pull-request-893)
 - [First-Class Support Criteria](#first-class-support-criteria)
 - [Future `pr_review.py` Support](#future-pr_reviewpy-support)
 - [Next Evaluation Steps](#next-evaluation-steps)

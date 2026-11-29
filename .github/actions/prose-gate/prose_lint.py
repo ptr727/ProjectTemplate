@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import functools
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -1676,6 +1677,42 @@ def rule_dead_path(unit: Unit, ctx: Context) -> list[Finding]:
     return out
 
 
+@functools.cache
+def toc_core() -> Any:
+    """The sibling Table of Contents module, loaded by path so no other `markdown_toc` shadows it."""
+    path = Path(__file__).resolve().with_name("markdown_toc.py")
+    spec = importlib.util.spec_from_file_location("markdown_toc_core", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def toc_levels(root: str) -> tuple[int, int]:
+    """The heading levels the repository's workspace file lists in a Table of Contents."""
+    return toc_core().repo_levels(Path(root))  # type: ignore[no-any-return]
+
+
+def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
+    """A Table of Contents that is stale, or an omit marker that is missing or misplaced.
+
+    The rule reads the whole file, since a heading edited anywhere changes the list.
+    """
+    if ctx.path.suffix.lower() != ".md":
+        return []
+    core = toc_core()
+    root = ctx.root
+    levels = toc_levels(str(root)) if root else core.DEFAULT_LEVELS
+    top = root is not None and ctx.path.resolve() == (root / "README.md").resolve()
+    lines = [line.text for line in unit.lines]
+    return [
+        finding(f.line, "toc", "toc", detail=f.message)
+        for f in core.check_lines(lines, levels, top)
+    ]
+
+
 PASTE_SHAPES = {
     "angle": re.compile(r"(?<!<)<[A-Za-z][\w.|/:@-]*(?: [A-Za-z][\w.|/:@-]*)*>"),
     "bracket": re.compile(r"(?<![\w.\[\]$}^])\[(-{0,2}[A-Za-z][\w./-]*)(?: \.\.\.)?\](?![*?+)])"),
@@ -2591,6 +2628,7 @@ RULE_TABLE: dict[str, tuple[Rule, frozenset[str]]] = {
     "charset": (rule_charset, frozenset({"spanless", "code"})),
     "charset-unknown": (rule_charset, frozenset({"spanless", "code"})),
     "dead-path": (rule_dead_path, frozenset({"masked"})),
+    "toc": (rule_toc, frozenset({"source"})),
     "paste-safe": (rule_paste_safe, frozenset({"command"})),
     "semicolon": (rule_semicolon, frozenset({"codeless"})),
     "dash": (rule_dash, frozenset({"codeless"})),
@@ -2599,6 +2637,8 @@ RULE_TABLE: dict[str, tuple[Rule, frozenset[str]]] = {
     "sentence-split": (rule_sentence_split, frozenset({"codeless"})),
 }
 LINE_ORDERED = frozenset(list(RULE_TABLE)[list(RULE_TABLE).index("home-path") :])
+# A rule judging a whole file, so a diff that touches the file reports every finding in it.
+FILE_SCOPED = frozenset({"toc"})
 MARKDOWN_LINES = frozenset({"prose", "spanless", "codeless", "masked", "command"})
 
 
@@ -2782,7 +2822,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         for found in findings:
             ln, kind, msg = found
-            if allowed is not None and ln not in allowed:
+            if allowed is not None and ln not in allowed and kind not in FILE_SCOPED:
                 if not added[found]:
                     continue
                 added[found] -= 1
