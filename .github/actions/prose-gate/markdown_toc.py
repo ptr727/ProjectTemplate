@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from markdown_it import MarkdownIt
-from markdown_it.common.utils import normalizeReference
 
 DEFAULT_LEVELS = (2, 3)
 TOC_TITLE = "table of contents"
@@ -34,13 +33,11 @@ BOM = b"\xef\xbb\xbf"
 WORKSPACE_KEY = "markdown.extension.toc.levels"
 RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 
-MARKDOWN = MarkdownIt("commonmark")
-COMMENT = re.compile(r"<!--.*?-->")
+# Escapes and entities stay their own tokens, so an entry can be written as the source has them.
+MARKDOWN = MarkdownIt("commonmark").disable("text_join")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
 OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
-LINK = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
-SHORTCUT = re.compile(r"(?<![\]!\\])\[([^\[\]]+)\](?![(\[:])")
-AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>")
+ANCHOR_ITEM = re.compile(r"^\s*[-*+] \[.*\]\(#[^)\s]*\)\s*$")
 LEVELS = re.compile(r"^\s*([1-6])\s*\.\.\s*([1-6])\s*$")
 LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
 # What github-slugger keeps, besides a hyphen and a space.
@@ -102,9 +99,7 @@ def parse(lines: list[str]) -> Parsed:
             if source[j] in ("---", "..."):
                 source[: j + 1] = [""] * (j + 1)
                 break
-    env: dict[str, Any] = {}
-    tokens = MARKDOWN.parse("\n".join(source), env)
-    defined = set(env.get("references", {}))
+    tokens = MARKDOWN.parse("\n".join(source))
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []
@@ -133,7 +128,7 @@ def parse(lines: list[str]) -> Parsed:
                     or (above is not None and above[1]),
                     marker is not None,
                     atx,
-                    reduce_links(raw, defined),
+                    entry_source(inline.content, inline.children or []),
                     token.map[0] if atx else token.map[1] - 2,
                     above[0] if above else None,
                     above is not None and above[1],
@@ -154,10 +149,10 @@ def parse(lines: list[str]) -> Parsed:
                 for k in range(n + 1, len(tokens))
                 if tokens[k].level == 0 and tokens[k].type == token.type.replace("_open", "_close")
             )
-            if is_anchor_list(tokens[n:close]):
-                start, end = token.map
-                while end > start and not lines[end - 1].strip():
-                    end -= 1
+            start, end = token.map
+            while end > start and not lines[end - 1].strip():
+                end -= 1
+            if is_anchor_list(lines[start:end]):
                 spans.append((start, end))
             n = close
         n += 1
@@ -165,20 +160,14 @@ def parse(lines: list[str]) -> Parsed:
     return Parsed(found, index, head_map[1] if head_map else 0, spans)
 
 
-def is_anchor_list(tokens: list[Any]) -> bool:
-    """Whether every item of a list, nested ones included, is one link to an in-page anchor."""
-    inlines = [t for t in tokens if t.type == "inline"]
-    for token in inlines:
-        kids = token.children or []
-        links = [k for k in kids if k.type == "link_open"]
-        if not (
-            len(links) == 1
-            and kids[0].type == "link_open"
-            and kids[-1].type == "link_close"
-            and str(links[0].attrGet("href") or "").startswith("#")
-        ):
-            return False
-    return bool(inlines)
+def is_anchor_list(lines: list[str]) -> bool:
+    """Whether every line of a list, nested items included, is one item reading `[...](#anchor)`.
+
+    The shape is read from the source so that whatever entry text `expected_entries` writes is
+    recognized as the list on the next run.
+    """
+    shown = [line for line in lines if line.strip()]
+    return bool(shown) and all(ANCHOR_ITEM.match(line) for line in shown)
 
 
 def headings(lines: list[str]) -> list[Heading]:
@@ -186,22 +175,35 @@ def headings(lines: list[str]) -> list[Heading]:
     return parse(lines).headings
 
 
-def reduce_links(raw: str, defined: set[str]) -> str:
-    """Heading source without comments and with each link reduced to its text.
+def entry_source(content: str, children: list[Any]) -> str:
+    """The heading as written, without comments and with each link reduced to its text.
 
-    Inline, full, and collapsed reference links and autolinks always read as links. A shortcut
-    reference reads as one only where the document defines its label, else it is literal text.
+    The parser decides what is a link, so inline, reference, shortcut, and autolinks all reduce.
+    Code spans and escapes keep their source spelling.
     """
-    text = LINK.sub(r"\1", COMMENT.sub("", raw))
-    text = SHORTCUT.sub(
-        lambda m: m.group(1) if normalizeReference(m.group(1)) in defined else m.group(0), text
-    )
-    return AUTOLINK.sub(r"\1", text).strip()
-
-
-def entry_text(heading: Heading) -> str:
-    """The heading text the list shows, without comments, and with each link reduced to its text."""
-    return heading.entry
+    out: list[str] = []
+    pos = 0
+    for tok in children:
+        if tok.type == "html_inline":
+            if not tok.content.startswith("<!--"):
+                out.append(tok.content)
+        elif tok.type == "code_inline":
+            # The parser trims a code span's padding, so the span is taken from the source as written.
+            fence = re.escape(tok.markup)
+            span = re.compile(f"{fence} ?{re.escape(tok.content)} ?{fence}").search(content, pos)
+            out.append(span.group(0) if span else tok.markup + tok.content + tok.markup)
+            pos = span.end() if span else pos
+        elif tok.type in ("softbreak", "hardbreak"):
+            out.append(" ")
+        elif tok.type == "image":
+            out.append(entry_source(content, tok.children or []))
+        elif tok.type in ("link_open", "link_close"):
+            continue
+        elif tok.type == "text_special" or tok.type.endswith(("_open", "_close")):
+            out.append(tok.markup)
+        else:
+            out.append(tok.content)
+    return "".join(out).strip()
 
 
 def slug_base(heading: Heading) -> str:
@@ -235,7 +237,7 @@ def slugs(found: list[Heading]) -> list[str]:
 def toc_index(found: list[Heading]) -> int | None:
     """The index of the first heading reading "Table of Contents", or None."""
     for i, heading in enumerate(found):
-        if entry_text(heading).lower() == TOC_TITLE:
+        if heading.entry.lower() == TOC_TITLE:
             return i
     return None
 
@@ -251,9 +253,7 @@ def expected_entries(found: list[Heading], index: int, levels: tuple[int, int]) 
         i for i, h in enumerate(found) if i > index and low <= h.level <= high and not h.omitted
     ]
     base = max([low, min((found[i].level for i in listed), default=low)])
-    return [
-        f"{'  ' * (found[i].level - base)}- [{entry_text(found[i])}](#{anchors[i]})" for i in listed
-    ]
+    return [f"{'  ' * (found[i].level - base)}- [{found[i].entry}](#{anchors[i]})" for i in listed]
 
 
 LIST_START = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:\s|$)")
@@ -350,14 +350,14 @@ def check_text(
     text: str, levels: tuple[int, int] = DEFAULT_LEVELS, require: bool = False
 ) -> list[Finding]:
     """The findings for a file's text, the one entry point the CLI, the gate, and the audit share."""
-    return check_lines(split_text(text)[0], levels, require)
+    return check_lines(split_text(text.removeprefix(BOM.decode("utf-8")))[0], levels, require)
 
 
 def check(
     data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS, require: bool = False
 ) -> list[Finding]:
     """The findings for a file's bytes."""
-    return check_text(data.removeprefix(BOM).decode("utf-8"), levels, require)
+    return check_text(data.decode("utf-8"), levels, require)
 
 
 def split_text(text: str) -> tuple[list[str], str]:

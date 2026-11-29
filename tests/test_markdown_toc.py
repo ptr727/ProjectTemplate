@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -311,6 +312,47 @@ class TestFix(unittest.TestCase):
             "- [See https://x.invalid/a](#see-httpsxinvalida)\n", self.fixed_once(text).decode()
         )
 
+    def test_awkward_entry_text_converges_as_written(self) -> None:
+        head = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n"
+        cases = {
+            "Contact <me@x.invalid>": "- [Contact me@x.invalid](#contact-mexinvalid)",
+            "[Note]: x": "- [Note: x](#note-x)",
+            "[a [b] c](https://x.invalid/u)": "- [a [b] c](#a-b-c)",
+            "Use `[x](y)` here": "- [Use `[x](y)` here](#use-xy-here)",
+            "Ranges [0, 1)": "- [Ranges [0, 1)](#ranges-0-1)",
+            "Path C:\\": "- [Path C:\\](#path-c)",
+            "Step 1] Setup": "- [Step 1] Setup](#step-1-setup)",
+            "Escaped \\[x\\](y) &amp; more": "- [Escaped \\[x\\](y) &amp; more](#escaped-xy--more)",
+        }
+        for heading, entry in cases.items():
+            with self.subTest(heading=heading):
+                text = f"{head}## {heading}\n\n[note]: https://x.invalid/n\n"
+                self.assertIn(f"\n{entry}\n", self.fixed_once(text).decode())
+
+    def test_a_list_is_recognized_by_the_shape_of_its_lines(self) -> None:
+        text = f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n- [A [b]](#a)\n  - [c](#c)\n\n## A\n"
+        self.assertEqual([(4, 6)], toc.parse(text.split("\n")).list_spans)
+
+    def test_a_bom_is_ignored_by_the_shared_text_entry_point(self) -> None:
+        text = "\ufeff# T\n\n## Table of Contents\n\n## A\n\n## A\n"
+        plain = text.removeprefix("\ufeff")
+        self.assertEqual(
+            [f.message for f in toc.check_text(plain)], [f.message for f in toc.check_text(text)]
+        )
+        self.assertTrue(toc.check_text(text))
+
+    def test_the_audit_path_agrees_on_a_bom_file(self) -> None:
+        sys.path.insert(0, str(REPO / "spec"))
+        try:
+            import audit_markdown
+        finally:
+            sys.path.remove(str(REPO / "spec"))
+        text = "\ufeff# T\n\n## Table of Contents\n\n## A\n\n## A\n"
+        expected = [(f.line, f.message) for f in toc.check(text.encode())]
+        self.assertEqual(
+            expected, audit_markdown.toc_findings("docs/x.md", text, toc.DEFAULT_LEVELS)
+        )
+
     def test_one_fix_converges_with_crlf_and_bom(self) -> None:
         text = "# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A <!-- omit in toc -->\n\n## B <!-- omit from toc -->\n"
         data = toc.BOM + text.replace("\n", "\r\n").encode()
@@ -382,6 +424,26 @@ class TestCli(unittest.TestCase):
         fixed = self.run_cli(root, "--fix")
         self.assertEqual((0, ""), (fixed.returncode, fixed.stdout))
         self.assertEqual(FIXED.encode(), (root / "README.md").read_bytes())
+
+    def test_a_run_from_a_subdirectory_reads_every_tracked_file(self) -> None:
+        stale = b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"
+        root = self.repo({"README.md": stale})
+        (root / "docs").mkdir()
+        done = self.run_cli(root / "docs")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("README.md:3:", done.stdout)
+
+    def test_a_failed_listing_is_exit_two_naming_the_failure(self) -> None:
+        with unittest.mock.patch.object(
+            subprocess, "run", return_value=subprocess.CompletedProcess([], 128, b"", b"boom")
+        ):
+            sys.path.insert(0, str(REPO / "scripts"))
+            try:
+                import toc_lint
+            finally:
+                sys.path.remove(str(REPO / "scripts"))
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                toc_lint.git_fields("ls-files")
 
     def test_root_readme_without_toc_is_a_finding(self) -> None:
         root = self.repo({"README.md": b"# T\n"})

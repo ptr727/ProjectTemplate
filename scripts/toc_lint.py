@@ -51,14 +51,15 @@ def load_core() -> ModuleType:
     return module
 
 
-def git_fields(*args: str) -> list[str] | None:
-    """Output of a git command in the working directory split on NUL, or None where it fails.
+def git_fields(*args: str) -> list[str]:
+    """Output of a git command in the working directory split on NUL, raising where it fails.
 
     A name is decoded with surrogateescape, so a byte that is not UTF-8 still round-trips.
     """
     done = subprocess.run(["git", *args], capture_output=True, check=False)
     if done.returncode != 0:
-        return None
+        detail = done.stderr.decode("utf-8", "replace").strip() or f"exit {done.returncode}"
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
     return done.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]
 
 
@@ -114,7 +115,11 @@ def main(argv: list[str]) -> int:
     if args.paths:
         paths = [Path(p) for p in args.paths]
     else:
-        listed = git_fields("ls-files", "-z", "--full-name", "*.md") or []
+        try:
+            listed = git_fields("ls-files", "-z", "--full-name", "--", ":(top)*.md")
+        except RuntimeError as exc:
+            print(f"toc_lint.py: {exc}", file=sys.stderr)
+            return 2
         paths = [root / p for p in listed if (root / p).is_file()]
     status = 0
     for path in paths:
