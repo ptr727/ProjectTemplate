@@ -580,13 +580,6 @@ class TestWorkspaceFragments(unittest.TestCase):
         )
         self.assertFalse([g for g in got if "must be {" in g])
 
-    def test_a_combined_language_key_satisfies_each_language(self) -> None:
-        doc = self.base_doc()
-        del doc["settings"]["[markdown]"]
-        del doc["settings"]["[plaintext]"]
-        doc["settings"]["[markdown][plaintext]"] = {"files.trimTrailingWhitespace": False}
-        self.assertEqual([], self.findings(doc))
-
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
         on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}

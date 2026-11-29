@@ -92,31 +92,25 @@ def fragment_requirements(fragment_text):
     return doc.get("settings", {}), doc.get("extensions", {}).get("recommendations", [])
 
 
-def override_block(have, key):
-    """The settings `have` holds under a language key, `[a]` read from `[a][b]` entries too, or None when it holds none."""
-    if not key.startswith("["):
-        return have.get(key)
-    merged = None
-    for name, block in have.items():
-        if isinstance(block, dict) and (name == key or key in re.findall(r"\[[^\]]*\]", name)):
-            merged = {**(merged or {}), **block}
-    return merged
-
-
 def missing_settings(want, have, path=""):
     """Each key path of `want` that `have` lacks or holds a different value for, nested objects compared as subsets."""
     if not isinstance(want, dict):
-        return [] if json.dumps(have) == json.dumps(want) else [(path, want)]
+        return (
+            []
+            if json.dumps(have, sort_keys=True) == json.dumps(want, sort_keys=True)
+            else [(path, want)]
+        )
     if not isinstance(have, dict):
         return [(path, want)]
     out = []
     for key, value in want.items():
         sub = f"{path}[{json.dumps(key)}]"
-        held = override_block(have, key)
-        if held is None and not isinstance(value, dict):
-            out.append((sub, value))
+        if key in have:
+            out.extend(missing_settings(value, have[key], sub))
+        elif isinstance(value, dict) and value:
+            out.extend(missing_settings(value, {}, sub))
         else:
-            out.extend(missing_settings(value, {} if held is None else held, sub))
+            out.append((sub, value))
     return out
 
 
