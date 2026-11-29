@@ -116,7 +116,7 @@ class MergeStepCase(unittest.TestCase):
         merge: list[dict[str, Any]] | None = None,
         **env: str,
     ) -> tuple[CompletedProcess[str], list[str]]:
-        dependabot, _, _ = merge_steps()
+        dependabot, _, workflow = merge_steps()
         fixtures = {
             "rules": [{"json": rules}],
             "check-runs": checks,
@@ -149,6 +149,7 @@ class MergeStepCase(unittest.TestCase):
                     "PR_URL": PR_URL,
                     "MERGE_METHOD": "--squash",
                     "OWN_JOBS": dependabot["env"]["OWN_JOBS"],
+                    "READ_API_FUNCTION": workflow["env"]["READ_API_FUNCTION"],
                     "WAIT_LIMIT_SECONDS": "30",
                     "SETTLE_SECONDS": "0",
                     "POLL_SECONDS": "0",
@@ -260,6 +261,18 @@ class MergeStepCase(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn(
             "did not all pass and settle within 0 seconds, so the pull request is not merged: Lint job",
+            result.stdout,
+        )
+        self.assertEqual([], self.merges(calls))
+
+    def test_an_empty_check_set_is_never_passing(self) -> None:
+        result, calls = self.merge(
+            UNREQUIRED, [runs(check_run(OWN_JOB, "in_progress", None))], WAIT_LIMIT_SECONDS="0"
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "No check other than this workflow's own has posted on "
+            f"{HEAD} within 0 seconds, so the pull request is not merged",
             result.stdout,
         )
         self.assertEqual([], self.merges(calls))

@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
 
+import yaml
 from host_capability import bash_or_skip
 from workflow_steps import step_script
 
@@ -26,6 +27,7 @@ class RearmPusherCase(unittest.TestCase):
 
     def rearm(self, activity: list[dict[str, object]]) -> tuple[CompletedProcess[str], list[str]]:
         script = step_script(WORKFLOW, "Re-arm auto-merge step")
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         pr = {
             "state": "OPEN",
             "headRefOid": HEAD,
@@ -76,6 +78,7 @@ class RearmPusherCase(unittest.TestCase):
                     "HEAD_REF": "dependabot/example/widget-1.2.3",
                     "APP_BOT": APP,
                     "MERGE_METHOD": "--squash",
+                    "READ_API_FUNCTION": workflow["env"]["READ_API_FUNCTION"],
                     "SETTLE_SECONDS": "0",
                     "SETTLE_LIMIT_SECONDS": "5",
                     "POLL_SECONDS": "0",
