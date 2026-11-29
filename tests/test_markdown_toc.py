@@ -105,6 +105,19 @@ class TestHeadings(unittest.TestCase):
         self.assertEqual(1, toc.toc_index(found))
 
 
+class TestHeadingSource(unittest.TestCase):
+    def test_a_lone_carriage_return_does_not_shift_the_entry_source(self) -> None:
+        found = toc.headings(["a\rb", "## First", "", "## Second"])
+        self.assertEqual(["First", "Second"], [h.entry for h in found])
+
+    def test_only_a_plain_title_is_the_toc_heading(self) -> None:
+        for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):
+            with self.subTest(title=title):
+                self.assertIsNone(toc.toc_index(toc.headings([f"## {title}"])))
+        self.assertIsNone(toc.toc_index(toc.headings(["Intro", "Table of Contents", "---"])))
+        self.assertEqual(0, toc.toc_index(toc.headings([f"## Table of Contents {OMIT}"])))
+
+
 class TestCheck(unittest.TestCase):
     def test_stale_list_is_reported_on_the_heading(self) -> None:
         found = toc.check(DOC.encode())

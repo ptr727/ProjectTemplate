@@ -91,8 +91,8 @@ def reduce_heading(content: str, env: dict[str, Any]) -> tuple[str, str]:
     """The entry text and the unfiltered slug text of a heading, reduced as the extension does.
 
     The entry escapes what Markdown would read as markup and keeps emphasis and code markers. The
-    slug text is the plain content. Links, images, and inline HTML add nothing to either, and an
-    image or inline HTML adds nothing to the slug text.
+    slug text is the plain content. A link keeps its label in both, while an image and inline HTML
+    add nothing to either.
     """
     entry: list[str] = []
     plain: list[str] = []
@@ -136,6 +136,7 @@ def parse(lines: list[str]) -> Parsed:
                 break
     env: dict[str, Any] = {}
     tokens = MARKDOWN.parse("\n".join(source), env)
+    parsed_lines = "\n".join(source).replace("\r", "\n").split("\n")
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []
@@ -154,7 +155,7 @@ def parse(lines: list[str]) -> Parsed:
             above = alone.get(token.map[0])
             atx = token.markup.startswith("#")
             edit_line = token.map[0] if atx else token.map[1] - 2
-            entry, plain = reduce_heading(raw_content(lines[edit_line], atx), env)
+            entry, plain = reduce_heading(raw_content(parsed_lines[edit_line], atx), env)
             found.append(
                 Heading(
                     token.map[0] + 1,
@@ -235,7 +236,7 @@ def slugs(found: list[Heading]) -> list[str]:
 def toc_index(found: list[Heading]) -> int | None:
     """The index of the first heading reading "Table of Contents", or None."""
     for i, heading in enumerate(found):
-        if heading.entry.strip().lower() == TOC_TITLE:
+        if re.sub(r"<!--.*?-->", "", heading.raw).strip().lower() == TOC_TITLE:
             return i
     return None
 
