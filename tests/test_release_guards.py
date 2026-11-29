@@ -3003,6 +3003,12 @@ class DotnetBaselineLiteralCase(unittest.TestCase):
         job = job_texts(workflow)["publish-nuget"]
         setup = yaml_step(job, "Setup .NET SDK step")
         failures = []
+        names = re.findall(r"(?m)^ *- name: (.+)$", job)
+        checkout, download = "Checkout global.json step", "Download build artifacts step"
+        if checkout not in names:
+            failures.append("has no checkout step for global.json")
+        elif download in names and names.index(checkout) > names.index(download):
+            failures.append("checks out after the download, which empties the downloaded files")
         if yaml_value(setup, "with", "dotnet-version") is not None:
             failures.append("carries a dotnet-version literal")
         if yaml_value(setup, "with", "global-json-file") != "global.json":
@@ -3066,6 +3072,16 @@ class DotnetBaselineLiteralCase(unittest.TestCase):
                 "carries a dotnet-version literal",
                 "does not read global-json-file: global.json",
             ],
+        )
+        self.assertEqual(
+            self.publish_failures(workflow.replace("Checkout global.json step", "Checkout step")),
+            ["has no checkout step for global.json"],
+        )
+        first, second = "Checkout global.json step", "Download build artifacts step"
+        swapped = workflow.replace(first, "@@").replace(second, first).replace("@@", second)
+        self.assertEqual(
+            self.publish_failures(swapped),
+            ["checks out after the download, which empties the downloaded files"],
         )
         image = self.DEVCONTAINER.read_text(encoding="utf-8").replace(
             f"dotnet:2-{major}.0", f"dotnet:2-{lagging}.0"

@@ -644,19 +644,20 @@ jobs:
       contents: read
       actions: write
     steps:
-      - name: Download build artifacts step
-        id: download
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: nuget-build-${{ github.ref_name }}
-          path: ./nuget
-      # The job reads only global.json, so it installs the repository's own SDK line rather than a literal that lags it.
+      # The checkout comes first because it empties a workspace holding no repository, which would delete the download.
       - name: Checkout global.json step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: global.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Download build artifacts step
+        id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: nuget-build-${{ github.ref_name }}
+          path: ./nuget
+      # Only global.json is read, so the job installs the repository's own SDK line rather than a literal that lags it.
       - name: Setup .NET SDK step
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
