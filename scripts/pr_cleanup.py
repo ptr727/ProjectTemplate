@@ -71,6 +71,7 @@ import pr_cleanup_tree as tree
 import pr_review as core
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
 from pr_cleanup_tree import (
+    ANY_EXIT_CODE,
     cleanup_admin,
     cleanup_cwd_inside,
     cleanup_in_progress,
@@ -449,7 +450,6 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
 
 
 ON_WINDOWS = os.name == "nt"
-ANY_EXIT_CODE = tuple(range(256))
 GIT_FATAL = 128
 
 

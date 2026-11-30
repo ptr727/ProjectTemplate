@@ -123,6 +123,9 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(library, "checkout", "develop")
         run_git(library, "branch", "-D", "release")
         run_git(sub, "fetch", "origin", "tag", "v1")
+        run_git(sub, "checkout", "--detach", "v1")
+        run_git(path, "add", "deps/lib")
+        self.wire_merged(self.commit(path, "pin the library at its release"))
         self.assertEqual(0, self.run_local(), self.out.getvalue())
         self.assert_removed(path)
 
@@ -143,7 +146,8 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(1, self.run_local())
         self.assert_kept(path, tip, f"{inner} holds a repository embedded in the tree")
 
-    def test_a_nested_submodule_commit_no_remote_contains_keeps_the_worktree(self) -> None:
+    def nested_submodules(self) -> tuple[str, str]:
+        """A worktree holding `deps/lib`, which holds the submodule `inner`, its path and tip."""
         inner = os.path.join(self.root, "inner")
         base.subprocess.run(
             ["git", "init", "-b", "develop", inner], check=True, capture_output=True
@@ -162,6 +166,19 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(path, *allow, "submodule", "add", library, "deps/lib")
         run_git(path, *allow, "submodule", "update", "--init", "--recursive")
         tip = self.commit(path, "add nested submodules")
+        return path, tip
+
+    def nested_work(self) -> tuple[str, str, str, str]:
+        """The nested worktree with an unpushed commit checked out in `inner`, and that commit."""
+        path, tip = self.nested_submodules()
+        nested = os.path.join(path, "deps", "lib", "inner")
+        self.configure(nested)
+        lost = self.commit(nested, "nested work")
+        self.wire_merged(tip)
+        return path, tip, nested, lost
+
+    def test_a_nested_submodule_commit_no_remote_contains_keeps_the_worktree(self) -> None:
+        path, tip = self.nested_submodules()
         nested = os.path.join(path, "deps", "lib", "inner")
         self.configure(nested)
         run_git(nested, "checkout", "-b", "side")
@@ -170,6 +187,37 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
         self.assert_kept(path, tip, f"submodule deps/lib/modules/inner holds {lost}")
+
+    def test_a_nested_commit_left_checked_out_names_the_nested_submodule(self) -> None:
+        path, tip, nested, lost = self.nested_work()
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib/modules/inner holds {lost}")
+        self.assertEqual(lost, run_git(nested, "rev-parse", "HEAD"))
+
+    def test_the_skill_s_recovery_steps_followed_literally_remove_the_worktree(self) -> None:
+        path, tip, nested, _ = self.nested_work()
+        self.assertEqual(1, self.run_local())
+        run_git(nested, "push", os.path.join(self.root, "inner"), "HEAD:refs/heads/pushed")
+        run_git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--recursive")
+        self.wire_merged(tip)
+        self.out.truncate(0)
+        self.out.seek(0)
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assert_removed(path)
+
+    def test_a_branch_that_removed_the_submodule_still_removes_the_worktree(self) -> None:
+        path, _, _ = self.populated()
+        run_git(path, "rm", "-q", "deps/lib")
+        self.assertTrue(Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules").is_dir())
+        self.wire_merged(self.commit(path, "drop the library"))
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assert_removed(path)
+
+    def test_an_operation_paused_in_the_submodule_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        Path(run_git(sub, "rev-parse", "--absolute-git-dir"), "rebase-apply").mkdir()
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, "submodule deps/lib has a rebase, am, merge")
 
     def test_a_stash_in_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()

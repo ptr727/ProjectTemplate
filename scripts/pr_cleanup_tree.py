@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+ANY_EXIT_CODE = tuple(range(256))
 IN_PROGRESS = (
     "rebase-merge",
     "rebase-apply",
