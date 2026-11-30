@@ -1092,11 +1092,11 @@ def failing_checks(pr: Mapping[str, Any]) -> list[str]:
 
 
 def failing_workflows(
-    pr: Mapping[str, Any], runs: Items, jobs: Callable[[Mapping[str, Any]], Items]
+    state: str, runs: Items, jobs: Callable[[Mapping[str, Any]], Items]
 ) -> list[str]:
     """A pull request's failing checks where only its head's rollup state could be read.
 
-    `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
+    `state` is the head's rollup state, one of `FAILED_STATES`. `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
     as the gate counts a workflow re-run on the same commit. A failure a newer run is replacing is
     therefore left out. A run fails on any conclusion `FAILING_CHECKS` counts, as the full read
     counts its checks. A failing run is named `workflow / job` for each failing job `jobs` reads
@@ -1107,9 +1107,6 @@ def failing_workflows(
     state. The rollup alone cannot tell a failing check outside Actions from a cancelled or
     replaced run, so the pull request is never dropped.
     """
-    state = rollup_state(head_commit(dict(pr)))
-    if state not in FAILED_STATES:
-        return []
     latest: dict[str, Mapping[str, Any]] = {}
     for run in runs:
         latest.setdefault(str(run.get("workflowDatabaseId")), run)
@@ -1148,13 +1145,12 @@ def actions_runs(
 
 
 def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]) -> Items:
-    """The Actions runs of a pull request's head, read only where its rollup failed.
+    """The Actions runs of a pull request's head.
 
     Actions read is all this needs, which a fine-grained token can be granted.
     """
-    commit = head_commit(dict(pr))
-    oid = str(commit.get("oid") or "")
-    if not oid or rollup_state(commit) not in FAILED_STATES:
+    oid = str(head_commit(dict(pr)).get("oid") or "")
+    if not oid:
         return []
     fields = "databaseId,name,workflowName,workflowDatabaseId,url,conclusion,event"
     label = f"#{pr.get('number')}"
@@ -1288,8 +1284,11 @@ def collect_attention(
             if pr.get("isDraft"):
                 continue
             if page.get(LEAN_PAGE):
-                runs = head_runs(owner, name, pr, result["truncated"])
-                names = failing_workflows(pr, runs, lambda run: run_jobs(owner, name, run))
+                state = rollup_state(head_commit(dict(pr)))
+                names = []
+                if state in FAILED_STATES:
+                    runs = head_runs(owner, name, pr, result["truncated"])
+                    names = failing_workflows(state, runs, lambda run: run_jobs(owner, name, run))
             else:
                 names = failing_checks(pr)
                 if checks_truncated(dict(pr)):

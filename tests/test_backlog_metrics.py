@@ -1764,6 +1764,20 @@ class TokenLimitTests(unittest.TestCase):
             [(1, ["compile"]), (2, ["status check rollup FAILURE"])],
         )
 
+    def test_every_page_after_a_fallback_is_read_lean_with_no_full_retry(self) -> None:
+        answers = [
+            self.forbidden_full_page(more=True),
+            {"data": attention_page([lean_pr(1, "SUCCESS")], more=True)},
+            {"data": attention_page([lean_pr(2, "FAILURE")])},
+        ]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True, True])
+        self.assertIn("after=c", sent[2])
+        self.assertEqual(
+            [p["number"] for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [2],
+        )
+
     def test_a_readable_token_reads_full_detail_and_notes_nothing(self) -> None:
         answers = [{"data": attention_page([open_pr(1, check("compile", "FAILURE"))])}]
         result, sent, _ = self.read(answers)
