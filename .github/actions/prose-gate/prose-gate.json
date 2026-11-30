@@ -27,7 +27,7 @@
     "comment-run-on": "two sentences on one comment line -> split them",
     "comment-wrap": "comment sentence wraps into the next line -> one sentence per line",
     "comment-case": "comment sentence opens in lowercase -> capitalize, or restructure so it does not open on a lowercase name",
-    "comment-added": "a comment line this change adds or edits -> delete it, or allow it: the {label!r} label on the pull request, {env} at a commit, --allow-comments on a run by hand",
+    "comment-added": "a comment line this change adds or edits -> delete it, or allow it: the {label!r} label on the pull request, {env} at a commit (the label stays the reviewed gate), --allow-comments on a run by hand",
     "dupword": "duplicated word '{word}'",
     "sentence-split": "sentence wraps across lines (one sentence per line)",
     "sentence-length": "{words} words in one sentence -> sentences of {cap} words or fewer",
