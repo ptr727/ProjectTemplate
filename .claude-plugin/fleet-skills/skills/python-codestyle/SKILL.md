@@ -207,7 +207,8 @@ what the hook must cover, its audit treatment, and the per-clone enablement step
 
 A restricted executor gives each task a cache directory under a writable temporary root. Point
 `UV_CACHE_DIR`, `RUFF_CACHE_DIR`, `MYPY_CACHE_DIR`, and `COVERAGE_FILE` into that directory before
-running the applicable tools. This keeps their generated state outside both the home directory
+running the applicable tools. The exception is `UV_CACHE_DIR`, a download cache uv locks for
+concurrent use, which a session's tasks and subagents share. This keeps their generated state outside both the home directory
 and the checkout. Do not change `HOME` or an agent configuration directory. A denied network
 request means the tool did not run, so preserve the denial and rerun through the executor's scoped
 approval mechanism.

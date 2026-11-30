@@ -27,14 +27,13 @@ The tip is checked against the pull
 request's `headRefOid` before the delete and the delete is confirmed by reading the ref back.
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
-is decided before the remote delete. A locked, dirty, or mid-operation worktree refuses, as does
-a branch tip neither at the merged head nor behind it. Git has no dry run for `worktree remove`,
-so the worktrees holding the branch are removed after those checks and before the remote delete.
-Plain `git worktree remove` decides a worktree with a populated submodule. Git's refusal is
-reported as `WORKTREE_KEPT` with its own reason, and neither branch is deleted. Once the remote
-delete is confirmed, the local half deletes the local branch and fast-forwards the clone to
-`develop`, never a reset, stash, or force. Each removal first names the git-ignored entries it
-deletes, and a clone left behind is reported and does not fail the run.
+is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
+a branch tip neither at the merged head nor behind it. So does a worktree git would keep for
+holding a submodule's repository. That is a `modules` directory in its git directory, or a
+gitlink whose path holds a `.git` entry. An uninitialized submodule alone does not refuse. The
+local half removes the worktrees holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
+reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
+clone left behind is reported and does not fail the run.
 
 `cleanup --sweep --checkout <primary clone>` takes no pull request. It reports what is provably
 finished, one `would-remove` or `keep <reason>` line per worktree or branch, and removes it only
@@ -65,8 +64,15 @@ from typing import NamedTuple
 
 import gh_graphql as shared
 import handoff
+import pr_cleanup_tree as tree
 import pr_review as core
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
+from pr_cleanup_tree import (
+    cleanup_admin,
+    cleanup_cwd_inside,
+    cleanup_in_progress,
+    cleanup_operation_names,
+)
 from run_deadline import run_with_deadline
 
 Q_CLEANUP_TARGET = """
@@ -414,12 +420,9 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
             primary = cleanup_primary(checkout, target)
         plan = cleanup_check(owner, repo, num)
         if primary is not None:
-            _, linked = cleanup_preflight(primary, plan.branch, plan.head)
+            cleanup_preflight(primary, plan.branch, plan.head)
             cleanup_leave_branch(primary, plan.branch)
             plan = cleanup_fresh(owner, repo, plan)
-            for w in linked:
-                cleanup_remove_worktree(primary, w.path)
-                print(f"  removed worktree {w.path}")
     except CleanupRefused as exc:
         if exc.status in ("REFUSED", "TIP_MOVED", "BAD_CHECKOUT"):
             print(f"status={exc.status} {exc}")
@@ -553,57 +556,12 @@ def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     return len(ignored) < len(entries), note
 
 
-IN_PROGRESS = (
-    "rebase-merge",
-    "rebase-apply",
-    "BISECT_LOG",
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-)
-
-
-def cleanup_admin(path: str) -> str | None:
-    """The git directory holding the worktree at `path`'s state, or None where unreadable."""
-    if os.path.isdir(os.path.join(path, ".git")):
-        return os.path.join(path, ".git")
-    try:
-        text = Path(path, ".git").read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    if not text.startswith("gitdir:"):
-        return None
-    return os.path.join(path, text.removeprefix("gitdir:").strip())
-
-
-def cleanup_in_progress(path: str) -> bool:
-    """Whether a rebase, bisect, merge, cherry-pick, or revert is paused in the worktree."""
-    admin = cleanup_admin(path)
-    return admin is not None and any(os.path.exists(os.path.join(admin, n)) for n in IN_PROGRESS)
-
-
-def cleanup_operation_names(path: str) -> set[str]:
-    """The branch names a rebase or bisect paused in the worktree at `path` is working on."""
-    admin = cleanup_admin(path)
-    names: set[str] = set()
-    if admin is None:
-        return names
-    for name in ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"):
-        try:
-            text = Path(admin, name).read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        names.add(text.removeprefix("refs/heads/"))
-    return names
-
-
-def cleanup_cwd_inside(path: str) -> bool:
-    """Whether this process's working directory is the worktree at `path` or inside it."""
-    try:
-        here = os.path.realpath(os.getcwd())
-    except OSError:
+def cleanup_holds_submodule(path: str) -> bool:
+    """Whether git's own `worktree remove` would refuse `path` for holding a submodule."""
+    if not os.path.isdir(path):
         return False
-    return here == path or here.startswith(path + os.sep)
+    git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
+    return tree.holds_submodule(path, git_dir, cleanup_git(path, "ls-files", "-s", "-z").stdout)
 
 
 def cleanup_remove_worktree(primary: str, path: str) -> None:
@@ -619,20 +577,23 @@ def cleanup_remove_worktree(primary: str, path: str) -> None:
     inside = cleanup_cwd_inside(path)
     if inside:
         os.chdir(primary)
-    removal = None
     try:
-        removal = cleanup_git(primary, "worktree", "remove", path, ok=ANY_EXIT_CODE)
-        if removal.returncode != 0:
-            raise CleanupUnread(f"`git worktree remove` failed rc={removal.returncode}")
-    except CleanupUnread as exc:
+        proc = cleanup_git(primary, "worktree", "remove", path, ok=ANY_EXIT_CODE)
+    except CleanupUnread:
         if any(w.path == path for w in cleanup_worktrees(primary)):
-            reason = removal.stderr.strip() if removal is not None else str(exc)
-            raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {reason}") from exc
+            raise
         if os.path.exists(path):
             raise CleanupUnread(f"git failed to remove {path}, which is unlisted but still on disk")
         print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
     else:
-        if any(w.path == path for w in cleanup_worktrees(primary)):
+        listed = any(w.path == path for w in cleanup_worktrees(primary))
+        if proc.returncode != 0 and listed:
+            raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {proc.stderr.strip()}")
+        if proc.returncode != 0 and os.path.exists(path):
+            raise CleanupUnread(f"git failed to remove {path}, which is unlisted but still on disk")
+        if proc.returncode != 0:
+            print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
+        elif listed:
             raise CleanupUnread(f"the worktree {path} is still listed after its removal")
     if inside:
         print(f"  note: the shell's directory was {path}, which is gone, so change directory")
@@ -753,6 +714,8 @@ def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None,
             if w.locked
             else "a rebase, bisect, merge, cherry-pick, or revert is in progress in it"
             if cleanup_in_progress(w.path)
+            else "it holds a submodule's repository, so git keeps it (submodules)"
+            if cleanup_holds_submodule(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
             else None
@@ -1010,6 +973,9 @@ class CleanupSweep:
                 return
             if cleanup_in_progress(w.path):
                 self.keep("in-progress-operation", what)
+                return
+            if cleanup_holds_submodule(w.path):
+                self.keep("submodules", what)
                 return
             if ON_WINDOWS and cleanup_cwd_inside(w.path):
                 self.keep("cwd-inside", what)
