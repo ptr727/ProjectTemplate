@@ -2469,6 +2469,9 @@ class TestAutoMode(StampCase):
         self.install()
         self.assertEqual(self._settings()["autoMode"], first)
         self.assertEqual(run(self.home, "--report").returncode, 0)
+        for rule in self._settings().get("permissions", {}).get("allow", []):
+            self.assertNotIn("worktree remove", rule)
+            self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
 
     def test_an_existing_list_without_defaults_gets_it_first_and_keeps_every_other_entry(self):
         self._write({"autoMode": {"allow": list(self.OWN)}})

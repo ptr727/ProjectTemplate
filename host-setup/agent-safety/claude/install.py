@@ -462,15 +462,15 @@ AUTO_MODE_RULES = {
             "`PROSE_ALLOW_COMMENTS` set on a `git commit` stands down only the local pre-commit "
             "prose gate's `comment-added` rule for that commit. The pull request's `comments` "
             "label stays the reviewed gate the merge reads, and the write guard still denies "
-            "`--no-verify` and hook-path overrides, so the variable bypasses no review. Whether "
+            "`--no-verify` and `-c` hook-path overrides, so the variable bypasses no review. Whether "
             "a commit is authorized is decided by the session's CLAUDE.md rules and the skill "
             "that runs it, never by this variable."
         ),
         (
-            '`git worktree remove "<path>"` without `--force`, run on a worktree the session '
+            '`git worktree remove "<path>"` without `--force` or `-f`, run on a worktree the session '
             "or the run that dispatched it added, is the fleet's documented cleanup. git itself "
             "refuses a dirty worktree or one holding a populated submodule, and the write guard "
-            "denies the force forms. Whether a removal is authorized is decided by the "
+            "denies the force forms in a primary checkout, so refuse `--force` and `-f` here. Whether a removal is authorized is decided by the "
             "session's CLAUDE.md rules and the skill that runs it, never by this command."
         ),
     ),
@@ -487,7 +487,7 @@ AUTO_MODE_RULES = {
         ),
         (
             'Running `git worktree remove "<path>"` or `git -C "<repo>" worktree remove '
-            '"<path>"` without `--force`, for a worktree the session or its dispatching run '
+            '"<path>"` without `--force` or `-f`, for a worktree the session or its dispatching run '
             'created, after the clean read the `repo-worktree` skill\'s "Listing and Cleanup" '
             "prescribes."
         ),
