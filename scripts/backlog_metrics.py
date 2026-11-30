@@ -45,7 +45,8 @@ Exit codes
      exits 1. Where the policy itself went unread, the report shows `error` in its place. A failed
      read of the attention lists, which `--format json` makes, writes the report too. Each
      repository's `attention` is then `null`, one note says so, and the exit status is 1. A token
-     that cannot read a head's check runs, as a fine-grained one cannot, is not a failed read.
+     that cannot read a head's check runs, as a fine-grained one cannot on a private repository,
+     is not a failed read.
      The lists are read from the rollup state and Actions runs instead, and a note says so.
   2  the command line was wrong.
 """
@@ -68,7 +69,7 @@ from typing import Any
 import pr_review_rounds as rounds
 import pr_review_side as side
 from gh_graphql import GraphQLError, NullNodeError, request, run_subprocess, said_absent, walk
-from pr_review_checks import CHECKS_WINDOW, check_nodes, checks_truncated, utc_instant
+from pr_review_checks import CHECKS_WINDOW, check_nodes, checks_truncated, head_commit, utc_instant
 from pr_review_copilot import VOCABULARIES
 from pr_review_policy import BOTS, COMMANDS, POLICY_PATH, PolicyError, fetch
 
@@ -98,6 +99,7 @@ HISTORY_CAP = 10
 FAILED_STATES = frozenset({"FAILURE", "ERROR"})
 FAILING_CHECKS = frozenset({"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 FAILING_RUNS = frozenset({"failure", "timed_out", "startup_failure"})
+EXPLAINED_RUNS = FAILING_RUNS | {"cancelled"}
 UNDECIDED_RUNS = frozenset({"cancelled", "skipped", "neutral"})
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 ATTENTION_RUN_LIMIT = 200
@@ -319,9 +321,14 @@ def nodes_of(connection: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
     return list((connection or {}).get("nodes") or [])
 
 
+def rollup_state(commit: Mapping[str, Any]) -> str:
+    """A commit's rolled-up status, empty where it has none."""
+    return str((commit.get("statusCheckRollup") or {}).get("state") or "")
+
+
 def head_state(commit: Mapping[str, Any]) -> str:
     """Classify a head by its rolled-up status as `failed`, `green`, or `other`."""
-    state = str((commit.get("statusCheckRollup") or {}).get("state") or "")
+    state = rollup_state(commit)
     if state in FAILED_STATES:
         return "failed"
     return "green" if state == "SUCCESS" else "other"
@@ -1052,6 +1059,10 @@ CHECK_DETAIL_UNREAD = (
 def check_detail_forbidden(error: object) -> bool:
     """True where `error` is a FORBIDDEN on the head's check detail and nothing else.
 
+    The path ends at a `contexts` or `checkSuites` connection or at one of its nodes. A field
+    deeper inside a node is left out, such as `workflowRun`. A token that can read checks can still
+    be refused that field, and it is no reason to read lean.
+
     `FULL_CHECKS` reads the head's checks as the review gate reads them. That needs a Checks read,
     which a fine-grained token cannot be granted, so a private repository answers FORBIDDEN there.
     `LEAN_CHECKS` reads the rollup's state alone, which such a token can read. Both queries walk
@@ -1060,7 +1071,11 @@ def check_detail_forbidden(error: object) -> bool:
     if not isinstance(error, dict) or error.get("type") != "FORBIDDEN":
         return False
     path = error.get("path")
-    return isinstance(path, list) and bool(CHECK_DETAIL_FIELDS.intersection(map(str, path)))
+    if not isinstance(path, list) or not path:
+        return False
+    if len(path) >= 3 and isinstance(path[-1], int) and path[-2] == "nodes":
+        return path[-3] in CHECK_DETAIL_FIELDS
+    return path[-1] in CHECK_DETAIL_FIELDS
 
 
 def failing_checks(pr: Mapping[str, Any]) -> list[str]:
@@ -1083,19 +1098,21 @@ def failing_workflows(
 
     `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
     as the gate counts a workflow re-run on the same commit. A failure a newer run is replacing is
-    therefore left out. A Copilot review run is left out as it is on a branch. A failing run is named
-    `workflow / job` for each failing job `jobs` reads off it. It is named by its workflow alone
-    where no job failed, as a run that never started has none. A failed rollup with no failing run
-    is a check outside Actions. The rollup state then stands in for its name, so the pull request
-    stays in the list.
+    therefore left out. A failing run is named `workflow / job` for each failing job `jobs` reads
+    off it. It is named by its workflow alone where no job failed, as a run that never started has
+    none.
+
+    Where no newest run failed, a failed or cancelled run on the head explains the rollup. The
+    full read leaves a replaced or cancelled check out as well, so the pull request is not listed.
+    A failed rollup with no such run is a check outside Actions. The rollup state then stands in
+    for its name, so the pull request stays in the list.
     """
-    state = rollup_state(pr)
+    state = rollup_state(head_commit(dict(pr)))
     if state not in FAILED_STATES:
         return []
     latest: dict[str, Mapping[str, Any]] = {}
     for run in runs:
-        if REVIEW_WORKFLOW not in (run.get("workflowName"), run.get("name")):
-            latest.setdefault(str(run.get("workflowDatabaseId")), run)
+        latest.setdefault(str(run.get("workflowDatabaseId")), run)
     names: list[str] = []
     for run in latest.values():
         if run.get("conclusion") not in FAILING_RUNS:
@@ -1103,7 +1120,9 @@ def failing_workflows(
         workflow = str(run.get("workflowName") or "")
         failed = [j for j in jobs(run) if j.get("conclusion") in FAILING_RUNS]
         names += [f"{workflow} / {j.get('name') or ''}" for j in failed] or [workflow]
-    return names or [f"status check rollup {state}"]
+    if names or any(run.get("conclusion") in EXPLAINED_RUNS for run in runs):
+        return names
+    return [f"status check rollup {state}"]
 
 
 def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
@@ -1111,7 +1130,7 @@ def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
     view = run_gh(
         ["run", "view", str(run.get("databaseId")), "--repo", f"{owner}/{name}", "--json", "jobs"]
     )
-    return list(view.get("jobs") or []) if isinstance(view, dict) else []
+    return list(view.get("jobs") or [])
 
 
 def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]) -> Items:
@@ -1119,8 +1138,9 @@ def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]
 
     Actions read is all this needs, which a fine-grained token can be granted.
     """
-    oid = str(pr_head(pr).get("oid") or pr.get("headRefOid") or "")
-    if not oid or rollup_state(pr) not in FAILED_STATES:
+    commit = head_commit(dict(pr))
+    oid = str(commit.get("oid") or "")
+    if not oid or rollup_state(commit) not in FAILED_STATES:
         return []
     runs = run_gh(
         ["run", "list", "--repo", f"{owner}/{name}", "--commit", oid]
@@ -1130,17 +1150,6 @@ def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]
     if len(runs) >= ATTENTION_RUN_LIMIT:
         truncated.append(f"runs of #{pr.get('number')} cut at {ATTENTION_RUN_LIMIT}")
     return runs
-
-
-def rollup_state(pr: Mapping[str, Any]) -> str:
-    """The rolled-up status of the head the lean query read, empty where it has none."""
-    return str((pr_head(pr).get("statusCheckRollup") or {}).get("state") or "")
-
-
-def pr_head(pr: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The commit the lean query read, the only one it asks for."""
-    nodes = nodes_of(pr.get("commits"))
-    return (nodes[0].get("commit") or {}) if nodes else {}
 
 
 def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:

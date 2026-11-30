@@ -1592,7 +1592,7 @@ def forbidden(*path: object) -> dict[str, object]:
 def lean_pr(number: int, state: str | None, **fields: object) -> dict[str, object]:
     """An open pull request as the lean query returns it: its head's rollup state alone."""
     rollup = {"state": state} if state else None
-    pr = open_pr(number, **fields)
+    pr = open_pr(number, headRefOid=f"h{number}", **fields)
     pr["commits"] = {"nodes": [{"commit": {"oid": f"h{number}", "statusCheckRollup": rollup}}]}
     return pr
 
@@ -1725,11 +1725,13 @@ class TokenLimitTests(unittest.TestCase):
         }
         answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
         result, _, _ = self.read(answers, runs)
-        self.assertEqual(
-            result["failing_pull_requests"][0]["failing_checks"],  # type: ignore[index]
-            ["status check rollup FAILURE"],
-            "the rollup still failed, so the pull request stays listed by it",
-        )
+        self.assertEqual(result["failing_pull_requests"], [])
+
+    def test_a_cancelled_run_explains_the_rollup_as_the_full_read_leaves_it_out(self) -> None:
+        runs = {"h1": [run_record("CI", "cancelled", "2026-11-23", "c")]}
+        answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, _, _ = self.read(answers, runs)
+        self.assertEqual(result["failing_pull_requests"], [])
 
     def test_a_failed_rollup_with_no_failing_actions_run_stays_listed(self) -> None:
         answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
@@ -1763,6 +1765,7 @@ class TokenLimitTests(unittest.TestCase):
     def test_a_forbidden_error_elsewhere_still_fails_the_read(self) -> None:
         for errors in (
             [forbidden("author")],
+            [forbidden("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")],
             [forbidden("checkSuites", "nodes", 0), {"type": "INTERNAL", "path": ["repository"]}],
             [{"message": "checkSuites went wrong", "path": ["checkSuites"]}],
         ):
