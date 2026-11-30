@@ -640,6 +640,26 @@ class LocalCleanupCase(CleanupCase):
     def wire_merged(self, tip: str) -> None:
         self.wire(cleanup_pr(headRefOid=tip), refs=[tip, tip, None])
 
+    def add_submodule(self, path: str, populated: bool) -> str:
+        """Commit a submodule named `deps/lib` in the worktree at `path`, returning the new tip."""
+        library = os.path.join(self.root, "library")
+        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
+        self.configure(library)
+        pin = self.commit(library, "library seed")
+        if populated:
+            run_git(
+                path, "-c", "protocol.file.allow=always", "submodule", "add", library, "deps/lib"
+            )
+        else:
+            Path(path, ".gitmodules").write_text(
+                f'[submodule "deps/lib"]\n\tpath = deps/lib\n\turl = {Path(library).as_posix()}\n',
+                encoding="utf-8",
+            )
+            run_git(path, "update-index", "--add", "--cacheinfo", f"160000,{pin},deps/lib")
+            run_git(path, "add", ".gitmodules")
+            os.makedirs(os.path.join(path, "deps", "lib"))
+        return self.commit(path, "add submodule")
+
     def ignore(self, *patterns: str) -> None:
         """Ignore `patterns` in every worktree through the clone's shared `info/exclude`."""
         exclude = Path(self.primary, ".git", "info", "exclude")
@@ -901,13 +921,118 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertTrue(os.path.isdir(path))
         self.assertIn(CLEANUP_BRANCH, self.branches())
 
-    def test_a_worktree_with_submodules_refuses_and_removes_nothing(self) -> None:
-        path, tip = self.worktree(CLEANUP_BRANCH)
-        Path(path, ".gitmodules").write_text("", encoding="utf-8")
+    def test_a_worktree_with_an_uninitialized_submodule_is_removed(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=False)
+        self.assertTrue(Path(path, ".gitmodules").is_file())
+        self.wire_merged(tip)
+        code = self.run_local()
+        self.assertEqual(0, code, self.out.getvalue())
+        self.assertTrue(self.deleted())
+        self.assertFalse(os.path.exists(path))
+        self.assertNotIn(CLEANUP_BRANCH, self.branches())
+        self.assertIn("status=CLEANED", self.out.getvalue())
+
+    def test_a_worktree_with_a_populated_submodule_is_kept_before_any_delete(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=True)
+        self.assertTrue(Path(path, "deps", "lib", ".git").exists())
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
-        self.assertIn("status=WORKTREE_KEPT", self.out.getvalue())
+        out = self.out.getvalue()
+        self.assertIn("status=WORKTREE_KEPT", out)
+        self.assertIn("nothing was deleted, remote branch included", out)
+        self.assertIn("(submodules)", out)
+        self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(path))
+        self.assertIn(path, self.listed())
+        self.assertEqual(tip, run_git(self.primary, "rev-parse", CLEANUP_BRANCH))
+
+    def test_a_deinitialized_submodule_whose_modules_directory_remains_is_kept(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=True)
+        run_git(path, "submodule", "deinit", "--all")
+        self.assertFalse(Path(path, "deps", "lib", ".git").exists())
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assertIn("(submodules)", self.out.getvalue())
+        self.assertFalse(self.deleted())
+        self.assertTrue(os.path.isdir(path))
+
+    def test_a_gitlink_with_an_embedded_repository_is_kept(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        embedded = os.path.join(path, "deps", "emb")
+        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
+        self.configure(embedded)
+        self.commit(embedded, "embedded seed")
+        run_git(path, "add", "deps/emb")
+        tip = self.commit(path, "add embedded repository")
+        self.assertFalse(Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules").exists())
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assertIn("(submodules)", self.out.getvalue())
+        self.assertFalse(self.deleted())
+
+    def test_a_gitlink_whose_git_entry_is_a_broken_symlink_is_removed(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        embedded = os.path.join(path, "deps", "emb")
+        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
+        self.configure(embedded)
+        self.commit(embedded, "embedded seed")
+        run_git(path, "add", "deps/emb")
+        tip = self.commit(path, "add embedded repository")
+        os.rename(os.path.join(embedded, ".git"), os.path.join(self.root, "parked-git"))
+        try:
+            os.symlink("missing", os.path.join(embedded, ".git"))
+        except OSError:
+            self.skipTest("this host cannot create a symlink")
+        self.wire_merged(tip)
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assertNotIn("(submodules)", self.out.getvalue())
+        self.assertFalse(os.path.isdir(path))
+
+    def test_a_git_run_that_never_ran_with_the_worktree_still_listed_is_exit_2(self) -> None:
+        path, tip = self.worktree(CLEANUP_BRANCH)
+        self.wire_merged(tip)
+        real = pr_cleanup.cleanup_git
+
+        def silent(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ("worktree", "remove"):
+                raise pr_cleanup.CleanupUnread("git timed out")
+            return real(root, *args, **kw)
+
+        with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=silent):
+            self.assertEqual(2, self.run_local())
+        self.assertTrue(os.path.isdir(path))
+        self.assertIn(CLEANUP_BRANCH, self.branches())
+
+    def test_a_nonzero_git_exit_other_than_its_refusal_with_the_worktree_listed_is_exit_2(
+        self,
+    ) -> None:
+        _, tip = self.worktree(CLEANUP_BRANCH)
+        self.wire_merged(tip)
+        real = pr_cleanup.cleanup_git
+
+        def interrupted(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ("worktree", "remove"):
+                return subprocess.CompletedProcess([], 1, "", "error: could not delete the admin")
+            return real(root, *args, **kw)
+
+        with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=interrupted):
+            self.assertEqual(2, self.run_local())
+        self.assertNotIn("status=WORKTREE_KEPT", self.out.getvalue())
+
+    def test_git_s_own_refusal_after_the_checks_is_reported_as_kept(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=True)
+        self.wire_merged(tip)
+        with mock.patch.object(pr_cleanup, "cleanup_holds_submodule", return_value=False):
+            self.assertEqual(1, self.run_local())
+        out = self.out.getvalue()
+        self.assertIn("status=WORKTREE_KEPT", out)
+        self.assertIn("containing submodules cannot be moved or removed", out)
+        self.assertTrue(os.path.isdir(path))
+        self.assertIn(CLEANUP_BRANCH, self.branches())
 
     def test_a_rerun_with_the_primary_elsewhere_is_done_with_the_base_kept(self) -> None:
         run_git(self.primary, "checkout", "-b", "elsewhere")
@@ -1001,7 +1126,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
             if args[:2] == ("worktree", "remove"):
                 real(root, *args)
                 os.makedirs(path)
-                raise pr_cleanup.CleanupUnread("could not delete every file")
+                return subprocess.CompletedProcess([], 1, "", "error: could not delete every file")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=partial):
@@ -1042,7 +1167,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         def racing(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if args[:2] == ("worktree", "remove"):
                 real(root, *args)
-                raise pr_cleanup.CleanupUnread("another process got there first")
+                return subprocess.CompletedProcess([], 1, "", "error: another process got there")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=racing):
@@ -1530,15 +1655,42 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertLess(named, out.index(f"removed worktree {path} head="))
         self.assertNotIn(path, self.listed())
 
-    def test_a_worktree_with_submodules_is_kept(self) -> None:
-        path, tip = self.worktree("modular-work")
+    def test_a_worktree_with_a_populated_submodule_is_kept_in_both_modes(self) -> None:
+        path, _ = self.worktree("modular-work")
+        tip = self.add_submodule(path, populated=True)
         self.merged_pr("modular-work", tip)
-        Path(path, ".gitmodules").write_text("", encoding="utf-8")
         self.age(path, 48)
-        self.wire_sweep()
-        self.assertEqual(0, self.sweep("--apply"))
-        self.assertIn("keep submodules", self.out.getvalue())
+        for flags in ((), ("--apply",)):
+            self.wire_sweep()
+            self.out.truncate(0)
+            self.out.seek(0)
+            self.assertEqual(0, self.sweep(*flags))
+            out = self.out.getvalue()
+            self.assertIn(f"keep submodules worktree {path}", out)
+            self.assertNotIn("would-remove", out)
         self.assertIn(path, self.listed())
+        self.assertIn("modular-work", self.branches())
+
+    def test_git_s_own_refusal_during_a_sweep_removal_is_kept_and_the_sweep_goes_on(self) -> None:
+        path, _ = self.worktree("modular-work")
+        tip = self.add_submodule(path, populated=True)
+        self.merged_pr("modular-work", tip)
+        self.age(path, 48)
+        self.wire_sweep(remote_tip=tip)
+        with mock.patch.object(pr_cleanup, "cleanup_holds_submodule", return_value=False):
+            self.assertEqual(0, self.sweep("--apply"))
+        self.assertIn("keep worktree-kept", self.out.getvalue())
+        self.assertIn(path, self.listed())
+        self.assertIn("modular-work", self.branches())
+
+    def test_a_worktree_with_an_uninitialized_submodule_is_removed_by_the_sweep(self) -> None:
+        path, _ = self.worktree("modular-work")
+        tip = self.add_submodule(path, populated=False)
+        self.merged_pr("modular-work", tip)
+        self.age(path, 48)
+        self.wire_sweep(remote_tip=tip)
+        self.assertEqual(0, self.sweep("--apply"))
+        self.assertNotIn(path, self.listed())
 
     @unittest.skipIf(pr_cleanup.ON_WINDOWS, "Windows keeps a worktree the shell stands in")
     def test_a_shell_inside_a_removed_worktree_is_told_by_the_sweep(self) -> None:
