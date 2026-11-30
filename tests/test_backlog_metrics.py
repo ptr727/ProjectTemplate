@@ -1716,22 +1716,30 @@ class TokenLimitTests(unittest.TestCase):
             ["status check rollup ERROR"],
         )
 
-    def test_a_newer_run_of_the_same_workflow_clears_its_failure(self) -> None:
-        runs = {
-            "h1": [
-                run_record("CI", "success", "2026-11-23", "new"),
-                run_record("CI", "failure", "2026-11-22", "old"),
-            ]
-        }
+    def lean_names(self, runs: list[dict[str, object]], jobs: typing.Any = None) -> object:
+        """The failing check names of one lean pull request whose rollup failed."""
         answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
-        result, _, _ = self.read(answers, runs)
-        self.assertEqual(result["failing_pull_requests"], [])
+        result, _, _ = self.read(answers, {"h1": runs}, jobs)
+        return [p["failing_checks"] for p in result["failing_pull_requests"]]  # type: ignore[attr-defined]
 
-    def test_a_cancelled_run_explains_the_rollup_as_the_full_read_leaves_it_out(self) -> None:
-        runs = {"h1": [run_record("CI", "cancelled", "2026-11-23", "c")]}
-        answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
-        result, _, _ = self.read(answers, runs)
-        self.assertEqual(result["failing_pull_requests"], [])
+    def test_a_newer_run_of_the_same_workflow_replaces_its_failure(self) -> None:
+        runs = [
+            run_record("CI", "success", "2026-11-23", "new"),
+            run_record("CI", "failure", "2026-11-22", "old"),
+        ]
+        self.assertEqual(self.lean_names(runs), [["status check rollup FAILURE"]])
+
+    def test_a_cancelled_run_never_drops_a_failed_rollup(self) -> None:
+        runs = [
+            run_record("CI", "cancelled", "2026-11-23", "c"),
+            run_record("Lint", "success", "2026-11-23", "l"),
+        ]
+        self.assertEqual(self.lean_names(runs), [["status check rollup FAILURE"]])
+
+    def test_an_action_required_run_and_job_fail_as_the_full_read_counts_them(self) -> None:
+        runs = [{**run_record("Deploy", "action_required", "2026-11-23", "d"), "databaseId": 5}]
+        jobs = {5: [{"name": "approve", "conclusion": "action_required"}]}
+        self.assertEqual(self.lean_names(runs, jobs), [["Deploy / approve"]])
 
     def test_a_failed_rollup_with_no_failing_actions_run_stays_listed(self) -> None:
         answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]

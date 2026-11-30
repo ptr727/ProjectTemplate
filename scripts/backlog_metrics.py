@@ -99,7 +99,7 @@ HISTORY_CAP = 10
 FAILED_STATES = frozenset({"FAILURE", "ERROR"})
 FAILING_CHECKS = frozenset({"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 FAILING_RUNS = frozenset({"failure", "timed_out", "startup_failure"})
-EXPLAINED_RUNS = FAILING_RUNS | {"cancelled"}
+HEAD_FAILING = frozenset(check.lower() for check in FAILING_CHECKS)
 UNDECIDED_RUNS = frozenset({"cancelled", "skipped", "neutral"})
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 ATTENTION_RUN_LIMIT = 200
@@ -1098,14 +1098,14 @@ def failing_workflows(
 
     `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
     as the gate counts a workflow re-run on the same commit. A failure a newer run is replacing is
-    therefore left out. A failing run is named `workflow / job` for each failing job `jobs` reads
+    therefore left out. A run fails on any conclusion `FAILING_CHECKS` counts, as the full read
+    counts its checks. A failing run is named `workflow / job` for each failing job `jobs` reads
     off it. It is named by its workflow alone where no job failed, as a run that never started has
     none.
 
-    Where no newest run failed, a failed or cancelled run on the head explains the rollup. The
-    full read leaves a replaced or cancelled check out as well, so the pull request is not listed.
-    A failed rollup with no such run is a check outside Actions. The rollup state then stands in
-    for its name, so the pull request stays in the list.
+    A failed rollup with no failing newest run keeps the pull request listed, named by the rollup
+    state. The rollup alone cannot tell a failing check outside Actions from a cancelled or
+    replaced run, so the pull request is never dropped.
     """
     state = rollup_state(head_commit(dict(pr)))
     if state not in FAILED_STATES:
@@ -1115,14 +1115,12 @@ def failing_workflows(
         latest.setdefault(str(run.get("workflowDatabaseId")), run)
     names: list[str] = []
     for run in latest.values():
-        if run.get("conclusion") not in FAILING_RUNS:
+        if run.get("conclusion") not in HEAD_FAILING:
             continue
         workflow = str(run.get("workflowName") or "")
-        failed = [j for j in jobs(run) if j.get("conclusion") in FAILING_RUNS]
+        failed = [j for j in jobs(run) if j.get("conclusion") in HEAD_FAILING]
         names += [f"{workflow} / {j.get('name') or ''}" for j in failed] or [workflow]
-    if names or any(run.get("conclusion") in EXPLAINED_RUNS for run in runs):
-        return names
-    return [f"status check rollup {state}"]
+    return names or [f"status check rollup {state}"]
 
 
 def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
@@ -1131,6 +1129,22 @@ def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
         ["run", "view", str(run.get("databaseId")), "--repo", f"{owner}/{name}", "--json", "jobs"]
     )
     return list(view.get("jobs") or [])
+
+
+def actions_runs(
+    owner: str, name: str, selector: list[str], fields: str, label: str, truncated: list[str]
+) -> Items:
+    """The newest Actions runs `selector` picks, up to `ATTENTION_RUN_LIMIT`, newest first.
+
+    A list cut at the limit is noted in `truncated` under `label`.
+    """
+    runs = run_gh(
+        ["run", "list", "--repo", f"{owner}/{name}", *selector]
+        + ["--limit", str(ATTENTION_RUN_LIMIT), "--json", fields]
+    )
+    if len(runs) >= ATTENTION_RUN_LIMIT:
+        truncated.append(f"runs of {label} cut at {ATTENTION_RUN_LIMIT}")
+    return runs
 
 
 def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]) -> Items:
@@ -1142,14 +1156,9 @@ def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]
     oid = str(commit.get("oid") or "")
     if not oid or rollup_state(commit) not in FAILED_STATES:
         return []
-    runs = run_gh(
-        ["run", "list", "--repo", f"{owner}/{name}", "--commit", oid]
-        + ["--limit", str(ATTENTION_RUN_LIMIT)]
-        + ["--json", "databaseId,name,workflowName,workflowDatabaseId,url,conclusion,event"]
-    )
-    if len(runs) >= ATTENTION_RUN_LIMIT:
-        truncated.append(f"runs of #{pr.get('number')} cut at {ATTENTION_RUN_LIMIT}")
-    return runs
+    fields = "databaseId,name,workflowName,workflowDatabaseId,url,conclusion,event"
+    label = f"#{pr.get('number')}"
+    return actions_runs(owner, name, ["--commit", oid], fields, label, truncated)
 
 
 def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -1253,8 +1262,7 @@ def collect_attention(
                     return data
             lean = True
         data = graphql(ATTENTION_LEAN_QUERY, variables)
-        if isinstance(data.get("repository"), dict):
-            data["repository"][LEAN_PAGE] = True
+        data["repository"][LEAN_PAGE] = True
         return data
 
     result: dict[str, Any] = {
@@ -1303,16 +1311,11 @@ def collect_attention(
                 result["truncated"].append(f"open pull requests cut at {PR_CAP}")
             break
     for branch in branches:
-        runs = run_gh(
-            ["run", "list", "--repo", f"{owner}/{name}", "--branch", branch]
-            + ["--limit", str(ATTENTION_RUN_LIMIT)]
-            + ["--json", "name,workflowName,workflowDatabaseId,url,conclusion,createdAt,event"]
-        )
+        fields = "name,workflowName,workflowDatabaseId,url,conclusion,createdAt,event"
+        runs = actions_runs(owner, name, ["--branch", branch], fields, branch, result["truncated"])
         still, recovered = branch_attention(branch, runs, since)
         result["failing_branches"] += still
         result["recovered_branches"] += recovered
-        if len(runs) >= ATTENTION_RUN_LIMIT:
-            result["truncated"].append(f"runs of {branch} cut at {ATTENTION_RUN_LIMIT}")
     if lean:
         result["unread"].append(CHECK_DETAIL_UNREAD)
     return result
