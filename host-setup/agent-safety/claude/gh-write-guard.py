@@ -174,6 +174,7 @@ _UNRESOLVED = object()
 _BRACE_MAP = {ord("{"): "\x00", ord(","): "\x01", ord("}"): "\x02"}
 _BRACE_BACK = {ord(v): chr(k) for k, v in _BRACE_MAP.items()}
 _BRACE_CAP = 64
+_BRACE_RAW = 1024
 
 
 def _sequence(body: str) -> list[str] | None:
@@ -191,7 +192,7 @@ def _sequence(body: str) -> list[str] | None:
 
 
 def _braces(w: str) -> list[str] | None:
-    """Expand the unquoted brace groups of `w` as bash does, or None past the cap of distinct words."""
+    """Expand the unquoted brace groups of `w` as bash does, or None past the cap of distinct words or the raw bound."""
     for s, c in enumerate(w):
         if c != "\x00":
             continue
@@ -213,8 +214,8 @@ def _braces(w: str) -> list[str] | None:
         for p in found:
             if (sub := _braces(w[:s] + p + w[k + 1 :])) is None:
                 return None
-            out += [x for x in sub if x not in out]
-            if len(out) > _BRACE_CAP:
+            out += sub
+            if len(set(out)) > _BRACE_CAP or len(out) > _BRACE_RAW:
                 return None
         return out
     return [w]
@@ -684,10 +685,7 @@ def _read(
             where = _moved(cwd, launch.chdirs)
             unread = undetermined or launch.undetermined
             silenced = quiet or _discards(seg.redirs) or _forced(segs, k)
-            if name == "export" or (
-                name in ("declare", "typeset")
-                and any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in argv[1:])
-            ):
+            if name in ("export", "declare", "typeset", "readonly", "local"):
                 env.update((m[1], m[2]) for a in argv[1:] if (m := _ASSIGN.match(a)))
             elif name in ("cd", "pushd"):
                 cwd = _cd(cwd, argv[1:])
@@ -1830,6 +1828,9 @@ _CASES_PACKED = (
     "|deny:4582:export XDG_CONFIG_HOME=/tmp/x; git commit -m x|allow:4582:FOO=1 git commit -m x"
     "|deny:4582:declare -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x"
     "|deny:4582:typeset -gx HOME=/tmp/x; git commit -m x"
+    "|deny:4582:declare HOME=/tmp/x; git commit -m x|deny:4582:readonly HOME=/tmp/x; git commit -m x"
+    "|deny:4514:git commit -m{,} --no-verify|deny:4514:git commit -m{,} -a"
+    "|deny:4514:git commit -m{,} -n|deny:4514:git status {1..65}|allow:4514:git status {1..64}"
     '|allow:4514:for i in {1..100}; do echo "$i"; done|allow:4514:echo {1..200}'
     "|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
     "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
