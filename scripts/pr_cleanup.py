@@ -559,7 +559,7 @@ def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
 def cleanup_submodule_reads(path: str) -> tuple[str, str]:
     """The worktree at `path`'s git directory and its `git ls-files -s -z` listing."""
     git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
-    return git_dir, cleanup_git(path, "ls-files", "-s", "-z").stdout
+    return os.path.realpath(git_dir), cleanup_git(path, "ls-files", "-s", "-z").stdout
 
 
 def cleanup_holds_submodule(path: str) -> bool:
@@ -688,6 +688,12 @@ def cleanup_base(primary: str, apply: bool = True) -> bool:
     return True
 
 
+def cleanup_common(primary: str) -> str:
+    """The real path of the git directory every worktree of the clone at `primary` shares."""
+    common = cleanup_git(primary, "rev-parse", "--git-common-dir").stdout.strip()
+    return os.path.realpath(os.path.join(primary, common))
+
+
 def cleanup_behind(primary: str, tip: str, head: str) -> bool:
     """Whether commit `tip` is an ancestor of `head`, so it holds nothing `head` lacks."""
     proc = cleanup_git(primary, "merge-base", "--is-ancestor", tip, head, ok=(0, 1, 128))
@@ -702,7 +708,7 @@ def cleanup_preflight(
     Without `fetch` a submodule's proof reads the remote-tracking refs an earlier run fetched.
     """
     cleanup_git(primary, "fetch", "--prune", "origin")
-    common = cleanup_git(primary, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = cleanup_common(primary)
     ref = f"refs/heads/{branch}"
     tip = cleanup_tip(primary, ref)
     if tip is not None and tip != head and not cleanup_behind(primary, tip, head):
@@ -744,7 +750,7 @@ def cleanup_preflight(
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
             else f"its tree is gone, and {orphan} still holds its submodule repositories (submodules)"
-            if w.prunable and (orphan := modules.orphaned(common.stdout.strip(), w.path))
+            if w.prunable and (orphan := modules.orphaned(common, w.path))
             else cleanup_submodule_kept(w.path, fetch)
         )
         if why is not None:
@@ -918,12 +924,7 @@ class CleanupSweep:
         if not default:
             raise CleanupUnread(f"{self.target} returned no default branch")
         self.permanent.add(default)
-        self.common = os.path.realpath(
-            os.path.join(
-                self.primary,
-                cleanup_git(self.primary, "rev-parse", "--git-common-dir").stdout.strip(),
-            )
-        )
+        self.common = cleanup_common(self.primary)
         trees = cleanup_worktrees(self.primary)
         linked = [w for w in trees if w.path != self.primary]
         for w in trees:
@@ -951,9 +952,9 @@ class CleanupSweep:
     def prune(self, stale: list[Worktree]) -> set[str]:
         """Prune the entries whose directory is gone and whose record is old enough.
 
-        An entry whose git directory holds submodule repositories is kept. `git worktree prune`
-        cannot skip one, and it reads entries this pass never judged, so each entry goes on its own
-        through `git worktree remove`.
+        While any prunable entry's git directory holds submodule repositories, that entry is kept.
+        `git worktree prune` cannot skip it, so the old entries then go on their own through `git
+        worktree remove`. Otherwise `git worktree prune` removes them, a `.git` file gone included.
         """
         old = []
         for w in stale:
@@ -962,8 +963,8 @@ class CleanupSweep:
                 self.keep("too-recent", f"prunable worktree entry {w.path} idle {hours:.1f}h")
             else:
                 old.append(w)
-        held = [w for w in old if modules.orphaned(self.common, w.path) is not None]
-        for w in held:
+        held = [w for w in stale if modules.orphaned(self.common, w.path) is not None]
+        for w in (w for w in held if w in old):
             self.keep("submodules", f"prunable worktree entry {w.path}")
         old = [w for w in old if w not in held]
         if not old:
@@ -972,9 +973,12 @@ class CleanupSweep:
             for w in old:
                 print(f"would-remove prunable worktree entry {w.path}")
             return {w.path for w in old}
+        expire = f"{int(self.min_age * 3600)}.seconds.ago"
         try:
-            for w in old:
+            for w in old if held else []:
                 cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
+            if not held:
+                cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
             left = {w.path for w in cleanup_worktrees(self.primary)}
         except CleanupUnread as exc:
             self.failed("prunable worktree entries", exc)

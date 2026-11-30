@@ -3,8 +3,8 @@
 This is a library module and has no command line. `pr_cleanup_modules.py` asks it of each
 submodule repository a worktree's `modules` directory holds, before that directory is deleted. A
 repository holding a stash, a paused operation, or a linked worktree of its own refuses. So does
-one with a commit only it holds. That is a commit its `HEAD`, that reflog, or its refs reach,
-which no remote-tracking ref or tag contains after a fetch. A tag no remote of its own has
+one with a commit only it holds. That is a commit its `HEAD`, its `HEAD` reflog, or its refs
+reach, which no remote-tracking ref or tag contains after a fetch. A tag no remote of its own has
 refuses, since deleting it loses its name and any message it carries.
 """
 

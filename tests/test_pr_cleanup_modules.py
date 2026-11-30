@@ -274,7 +274,9 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         path, _, sub = self.populated()
         run_git(sub, "checkout", "-b", "side")
         self.commit(sub, "side work")
-        modules = Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules")
+        modules = os.path.join(
+            os.path.realpath(run_git(path, "rev-parse", "--absolute-git-dir")), "modules"
+        )
         base.shutil.rmtree(path)
         self.assertEqual(1, self.run_local())
         out = self.out.getvalue()
@@ -282,7 +284,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
             f"its tree is gone, and {modules} still holds its submodule repositories", out
         )
         self.assertFalse(self.deleted())
-        self.assertTrue(modules.is_dir())
+        self.assertTrue(os.path.isdir(modules))
 
     def test_a_linked_worktree_of_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()
@@ -376,9 +378,16 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(lost, run_git(nested, "rev-parse", "HEAD"))
 
     def test_the_skill_s_recovery_steps_followed_literally_remove_the_worktree(self) -> None:
-        path, tip, nested, _ = self.nested_work()
+        path, tip = self.nested_submodules()
+        nested = os.path.join(path, "deps", "lib", "inner")
+        self.configure(nested)
+        run_git(nested, "checkout", "-b", "task-work")
+        lost = self.commit(nested, "task work")
+        self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
-        run_git(nested, "push", os.path.join(self.root, "inner"), "HEAD:refs/heads/pushed")
+        reason = f"submodule deps/lib/inner holds {lost}, reached from task-work"
+        self.assertIn(reason, self.out.getvalue())
+        run_git(nested, "push", "origin", "task-work")
         run_git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--recursive")
         self.wire_merged(tip)
         self.out.truncate(0)

@@ -28,7 +28,7 @@ def loose_gitlink(tree: str, gitlinks: str) -> str | None:
     No repository tracks such files, so no status lists them, and the removal deletes them.
     """
     for gitlink in gitlink_paths(gitlinks):
-        full = os.path.join(tree, gitlink)
+        full = os.path.normpath(os.path.join(tree, gitlink))
         if os.path.exists(os.path.join(full, ".git")) or not os.path.isdir(full):
             continue
         if any(name != ".git" for name in os.listdir(full)):
