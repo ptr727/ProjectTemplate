@@ -77,7 +77,7 @@ def gitlink_paths(gitlinks: str) -> list[str]:
 
 def gitlink_entries(path: str, gitlinks: str) -> list[str]:
     """The `.git` entry at each gitlink path of `gitlinks` that exists, a broken symlink none."""
-    found = (os.path.join(path, g, ".git") for g in gitlink_paths(gitlinks))
+    found = (os.path.normpath(os.path.join(path, g, ".git")) for g in gitlink_paths(gitlinks))
     return [p for p in found if os.path.exists(p)]
 
 
