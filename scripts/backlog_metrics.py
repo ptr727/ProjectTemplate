@@ -1051,8 +1051,9 @@ ATTENTION_LEAN_QUERY = ATTENTION_TEMPLATE.replace("@CHECKS@", LEAN_CHECKS)
 CHECK_DETAIL_FIELDS = frozenset({"contexts", "checkSuites"})
 LEAN_PAGE = "leanChecks"
 CHECK_DETAIL_UNREAD = (
-    "check runs and status contexts were unreadable under this token, so failing pull requests"
-    " are named from the head's status check rollup and its Actions runs and jobs"
+    "check runs and check suites were unreadable under this token, so status contexts went unread"
+    " too, and failing pull requests are named from the head's status check rollup and its"
+    " Actions runs and jobs"
 )
 
 
