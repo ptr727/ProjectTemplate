@@ -981,9 +981,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.commit(embedded, "embedded seed")
         run_git(path, "add", "deps/emb")
         tip = self.commit(path, "add embedded repository")
-        parked = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, parked, True)
-        os.rename(os.path.join(embedded, ".git"), os.path.join(parked, "git"))
+        os.rename(os.path.join(embedded, ".git"), os.path.join(self.root, "parked-git"))
         try:
             os.symlink("missing", os.path.join(embedded, ".git"))
         except OSError:
