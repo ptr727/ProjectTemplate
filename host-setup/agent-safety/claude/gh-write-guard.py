@@ -1831,7 +1831,7 @@ _CASES_PACKED = (
     "|deny:4582:declare HOME=/tmp/x; git commit -m x"
     "|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
     "|deny:4514:git commit -m{,} -a|deny:4514:git commit -m{,} -n"
-    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}"
+    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}|deny:4514:git status {+1..65}"
     '|allow:4514:git status {1..64}|allow:4514:for i in {1..100}; do echo "$i"; done'
     "|allow:4514:echo {1..200}|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
     "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
