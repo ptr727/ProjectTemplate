@@ -743,9 +743,8 @@ def cleanup_preflight(
             if cleanup_in_progress(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
-            else "its tree is gone, and its git directory still holds submodule repositories "
-            "that nothing can prove (submodules)"
-            if w.prunable and modules.orphaned(common.stdout.strip(), w.path)
+            else f"its tree is gone, and {orphan} still holds its submodule repositories (submodules)"
+            if w.prunable and (orphan := modules.orphaned(common.stdout.strip(), w.path))
             else cleanup_submodule_kept(w.path, fetch)
         )
         if why is not None:
@@ -953,7 +952,8 @@ class CleanupSweep:
         """Prune the entries whose directory is gone and whose record is old enough.
 
         An entry whose git directory holds submodule repositories is kept. `git worktree prune`
-        cannot skip one, so the others then go one at a time through `git worktree remove`.
+        cannot skip one, and it reads entries this pass never judged, so each entry goes on its own
+        through `git worktree remove`.
         """
         old = []
         for w in stale:
@@ -962,7 +962,7 @@ class CleanupSweep:
                 self.keep("too-recent", f"prunable worktree entry {w.path} idle {hours:.1f}h")
             else:
                 old.append(w)
-        held = [w for w in old if modules.orphaned(self.common, w.path)]
+        held = [w for w in old if modules.orphaned(self.common, w.path) is not None]
         for w in held:
             self.keep("submodules", f"prunable worktree entry {w.path}")
         old = [w for w in old if w not in held]
@@ -972,12 +972,9 @@ class CleanupSweep:
             for w in old:
                 print(f"would-remove prunable worktree entry {w.path}")
             return {w.path for w in old}
-        expire = f"{int(self.min_age * 3600)}.seconds.ago"
         try:
-            for w in old if held else []:
+            for w in old:
                 cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
-            if not held:
-                cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
             left = {w.path for w in cleanup_worktrees(self.primary)}
         except CleanupUnread as exc:
             self.failed("prunable worktree entries", exc)

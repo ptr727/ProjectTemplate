@@ -49,10 +49,11 @@ def worktree_admin(common: str, path: str) -> str | None:
     return None
 
 
-def orphaned(common: str, path: str) -> bool:
-    """Whether the missing worktree at `path` left submodule repositories in its git directory."""
+def orphaned(common: str, path: str) -> str | None:
+    """The `modules` directory the missing worktree at `path` left in its git directory, or None."""
     admin = worktree_admin(common, path)
-    return admin is not None and os.path.isdir(os.path.join(admin, "modules"))
+    held = os.path.join(admin, "modules") if admin is not None else ""
+    return held if held and os.path.isdir(held) else None
 
 
 def tree_status(git: Git, path: str, untracked: bool) -> tuple[bool, str]:

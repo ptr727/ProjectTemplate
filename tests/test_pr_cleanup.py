@@ -1551,7 +1551,7 @@ class TestCleanupSweep(LocalCleanupCase):
         real = pr_cleanup.cleanup_git
 
         def failing(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if args[:2] == ("worktree", "prune"):
+            if args[:2] == ("worktree", "remove") and args[2].endswith("gone-failed"):
                 raise pr_cleanup.CleanupUnread("prune failed")
             return real(root, *args, **kw)
 

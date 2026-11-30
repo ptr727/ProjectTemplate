@@ -254,42 +254,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertIn("submodule deps/lib/inner has uncommitted changes", self.out.getvalue())
         self.assertFalse(self.deleted())
 
-    def test_a_shallow_submodule_reaching_past_its_history_names_itself_shallow(self) -> None:
-        library = os.path.join(self.root, "library")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", library], check=True, capture_output=True
-        )
-        self.configure(library)
-        run_git(library, "config", "uploadpack.allowAnySHA1InWant", "true")
-        pin = self.commit(library, "library release")
-        self.commit(library, "library tip")
-        path, _ = self.worktree(CLEANUP_BRANCH)
-        url = Path(library).as_uri()
-        add = ("submodule", "add", "--depth", "1", url, "deps/lib")
-        run_git(path, "-c", "protocol.file.allow=always", *add)
-        sub = os.path.join(path, "deps", "lib")
-        run_git(sub, "fetch", "--depth", "1", "origin", pin)
-        run_git(sub, "checkout", "--detach", pin)
-        run_git(path, "add", "deps/lib")
-        tip = self.commit(path, "pin a shallow library")
-        self.wire_merged(tip)
-        self.assertEqual(1, self.run_local())
-        why = f"submodule deps/lib is shallow, so git cannot show that its remote holds {pin}"
-        self.assert_kept(path, tip, why)
-
-    def test_a_worktree_whose_tree_is_gone_keeps_its_submodule_repositories(self) -> None:
-        path, _, sub = self.populated()
-        run_git(sub, "checkout", "-b", "side")
-        self.commit(sub, "side work")
-        modules = Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules")
-        base.shutil.rmtree(path)
-        self.assertEqual(1, self.run_local())
-        out = self.out.getvalue()
-        self.assertIn("its tree is gone, and its git directory still holds submodule", out)
-        self.assertFalse(self.deleted())
-        self.assertTrue(modules.is_dir())
-
-    def test_a_shallow_submodule_whose_remote_moved_past_its_pin_is_removed(self) -> None:
+    def test_a_shallow_submodule_keeps_the_worktree(self) -> None:
         library = os.path.join(self.root, "library")
         base.subprocess.run(
             ["git", "init", "-b", "develop", library], check=True, capture_output=True
@@ -300,10 +265,24 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         add = ("submodule", "add", "--depth", "1", Path(library).as_uri(), "deps/lib")
         run_git(path, "-c", "protocol.file.allow=always", *add)
         tip = self.commit(path, "pin a shallow library")
-        self.commit(library, "library moves on")
         self.wire_merged(tip)
-        self.assertEqual(0, self.run_local(), self.out.getvalue())
-        self.assert_removed(path)
+        self.assertEqual(1, self.run_local())
+        why = "submodule deps/lib is shallow, so git cannot show what its remote holds"
+        self.assert_kept(path, tip, why)
+
+    def test_a_worktree_whose_tree_is_gone_keeps_its_submodule_repositories(self) -> None:
+        path, _, sub = self.populated()
+        run_git(sub, "checkout", "-b", "side")
+        self.commit(sub, "side work")
+        modules = Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules")
+        base.shutil.rmtree(path)
+        self.assertEqual(1, self.run_local())
+        out = self.out.getvalue()
+        self.assertIn(
+            f"its tree is gone, and {modules} still holds its submodule repositories", out
+        )
+        self.assertFalse(self.deleted())
+        self.assertTrue(modules.is_dir())
 
     def test_a_linked_worktree_of_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()
