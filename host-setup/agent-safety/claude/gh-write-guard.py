@@ -173,21 +173,21 @@ _UNRESOLVED = object()
 
 _BRACE_MAP = {ord("{"): "\x00", ord(","): "\x01", ord("}"): "\x02"}
 _BRACE_BACK = {ord(v): chr(k) for k, v in _BRACE_MAP.items()}
-_BRACE_CAP, _BRACE_RAW = 64, 1024
+_BRACE_CAP, _BRACE_RAW, _BRACE_INT = 64, 1024, r"[+-]?\d+"
 
 
 def _sequence(body: str) -> list[str] | None:
     """The words a `{x..y}` or `{x..y..step}` body expands to, one past the cap at most, or None."""
-    if m := re.fullmatch(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?", body):
+    if m := re.fullmatch(rf"({_BRACE_INT})\.\.({_BRACE_INT})(?:\.\.({_BRACE_INT}))?", body):
         lo, hi, step = int(m[1]), int(m[2]), abs(int(m[3] or 1)) or 1
         sign = 1 if hi >= lo else -1
         count = min(abs(hi - lo) // step + 1, _BRACE_CAP + 1)
         width = max(len(m[1]), len(m[2])) * bool(re.search(r"(^| )-?0\d", f"{m[1]} {m[2]}"))
         return [f"{lo + sign * step * i:0{width}d}" for i in range(count)]
-    if (m := re.fullmatch(r"([A-Za-z])\.\.([A-Za-z])", body)) is not None:
-        lo, hi = ord(m[1]), ord(m[2])
-        count = min(abs(hi - lo) + 1, _BRACE_CAP + 1)
-        return [chr(lo + (1 if hi >= lo else -1) * i) for i in range(count)]
+    if (m := re.fullmatch(rf"([A-Za-z])\.\.([A-Za-z])(?:\.\.({_BRACE_INT}))?", body)) is not None:
+        lo, hi, step = ord(m[1]), ord(m[2]), abs(int(m[3] or 1)) or 1
+        count = min(abs(hi - lo) // step + 1, _BRACE_CAP + 1)
+        return [chr(lo + (1 if hi >= lo else -1) * step * i) for i in range(count)]
     return None
 
 
@@ -1831,7 +1831,7 @@ _CASES_PACKED = (
     "|deny:4582:declare HOME=/tmp/x; git commit -m x"
     "|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
     "|deny:4514:git commit -m{,} -a|deny:4514:git commit -m{,} -n"
-    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}"
+    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}|deny:4514:git status {+1..65}"
     '|allow:4514:git status {1..64}|allow:4514:for i in {1..100}; do echo "$i"; done'
     "|allow:4514:echo {1..200}|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
     "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
@@ -2098,7 +2098,7 @@ _BLANKET = (
     '|allow:cd "$X" && git add a.txt|deny:cd "$X" && git add ./|deny:git -C "$D" add src/'
     '|deny:git -C "$D" add ..|deny:cd "$X" && git add ./.|allow:cd "$X" && git add ./a.txt'
     "|deny:git add {.,a.txt}|deny:git commit {-a,-m} x|allow:git add '{.,a.txt}'"
-    "|allow:git add {a,b}.txt|allow:git add {....}"
+    "|allow:git add {a,b}.txt|allow:git add {....}|deny:git commit -{A..z..+32} x"
 )
 
 
