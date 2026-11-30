@@ -173,8 +173,7 @@ _UNRESOLVED = object()
 
 _BRACE_MAP = {ord("{"): "\x00", ord(","): "\x01", ord("}"): "\x02"}
 _BRACE_BACK = {ord(v): chr(k) for k, v in _BRACE_MAP.items()}
-_BRACE_CAP = 64
-_BRACE_RAW = 1024
+_BRACE_CAP, _BRACE_RAW = 64, 1024
 
 
 def _sequence(body: str) -> list[str] | None:
@@ -183,7 +182,8 @@ def _sequence(body: str) -> list[str] | None:
         lo, hi, step = int(m[1]), int(m[2]), abs(int(m[3] or 1)) or 1
         sign = 1 if hi >= lo else -1
         count = min(abs(hi - lo) // step + 1, _BRACE_CAP + 1)
-        return [str(lo + sign * step * i) for i in range(count)]
+        width = max(len(m[1]), len(m[2])) * bool(re.search(r"(^| )-?0\d", f"{m[1]} {m[2]}"))
+        return [f"{lo + sign * step * i:0{width}d}" for i in range(count)]
     if (m := re.fullmatch(r"([A-Za-z])\.\.([A-Za-z])", body)) is not None:
         lo, hi = ord(m[1]), ord(m[2])
         count = min(abs(hi - lo) + 1, _BRACE_CAP + 1)
@@ -1675,8 +1675,8 @@ def classify(
     _read(cmd, cwd, {"GH_REPO": env_in["GH_REPO"]} if env_in.get("GH_REPO") else {}, reading)
     if reading.big:
         return "deny", (
-            f"This command holds a brace expansion of more than {_BRACE_CAP} words, too large to "
-            "read. Write the words out."
+            f"This command holds a brace expansion of more than {_BRACE_CAP} distinct words, or "
+            f"{_BRACE_RAW} words in all, too large to read. Write the words out."
         )
     switched = any(_moves_branch(c.argv) for c in reading.cmds)
     for c in reading.cmds:
@@ -1828,11 +1828,12 @@ _CASES_PACKED = (
     "|deny:4582:export XDG_CONFIG_HOME=/tmp/x; git commit -m x|allow:4582:FOO=1 git commit -m x"
     "|deny:4582:declare -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x"
     "|deny:4582:typeset -gx HOME=/tmp/x; git commit -m x"
-    "|deny:4582:declare HOME=/tmp/x; git commit -m x|deny:4582:readonly HOME=/tmp/x; git commit -m x"
-    "|deny:4514:git commit -m{,} --no-verify|deny:4514:git commit -m{,} -a"
-    "|deny:4514:git commit -m{,} -n|deny:4514:git status {1..65}|allow:4514:git status {1..64}"
-    '|allow:4514:for i in {1..100}; do echo "$i"; done|allow:4514:echo {1..200}'
-    "|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
+    "|deny:4582:declare HOME=/tmp/x; git commit -m x"
+    "|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
+    "|deny:4514:git commit -m{,} -a|deny:4514:git commit -m{,} -n"
+    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}"
+    '|allow:4514:git status {1..64}|allow:4514:for i in {1..100}; do echo "$i"; done'
+    "|allow:4514:echo {1..200}|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
     "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
     "|allow:R4:git -c core.hooksPath=/dev/null status|allow:R4:git -c user.name=x commit -m y"
     "|deny:R4:bash -c 'git commit --no-verify -m x'"
@@ -1862,16 +1863,15 @@ _CASES_PACKED = (
     "|deny:3716:env --split-string='gh issue comment 5 -R stranger/x' -b hi"
     "|deny:3716:env -iS'gh issue comment 5 -R stranger/x --body hi'"
     "|deny:3716:env -a x gh issue comment 5 -R stranger/x --body hi"
-    "|deny:3716:env -S 'gh issue comment 5 --body fix#1 -R stranger/x'"
-    "|deny:R1:gh issue close 5 || true|deny:R1:gh issue close 5 || :"
-    "|deny:R1:gh issue close 5 || echo failed|allow:R1:gh pr comment 5 --body ok 2>&1 | tee out.log"
-    "|allow:R1:return 1 2>/dev/null || exit 1"
+    "|deny:3716:env -S 'gh issue comment 5 --body fix#1 -R stranger/x'|deny:R1:gh issue close 5 |"
+    "| true|deny:R1:gh issue close 5 || :|deny:R1:gh issue close 5 || echo failed"
+    "|allow:R1:gh pr comment 5 --body ok 2>&1 | tee out.log|allow:R1:return 1 2>/dev/null || exit 1"
     "|allow:R1:gh pr comment 5 --body 'add || true to the script'"
     '|allow:R1:git push origin feature/x || { echo "push failed" >&2; exit 1; }'
     "|allow:1628:gh pr edit 5 --body-file - <<'EOF'\nthe || echo form\nEOF"
-    "|allow:3385:find . -name '*.txt' | xargs -I{} sh -c '{}'"
-    "|allow:R3:printf 5 | xargs gh pr comment --body x"
-    "|allow:1628:cat > /example/b.md <<'EOF'\nquote 2>/dev/null and || true\nEOF\ngh issue create --title x --body-file /example/b.md"
+    "|allow:3385:find . -name '*.txt' | xargs -I{} sh -c '{}'|allow:R3:printf 5 "
+    "| xargs gh pr comment --body x|allow:1628:cat > /example/b.md <<'EOF'\nquote 2>/dev/null and |"
+    "| true\nEOF\ngh issue create --title x --body-file /example/b.md"
     "|deny:1628:cat > /example/b.md <<'EOF'\nx\nEOF\ngh pr edit 5 --body-file /example/b.md || :"
     "|deny:R7:while ! gh pr view 5 --json state | grep -q MERGED\ndo\n  sleep 30\ndone"
 )
@@ -2133,11 +2133,11 @@ def _blanket_live_selftest() -> bool | str:
         ]
         os.mkdir(os.path.join(linked, "d"))
         got += [verdict("git add d", linked), verdict('cd "$X" && git add -A', bare)]
-        open(os.path.join(live, "a[1].txt"), "w").close()
-        got.append(verdict("git add 'a[1].txt'", live))
-        open(os.path.join(live, "a1.txt"), "w").close()
-        got.append(verdict("git add 'a[1].txt'", live))
-        return got == ["deny", "deny", "allow", "deny", "allow", "deny", "deny", "allow", "deny"]
+        os.mkdir(os.path.join(live, "01"))
+        for name, arg in (("a[1].txt", "'a[1].txt'"), ("a1.txt", "'a[1].txt'"), ("1", "{01..01}")):
+            open(os.path.join(live, name), "w").close()
+            got.append(verdict(f"git add {arg}", live))
+        return ",".join(got) == "deny,deny,allow,deny,allow,deny,deny,allow,deny,deny"
 
 
 def _fixture_lookup(directory: str) -> bool | None:
