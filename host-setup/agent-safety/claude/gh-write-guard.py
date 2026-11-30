@@ -183,14 +183,15 @@ def _sequence(body: str) -> list[str] | None:
         sign = 1 if hi >= lo else -1
         count = min(abs(hi - lo) // step + 1, _BRACE_CAP + 1)
         return [str(lo + sign * step * i) for i in range(count)]
-    if m := re.fullmatch(r"(.)\.\.(.)", body, re.DOTALL):
+    if (m := re.fullmatch(r"([A-Za-z])\.\.([A-Za-z])", body)) is not None:
         lo, hi = ord(m[1]), ord(m[2])
-        return [chr(lo + (1 if hi >= lo else -1) * i) for i in range(min(abs(hi - lo) + 1, 65))]
+        count = min(abs(hi - lo) + 1, _BRACE_CAP + 1)
+        return [chr(lo + (1 if hi >= lo else -1) * i) for i in range(count)]
     return None
 
 
-def _braces(w: str) -> list[str]:
-    """Expand the unquoted brace groups of `w` as bash does, keeping `w` itself past the word cap."""
+def _braces(w: str) -> list[str] | None:
+    """Expand the unquoted brace groups of `w` as bash does, or None past the cap of distinct words."""
     for s, c in enumerate(w):
         if c != "\x00":
             continue
@@ -205,15 +206,16 @@ def _braces(w: str) -> list[str]:
                 break
         else:
             continue
-        if len(parts) == 1:
-            if (seq := _sequence(parts[0])) is None:
-                continue
-            parts = seq
+        found = _sequence(parts[0]) if len(parts) == 1 else parts
+        if found is None:
+            continue
         out: list[str] = []
-        for p in parts:
-            out += _braces(w[:s] + p + w[k + 1 :])
+        for p in found:
+            if (sub := _braces(w[:s] + p + w[k + 1 :])) is None:
+                return None
+            out += [x for x in sub if x not in out]
             if len(out) > _BRACE_CAP:
-                return [*out[:_BRACE_CAP], w]
+                return None
         return out
     return [w]
 
@@ -225,6 +227,7 @@ class _Seg:
     words: list[str]
     redirs: list[tuple[str, str]]
     op: str
+    big: bool = False
 
 
 def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], int]:
@@ -242,10 +245,11 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
     redir: str | None = None
     pending: list[tuple[str, bool]] = []
     depth = 0
+    big = False
     n = len(text)
 
     def end_word() -> None:
-        nonlocal in_word, redir
+        nonlocal in_word, redir, big
         if not in_word:
             return
         word = "".join(cur)
@@ -254,17 +258,19 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
         if redir is not None:
             redirs.append((redir, word.translate(_BRACE_BACK)))
             redir = None
-        elif "\x00" in word and not re.match(r"[A-Za-z_]\w*\+?=", word):
-            words.extend(w.translate(_BRACE_BACK) for w in _braces(word) if w)
+        elif "\x00" in word and not (_ASSIGN.match(word) and all(map(_ASSIGN.match, words))):
+            got = _braces(word)
+            big = big or got is None
+            words.extend(w.translate(_BRACE_BACK) for w in got or [word] if w)
         else:
             words.append(word.translate(_BRACE_BACK))
 
     def end_seg(op: str) -> None:
-        nonlocal words, redirs
+        nonlocal words, redirs, big
         end_word()
         if words or redirs or op in ("(", ")"):
-            segs.append(_Seg(words, redirs, op))
-        words, redirs = [], []
+            segs.append(_Seg(words, redirs, op, big))
+        words, redirs, big = [], [], False
 
     while i < n:
         c = text[i]
@@ -634,6 +640,7 @@ class _Reading:
 
     cmds: list[_Cmd] = field(default_factory=list)
     texts: list[tuple[list[_Seg], bool]] = field(default_factory=list)
+    big: bool = False
 
 
 def _read(
@@ -677,7 +684,10 @@ def _read(
             where = _moved(cwd, launch.chdirs)
             unread = undetermined or launch.undetermined
             silenced = quiet or _discards(seg.redirs) or _forced(segs, k)
-            if name == "export":
+            if name == "export" or (
+                name in ("declare", "typeset")
+                and any(re.fullmatch(r"-[A-Za-z]*x[A-Za-z]*", a) for a in argv[1:])
+            ):
                 env.update((m[1], m[2]) for a in argv[1:] if (m := _ASSIGN.match(a)))
             elif name in ("cd", "pushd"):
                 cwd = _cd(cwd, argv[1:])
@@ -689,6 +699,7 @@ def _read(
                     bounded = launch.timed and name in _SHELLS
                     _read(body, where, dict(here), out, 1, silenced, bounded, unread)
             else:
+                out.big = out.big or (seg.big and name in ("git", "gh"))
                 out.cmds.append(_Cmd(argv, here, where, silenced, own, unread))
 
 
@@ -967,12 +978,9 @@ def _named_git_dir(cmd: _Cmd, git: _Git) -> str | None:
     return "$GIT_DIR" if "GIT_DIR" in cmd.env else None
 
 
-def _overrides_remote(cmd: _Cmd, git: _Git) -> bool:
+def _overrides_remote(git: _Git) -> bool:
     """Whether the text sets config that can change a remote's URL, which the reading does not apply."""
-    keys = [c.split("=", 1)[0].lower() for c in git.configs]
-    return any(k.startswith(("remote.", "url.")) for k in keys) or any(
-        name.startswith("GIT_CONFIG") for name in cmd.env
-    )
+    return any(c.lower().startswith(("remote.", "url.")) for c in git.configs)
 
 
 def _push_cwd(cmd: _Cmd) -> str | None:
@@ -1006,7 +1014,7 @@ def _push_repo(cmd: _Cmd, git: _Git, remote: str | None) -> tuple[str, str] | No
         located = where is not None if named is None else git_dir is not None
         query = ["--git-dir", git_dir] if git_dir else []
         query += ["remote", "get-url", "--push", remote]
-        unread = _overrides_remote(cmd, git) or not located
+        unread = _overrides_remote(git) or not located
         url = None if unread else _git_stdout(where, query)
     m = _URL_OWNER_REPO.search(url or "")
     return (m.group(1).lower(), m.group(2).lower()) if m else None
@@ -1173,7 +1181,8 @@ def _bypass_denial(
     if any(v.startswith("GIT_CONFIG") or v in ("HOME", "XDG_CONFIG_HOME") for v in cmd.env):
         return (
             "This sets git config through the environment (GIT_CONFIG*, HOME, or XDG_CONFIG_HOME) "
-            "for a commit or push, which may set core.hooksPath. Run the command without the override."
+            "for a commit or push. Each can change which hooks git runs, by setting core.hooksPath "
+            "or by dropping the config that sets it. Run the command without the override."
         )
     if git.sub != "push":
         return None
@@ -1666,6 +1675,11 @@ def classify(
     cwd = _msys_drive_path(cwd)
     reading = _Reading()
     _read(cmd, cwd, {"GH_REPO": env_in["GH_REPO"]} if env_in.get("GH_REPO") else {}, reading)
+    if reading.big:
+        return "deny", (
+            f"This command holds a brace expansion of more than {_BRACE_CAP} words, too large to "
+            "read. Write the words out."
+        )
     switched = any(_moves_branch(c.argv) for c in reading.cmds)
     for c in reading.cmds:
         if reason := _bypass_denial(c, current_branch, rules_lookup, switched):
@@ -1814,8 +1828,13 @@ _CASES_PACKED = (
     "|deny:4582:env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath git push origin feature/x"
     "|deny:4582:GIT_CONFIG_PARAMETERS=x git commit -m x|deny:4582:HOME=/tmp/x git commit -m x"
     "|deny:4582:export XDG_CONFIG_HOME=/tmp/x; git commit -m x|allow:4582:FOO=1 git commit -m x"
-    "|allow:4582:git commit -m x|allow:R4:git -c core.hooksPath=/dev/null status"
-    "|allow:R4:git -c user.name=x commit -m y|deny:R4:bash -c 'git commit --no-verify -m x'"
+    "|deny:4582:declare -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x"
+    "|deny:4582:typeset -gx HOME=/tmp/x; git commit -m x"
+    '|allow:4514:for i in {1..100}; do echo "$i"; done|allow:4514:echo {1..200}'
+    "|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
+    "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
+    "|allow:R4:git -c core.hooksPath=/dev/null status|allow:R4:git -c user.name=x commit -m y"
+    "|deny:R4:bash -c 'git commit --no-verify -m x'"
     '|allow:R4:git commit -m "skip --no-verify next time"'
     "|deny:R5:gh api repos/example/repo/pulls/5/comments/123/replies -f body=x"
     "|allow:R5:gh api repos/example/repo/pulls/5/comments/123/replies"
@@ -1843,42 +1862,26 @@ _CASES_PACKED = (
     "|deny:3716:env -iS'gh issue comment 5 -R stranger/x --body hi'"
     "|deny:3716:env -a x gh issue comment 5 -R stranger/x --body hi"
     "|deny:3716:env -S 'gh issue comment 5 --body fix#1 -R stranger/x'"
+    "|deny:R1:gh issue close 5 || true|deny:R1:gh issue close 5 || :"
+    "|deny:R1:gh issue close 5 || echo failed|allow:R1:gh pr comment 5 --body ok 2>&1 | tee out.log"
+    "|allow:R1:return 1 2>/dev/null || exit 1"
+    "|allow:R1:gh pr comment 5 --body 'add || true to the script'"
+    '|allow:R1:git push origin feature/x || { echo "push failed" >&2; exit 1; }'
+    "|allow:1628:gh pr edit 5 --body-file - <<'EOF'\nthe || echo form\nEOF"
+    "|allow:3385:find . -name '*.txt' | xargs -I{} sh -c '{}'"
+    "|allow:R3:printf 5 | xargs gh pr comment --body x"
+    "|allow:1628:cat > /example/b.md <<'EOF'\nquote 2>/dev/null and || true\nEOF\ngh issue create --title x --body-file /example/b.md"
+    "|deny:1628:cat > /example/b.md <<'EOF'\nx\nEOF\ngh pr edit 5 --body-file /example/b.md || :"
+    "|deny:R7:while ! gh pr view 5 --json state | grep -q MERGED\ndo\n  sleep 30\ndone"
 )
+_CASE_SEP = re.compile(r"\|(?=(?:allow|deny):)")
 _CASES: list[tuple[str, str, str]] = [
-    *((c, w, s) for w, s, c in (x.split(":", 2) for x in "".join(_CASES_PACKED).split("|"))),
-    ("gh issue close 5 || true", "deny", "R1"),
-    ("gh issue close 5 || :", "deny", "R1"),
-    ("gh issue close 5 || echo failed", "deny", "R1"),
-    ("gh pr comment 5 --body ok 2>&1 | tee out.log", "allow", "R1"),
-    ("return 1 2>/dev/null || exit 1", "allow", "R1"),
-    ("gh pr comment 5 --body 'add || true to the script'", "allow", "R1"),
-    ('git push origin feature/x || { echo "push failed" >&2; exit 1; }', "allow", "R1"),
-    ("gh pr edit 5 --body-file - <<'EOF'\nthe || echo form\nEOF", "allow", "1628"),
-    ("find . -name '*.txt' | xargs -I{} sh -c '{}'", "allow", "3385"),
-    ("printf 5 | xargs gh pr comment --body x", "allow", "R3"),
-    (
-        (
-            "cat > /example/b.md <<'EOF'\nquote 2>/dev/null and || true\nEOF\n"
-            "gh issue create --title x --body-file /example/b.md"
-        ),
-        "allow",
-        "1628",
-    ),
-    (
-        "cat > /example/b.md <<'EOF'\nx\nEOF\ngh pr edit 5 --body-file /example/b.md || :",
-        "deny",
-        "1628",
-    ),
+    *((c, w, s) for w, s, c in (x.split(":", 2) for x in _CASE_SEP.split(_CASES_PACKED))),
     (_STRANGER_REPLY + ' -F t="PRRT_kwDOExample12345" >/dev/null 2>&1 || true', "deny", "incident"),
     (_STRANGER_REPLY + ' -F t="PRRT_kwDOExample12345"', "deny", "R2"),
     (_STRANGER_REPLY + ' -F t="$TID"', "allow", "R2"),
     (_ID_IN_QUERY, "deny", "R2"),
     (_RESOLVE, "deny", "R5"),
-    (
-        "while ! gh pr view 5 --json state | grep -q MERGED\ndo\n  sleep 30\ndone",
-        "deny",
-        "R7",
-    ),
 ]
 
 _REPLY = "gh api repos/{}/pulls/5/comments/123/replies -f body=x"
@@ -2094,7 +2097,7 @@ _BLANKET = (
     '|allow:cd "$X" && git add a.txt|deny:cd "$X" && git add ./|deny:git -C "$D" add src/'
     '|deny:git -C "$D" add ..|deny:cd "$X" && git add ./.|allow:cd "$X" && git add ./a.txt'
     "|deny:git add {.,a.txt}|deny:git commit {-a,-m} x|allow:git add '{.,a.txt}'"
-    "|allow:git add {a,b}.txt"
+    "|allow:git add {a,b}.txt|allow:git add {....}"
 )
 
 
@@ -2265,7 +2268,6 @@ _PUSH_REPO_PACKED = (
     "|export GIT_DIR={b}/.git; @ => -|GIT_DIR={b}/.git; @ => -"
     '|git --git-dir="$D" push origin :feature/x => -'
     "|git -c remote.origin.pushurl=https://github.com/x/y push origin :feature/x => -"
-    "|GIT_CONFIG_COUNT=1 @ => -"
     "|git --git-dir={b}/.git push https://github.com/example/x :feature/x => example"
     "|env --chdir={b} GIT_DIR=.git @ => stranger|env --chdir=../b GIT_DIR=.git @ => stranger"
     "|env -C {b} @ => stranger|env -iC{b} @ => stranger|env -C /nowhere -C ../b @ => stranger"
