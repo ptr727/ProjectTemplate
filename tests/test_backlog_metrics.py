@@ -1286,6 +1286,7 @@ def run_record(
 ) -> dict[str, object]:
     return {
         "event": event,
+        "attempt": 1,
         "workflowDatabaseId": sum(map(ord, workflow)),
         "workflowName": workflow,
         "conclusion": conclusion,
@@ -1642,8 +1643,9 @@ class TokenLimitTests(unittest.TestCase):
             rest.append(args)
             if "--commit" in args:
                 return (runs or {}).get(args[args.index("--commit") + 1], [])
-            if args[:2] == ["run", "view"]:
-                return {"jobs": (jobs or {}).get(int(args[2]), [])}
+            if args[0] == "api":
+                run = int(args[1].split("/")[5])
+                return [{"jobs": (jobs or {}).get(run, [])}]
             return []
 
         with (
@@ -1671,6 +1673,7 @@ class TokenLimitTests(unittest.TestCase):
                 {
                     **run_record("CI", "failure", "2026-11-23", "r1", "pull_request"),
                     "databaseId": 7,
+                    "attempt": 2,
                 },
                 {
                     **run_record("Lint", "success", "2026-11-23", "r2", "pull_request"),
@@ -1692,9 +1695,12 @@ class TokenLimitTests(unittest.TestCase):
             [(1, ["CI / build", "Boot"])],
         )
         self.assertEqual(
-            [a[2] for a in rest if a[:2] == ["run", "view"]],
-            ["7", "9"],
-            "only a failing run costs a jobs read",
+            [a[1].split("?")[0] for a in rest if a[0] == "api"],
+            [
+                "repos/o/alpha/actions/runs/7/attempts/2/jobs",
+                "repos/o/alpha/actions/runs/9/attempts/1/jobs",
+            ],
+            "only a failing run costs a jobs read, and it reads the listed attempt",
         )
         self.assertEqual(result["unread"], [bm.CHECK_DETAIL_UNREAD])
         self.assertEqual(
@@ -1781,7 +1787,11 @@ class TokenLimitTests(unittest.TestCase):
     def test_a_readable_token_reads_full_detail_and_notes_nothing(self) -> None:
         answers = [{"data": attention_page([open_pr(1, check("compile", "FAILURE"))])}]
         result, sent, _ = self.read(answers)
-        self.assertEqual(len(sent), 1)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"])],
+        )
         self.assertEqual(result["unread"], [])
 
     def test_a_forbidden_error_elsewhere_still_fails_the_read(self) -> None:

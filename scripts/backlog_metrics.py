@@ -1049,7 +1049,6 @@ LEAN_CHECKS = "          statusCheckRollup { state }"
 ATTENTION_QUERY = ATTENTION_TEMPLATE.replace("@CHECKS@", FULL_CHECKS)
 ATTENTION_LEAN_QUERY = ATTENTION_TEMPLATE.replace("@CHECKS@", LEAN_CHECKS)
 CHECK_DETAIL_FIELDS = frozenset({"contexts", "checkSuites"})
-LEAN_PAGE = "leanChecks"
 CHECK_DETAIL_UNREAD = (
     "check runs and check suites were unreadable under this token, so status contexts went unread"
     " too, and failing pull requests are named from the head's status check rollup and its"
@@ -1122,11 +1121,17 @@ def failing_workflows(
 
 
 def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
-    """The jobs of one Actions run, which Actions read alone reaches."""
-    view = run_gh(
-        ["run", "view", str(run.get("databaseId")), "--repo", f"{owner}/{name}", "--json", "jobs"]
+    """The jobs of the attempt of one Actions run that `gh run list` listed.
+
+    The REST endpoint needs Actions read alone. `gh run view` also reads the workflow's
+    definition, which a ruleset's workflow can refuse. Reading the listed attempt keeps a re-run
+    started since the list from naming another attempt's jobs.
+    """
+    path = f"repos/{owner}/{name}/actions/runs/{run.get('databaseId')}"
+    pages = run_gh(
+        ["api", f"{path}/attempts/{run.get('attempt')}/jobs?per_page=100", "--paginate", "--slurp"]
     )
-    return list(view.get("jobs") or [])
+    return [job for page in pages for job in page.get("jobs") or []]
 
 
 def actions_runs(
@@ -1150,7 +1155,7 @@ def head_runs(owner: str, name: str, number: object, oid: str, truncated: list[s
 
     Actions read is all this needs, which a fine-grained token can be granted.
     """
-    fields = "databaseId,workflowName,workflowDatabaseId,conclusion"
+    fields = "databaseId,attempt,workflowName,workflowDatabaseId,conclusion"
     return actions_runs(owner, name, ["--commit", oid], fields, f"#{number}", truncated)
 
 
@@ -1223,8 +1228,9 @@ def collect_attention(
 
     A token that cannot read the head's check detail, as a fine-grained one cannot on a private
     repository, is answered FORBIDDEN on those fields alone. That page is read again without them,
-    from the same cursor, and so is every later page. The lean page is marked `LEAN_PAGE`, and its
-    failing pull requests are named by `failing_workflows`. `unread` says what was not read. A
+    from the same cursor, and so is every later page. The walk fetches a page before yielding it, so
+    `lean` says how the page in hand was read. A lean page's failing pull requests are named by
+    `failing_workflows`. `unread` says what was not read. A
     forbidden node reads back null, so the reader's null check can raise after every error was
     tolerated. A null node counts as the token's only where a tolerated error says so. Any other
     error still raises.
@@ -1254,9 +1260,7 @@ def collect_attention(
                 if not forbidden:
                     return data
             lean = True
-        data = graphql(ATTENTION_LEAN_QUERY, variables)
-        data["repository"][LEAN_PAGE] = True
-        return data
+        return graphql(ATTENTION_LEAN_QUERY, variables)
 
     result: dict[str, Any] = {
         "failing_pull_requests": [],
@@ -1280,7 +1284,7 @@ def collect_attention(
             seen += 1
             if pr.get("isDraft"):
                 continue
-            if page.get(LEAN_PAGE):
+            if lean:
                 commit = head_commit(dict(pr))
                 state = rollup_state(commit)
                 names = []
