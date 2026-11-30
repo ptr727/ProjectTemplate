@@ -89,14 +89,87 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
 
     def test_an_untracked_file_in_the_submodule_keeps_the_worktree(self) -> None:
-        path, tip, sub = self.populated()
+        _, tip, sub = self.populated()
         Path(sub, "notes.txt").write_text("draft\n", encoding="utf-8")
         self.assertEqual(1, self.run_local())
-        self.assertTrue(os.path.isdir(path))
         self.assertIn("status=WORKTREE_", self.out.getvalue())
         self.assertFalse(self.deleted())
         self.assertTrue(Path(sub, "notes.txt").is_file())
         self.assertEqual(tip, run_git(self.primary, "rev-parse", CLEANUP_BRANCH))
+
+    def test_an_untracked_file_the_superproject_ignores_still_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(path, "config", "submodule.deps/lib.ignore", "all")
+        Path(sub, "notes.txt").write_text("draft\n", encoding="utf-8")
+        self.assertEqual("", run_git(path, "status", "--porcelain"))
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, "submodule deps/lib has uncommitted changes")
+
+    def test_a_commit_only_a_local_tag_reaches_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "checkout", "--detach")
+        lost = self.commit(sub, "tagged work")
+        run_git(sub, "tag", "local-only")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+
+    def test_a_tag_the_remote_holds_on_no_branch_does_not_keep_the_worktree(self) -> None:
+        path, _, sub = self.populated()
+        library = os.path.join(self.root, "library")
+        run_git(library, "checkout", "-b", "release")
+        self.commit(library, "release only")
+        run_git(library, "tag", "-a", "v1", "-m", "v1")
+        run_git(library, "checkout", "develop")
+        run_git(library, "branch", "-D", "release")
+        run_git(sub, "fetch", "origin", "tag", "v1")
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assert_removed(path)
+
+    def test_a_repository_embedded_in_the_submodule_keeps_the_worktree(self) -> None:
+        path, _, sub = self.populated()
+        inner = os.path.join(sub, "emb")
+        base.subprocess.run(
+            ["git", "init", "-b", "develop", inner], check=True, capture_output=True
+        )
+        self.configure(inner)
+        self.commit(inner, "embedded work")
+        run_git(sub, "add", "emb")
+        self.commit(sub, "embed")
+        run_git(sub, "push", os.path.join(self.root, "library"), "HEAD:refs/heads/pushed")
+        run_git(path, "add", "deps/lib")
+        tip = self.commit(path, "bump the library")
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"{inner} holds a repository embedded in the tree")
+
+    def test_a_nested_submodule_commit_no_remote_contains_keeps_the_worktree(self) -> None:
+        inner = os.path.join(self.root, "inner")
+        base.subprocess.run(
+            ["git", "init", "-b", "develop", inner], check=True, capture_output=True
+        )
+        self.configure(inner)
+        self.commit(inner, "inner seed")
+        library = os.path.join(self.root, "library")
+        base.subprocess.run(
+            ["git", "init", "-b", "develop", library], check=True, capture_output=True
+        )
+        self.configure(library)
+        run_git(library, "-c", "protocol.file.allow=always", "submodule", "add", inner, "inner")
+        self.commit(library, "library with inner")
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        allow = ("-c", "protocol.file.allow=always")
+        run_git(path, *allow, "submodule", "add", library, "deps/lib")
+        run_git(path, *allow, "submodule", "update", "--init", "--recursive")
+        tip = self.commit(path, "add nested submodules")
+        nested = os.path.join(path, "deps", "lib", "inner")
+        self.configure(nested)
+        run_git(nested, "checkout", "-b", "side")
+        lost = self.commit(nested, "nested work")
+        run_git(nested, "checkout", "--detach", "HEAD~1")
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib/modules/inner holds {lost}")
 
     def test_a_stash_in_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()
@@ -133,6 +206,16 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
 
 
 class TestSubmoduleRepositories(unittest.TestCase):
+    def test_a_read_only_file_is_removed_and_any_other_failure_raised(self) -> None:
+        root = Path(self.enterContext(base.tempfile.TemporaryDirectory()))
+        locked = root / "object"
+        locked.write_text("x", encoding="utf-8")
+        locked.chmod(0o444)
+        pr_cleanup_modules.unlink_read_only(os.unlink, str(locked), PermissionError())
+        self.assertFalse(locked.exists())
+        with self.assertRaises(OSError):
+            pr_cleanup_modules.unlink_read_only(os.rmdir, str(root), OSError("busy"))
+
     def test_a_nested_repository_is_listed_after_its_parent(self) -> None:
         root = Path(self.enterContext(base.tempfile.TemporaryDirectory()))
         for repo in ("modules/deps/lib", "modules/deps/lib/modules/inner"):

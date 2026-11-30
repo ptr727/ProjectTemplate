@@ -479,18 +479,10 @@ GITHUB_REMOTE = re.compile(
 def cleanup_git(
     root: str, *args: str, ok: tuple[int, ...] = (0,), env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """One git call in `root` as an argv list, raising with its stderr on an unexpected code.
-
-    Its input is closed, so a call that would prompt fails instead of waiting on a terminal.
-    """
+    """One git call in `root` as an argv list, raising with its stderr on an unexpected code."""
     try:
         proc = run_with_deadline(
-            ["git", "-C", root, *args],
-            300,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            stdin=subprocess.DEVNULL,
+            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace", env=env
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CleanupUnread(f"`git {' '.join(args)}` did not run: {exc}") from exc
@@ -562,10 +554,8 @@ def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     """
     flags = ("-uall", "--ignored=matching") if untracked else ("-uno",)
     out = cleanup_git(path, "--no-optional-locks", "status", "--porcelain", "-z", *flags).stdout
-    entries = [e for e in out.split("\0") if e]
-    ignored = [e[3:] for e in entries if e.startswith("!! ")]
-    note = f" deleting its git-ignored {', '.join(ignored)}" if ignored else ""
-    return len(ignored) < len(entries), note
+    changed, ignored = tree.status_split(out)
+    return changed, f" deleting its git-ignored {', '.join(ignored)}" if ignored else ""
 
 
 def cleanup_submodule_reads(path: str) -> tuple[str, str]:
@@ -579,11 +569,11 @@ def cleanup_holds_submodule(path: str) -> bool:
     return os.path.isdir(path) and tree.holds_submodule(path, *cleanup_submodule_reads(path))
 
 
-def cleanup_submodule_kept(path: str) -> str | None:
+def cleanup_submodule_kept(path: str, fetch: bool) -> str | None:
     """Why the worktree at `path` stays for its submodules, or None where nothing would be lost."""
     if not cleanup_holds_submodule(path):
         return None
-    why = modules.unsaved(cleanup_git, path, *cleanup_submodule_reads(path))
+    why = modules.unsaved(cleanup_git, path, *cleanup_submodule_reads(path), fetch=fetch)
     return why and f"it holds a submodule's repository, so git keeps it (submodules): {why}"
 
 
@@ -701,8 +691,13 @@ def cleanup_behind(primary: str, tip: str, head: str) -> bool:
     return proc.returncode == 0
 
 
-def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None, list[Worktree]]:
-    """Fetch, then decide every local refusal, returning the branch tip and the worktrees to remove."""
+def cleanup_preflight(
+    primary: str, branch: str, head: str, fetch: bool = True
+) -> tuple[str | None, list[Worktree]]:
+    """Fetch, then decide every local refusal, returning the branch tip and the worktrees to remove.
+
+    Without `fetch` a submodule's proof reads the remote-tracking refs an earlier run fetched.
+    """
     cleanup_git(primary, "fetch", "--prune", "origin")
     ref = f"refs/heads/{branch}"
     tip = cleanup_tip(primary, ref)
@@ -744,7 +739,7 @@ def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None,
             if cleanup_in_progress(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
-            else cleanup_submodule_kept(w.path)
+            else cleanup_submodule_kept(w.path, fetch)
         )
         if why is not None:
             raise CleanupRefused("WORKTREE_KEPT", f"{w.path}, {why}")
@@ -773,7 +768,7 @@ def cleanup_leave_branch(primary: str, branch: str) -> None:
 def cleanup_local(primary: str, branch: str, head: str) -> int:
     """Remove the finished branch's worktrees and local branch, then return the base clone."""
     try:
-        tip, linked = cleanup_preflight(primary, branch, head)
+        tip, linked = cleanup_preflight(primary, branch, head, fetch=False)
     except CleanupRefused as exc:
         raise CleanupRefused(exc.status, f"nothing local was removed: {exc}") from exc
     for w in linked:

@@ -63,16 +63,27 @@ def cleanup_cwd_inside(path: str) -> bool:
     return here == path or here.startswith(path + os.sep)
 
 
+def gitlink_entries(path: str, gitlinks: str) -> list[str]:
+    """The `.git` entry at each gitlink path of `gitlinks`, a `git ls-files -s -z` listing.
+
+    Only an entry that exists is listed, and a broken symlink is none.
+    """
+    paths = (e.partition("\t")[2] for e in gitlinks.split("\0") if e.startswith("160000 "))
+    return [p for p in (os.path.join(path, g, ".git") for g in paths) if os.path.exists(p)]
+
+
 def holds_submodule(path: str, git_dir: str, gitlinks: str) -> bool:
     """Whether git's own `worktree remove` would refuse the worktree at `path` for a submodule.
 
     Git refuses where the worktree's git directory holds a `modules` directory. It also refuses
-    where a gitlink in its index has a `.git` entry at its path. A broken symlink is no entry.
-    `gitlinks` is `git ls-files -s -z`. An uninitialized submodule has neither.
+    where a gitlink in its index has a `.git` entry at its path. An uninitialized submodule has
+    neither.
     """
-    if os.path.isdir(os.path.join(git_dir, "modules")):
-        return True
-    for entry in (e for e in gitlinks.split("\0") if e.startswith("160000 ")):
-        if os.path.exists(os.path.join(path, entry.partition("\t")[2], ".git")):
-            return True
-    return False
+    return os.path.isdir(os.path.join(git_dir, "modules")) or bool(gitlink_entries(path, gitlinks))
+
+
+def status_split(out: str) -> tuple[bool, list[str]]:
+    """Whether `git status --porcelain -z` output `out` shows a change, and its ignored entries."""
+    entries = [e for e in out.split("\0") if e]
+    ignored = [e[3:] for e in entries if e.startswith("!! ")]
+    return len(ignored) < len(entries), ignored
