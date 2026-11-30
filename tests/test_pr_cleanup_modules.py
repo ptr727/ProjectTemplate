@@ -86,7 +86,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         lost = self.commit(sub, "side work")
         run_git(sub, "checkout", "--detach", "HEAD~1")
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}, reached from side")
 
     def test_an_untracked_file_in_the_submodule_keeps_the_worktree(self) -> None:
         _, tip, sub = self.populated()
@@ -147,7 +147,27 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         lost = self.commit(sub, "orphaned work")
         run_git(sub, "checkout", "--detach", "HEAD~1")
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+        reach = "reached only from its HEAD reflog"
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}, {reach}")
+
+    def test_a_tag_refspec_on_the_submodule_remote_prunes_no_local_tag(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*")
+        run_git(sub, "checkout", "--detach")
+        lost = self.commit(sub, "tagged work")
+        run_git(sub, "tag", "local-only")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}, reached from local-only")
+        self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
+
+    def test_an_untracked_file_in_a_nested_submodule_names_the_nested_one(self) -> None:
+        path, tip = self.nested_submodules()
+        Path(path, "deps", "lib", "inner", "notes.txt").write_text("draft\n", encoding="utf-8")
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assertIn("submodule deps/lib/inner has uncommitted changes", self.out.getvalue())
+        self.assertFalse(self.deleted())
 
     def test_a_shallow_submodule_reaching_past_its_history_names_itself_shallow(self) -> None:
         library = os.path.join(self.root, "library")
