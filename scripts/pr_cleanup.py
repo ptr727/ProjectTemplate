@@ -61,7 +61,6 @@ import re
 import subprocess
 import sys
 import time
-from pathlib import Path
 from typing import Any, NamedTuple
 
 import gh_graphql as shared
@@ -703,6 +702,7 @@ def cleanup_preflight(
     Without `fetch` a submodule's proof reads the remote-tracking refs an earlier run fetched.
     """
     cleanup_git(primary, "fetch", "--prune", "origin")
+    common = cleanup_git(primary, "rev-parse", "--path-format=absolute", "--git-common-dir")
     ref = f"refs/heads/{branch}"
     tip = cleanup_tip(primary, ref)
     if tip is not None and tip != head and not cleanup_behind(primary, tip, head):
@@ -743,6 +743,9 @@ def cleanup_preflight(
             if cleanup_in_progress(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
+            else "its tree is gone, and its git directory still holds submodule repositories "
+            "that nothing can prove (submodules)"
+            if w.prunable and modules.orphaned(common.stdout.strip(), w.path)
             else cleanup_submodule_kept(w.path, fetch)
         )
         if why is not None:
@@ -955,7 +958,11 @@ class CleanupSweep:
                 self.keep("too-recent", f"prunable worktree entry {w.path} idle {hours:.1f}h")
             else:
                 old.append(w)
-        if not old:
+        held = [w for w in old if modules.orphaned(self.common, w.path)]
+        for w in old if held else []:
+            why = "submodules" if w in held else "prune-held-by-submodules"
+            self.keep(why, f"prunable worktree entry {w.path}")
+        if not old or held:
             return set()
         if not self.apply:
             for w in old:
@@ -978,19 +985,8 @@ class CleanupSweep:
 
     def entry_hours(self, w: Worktree) -> float:
         """The idle hours of a missing worktree's record, from the `index` file prune reads."""
-        base = os.path.join(self.common, "worktrees")
-        try:
-            names = os.listdir(base)
-        except OSError:
-            return 0.0
-        for name in names:
-            try:
-                text = Path(base, name, "gitdir").read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
-            if os.path.realpath(os.path.dirname(os.path.join(base, name, text))) == w.path:
-                return self.newest_hours([os.path.join(base, name, "index")])
-        return 0.0
+        admin = modules.worktree_admin(self.common, w.path)
+        return self.newest_hours([os.path.join(admin, "index")]) if admin else 0.0
 
     def linked(self, w: Worktree) -> None:
         what = f"worktree {w.path}" + (f" branch={w.branch}" if w.branch else " detached")

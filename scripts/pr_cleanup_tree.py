@@ -38,7 +38,12 @@ def cleanup_admin(path: str) -> str | None:
 def cleanup_in_progress(path: str) -> bool:
     """Whether a rebase, bisect, merge, cherry-pick, or revert is paused in the worktree."""
     admin = cleanup_admin(path)
-    return admin is not None and any(os.path.exists(os.path.join(admin, n)) for n in IN_PROGRESS)
+    return admin is not None and paused(admin)
+
+
+def paused(git_dir: str) -> bool:
+    """Whether an operation is paused in the git directory `git_dir`."""
+    return any(os.path.exists(os.path.join(git_dir, n)) for n in IN_PROGRESS)
 
 
 def cleanup_operation_names(path: str) -> set[str]:
@@ -65,13 +70,15 @@ def cleanup_cwd_inside(path: str) -> bool:
     return here == path or here.startswith(path + os.sep)
 
 
-def gitlink_entries(path: str, gitlinks: str) -> list[str]:
-    """The `.git` entry at each gitlink path of `gitlinks`, a `git ls-files -s -z` listing.
+def gitlink_paths(gitlinks: str) -> list[str]:
+    """The gitlink paths of `gitlinks`, a `git ls-files -s -z` listing."""
+    return [e.partition("\t")[2] for e in gitlinks.split("\0") if e.startswith("160000 ")]
 
-    Only an entry that exists is listed, and a broken symlink is none.
-    """
-    paths = (e.partition("\t")[2] for e in gitlinks.split("\0") if e.startswith("160000 "))
-    return [p for p in (os.path.join(path, g, ".git") for g in paths) if os.path.exists(p)]
+
+def gitlink_entries(path: str, gitlinks: str) -> list[str]:
+    """The `.git` entry at each gitlink path of `gitlinks` that exists, a broken symlink none."""
+    found = (os.path.join(path, g, ".git") for g in gitlink_paths(gitlinks))
+    return [p for p in found if os.path.exists(p)]
 
 
 def holds_submodule(path: str, git_dir: str, gitlinks: str) -> bool:

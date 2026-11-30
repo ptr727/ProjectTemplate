@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 
-from pr_cleanup_tree import ANY_EXIT_CODE, IN_PROGRESS
+from pr_cleanup_tree import ANY_EXIT_CODE, paused
 
 Git = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -88,6 +88,14 @@ def first_lost(git: Git, repo: str, own: list[str], tags: list[str]) -> str:
         return repo_read(git, repo, *args, stdin=listing).stdout.strip()
 
 
+def tracked(git: Git, repo: str, remote: str) -> list[str]:
+    """A refspec for each branch of `remote` that `repo` already tracks."""
+    prefix = f"refs/remotes/{remote}/"
+    refs = repo_read(git, repo, "for-each-ref", "--format=%(refname)", prefix).stdout.split()
+    names = (r.removeprefix(prefix) for r in refs if r != f"{prefix}HEAD")
+    return [f"+refs/heads/{n}:{prefix}{n}" for n in names]
+
+
 def holder(git: Git, repo: str, lost: str) -> str:
     """The ref of `repo` that reaches the commit `lost`, or its `HEAD` where no ref does.
 
@@ -103,7 +111,8 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
 
     A tag its remote holds counts as the remote's. Without `fetch` it reads the remote-tracking
     refs an earlier proof fetched and trusts the tags that proof read. A shallow repository fetches
-    only each branch's tip, so it stays shallow. The fetch names each
+    only the branches it already tracks, which connects their new commits to the history it holds
+    without downloading another branch's. The fetch names each
     remote's branches itself, so a refspec writing into `refs/tags` prunes nothing local. It
     leaves nested submodules alone, since each is fetched on its own turn after its snapshot.
     """
@@ -112,7 +121,7 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
         return f"submodule {name} has no remote to prove its commits against"
     if repo_read(git, repo, "for-each-ref", "refs/stash").stdout.strip():
         return f"submodule {name} holds a stash"
-    if any(os.path.exists(os.path.join(repo, n)) for n in IN_PROGRESS):
+    if paused(repo):
         return f"submodule {name} has a rebase, am, merge, cherry-pick, revert, or bisect paused"
     linked = os.path.join(repo, "worktrees")
     if os.path.isdir(linked) and os.listdir(linked):
@@ -127,9 +136,9 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
     shallow = repo_read(git, repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
     for remote in remotes if fetch else []:
         off = ("-c", "fetch.pruneTags=false", "-c", f"remote.{remote}.pruneTags=false")
-        spec = f"+refs/heads/*:refs/remotes/{remote}/*"
-        depth = ("--depth=1",) if shallow else ()
-        args = ("fetch", "--prune", "--quiet", "--no-recurse-submodules", *depth, remote, spec)
+        specs = tracked(git, repo, remote) if shallow else []
+        specs = specs or [f"+refs/heads/*:refs/remotes/{remote}/*"]
+        args = ("fetch", "--prune", "--quiet", "--no-recurse-submodules", remote, *specs)
         proc = remote_read(git, repo, *off, *args)
         if proc.returncode != 0:
             return f"submodule {name} could not be fetched: {proc.stderr.strip()}"

@@ -1527,6 +1527,21 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertIn(gone, self.listed())
         self.assertIn("gone-recent", self.branches())
 
+    def test_a_prunable_entry_holding_submodule_repositories_is_never_pruned(self) -> None:
+        gone = self.gone_on_branch("gone-modular")
+        other = self.gone_on_branch("gone-plain")
+        modules = Path(self.primary, ".git", "worktrees", "gone-modular", "modules", "lib")
+        (modules / "objects").mkdir(parents=True)
+        (modules / "HEAD").write_text("ref: refs/heads/develop\n", encoding="utf-8")
+        self.advance_origin()
+        self.wire_sweep(remote_tip=None)
+        self.assertEqual(0, self.sweep("--apply"))
+        out = self.out.getvalue()
+        self.assertIn(f"keep submodules prunable worktree entry {gone}", out)
+        self.assertIn(f"keep prune-held-by-submodules prunable worktree entry {other}", out)
+        self.assertTrue(modules.is_dir())
+        self.assertIn(gone, self.listed())
+
     def test_a_failed_prune_is_counted_and_the_other_items_still_run(self) -> None:
         made = self.scenario()
         self.gone_on_branch("gone-failed")

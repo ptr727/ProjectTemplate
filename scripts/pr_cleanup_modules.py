@@ -15,10 +15,11 @@ import os
 import shutil
 import stat
 from collections.abc import Callable
+from pathlib import Path
 
 from pr_cleanup_reach import Git, repo_read, unsaved_commit
 from pr_cleanup_rest import CleanupUnread
-from pr_cleanup_tree import cleanup_admin, gitlink_entries, status_split
+from pr_cleanup_tree import cleanup_admin, gitlink_entries, gitlink_paths, status_split
 
 
 def loose_gitlink(tree: str, gitlinks: str) -> str | None:
@@ -26,13 +27,32 @@ def loose_gitlink(tree: str, gitlinks: str) -> str | None:
 
     No repository tracks such files, so no status lists them, and the removal deletes them.
     """
-    for gitlink in (e.partition("\t")[2] for e in gitlinks.split("\0") if e.startswith("160000 ")):
+    for gitlink in gitlink_paths(gitlinks):
         full = os.path.join(tree, gitlink)
         if os.path.exists(os.path.join(full, ".git")) or not os.path.isdir(full):
             continue
         if any(name != ".git" for name in os.listdir(full)):
             return full
     return None
+
+
+def worktree_admin(common: str, path: str) -> str | None:
+    """The git directory under `common` recording the linked worktree at `path`, or None."""
+    base = os.path.join(common, "worktrees")
+    for name in os.listdir(base) if os.path.isdir(base) else []:
+        try:
+            text = Path(base, name, "gitdir").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if os.path.realpath(os.path.dirname(os.path.join(base, name, text))) == path:
+            return os.path.join(base, name)
+    return None
+
+
+def orphaned(common: str, path: str) -> bool:
+    """Whether the missing worktree at `path` left submodule repositories in its git directory."""
+    admin = worktree_admin(common, path)
+    return admin is not None and os.path.isdir(os.path.join(admin, "modules"))
 
 
 def tree_status(git: Git, path: str, untracked: bool) -> tuple[bool, str]:
@@ -137,7 +157,8 @@ def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True
 def unlink_read_only(func: Callable[..., object], path: str, exc: BaseException) -> None:
     """Remove a read-only file rmtree could not, as git's objects are on Windows, else re-raise.
 
-    `local_review.py` has a handler of this name that swallows any other failure instead, since
+    `local_review.py` and `docker_lint.py` have handlers of this name that swallow any other
+    failure instead. `docker_lint.py` is fetched alone, so it cannot share one. In `local_review.py`
     it runs in a `finally` that must not replace a result. A failure here must stop the removal.
     """
     if func is not os.unlink or not isinstance(exc, PermissionError):
