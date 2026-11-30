@@ -2470,7 +2470,9 @@ class TestAutoMode(StampCase):
         self.assertEqual(self._settings()["autoMode"], first)
         self.assertEqual(run(self.home, "--report").returncode, 0)
         self.assertIn("comment-added", " ".join(first["allow"]))
-        self.assertIn("never by this command", " ".join(first["environment"]))
+        for entry in filter(install.tagged, first["environment"]):
+            self.assertIn("CLAUDE.md rules", entry)
+        self.assertIn("without any force option", " ".join(first["environment"]))
         for entry in first["allow"]:
             if "worktree remove" in entry:
                 self.assertIn("no force option", entry)

@@ -198,7 +198,7 @@ Deleting the comment is the ordinary answer, since the bullets above already say
 earn. Where a comment is genuinely owed, and a rule requiring one is the clearest case of that, the
 pull request carries the `comments` label. With that label the gate stands down for that change.
 Locally a `PROSE_ALLOW_COMMENTS` does the same, for as long as it is set to anything but a false
-spelling. It stands down only the local `comment-added` rule. The `comments` label remains the reviewed gate the merge reads. And `--allow-comments` does it for one run by hand. The label and the variable are separate deliberately, so a variable
+spelling. It stands down only the local `comment-added` rule. The `comments` label remains the reviewed gate the merge reads. And `--allow-comments` stands the rule down for one run by hand. The label and the variable are separate deliberately, so a variable
 left exported reaches the commit and never the merge gate.
 
 The facts below about reaching those escapes read as a broken gate until they are known. On a public

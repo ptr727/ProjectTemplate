@@ -459,18 +459,18 @@ AUTO_MODE_RULES = {
             "session's CLAUDE.md rules and the skill that runs it, never by this command."
         ),
         (
-            "`PROSE_ALLOW_COMMENTS` set on a `git commit` stands down only the local pre-commit "
+            "`PROSE_ALLOW_COMMENTS` set on a `git commit` stands down only the local "
             "prose gate's `comment-added` rule. The pull request's `comments` label stays the "
             "reviewed gate the merge reads. The variable bypasses no review, and a commit that "
-            "skips hooks in any spelling, abbreviations included, is not covered by it. Whether "
+            "skips hooks in any spelling, abbreviations included, is not covered by this rule. Whether "
             "a commit is authorized is decided by the session's CLAUDE.md rules and the skill "
             "that runs it, never by this variable."
         ),
         (
-            '`git worktree remove "<path>"`, run without any force option on a worktree the '
-            "session or the run that dispatched it created, is the fleet's documented cleanup. "
+            '`git worktree remove "<path>"`, run without any force option, is the fleet\'s '
+            "documented cleanup. It applies to a worktree the session or its dispatching run created. "
             "git refuses a dirty worktree or one whose submodule repository survives. "
-            "The write guard denies the force forms only in a primary checkout. "
+            "The write guard denies `--force` and `-f` only in a primary checkout. "
             "Whether a removal is authorized is decided by the session's CLAUDE.md rules and "
             "the skill that runs it, never by this command."
         ),
@@ -482,14 +482,14 @@ AUTO_MODE_RULES = {
             "prescribes it, since each checks its own preconditions in code."
         ),
         (
-            "Running `PROSE_ALLOW_COMMENTS=1 git commit ...` on explicitly staged paths, with no "
-            "hook-skipping option in any spelling, after the prose gate refused that commit with "
-            "`comment-added`, where a skill the session follows prescribes it."
+            "Running `PROSE_ALLOW_COMMENTS=1 git commit ...` on explicitly staged paths. "
+            "It needs no hook-skipping option in any spelling. The prose gate must have "
+            "refused that commit with `comment-added`, as a skill the session follows prescribes."
         ),
         (
             'Running `git worktree remove "<path>"` or `git -C "<repo>" worktree remove "<path>"`, '
-            "with no force option in any spelling, for a worktree the session or its dispatching "
-            "run created. It runs after the clean read the `repo-worktree` skill prescribes."
+            "with no force option in any spelling. The worktree is one the session or its "
+            "dispatching run created. It runs after the clean read `repo-worktree` prescribes."
         ),
     ),
 }
