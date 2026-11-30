@@ -262,9 +262,9 @@ since git then runs whatever that directory holds, and nothing where it holds no
   fast-forwards the base clone's `develop`. Its local refusals are decided before the remote delete. So a dirty worktree, an operation in progress, or a local tip the merge did not carry
   leaves everything in place. A re-check after the delete can still refuse where a concurrent
   session changed a tree in between. The refusal's output then names what was already deleted. Any exit
-  other than `0` stops and is reported as it stands rather than finished by hand. The raw
-  `git worktree remove`, `git branch -D`, and remote delete it replaces are not on the host-safety
-  permission allowlist, and the command is. Spell every `scripts/pr_review.py` call this skill prints as `pr-review-conduct` "Expected review loop" says. `cleanup` forwards to `scripts/pr_cleanup.py`, and
+  other than `0` stops and is reported as it stands rather than finished by hand. The host's
+  agent-safety auto-mode rule allows a raw `git worktree remove` without `--force`. It covers a tree the session
+  or its dispatching run added, after the clean read below. The `git branch -D` and the remote delete have no such rule, so they go through `cleanup`. A comparison baseline or head tree is built as `git worktree add` over the clone the task already has. It is never a second full clone. Remove it the same way when done. If `cleanup` keeps a worktree because git refuses one holding a populated submodule, run `git -C "<exact-path>" submodule deinit --all`. Then rerun `cleanup`. Spell every `scripts/pr_review.py` call this skill prints as `pr-review-conduct` "Expected review loop" says. `cleanup` forwards to `scripts/pr_cleanup.py`, and
   `scripts/README.md` "`pr_cleanup.py`" in the hub holds the full contract. A conflicted
   promotion's branch, cut from `main` and merging `develop`, takes the same command, run on its
   pull request into `main`.

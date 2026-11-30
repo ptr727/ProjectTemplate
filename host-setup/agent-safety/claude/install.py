@@ -458,12 +458,38 @@ AUTO_MODE_RULES = {
             "Neither removes develop or main. Whether a delete is authorized is decided by the "
             "session's CLAUDE.md rules and the skill that runs it, never by this command."
         ),
+        (
+            "`PROSE_ALLOW_COMMENTS` set on a `git commit` stands down only the local pre-commit "
+            "prose gate's `comment-added` rule for that commit. The pull request's `comments` "
+            "label stays the reviewed gate the merge reads, and the write guard still denies "
+            "`--no-verify` and hook-path overrides, so the variable bypasses no review. Whether "
+            "a commit is authorized is decided by the session's CLAUDE.md rules and the skill "
+            "that runs it, never by this variable."
+        ),
+        (
+            '`git worktree remove "<path>"` without `--force`, run on a worktree the session '
+            "or the run that dispatched it added, is the fleet's documented cleanup. git itself "
+            "refuses a dirty worktree or one holding a populated submodule, and the write guard "
+            "denies the force forms. Whether a removal is authorized is decided by the "
+            "session's CLAUDE.md rules and the skill that runs it, never by this command."
+        ),
     ),
     "allow": (
         (
             "Running `scripts/pr_review.py merge` or `scripts/pr_review.py cleanup`, under "
             "`python3` or `uv run --no-project --script`, where a skill the session follows "
             "prescribes it, since each checks its own preconditions in code."
+        ),
+        (
+            "Running `PROSE_ALLOW_COMMENTS=1 git commit ...` on explicitly staged paths after the "
+            "prose gate refused that commit with `comment-added`, where a skill the session "
+            "follows prescribes it."
+        ),
+        (
+            'Running `git worktree remove "<path>"` or `git -C "<repo>" worktree remove '
+            '"<path>"` without `--force`, for a worktree the session or its dispatching run '
+            'created, after the clean read the `repo-worktree` skill\'s "Listing and Cleanup" '
+            "prescribes."
         ),
     ),
 }
