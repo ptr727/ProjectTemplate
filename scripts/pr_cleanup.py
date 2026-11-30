@@ -551,14 +551,10 @@ def cleanup_tip(primary: str, ref: str) -> str | None:
 def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     """Whether the tree at `path` has changes, read without refreshing its index, and its note.
 
-    A refreshed index would make an untouched tree look touched to the age rule of `--sweep`. With
-    `untracked` the note names its git-ignored entries, a directory as one, since `git worktree
-    remove` deletes those without asking. It is the clause a removal line carries, or empty.
+    A refreshed index would make an untouched tree look touched to the age rule of `--sweep`.
+    `pr_cleanup_modules.tree_status` says what `untracked` adds.
     """
-    flags = ("-uall", "--ignored=matching") if untracked else ("-uno",)
-    out = cleanup_git(path, "--no-optional-locks", "status", "--porcelain", "-z", *flags).stdout
-    changed, ignored = tree.status_split(out)
-    return changed, f" deleting its git-ignored {', '.join(ignored)}" if ignored else ""
+    return modules.tree_status(cleanup_git, path, untracked)
 
 
 def cleanup_submodule_reads(path: str) -> tuple[str, str]:
@@ -568,8 +564,13 @@ def cleanup_submodule_reads(path: str) -> tuple[str, str]:
 
 
 def cleanup_holds_submodule(path: str) -> bool:
-    """Whether git's own `worktree remove` would refuse `path` for holding a submodule."""
-    return os.path.isdir(path) and tree.holds_submodule(path, *cleanup_submodule_reads(path))
+    """Whether `worktree remove` would refuse `path` for a submodule, or lose a gitlink's files."""
+    if not os.path.isdir(path):
+        return False
+    git_dir, gitlinks = cleanup_submodule_reads(path)
+    return tree.holds_submodule(path, git_dir, gitlinks) or bool(
+        modules.loose_gitlink(path, gitlinks)
+    )
 
 
 def cleanup_submodule_kept(path: str, fetch: bool) -> str | None:
@@ -577,7 +578,7 @@ def cleanup_submodule_kept(path: str, fetch: bool) -> str | None:
     if not cleanup_holds_submodule(path):
         return None
     why = modules.unsaved(cleanup_git, path, *cleanup_submodule_reads(path), fetch=fetch)
-    return why and f"it holds a submodule's repository, so git keeps it (submodules): {why}"
+    return why and f"it holds a submodule (submodules): {why}"
 
 
 def cleanup_remove_worktree(primary: str, path: str) -> None:

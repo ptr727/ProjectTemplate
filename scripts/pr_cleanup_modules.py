@@ -21,6 +21,32 @@ from pr_cleanup_rest import CleanupUnread
 from pr_cleanup_tree import cleanup_admin, gitlink_entries, status_split
 
 
+def loose_gitlink(tree: str, gitlinks: str) -> str | None:
+    """The first gitlink path in `tree` holding files with no `.git` entry beside them, or None.
+
+    No repository tracks such files, so no status lists them, and the removal deletes them.
+    """
+    for gitlink in (e.partition("\t")[2] for e in gitlinks.split("\0") if e.startswith("160000 ")):
+        full = os.path.join(tree, gitlink)
+        if os.path.exists(os.path.join(full, ".git")) or not os.path.isdir(full):
+            continue
+        if any(name != ".git" for name in os.listdir(full)):
+            return full
+    return None
+
+
+def tree_status(git: Git, path: str, untracked: bool) -> tuple[bool, str]:
+    """Whether the tree at `path` has changes, read without refreshing its index, and its note.
+
+    With `untracked` the note names its git-ignored entries, a directory as one, since `git
+    worktree remove` deletes those without asking. It is the clause a removal line carries.
+    """
+    flags = ("-uall", "--ignored=matching") if untracked else ("-uno",)
+    out = git(path, "--no-optional-locks", "status", "--porcelain", "-z", *flags).stdout
+    changed, ignored = status_split(out)
+    return changed, f" deleting its git-ignored {', '.join(ignored)}" if ignored else ""
+
+
 def repositories(git_dir: str) -> list[str]:
     """Every submodule repository under the worktree's `modules`, nested ones after their parent."""
     found: list[str] = []
@@ -68,6 +94,17 @@ def label(git: Git, repo: str, path: str, modules: str) -> str:
     return f"{name} (no tree, git directory {repo})"
 
 
+def stray(tree: str, modules: str, gitlinks: str) -> str | None:
+    """Why a gitlink path in `tree` holds work outside every submodule repository, or None."""
+    inner = embedded(tree, modules, gitlinks)
+    if inner is not None:
+        return f"{inner} holds a repository embedded in the tree"
+    loose = loose_gitlink(tree, gitlinks)
+    if loose is not None:
+        return f"{loose} holds files no submodule repository tracks"
+    return None
+
+
 def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True) -> str | None:
     """Why removing the worktree at `path` could lose a submodule's work, or None where it cannot.
 
@@ -75,9 +112,9 @@ def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True
     then names itself, rather than showing as a change in the tree that pins it.
     """
     modules = os.path.join(git_dir, "modules")
-    inner = embedded(path, modules, gitlinks)
-    if inner is not None:
-        return f"{inner} holds a repository embedded in the tree"
+    why = stray(path, modules, gitlinks)
+    if why is not None:
+        return why
     repos = repositories(git_dir)
     for repo in repos:
         why = unsaved_commit(git, repo, label(git, repo, path, modules), fetch)
@@ -91,10 +128,9 @@ def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True
         if status_split(git(tree, "status", "--porcelain", "-z", *flags).stdout)[0]:
             name = label(git, repo, path, modules)
             return f"submodule {name} has uncommitted changes, untracked files included"
-        listing = git(tree, "ls-files", "-s", "-z").stdout
-        inner = embedded(tree, os.path.join(repo, "modules"), listing)
-        if inner is not None:
-            return f"{inner} holds a repository embedded in the tree"
+        why = stray(tree, os.path.join(repo, "modules"), git(tree, "ls-files", "-s", "-z").stdout)
+        if why is not None:
+            return why
     return None
 
 
@@ -119,11 +155,9 @@ def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
     modules = os.path.join(git_dir, "modules")
     for repo in repositories(git_dir):
         tree = working_tree(git, repo)
-        out = git(tree, "status", "--porcelain", "-z", "--ignored=matching").stdout if tree else ""
-        named = status_split(out)[1]
-        note = f", deleting its git-ignored {', '.join(named)}" if named else ""
+        note = tree_status(git, tree, True)[1] if tree is not None else ""
         name = label(git, repo, path, modules)
-        print(f"  clearing submodule {name}, clean and contained in its remote{note}")
+        print(f"  clearing submodule {name}, clean and contained in its remote{note and ','}{note}")
     try:
         for entry in gitlink_entries(path, gitlinks):
             os.unlink(entry)

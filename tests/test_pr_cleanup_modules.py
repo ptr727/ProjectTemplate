@@ -82,6 +82,24 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
             path, tip, f"submodule deps/lib holds {lost}, reached from refs/original/kept"
         )
 
+    def test_files_left_in_a_deinitialized_submodule_s_path_keep_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(path, "submodule", "deinit", "--all")
+        Path(sub, "vendored.txt").write_text("copy\n", encoding="utf-8")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"{sub} holds files no submodule repository tracks")
+        self.assertTrue(Path(sub, "vendored.txt").is_file())
+
+    def test_files_in_a_never_initialized_submodule_s_path_keep_the_worktree(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=False)
+        Path(path, "deps", "lib", "vendored.txt").write_text("copy\n", encoding="utf-8")
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assertIn("holds files no submodule repository tracks", self.out.getvalue())
+        self.assertFalse(self.deleted())
+        self.assertTrue(Path(path, "deps", "lib", "vendored.txt").is_file())
+
     def test_a_deinitialized_submodule_whose_modules_directory_remains_is_removed(self) -> None:
         path, _, _ = self.populated()
         run_git(path, "submodule", "deinit", "--all")
