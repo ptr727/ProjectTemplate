@@ -652,7 +652,7 @@ class LocalCleanupCase(CleanupCase):
             )
         else:
             Path(path, ".gitmodules").write_text(
-                f'[submodule "deps/lib"]\n\tpath = deps/lib\n\turl = {library}\n',
+                f'[submodule "deps/lib"]\n\tpath = deps/lib\n\turl = {Path(library).as_posix()}\n',
                 encoding="utf-8",
             )
             run_git(path, "update-index", "--add", "--cacheinfo", f"160000,{pin},deps/lib")
