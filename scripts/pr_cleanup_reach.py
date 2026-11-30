@@ -4,8 +4,8 @@ This is a library module and has no command line. `pr_cleanup_modules.py` asks i
 submodule repository a worktree's `modules` directory holds, before that directory is deleted. A
 repository holding a stash, a paused operation, or a linked worktree of its own refuses. So does
 one with a commit only it holds. That is a commit its `HEAD`, that reflog, or its refs reach,
-which no remote-tracking ref of its own remotes contains after a fetch. A tag its remote also
-has is the remote's own.
+which no remote-tracking ref or tag contains after a fetch. A tag no remote of its own has
+refuses, since deleting it loses its name and any message it carries.
 """
 
 from __future__ import annotations
@@ -51,22 +51,15 @@ def local_tags(git: Git, repo: str, remotes: list[str]) -> list[str] | None:
     return [t.partition(" ")[2].removeprefix("refs/tags/") for t in tags if t not in held]
 
 
-def own_commits(git: Git, repo: str, tags: list[str]) -> tuple[list[str], list[str]]:
+def own_commits(git: Git, repo: str) -> tuple[list[str], list[str]]:
     """The commits `repo` itself could hold, read before a fetch can prune any ref.
 
-    The first list is every ref but the remote-tracking ones and the tags, and the tags in
-    `tags`. The second is each commit its `HEAD` reflog names, which git keeps until the reflog
-    expires.
+    The first list is every ref but the remote-tracking ones and the tags, and `HEAD`. The second
+    is each commit its `HEAD` reflog names, which git keeps until the reflog expires.
     """
     fmt = "--format=%(objectname) %(refname)"
     refs = (r.partition(" ") for r in repo_read(git, repo, "for-each-ref", fmt).stdout.splitlines())
-    local = set(tags)
-    own = [
-        oid
-        for oid, _, ref in refs
-        if not ref.startswith(("refs/remotes/", "refs/tags/"))
-        or ref.removeprefix("refs/tags/") in local
-    ]
+    own = [oid for oid, _, ref in refs if not ref.startswith(("refs/remotes/", "refs/tags/"))]
     head = repo_read(git, repo, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1)).stdout
     if head.strip():
         own.append(head.strip())
@@ -74,17 +67,16 @@ def own_commits(git: Git, repo: str, tags: list[str]) -> tuple[list[str], list[s
     return list(dict.fromkeys(own)), list(dict.fromkeys(reflog))
 
 
-def first_lost(git: Git, repo: str, own: list[str], tags: list[str]) -> str:
-    """The first of `own`'s commits no remote-tracking ref or remote-held tag reaches, or empty.
+def first_lost(git: Git, repo: str, own: list[str]) -> str:
+    """The first of `own`'s commits no remote-tracking ref or tag reaches, or empty.
 
     The commits go in on standard input, since a long reflog would pass Windows' limit on the
     length of a command line. The options stay on it, since git before 2.42 takes none there.
     """
-    theirs = ["--remotes", *(f"--exclude={t}" for t in tags), "--tags"]
     with tempfile.TemporaryFile("w+", encoding="utf-8") as listing:
         listing.write("".join(f"{oid}\n" for oid in own))
         listing.seek(0)
-        args = ("rev-list", "-n1", "--stdin", "--not", *theirs)
+        args = ("rev-list", "-n1", "--stdin", "--not", "--remotes", "--tags")
         return repo_read(git, repo, *args, stdin=listing).stdout.strip()
 
 
@@ -109,12 +101,12 @@ def holder(git: Git, repo: str, lost: str) -> str:
 def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
     """Why the submodule repository `repo` could hold a commit no remote has, or None.
 
-    A tag its remote holds counts as the remote's. Without `fetch` it reads the remote-tracking
-    refs an earlier proof fetched and trusts the tags that proof read. A shallow repository fetches
-    only the branches it already tracks, which connects their new commits to the history it holds
-    without downloading another branch's. The fetch names each
-    remote's branches itself, so a refspec writing into `refs/tags` prunes nothing local. It
-    leaves nested submodules alone, since each is fetched on its own turn after its snapshot.
+    Every tag is the remote's once a fetching proof found none that only `repo` has. Without
+    `fetch` it reads the remote-tracking refs an earlier proof fetched and trusts the tags that
+    proof read. A shallow repository fetches only the branches it already tracks, which connects
+    their new commits to the history it holds without downloading another branch's. The fetch
+    names each remote's branches itself, so a refspec writing into `refs/tags` prunes nothing
+    local. It leaves nested submodules alone, since each is fetched on its own turn.
     """
     remotes = repo_read(git, repo, "remote").stdout.split()
     if not remotes:
@@ -126,13 +118,13 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
     linked = os.path.join(repo, "worktrees")
     if os.path.isdir(linked) and os.listdir(linked):
         return f"submodule {name} has linked worktrees of its own"
-    tags: list[str] = []
     if fetch:
-        read = local_tags(git, repo, remotes)
-        if read is None:
+        tags = local_tags(git, repo, remotes)
+        if tags is None:
             return f"submodule {name} could not be fetched, its remotes' tags unread"
-        tags = read
-    own, reflog = own_commits(git, repo, tags)
+        if tags:
+            return f"submodule {name} holds the tag {tags[0]}, which no remote of its own has"
+    own, reflog = own_commits(git, repo)
     shallow = repo_read(git, repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
     for remote in remotes if fetch else []:
         off = ("-c", "fetch.pruneTags=false", "-c", f"remote.{remote}.pruneTags=false")
@@ -142,10 +134,10 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
         proc = remote_read(git, repo, *off, *args)
         if proc.returncode != 0:
             return f"submodule {name} could not be fetched: {proc.stderr.strip()}"
-    lost = first_lost(git, repo, own, tags)
+    lost = first_lost(git, repo, own)
     reach = f"from {holder(git, repo, lost)}" if lost else ""
     if not lost:
-        lost = first_lost(git, repo, reflog, tags)
+        lost = first_lost(git, repo, reflog)
         reach = "only from its HEAD reflog"
     if not lost:
         return None

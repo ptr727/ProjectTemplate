@@ -950,7 +950,11 @@ class CleanupSweep:
         return 2 if self.problems else 0
 
     def prune(self, stale: list[Worktree]) -> set[str]:
-        """Prune the entries whose directory is gone and whose record is old enough."""
+        """Prune the entries whose directory is gone and whose record is old enough.
+
+        An entry whose git directory holds submodule repositories is kept. `git worktree prune`
+        cannot skip one, so the others then go one at a time through `git worktree remove`.
+        """
         old = []
         for w in stale:
             hours = self.entry_hours(w)
@@ -959,10 +963,10 @@ class CleanupSweep:
             else:
                 old.append(w)
         held = [w for w in old if modules.orphaned(self.common, w.path)]
-        for w in old if held else []:
-            why = "submodules" if w in held else "prune-held-by-submodules"
-            self.keep(why, f"prunable worktree entry {w.path}")
-        if not old or held:
+        for w in held:
+            self.keep("submodules", f"prunable worktree entry {w.path}")
+        old = [w for w in old if w not in held]
+        if not old:
             return set()
         if not self.apply:
             for w in old:
@@ -970,7 +974,10 @@ class CleanupSweep:
             return {w.path for w in old}
         expire = f"{int(self.min_age * 3600)}.seconds.ago"
         try:
-            cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
+            for w in old if held else []:
+                cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
+            if not held:
+                cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
             left = {w.path for w in cleanup_worktrees(self.primary)}
         except CleanupUnread as exc:
             self.failed("prunable worktree entries", exc)

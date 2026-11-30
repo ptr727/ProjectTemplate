@@ -156,7 +156,14 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(sub, "tag", "local-only")
         run_git(sub, "checkout", "--detach", "HEAD~1")
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+        self.assert_kept(path, tip, "submodule deps/lib holds the tag local-only")
+        self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
+
+    def test_an_unpushed_annotated_tag_on_a_pushed_commit_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "tag", "-a", "rel", "-m", "release notes")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, "submodule deps/lib holds the tag rel")
 
     def test_a_tag_the_remote_holds_on_no_branch_does_not_keep_the_worktree(self) -> None:
         path, _, sub = self.populated()
@@ -182,7 +189,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(sub, "checkout", "--detach", "HEAD~1")
         run_git(sub, "reflog", "expire", "--expire=now", "--all")
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+        self.assert_kept(path, tip, "submodule deps/lib holds the tag local-only")
         self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
 
     def test_a_commit_only_the_head_reflog_reaches_keeps_the_worktree(self) -> None:
@@ -202,7 +209,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(sub, "tag", "local-only")
         run_git(sub, "checkout", "--detach", "HEAD~1")
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}, reached from local-only")
+        self.assert_kept(path, tip, "submodule deps/lib holds the tag local-only")
         self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
 
     def test_a_nested_fetch_cannot_prune_a_local_tag_before_its_own_proof(self) -> None:
@@ -223,7 +230,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.commit(library, "library follows inner")
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib/inner holds {lost}")
+        self.assert_kept(path, tip, "submodule deps/lib/inner holds the tag local-only")
         self.assertEqual(lost, run_git(nested, "rev-parse", "local-only"))
 
     def test_a_staged_gitlink_the_superproject_ignores_still_keeps_the_worktree(self) -> None:

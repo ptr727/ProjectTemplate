@@ -1538,9 +1538,10 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertEqual(0, self.sweep("--apply"))
         out = self.out.getvalue()
         self.assertIn(f"keep submodules prunable worktree entry {gone}", out)
-        self.assertIn(f"keep prune-held-by-submodules prunable worktree entry {other}", out)
+        self.assertIn(f"removed prunable worktree entry {other}", out)
         self.assertTrue(modules.is_dir())
         self.assertIn(gone, self.listed())
+        self.assertNotIn(other, self.listed())
 
     def test_a_failed_prune_is_counted_and_the_other_items_still_run(self) -> None:
         made = self.scenario()
