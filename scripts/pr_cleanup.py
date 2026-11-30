@@ -27,11 +27,14 @@ The tip is checked against the pull
 request's `headRefOid` before the delete and the delete is confirmed by reading the ref back.
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
-is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
-a branch tip neither at the merged head nor behind it. The local half removes the worktrees
-holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
-reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
-clone left behind is reported and does not fail the run.
+is decided before the remote delete. A locked, dirty, or mid-operation worktree refuses, as does
+a branch tip neither at the merged head nor behind it. Git has no dry run for `worktree remove`,
+so the worktrees holding the branch are removed after those checks and before the remote delete.
+Plain `git worktree remove` decides a worktree with a populated submodule. Git's refusal is
+reported as `WORKTREE_KEPT` with its own reason, and neither branch is deleted. Once the remote
+delete is confirmed, the local half deletes the local branch and fast-forwards the clone to
+`develop`, never a reset, stash, or force. Each removal first names the git-ignored entries it
+deletes, and a clone left behind is reported and does not fail the run.
 
 `cleanup --sweep --checkout <primary clone>` takes no pull request. It reports what is provably
 finished, one `would-remove` or `keep <reason>` line per worktree or branch, and removes it only
@@ -411,9 +414,12 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
             primary = cleanup_primary(checkout, target)
         plan = cleanup_check(owner, repo, num)
         if primary is not None:
-            cleanup_preflight(primary, plan.branch, plan.head)
+            _, linked = cleanup_preflight(primary, plan.branch, plan.head)
             cleanup_leave_branch(primary, plan.branch)
             plan = cleanup_fresh(owner, repo, plan)
+            for w in linked:
+                cleanup_remove_worktree(primary, w.path)
+                print(f"  removed worktree {w.path}")
     except CleanupRefused as exc:
         if exc.status in ("REFUSED", "TIP_MOVED", "BAD_CHECKOUT"):
             print(f"status={exc.status} {exc}")
@@ -437,6 +443,7 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
 
 
 ON_WINDOWS = os.name == "nt"
+ANY_EXIT_CODE = tuple(range(256))
 
 
 class CleanupRefused(Exception):
@@ -612,11 +619,15 @@ def cleanup_remove_worktree(primary: str, path: str) -> None:
     inside = cleanup_cwd_inside(path)
     if inside:
         os.chdir(primary)
+    removal = None
     try:
-        cleanup_git(primary, "worktree", "remove", path)
-    except CleanupUnread:
+        removal = cleanup_git(primary, "worktree", "remove", path, ok=ANY_EXIT_CODE)
+        if removal.returncode != 0:
+            raise CleanupUnread(f"`git worktree remove` failed rc={removal.returncode}")
+    except CleanupUnread as exc:
         if any(w.path == path for w in cleanup_worktrees(primary)):
-            raise
+            reason = removal.stderr.strip() if removal is not None else str(exc)
+            raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {reason}") from exc
         if os.path.exists(path):
             raise CleanupUnread(f"git failed to remove {path}, which is unlisted but still on disk")
         print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
@@ -742,8 +753,6 @@ def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None,
             if w.locked
             else "a rebase, bisect, merge, cherry-pick, or revert is in progress in it"
             if cleanup_in_progress(w.path)
-            else "it holds submodules, which only git's own check may remove"
-            if os.path.exists(os.path.join(w.path, ".gitmodules"))
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
             else None
@@ -1002,9 +1011,6 @@ class CleanupSweep:
             if cleanup_in_progress(w.path):
                 self.keep("in-progress-operation", what)
                 return
-            if os.path.exists(os.path.join(w.path, ".gitmodules")):
-                self.keep("submodules", what)
-                return
             if ON_WINDOWS and cleanup_cwd_inside(w.path):
                 self.keep("cwd-inside", what)
                 return
@@ -1053,6 +1059,8 @@ class CleanupSweep:
             else:
                 print(f"branch {w.branch} was already gone")
             self.remote(num, w.branch)
+        except CleanupRefused as exc:
+            self.keep("worktree-kept", f"{what}: {exc}")
         except CleanupUnread as exc:
             self.failed(what, exc)
 

@@ -102,8 +102,9 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    believes done, and a declined or unfinished walk-through.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
-   "Dispatching a Worker". Then run steps 1 to 3 afresh for the free slots and dispatch the
-   groups they form. Refilling stops once step 7
+   "Dispatching a Worker". A group's scratch is part of that cleanup: the clones, environments,
+   copied data, and build roots it left under the scratchpad. Then run steps 1 to 3 afresh for the
+   free slots and dispatch the groups they form. Refilling stops once step 7
    starts. From then, and under the freeze, "The Promotion Boundary" step 6 says what may be
    dispatched. In an attended run, a free slot goes first to a stopped group whose question is
    answered. The
@@ -116,6 +117,9 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    carry the previous round's ranking forward. Any issue this round's reviews filed is now an
    open issue with a claim on the next round's attention. An issue that ranked low last round
    can rank high once a sibling fix lands.
+   **Read how full the filesystem holding the scratchpad is** before that ranking, for example with
+   Python's `shutil.disk_usage`. Past 80% used, stop refilling, dispatch no more groups, and report
+   to the maintainer. A RAM-backed or quota'd scratchpad can fill within one run.
    **Measure the run's net flow before that ranking**, read fresh each round rather than carried.
    Count the issues created since the run began, leaving out what "Ranking" leaves out of every
    count, any `decision`, and any `**Owed action:**` issue. Count the issues fixed since then, with the same exclusions. Those
@@ -435,6 +439,9 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   opening. The brief says so, and names the temporary root the clone goes under. The comment
   carries the name rather than the path, since the path can name the local account. The recorded
   name is the only way "Cleanup Is the Orchestrator's" can find a dead worker's clone.
+- **The worker deletes the scratch it made before it returns**: the clones, environments, and
+  build roots. It shares the run's one `UV_CACHE_DIR` instead of making its own. It builds a
+  comparison baseline as a `git worktree add` over its existing clone, never a second clone.
 - **The worker does no cleanup**, which is this skill's one stated override of `drive-pr`'s
   post-merge cleanup and of `repo-worktree`'s post-merge procedure. Say so in the brief, because
   a worker following either alone will clean up. The worker still performs the merge itself, with
