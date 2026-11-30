@@ -44,7 +44,9 @@ Exit codes
      and its history. A failed one still writes the report, names that read on stderr, and
      exits 1. Where the policy itself went unread, the report shows `error` in its place. A failed
      read of the attention lists, which `--format json` makes, writes the report too. Each
-     repository's `attention` is then `null`, one note says so, and the exit status is 1.
+     repository's `attention` is then `null`, one note says so, and the exit status is 1. A token
+     that cannot read a head's check runs, as a fine-grained one cannot, is not a failed read.
+     The lists are read from the rollup state and Actions runs instead, and a note says so.
   2  the command line was wrong.
 """
 
@@ -65,7 +67,7 @@ from typing import Any
 
 import pr_review_rounds as rounds
 import pr_review_side as side
-from gh_graphql import GraphQLError, request, run_subprocess, said_absent, walk
+from gh_graphql import GraphQLError, NullNodeError, request, run_subprocess, said_absent, walk
 from pr_review_checks import CHECKS_WINDOW, check_nodes, checks_truncated, utc_instant
 from pr_review_copilot import VOCABULARIES
 from pr_review_policy import BOTS, COMMANDS, POLICY_PATH, PolicyError, fetch
@@ -851,12 +853,15 @@ for _token, _cap in (
     REVIEW_QUERY = REVIEW_QUERY.replace(f"@{_token}@", str(_cap))
 
 
-def graphql(query: str, variables: dict[str, object]) -> dict[str, Any]:
+def graphql(
+    query: str, variables: dict[str, object], tolerate: Callable[[object], bool] | None = None
+) -> dict[str, Any]:
     """Run one GraphQL document through the shared reader, so a null node or error raises.
 
-    Each caller reads through `walked`, which names a `GraphQLError` as a `GhError`.
+    An error `tolerate` accepts does not raise, as `request` says. Each caller reads through
+    `walked`, which names a `GraphQLError` as a `GhError`.
     """
-    return dict(request(query, variables).data)
+    return dict(request(query, variables, tolerate=tolerate).data)
 
 
 def walked(
@@ -992,8 +997,7 @@ def collect_reviews(owner: str, name: str, since: datetime.date) -> ReviewMetric
     return result
 
 
-ATTENTION_QUERY = (
-    """
+ATTENTION_TEMPLATE = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { name }
@@ -1012,6 +1016,14 @@ query($owner: String!, $name: String!, $after: String) {
         author { login }
         commits(last: 1) { nodes { commit {
           oid
+@CHECKS@
+        } } }
+      }
+    }
+  }
+}
+""".replace("@PAGE@", str(PAGE_SIZE)).replace("@INTEGRATION@", INTEGRATION_BRANCH)
+FULL_CHECKS = """\
           statusCheckRollup { contexts(first: @CHECK@) {
             pageInfo { hasNextPage }
             nodes {
@@ -1023,16 +1035,32 @@ query($owner: String!, $name: String!, $after: String) {
             }
           } }
           checkSuites(last: 50) { nodes { databaseId status createdAt app { slug }
-            workflowRun { databaseId workflow { databaseId } } } }
-        } } }
-      }
-    }
-  }
-}
-""".replace("@PAGE@", str(PAGE_SIZE))
-    .replace("@CHECK@", str(CHECKS_WINDOW))
-    .replace("@INTEGRATION@", INTEGRATION_BRANCH)
+            workflowRun { databaseId workflow { databaseId } } } }""".replace(
+    "@CHECK@", str(CHECKS_WINDOW)
 )
+LEAN_CHECKS = "          statusCheckRollup { state }"
+ATTENTION_QUERY = ATTENTION_TEMPLATE.replace("@CHECKS@", FULL_CHECKS)
+ATTENTION_LEAN_QUERY = ATTENTION_TEMPLATE.replace("@CHECKS@", LEAN_CHECKS)
+CHECK_DETAIL_FIELDS = frozenset({"contexts", "checkSuites"})
+LEAN_PAGE = "leanChecks"
+CHECK_DETAIL_UNREAD = (
+    "check runs and status contexts were unreadable under this token, so failing pull requests"
+    " are named from the head's status check rollup and its Actions runs and jobs"
+)
+
+
+def check_detail_forbidden(error: object) -> bool:
+    """True where `error` is a FORBIDDEN on the head's check detail and nothing else.
+
+    `FULL_CHECKS` reads the head's checks as the review gate reads them. That needs a Checks read,
+    which a fine-grained token cannot be granted, so a private repository answers FORBIDDEN there.
+    `LEAN_CHECKS` reads the rollup's state alone, which such a token can read. Both queries walk
+    the same connection with the same arguments, so a cursor either returns is good in the other.
+    """
+    if not isinstance(error, dict) or error.get("type") != "FORBIDDEN":
+        return False
+    path = error.get("path")
+    return isinstance(path, list) and bool(CHECK_DETAIL_FIELDS.intersection(map(str, path)))
 
 
 def failing_checks(pr: Mapping[str, Any]) -> list[str]:
@@ -1046,6 +1074,73 @@ def failing_checks(pr: Mapping[str, Any]) -> list[str]:
         for node in check_nodes(dict(pr))
         if node["conclusion"] in FAILING_CHECKS | FAILED_STATES and not node.get("superseded")
     ]
+
+
+def failing_workflows(
+    pr: Mapping[str, Any], runs: Items, jobs: Callable[[Mapping[str, Any]], Items]
+) -> list[str]:
+    """A pull request's failing checks where only its head's rollup state could be read.
+
+    `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
+    as the gate counts a workflow re-run on the same commit. A failure a newer run is replacing is
+    therefore left out. A Copilot review run is left out as it is on a branch. A failing run is named
+    `workflow / job` for each failing job `jobs` reads off it. It is named by its workflow alone
+    where no job failed, as a run that never started has none. A failed rollup with no failing run
+    is a check outside Actions. The rollup state then stands in for its name, so the pull request
+    stays in the list.
+    """
+    state = rollup_state(pr)
+    if state not in FAILED_STATES:
+        return []
+    latest: dict[str, Mapping[str, Any]] = {}
+    for run in runs:
+        if REVIEW_WORKFLOW not in (run.get("workflowName"), run.get("name")):
+            latest.setdefault(str(run.get("workflowDatabaseId")), run)
+    names: list[str] = []
+    for run in latest.values():
+        if run.get("conclusion") not in FAILING_RUNS:
+            continue
+        workflow = str(run.get("workflowName") or "")
+        failed = [j for j in jobs(run) if j.get("conclusion") in FAILING_RUNS]
+        names += [f"{workflow} / {j.get('name') or ''}" for j in failed] or [workflow]
+    return names or [f"status check rollup {state}"]
+
+
+def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
+    """The jobs of one Actions run, which Actions read alone reaches."""
+    view = run_gh(
+        ["run", "view", str(run.get("databaseId")), "--repo", f"{owner}/{name}", "--json", "jobs"]
+    )
+    return list(view.get("jobs") or []) if isinstance(view, dict) else []
+
+
+def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]) -> Items:
+    """The Actions runs of a pull request's head, read only where its rollup failed.
+
+    Actions read is all this needs, which a fine-grained token can be granted.
+    """
+    oid = str(pr_head(pr).get("oid") or pr.get("headRefOid") or "")
+    if not oid or rollup_state(pr) not in FAILED_STATES:
+        return []
+    runs = run_gh(
+        ["run", "list", "--repo", f"{owner}/{name}", "--commit", oid]
+        + ["--limit", str(ATTENTION_RUN_LIMIT)]
+        + ["--json", "databaseId,name,workflowName,workflowDatabaseId,url,conclusion,event"]
+    )
+    if len(runs) >= ATTENTION_RUN_LIMIT:
+        truncated.append(f"runs of #{pr.get('number')} cut at {ATTENTION_RUN_LIMIT}")
+    return runs
+
+
+def rollup_state(pr: Mapping[str, Any]) -> str:
+    """The rolled-up status of the head the lean query read, empty where it has none."""
+    return str((pr_head(pr).get("statusCheckRollup") or {}).get("state") or "")
+
+
+def pr_head(pr: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The commit the lean query read, the only one it asks for."""
+    nodes = nodes_of(pr.get("commits"))
+    return (nodes[0].get("commit") or {}) if nodes else {}
 
 
 def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -1114,13 +1209,44 @@ def collect_attention(
     one has had no update for `stale_days`, to the instant, and has no failing check. The default
     branch and `develop`, where it exists, are read for two kinds of workflow. One kind's latest
     completed run failed. The other kind failed in the window and recovered.
+
+    A token that cannot read the head's check detail, as a fine-grained one cannot on a private
+    repository, is answered FORBIDDEN on those fields alone. That page is read again without them,
+    from the same cursor, and so is every later page. The lean page is marked `LEAN_PAGE`, and its
+    failing pull requests are named by `failing_workflows`. `unread` says what was not read. A
+    forbidden node reads back null, so the reader's null check can raise after every error was
+    tolerated. A null node counts as the token's only where a tolerated error says so. Any other
+    error still raises.
     """
+    lean = False
 
     def fetch(after: str | None) -> dict:
+        nonlocal lean
         variables: dict[str, object] = {"owner": owner, "name": name}
         if after is not None:
             variables["after"] = after
-        return graphql(ATTENTION_QUERY, variables)
+        if not lean:
+            forbidden: list[object] = []
+
+            def tolerate(error: object) -> bool:
+                if check_detail_forbidden(error):
+                    forbidden.append(error)
+                    return True
+                return False
+
+            try:
+                data = graphql(ATTENTION_QUERY, variables, tolerate)
+            except NullNodeError:
+                if not forbidden:
+                    raise
+            else:
+                if not forbidden:
+                    return data
+            lean = True
+        data = graphql(ATTENTION_LEAN_QUERY, variables)
+        if isinstance(data.get("repository"), dict):
+            data["repository"][LEAN_PAGE] = True
+        return data
 
     result: dict[str, Any] = {
         "failing_pull_requests": [],
@@ -1128,6 +1254,7 @@ def collect_attention(
         "failing_branches": [],
         "recovered_branches": [],
         "truncated": [],
+        "unread": [],
     }
     stale_before = now - datetime.timedelta(days=stale_days)
     branches: list[str] = []
@@ -1143,9 +1270,15 @@ def collect_attention(
             seen += 1
             if pr.get("isDraft"):
                 continue
-            names = failing_checks(pr)
-            if checks_truncated(dict(pr)):
-                result["truncated"].append(f"checks of #{pr.get('number')} cut at {CHECKS_WINDOW}")
+            if page.get(LEAN_PAGE):
+                runs = head_runs(owner, name, pr, result["truncated"])
+                names = failing_workflows(pr, runs, lambda run: run_jobs(owner, name, run))
+            else:
+                names = failing_checks(pr)
+                if checks_truncated(dict(pr)):
+                    result["truncated"].append(
+                        f"checks of #{pr.get('number')} cut at {CHECKS_WINDOW}"
+                    )
             if names:
                 result["failing_pull_requests"].append(
                     {**pr_attention(pr), "failing_checks": names}
@@ -1171,6 +1304,8 @@ def collect_attention(
         result["recovered_branches"] += recovered
         if len(runs) >= ATTENTION_RUN_LIMIT:
             result["truncated"].append(f"runs of {branch} cut at {ATTENTION_RUN_LIMIT}")
+    if lean:
+        result["unread"].append(CHECK_DETAIL_UNREAD)
     return result
 
 
@@ -1264,6 +1399,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         billing.append(f"Review figures were unavailable: {review_error}")
     if attention_error:
         billing.append(f"Attention lists were unavailable: {attention_error}")
+    billing += [
+        f"{m.name} attention: {line}"
+        for m in metrics
+        for line in (m.attention or {}).get("unread", [])
+    ]
     if args.format == "json":
         sys.stdout.write(render_json(start, end, metrics, billing, reviews, figures))
     else:
