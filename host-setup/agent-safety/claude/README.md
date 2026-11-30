@@ -202,13 +202,13 @@ states the one spelling that matches.
       "[agent-safety] `scripts/pr_review.py merge` squash-merges a feature pull request into develop only once ...",
       "[agent-safety] `scripts/pr_review.py cleanup` removes a merged feature branch. ...",
       "[agent-safety] `PROSE_ALLOW_COMMENTS` set on a `git commit` stands down only the local pre-commit prose gate's `comment-added` rule ...",
-      "[agent-safety] `git worktree remove \"<path>\"` without `--force`, run on a worktree the session or the run that dispatched it added, ..."
+      "[agent-safety] `git worktree remove \"<path>\"`, run without any force option on a worktree the session or the run that dispatched it created, ..."
     ],
     "allow": [
       "$defaults",
       "[agent-safety] Running `scripts/pr_review.py merge` or `scripts/pr_review.py cleanup`, ...",
-      "[agent-safety] Running `PROSE_ALLOW_COMMENTS=1 git commit ...` on explicitly staged paths after the prose gate refused that commit with `comment-added`, ...",
-      "[agent-safety] Running `git worktree remove \"<path>\"` or `git -C \"<repo>\" worktree remove \"<path>\"` without `--force`, ..."
+      "[agent-safety] Running `PROSE_ALLOW_COMMENTS=1 git commit ...` on explicitly staged paths, with no hook-skipping option in any spelling, ...",
+      "[agent-safety] Running `git worktree remove \"<path>\"` or `git -C \"<repo>\" worktree remove \"<path>\"`, with no force option in any spelling, ..."
     ]
   },
   "pluginConfigs": {

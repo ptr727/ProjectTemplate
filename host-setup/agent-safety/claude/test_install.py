@@ -2469,6 +2469,11 @@ class TestAutoMode(StampCase):
         self.install()
         self.assertEqual(self._settings()["autoMode"], first)
         self.assertEqual(run(self.home, "--report").returncode, 0)
+        self.assertIn("comment-added", " ".join(first["allow"]))
+        self.assertIn("never by this command", " ".join(first["environment"]))
+        for entry in first["allow"]:
+            if "worktree remove" in entry:
+                self.assertIn("no force option", entry)
         for rule in self._settings().get("permissions", {}).get("allow", []):
             self.assertNotIn("worktree remove", rule)
             self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
