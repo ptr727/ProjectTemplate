@@ -31,7 +31,9 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
 
     def assert_removed(self, path: str) -> None:
         out = self.out.getvalue()
-        self.assertIn("clearing submodule deps/lib, clean and contained in its remote", out)
+        self.assertRegex(
+            out, r"clearing submodule deps/lib( \(no tree, [^)]*\))?, clean and contained"
+        )
         self.assertIn("status=CLEANED", out)
         self.assertTrue(self.deleted())
         self.assertFalse(os.path.exists(path))
@@ -55,6 +57,30 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(0, self.run_local(), self.out.getvalue())
         self.assertNotIn("git-ignored", self.out.getvalue())
         self.assert_removed(path)
+
+    def test_a_deinitialized_submodule_s_refusal_names_its_git_directory(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "checkout", "-b", "side")
+        lost = self.commit(sub, "side work")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        git_dir = run_git(sub, "rev-parse", "--absolute-git-dir")
+        run_git(path, "submodule", "deinit", "--all")
+        self.assertEqual(1, self.run_local())
+        named = f"deps/lib (no tree, git directory {os.path.realpath(git_dir)})"
+        self.assert_kept(path, tip, f"submodule {named} holds {lost}, reached from side")
+        self.assertEqual(lost, run_git(path, "--git-dir", git_dir, "rev-parse", "side"))
+
+    def test_a_commit_only_a_note_reaches_is_named_by_that_ref(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "checkout", "--detach")
+        lost = self.commit(sub, "noted work")
+        run_git(sub, "update-ref", "refs/original/kept", lost)
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        run_git(sub, "reflog", "expire", "--expire=now", "--all")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(
+            path, tip, f"submodule deps/lib holds {lost}, reached from refs/original/kept"
+        )
 
     def test_a_deinitialized_submodule_whose_modules_directory_remains_is_removed(self) -> None:
         path, _, _ = self.populated()

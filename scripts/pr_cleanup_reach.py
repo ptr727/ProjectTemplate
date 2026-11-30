@@ -89,10 +89,13 @@ def first_lost(git: Git, repo: str, own: list[str], tags: list[str]) -> str:
 
 
 def holder(git: Git, repo: str, lost: str) -> str:
-    """The branch or tag of `repo` that reaches the commit `lost`, or its `HEAD` where none does."""
-    fmt = "--format=%(refname:short)"
-    args = ("for-each-ref", "--count=1", "--contains", lost, fmt, "refs/heads", "refs/tags")
-    return repo_read(git, repo, *args).stdout.strip() or "HEAD"
+    """The ref of `repo` that reaches the commit `lost`, or its `HEAD` where no ref does.
+
+    Every ref but a remote-tracking one counts, a note or a replacement among them.
+    """
+    refs = repo_read(git, repo, "for-each-ref", "--contains", lost, "--format=%(refname)").stdout
+    own = (r for r in refs.splitlines() if not r.startswith("refs/remotes/"))
+    return next((r.removeprefix("refs/heads/").removeprefix("refs/tags/") for r in own), "HEAD")
 
 
 def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:

@@ -56,10 +56,16 @@ def embedded(tree: str, modules: str, gitlinks: str) -> str | None:
 
 
 def label(git: Git, repo: str, path: str, modules: str) -> str:
-    """The submodule's path in the worktree at `path`, or its name where it has no tree."""
+    """The submodule's path in the worktree at `path`, or its name and git directory.
+
+    A submodule with no tree is reached only through `git --git-dir`, since running git at its
+    path would reach the superproject instead.
+    """
     tree = working_tree(git, repo)
-    named = os.path.relpath(tree, path) if tree is not None else os.path.relpath(repo, modules)
-    return named.replace(os.sep, "/")
+    if tree is not None:
+        return os.path.relpath(tree, path).replace(os.sep, "/")
+    name = os.path.relpath(repo, modules).replace(os.sep, "/")
+    return f"{name} (no tree, git directory {repo})"
 
 
 def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True) -> str | None:
