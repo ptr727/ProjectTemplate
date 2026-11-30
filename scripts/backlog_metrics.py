@@ -1096,12 +1096,12 @@ def failing_workflows(
 ) -> list[str]:
     """A pull request's failing checks where only its head's rollup state could be read.
 
-    `state` is the head's rollup state, one of `FAILED_STATES`. `runs` is the head commit's Actions runs, newest first. Each workflow counts by its newest run,
-    as the gate counts a workflow re-run on the same commit. A failure a newer run is replacing is
-    therefore left out. A run fails on any conclusion `FAILING_CHECKS` counts, as the full read
-    counts its checks. A failing run is named `workflow / job` for each failing job `jobs` reads
-    off it. It is named by its workflow alone where no job failed, as a run that never started has
-    none.
+    `state` is the head's rollup state, one of `FAILED_STATES`. `runs` is the head commit's
+    Actions runs, newest first. Each workflow counts by its newest run, as the gate counts a
+    workflow re-run on the same commit. A failure a newer run is replacing is therefore left out.
+    A run fails on any conclusion `FAILING_CHECKS` counts, as the full read counts its checks. A
+    failing run is named `workflow / job` for each failing job `jobs` reads off it. It is named by
+    its workflow alone where no job failed, as a run that never started has none.
 
     A failed rollup with no failing newest run keeps the pull request listed, named by the rollup
     state. The rollup alone cannot tell a failing check outside Actions from a cancelled or
@@ -1152,7 +1152,7 @@ def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]
     oid = str(head_commit(dict(pr)).get("oid") or "")
     if not oid:
         return []
-    fields = "databaseId,name,workflowName,workflowDatabaseId,url,conclusion,event"
+    fields = "databaseId,workflowName,workflowDatabaseId,conclusion"
     label = f"#{pr.get('number')}"
     return actions_runs(owner, name, ["--commit", oid], fields, label, truncated)
 
