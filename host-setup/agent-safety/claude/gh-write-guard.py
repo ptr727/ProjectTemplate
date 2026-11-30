@@ -171,6 +171,55 @@ _MSYS_DRIVE_RE = re.compile(r"^/([A-Za-z])(?=/|$)")
 
 _UNRESOLVED = object()
 
+_BRACE_MAP = {ord("{"): "\x00", ord(","): "\x01", ord("}"): "\x02"}
+_BRACE_BACK = {ord(v): chr(k) for k, v in _BRACE_MAP.items()}
+_BRACE_CAP, _BRACE_RAW = 64, 1024
+
+
+def _sequence(body: str) -> list[str] | None:
+    """The words a `{x..y}` or `{x..y..step}` body expands to, one past the cap at most, or None."""
+    if m := re.fullmatch(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?", body):
+        lo, hi, step = int(m[1]), int(m[2]), abs(int(m[3] or 1)) or 1
+        sign = 1 if hi >= lo else -1
+        count = min(abs(hi - lo) // step + 1, _BRACE_CAP + 1)
+        width = max(len(m[1]), len(m[2])) * bool(re.search(r"(^| )-?0\d", f"{m[1]} {m[2]}"))
+        return [f"{lo + sign * step * i:0{width}d}" for i in range(count)]
+    if (m := re.fullmatch(r"([A-Za-z])\.\.([A-Za-z])", body)) is not None:
+        lo, hi = ord(m[1]), ord(m[2])
+        count = min(abs(hi - lo) + 1, _BRACE_CAP + 1)
+        return [chr(lo + (1 if hi >= lo else -1) * i) for i in range(count)]
+    return None
+
+
+def _braces(w: str) -> list[str] | None:
+    """Expand the unquoted brace groups of `w` as bash does, or None past the cap of distinct words or the raw bound."""
+    for s, c in enumerate(w):
+        if c != "\x00":
+            continue
+        depth, last, parts = 0, s + 1, []
+        for k in range(s, len(w)):
+            depth += (w[k] == "\x00") - (w[k] == "\x02")
+            if w[k] == "\x01" and depth == 1:
+                parts.append(w[last:k])
+                last = k + 1
+            if depth == 0:
+                parts.append(w[last:k])
+                break
+        else:
+            continue
+        found = _sequence(parts[0]) if len(parts) == 1 else parts
+        if found is None:
+            continue
+        out: list[str] = []
+        for p in found:
+            if (sub := _braces(w[:s] + p + w[k + 1 :])) is None:
+                return None
+            out += sub
+            if len(set(out)) > _BRACE_CAP or len(out) > _BRACE_RAW:
+                return None
+        return out
+    return [w]
+
 
 @dataclass
 class _Seg:
@@ -179,6 +228,7 @@ class _Seg:
     words: list[str]
     redirs: list[tuple[str, str]]
     op: str
+    big: bool = False
 
 
 def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], int]:
@@ -196,27 +246,32 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
     redir: str | None = None
     pending: list[tuple[str, bool]] = []
     depth = 0
+    big = False
     n = len(text)
 
     def end_word() -> None:
-        nonlocal in_word, redir
+        nonlocal in_word, redir, big
         if not in_word:
             return
         word = "".join(cur)
         cur.clear()
         in_word = False
         if redir is not None:
-            redirs.append((redir, word))
+            redirs.append((redir, word.translate(_BRACE_BACK)))
             redir = None
+        elif "\x00" in word and not (_ASSIGN.match(word) and all(map(_ASSIGN.match, words))):
+            got = _braces(word)
+            big = big or got is None
+            words.extend(w.translate(_BRACE_BACK) for w in got or [word] if w)
         else:
-            words.append(word)
+            words.append(word.translate(_BRACE_BACK))
 
     def end_seg(op: str) -> None:
-        nonlocal words, redirs
+        nonlocal words, redirs, big
         end_word()
         if words or redirs or op in ("(", ")"):
-            segs.append(_Seg(words, redirs, op))
-        words, redirs = [], []
+            segs.append(_Seg(words, redirs, op, big))
+        words, redirs, big = [], [], False
 
     while i < n:
         c = text[i]
@@ -294,7 +349,7 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             end_seg(op)
             i += len(op)
         else:
-            cur.append(c)
+            cur.append(c.translate(_BRACE_MAP))
             in_word = True
             i += 1
     end_seg("")
@@ -586,6 +641,7 @@ class _Reading:
 
     cmds: list[_Cmd] = field(default_factory=list)
     texts: list[tuple[list[_Seg], bool]] = field(default_factory=list)
+    big: bool = False
 
 
 def _read(
@@ -629,7 +685,7 @@ def _read(
             where = _moved(cwd, launch.chdirs)
             unread = undetermined or launch.undetermined
             silenced = quiet or _discards(seg.redirs) or _forced(segs, k)
-            if name == "export":
+            if name in ("export", "declare", "typeset", "readonly", "local"):
                 env.update((m[1], m[2]) for a in argv[1:] if (m := _ASSIGN.match(a)))
             elif name in ("cd", "pushd"):
                 cwd = _cd(cwd, argv[1:])
@@ -641,6 +697,7 @@ def _read(
                     bounded = launch.timed and name in _SHELLS
                     _read(body, where, dict(here), out, 1, silenced, bounded, unread)
             else:
+                out.big = out.big or (seg.big and name in ("git", "gh"))
                 out.cmds.append(_Cmd(argv, here, where, silenced, own, unread))
 
 
@@ -919,12 +976,9 @@ def _named_git_dir(cmd: _Cmd, git: _Git) -> str | None:
     return "$GIT_DIR" if "GIT_DIR" in cmd.env else None
 
 
-def _overrides_remote(cmd: _Cmd, git: _Git) -> bool:
+def _overrides_remote(git: _Git) -> bool:
     """Whether the text sets config that can change a remote's URL, which the reading does not apply."""
-    keys = [c.split("=", 1)[0].lower() for c in git.configs]
-    return any(k.startswith(("remote.", "url.")) for k in keys) or any(
-        name.startswith("GIT_CONFIG") for name in cmd.env
-    )
+    return any(c.lower().startswith(("remote.", "url.")) for c in git.configs)
 
 
 def _push_cwd(cmd: _Cmd) -> str | None:
@@ -958,7 +1012,7 @@ def _push_repo(cmd: _Cmd, git: _Git, remote: str | None) -> tuple[str, str] | No
         located = where is not None if named is None else git_dir is not None
         query = ["--git-dir", git_dir] if git_dir else []
         query += ["remote", "get-url", "--push", remote]
-        unread = _overrides_remote(cmd, git) or not located
+        unread = _overrides_remote(git) or not located
         url = None if unread else _git_stdout(where, query)
     m = _URL_OWNER_REPO.search(url or "")
     return (m.group(1).lower(), m.group(2).lower()) if m else None
@@ -1122,6 +1176,12 @@ def _bypass_denial(
                 "This pulls a config file into a commit or push by an include override, and that "
                 "file may set core.hooksPath. Run the command without the override."
             )
+    if any(v.startswith("GIT_CONFIG") or v in ("HOME", "XDG_CONFIG_HOME") for v in cmd.env):
+        return (
+            "This sets git config through the environment (GIT_CONFIG*, HOME, or XDG_CONFIG_HOME) "
+            "for a commit or push. Each can change which hooks git runs, by setting core.hooksPath "
+            "or by dropping the config that sets it. Run the command without the override."
+        )
     if git.sub != "push":
         return None
 
@@ -1613,6 +1673,11 @@ def classify(
     cwd = _msys_drive_path(cwd)
     reading = _Reading()
     _read(cmd, cwd, {"GH_REPO": env_in["GH_REPO"]} if env_in.get("GH_REPO") else {}, reading)
+    if reading.big:
+        return "deny", (
+            f"This command holds a brace expansion of more than {_BRACE_CAP} distinct words, or "
+            f"{_BRACE_RAW} words in all, too large to read. Write the words out."
+        )
     switched = any(_moves_branch(c.argv) for c in reading.cmds)
     for c in reading.cmds:
         if reason := _bypass_denial(c, current_branch, rules_lookup, switched):
@@ -1694,8 +1759,7 @@ _COMMIT_THEN_PUSH = (
 # A source names the requirement whose plain shape a case is, the incident behind it, or the issue recording a shape a session hit.
 _CASES_PACKED = (
     "allow:R4:git commit -m x -- -n|deny:R1:gh pr comment 5 --body ok >/dev/null"
-    "|deny:R1:gh pr comment 5 --body ok 2>/dev/null"
-    "|deny:R1:gh pr comment 5 --body ok &>/dev/null"
+    "|deny:R1:gh pr comment 5 --body ok 2>/dev/null|deny:R1:gh pr comment 5 --body ok &>/dev/null"
     "|deny:R1:gh pr create --title x --body y >/dev/null 2>&1"
     "|deny:R1:git commit -m x && git push origin feature/x >/dev/null 2>&1"
     "|deny:R1:gh api repos/example/repo/issues/1/comments -f body=x 2>/dev/null"
@@ -1714,8 +1778,7 @@ _CASES_PACKED = (
     '|deny:R3:gh issue comment 5 --repo "stranger/x" --body hi'
     "|deny:R3:gh issue comment 5 --repo github.com/stranger/x --body hi"
     "|allow:R3:gh issue comment 5 --repo example/other --body hi"
-    "|deny:R3:gh pr create -f -R stranger/x"
-    '|allow:R3:gh repo edit --description "CI/CD helpers"'
+    '|deny:R3:gh pr create -f -R stranger/x|allow:R3:gh repo edit --description "CI/CD helpers"'
     "|allow:R3:gh project item-add 3 --owner @me --url https://github.com/example/repo/issues/5"
     "|allow:R3:gh issue comment 5 --repo Example/Repo --body hi"
     "|deny:R3:gh api repos/stranger/x/issues/1/comments -f body=hi"
@@ -1731,11 +1794,9 @@ _CASES_PACKED = (
     "|deny:R3:gh issue comment https://github.com/stranger/x/issues/5 --body hi"
     "|allow:R3:gh pr comment https://github.com/example/other/pull/5 --body hi"
     "|deny:R3:gh repo edit stranger/x --description y|deny:R3:gh repo delete stranger/x --yes"
-    "|deny:R3:gh issue transfer 5 stranger/x"
-    "|deny:R3:gh project create --owner stranger --title y"
+    "|deny:R3:gh issue transfer 5 stranger/x|deny:R3:gh project create --owner stranger --title y"
     "|deny:R3:gh secret set TOKEN --org stranger --body x"
-    "|deny:R3:gh variable set NAME -o stranger --body x"
-    '|allow:R3:gh repo edit -d "CI/CD helpers"'
+    '|deny:R3:gh variable set NAME -o stranger --body x|allow:R3:gh repo edit -d "CI/CD helpers"'
     "|allow:R3:gh issue close 5 --comment https://github.com/stranger/x/pull/9"
     '|deny:R3:gh issue close --comment "x" https://github.com/stranger/x/issues/5'
     '|deny:R3:gh pr close -c "x" https://github.com/stranger/x/pull/5'
@@ -1761,16 +1822,27 @@ _CASES_PACKED = (
     "|deny:1127:git -c core.hooksPath=/dev/null commit -m x"
     "|deny:1127:git -c core.hooksPath=/tmp/none push origin feature/x"
     "|deny:R4:git -c include.path=/tmp/x.cfg commit -m x"
+    "|deny:4582:GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x"
+    "|deny:4582:env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath git push origin feature/x"
+    "|deny:4582:GIT_CONFIG_PARAMETERS=x git commit -m x|deny:4582:HOME=/tmp/x git commit -m x"
+    "|deny:4582:export XDG_CONFIG_HOME=/tmp/x; git commit -m x|allow:4582:FOO=1 git commit -m x"
+    "|deny:4582:declare -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x"
+    "|deny:4582:typeset -gx HOME=/tmp/x; git commit -m x"
+    "|deny:4582:declare HOME=/tmp/x; git commit -m x"
+    "|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
+    "|deny:4514:git commit -m{,} -a|deny:4514:git commit -m{,} -n"
+    "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}"
+    '|allow:4514:git status {1..64}|allow:4514:for i in {1..100}; do echo "$i"; done'
+    "|allow:4514:echo {1..200}|deny:4514:git add {a.txt,.}{,}{,}{,}{,}{,}{,}"
+    "|deny:4514:git commit {-q,--no-verify}{,}{,}{,}{,}{,}{,} -m x|allow:4582:git commit -m x"
     "|allow:R4:git -c core.hooksPath=/dev/null status|allow:R4:git -c user.name=x commit -m y"
     "|deny:R4:bash -c 'git commit --no-verify -m x'"
     '|allow:R4:git commit -m "skip --no-verify next time"'
     "|deny:R5:gh api repos/example/repo/pulls/5/comments/123/replies -f body=x"
     "|allow:R5:gh api repos/example/repo/pulls/5/comments/123/replies"
     "|allow:R5:scripts/pr_review.py reply 5 --repo example/repo --match x --body y --resolve"
-    "|deny:incident:until gh pr checks 5; do sleep 30; done"
-    "|deny:R7:while true; do sleep 5; done"
-    "|deny:R7:while sleep 30; do gh pr checks 5 && break; done"
-    "|deny:R7:for ((;;)); do sleep 1; done"
+    "|deny:incident:until gh pr checks 5; do sleep 30; done|deny:R7:while true; do sleep 5; done"
+    "|deny:R7:while sleep 30; do gh pr checks 5 && break; done|deny:R7:for ((;;)); do sleep 1; done"
     "|deny:R7:bash -c 'until gh pr checks 5; do sleep 30; done'"
     "|deny:R7:eval 'while true; do sleep 1; done'"
     "|deny:R7:nohup bash -c 'while true; do sleep 60; done' &"
@@ -1782,8 +1854,7 @@ _CASES_PACKED = (
     '|allow:R7:i=0; while [ "$i" -lt 20 ]; do sleep 5; i=$((i+1)); done'
     "|allow:R7:while (( SECONDS < 600 )); do sleep 5; done"
     "|allow:R7:while read -r line; do sleep 1; done < list.txt"
-    "|allow:R7:for i in 1 2 3; do sleep 1; done"
-    "|allow:R7:for ((i=0; i<5; i++)); do sleep 1; done"
+    "|allow:R7:for i in 1 2 3; do sleep 1; done|allow:R7:for ((i=0; i<5; i++)); do sleep 1; done"
     "|allow:R7:while true; do gh pr checks 5 && break; done"
     "|allow:R7:cat <<'EOF' > notes.md\nuntil x; do sleep 30; done\nEOF"
     '|allow:R7:echo "while true; do sleep 1; done"'
@@ -1792,45 +1863,29 @@ _CASES_PACKED = (
     "|deny:3716:env --split-string='gh issue comment 5 -R stranger/x' -b hi"
     "|deny:3716:env -iS'gh issue comment 5 -R stranger/x --body hi'"
     "|deny:3716:env -a x gh issue comment 5 -R stranger/x --body hi"
-    "|deny:3716:env -S 'gh issue comment 5 --body fix#1 -R stranger/x'"
+    "|deny:3716:env -S 'gh issue comment 5 --body fix#1 -R stranger/x'|deny:R1:gh issue close 5 |"
+    "| true|deny:R1:gh issue close 5 || :|deny:R1:gh issue close 5 || echo failed"
+    "|allow:R1:gh pr comment 5 --body ok 2>&1 | tee out.log|allow:R1:return 1 2>/dev/null || exit 1"
+    "|allow:R1:gh pr comment 5 --body 'add || true to the script'"
+    '|allow:R1:git push origin feature/x || { echo "push failed" >&2; exit 1; }'
+    "|allow:1628:gh pr edit 5 --body-file - <<'EOF'\nthe || echo form\nEOF"
+    "|allow:3385:find . -name '*.txt' | xargs -I{} sh -c '{}'|allow:R3:printf 5 "
+    "| xargs gh pr comment --body x|allow:1628:cat > /example/b.md <<'EOF'\nquote 2>/dev/null and |"
+    "| true\nEOF\ngh issue create --title x --body-file /example/b.md"
+    "|deny:1628:cat > /example/b.md <<'EOF'\nx\nEOF\ngh pr edit 5 --body-file /example/b.md || :"
+    "|deny:R7:while ! gh pr view 5 --json state | grep -q MERGED\ndo\n  sleep 30\ndone"
 )
+_CASE_SEP = re.compile(r"\|(?=(?:allow|deny):)")
 _CASES: list[tuple[str, str, str]] = [
-    *((c, w, s) for w, s, c in (x.split(":", 2) for x in "".join(_CASES_PACKED).split("|"))),
-    ("gh issue close 5 || true", "deny", "R1"),
-    ("gh issue close 5 || :", "deny", "R1"),
-    ("gh issue close 5 || echo failed", "deny", "R1"),
-    ("gh pr comment 5 --body ok 2>&1 | tee out.log", "allow", "R1"),
-    ("return 1 2>/dev/null || exit 1", "allow", "R1"),
-    ("gh pr comment 5 --body 'add || true to the script'", "allow", "R1"),
-    ('git push origin feature/x || { echo "push failed" >&2; exit 1; }', "allow", "R1"),
-    (
-        (
-            "cat > /example/b.md <<'EOF'\nquote 2>/dev/null and || true\nEOF\n"
-            "gh issue create --title x --body-file /example/b.md"
-        ),
-        "allow",
-        "1628",
-    ),
-    ("gh pr edit 5 --body-file - <<'EOF'\nthe || echo form\nEOF", "allow", "1628"),
-    (
-        "cat > /example/b.md <<'EOF'\nx\nEOF\ngh pr edit 5 --body-file /example/b.md || :",
-        "deny",
-        "1628",
-    ),
+    *((c, w, s) for w, s, c in (x.split(":", 2) for x in _CASE_SEP.split(_CASES_PACKED))),
     (_STRANGER_REPLY + ' -F t="PRRT_kwDOExample12345" >/dev/null 2>&1 || true', "deny", "incident"),
     (_STRANGER_REPLY + ' -F t="PRRT_kwDOExample12345"', "deny", "R2"),
     (_STRANGER_REPLY + ' -F t="$TID"', "allow", "R2"),
     (_ID_IN_QUERY, "deny", "R2"),
     (_RESOLVE, "deny", "R5"),
-    (
-        "while ! gh pr view 5 --json state | grep -q MERGED\ndo\n  sleep 30\ndone",
-        "deny",
-        "R7",
-    ),
-    ("find . -name '*.txt' | xargs -I{} sh -c '{}'", "allow", "3385"),
-    ("printf 5 | xargs gh pr comment --body x", "allow", "R3"),
 ]
 
+_REPLY = "gh api repos/{}/pulls/5/comments/123/replies -f body=x"
 _ENV_CASES: list[tuple[str, dict[str, str], str, str]] = [
     ("gh issue comment 5 -R stranger/x --body hi", {_ALLOW_ENV: "stranger/x"}, "allow", "R3"),
     ("gh issue comment 5 -R stranger/x --body hi", {_ALLOW_ENV: "stranger/*"}, "allow", "R3"),
@@ -1840,18 +1895,8 @@ _ENV_CASES: list[tuple[str, dict[str, str], str, str]] = [
     ("gh issue comment 5 --body hi", {"GH_REPO": "stranger/x"}, "deny", "R3"),
     ("gh issue comment 5 -R example/repo --body hi", {"GH_REPO": "stranger/x"}, "allow", "R3"),
     (_RESOLVE, {_ALLOW_ENV: "stranger/x"}, "allow", "R5"),
-    (
-        "gh api repos/stranger/x/pulls/5/comments/123/replies -f body=x",
-        {_ALLOW_ENV: "stranger/x"},
-        "allow",
-        "R5",
-    ),
-    (
-        "gh api repos/example/repo/pulls/5/comments/123/replies -f body=x",
-        {_ALLOW_ENV: "stranger/x"},
-        "deny",
-        "R5",
-    ),
+    (_REPLY.format("stranger/x"), {_ALLOW_ENV: "stranger/x"}, "allow", "R5"),
+    (_REPLY.format("example/repo"), {_ALLOW_ENV: "stranger/x"}, "deny", "R5"),
     ("env -u GH_REPO gh issue comment 5 --body hi", {"GH_REPO": "stranger/x"}, "allow", "3716"),
     ("env -i gh issue comment 5 --body hi", {"GH_REPO": "stranger/x"}, "allow", "3716"),
 ]
@@ -1862,88 +1907,72 @@ _RULES: dict[str, set[str] | None] = {
 }
 _UNREADABLE: dict[str, set[str] | None] = {"develop": None, "feature/x": None}
 
+_PUSH_PACKED = (
+    "deny:R4:R:feature/x:git push origin develop|allow:R4:R:feature/x:git push origin feature/x"
+    "|allow:R4:R:feature/x:git push -u origin feature/x"
+    "|deny:R4:R:feature/x:git push origin HEAD:develop"
+    "|deny:R4:R:feature/x:git push origin feature/x:refs/heads/develop"
+    "|allow:R4:R:feature/x:git push --force origin feature/x"
+    "|allow:R4:R:feature/x:git push origin main|deny:R4:R:feature/x:git push origin +main"
+    "|deny:R4:R:feature/x:git push -f origin main"
+    "|deny:3720:R:feature/x:git push -ofoo origin develop"
+    "|deny:3720:R:feature/x:git push -o foo origin develop"
+    "|deny:3720:R:feature/x:git push -fofoo origin main"
+    "|allow:3720:R:feature/x:git push -ofoo origin main"
+    "|deny:3720:R:feature/x:git push -4f origin main"
+    "|deny:3720:R:develop:git push -uo ci.skip origin"
+    "|deny:3783:R:develop:git push -o ci.skip origin|deny:R4:R:feature/x:git push origin :main"
+    "|deny:R4:R:feature/x:git push origin --delete main"
+    "|allow:3314:R:feature/x:git push origin --delete feature/example"
+    "|allow:3314:R:feature/x:git push origin :feature/example|deny:R4:R:develop:git push"
+    "|allow:R4:R:feature/x:git push|deny:R4:R:develop:git push origin HEAD"
+    "|allow:R4:R:develop:git push origin --tags|deny:R4:R:feature/x:git push --all origin"
+    "|deny:R4:R:feature/x:git push --mirror origin"
+    "|deny:3729:R:feature/x:git switch develop && git push origin"
+    "|deny:3729:R:feature/x:git checkout -b feature/y && git push -u origin HEAD"
+    "|deny:3729 loop or function:R:feature/x:git push origin; git switch develop"
+    "|deny:3729:R:feature/x:sh -c 'cd /c/a && git switch develop && git push'"
+    "|deny:3729:R:feature/x:git rebase origin/develop develop && git push origin"
+    "|deny:3729:R:feature/x:git stash branch develop && git push origin"
+    "|deny:3729:R:feature/x:git branch -M develop && git push origin"
+    "|allow:3783:R:feature/x:git branch -umain && git push origin"
+    "|allow:3783:R:feature/x:git branch -u -m && git push origin"
+    "|allow:3783:R:feature/x:git branch -tm && git push origin"
+    "|allow:3783:R:feature/x:git rebase -ix make develop && git push origin"
+    "|deny:3783:R:feature/x:git rebase -i develop topic && git push origin"
+    "|deny:3783:R:feature/x:git symbolic-ref -qd HEAD && git push origin"
+    "|deny:3783:R:feature/x:git symbolic-ref -- HEAD refs/heads/develop && git push origin"
+    "|deny:3729:R:feature/x:git symbolic-ref HEAD refs/heads/develop && git push"
+    "|deny:3729:R:feature/x:gh pr checkout 5 && git push origin"
+    "|allow:3729:R:feature/x:git switch develop && git push origin feature/x"
+    "|allow:3729:R:feature/x:git branch -d feature/y && git push origin"
+    "|allow:3729:R:feature/x:git commit -m x && git push origin"
+    "|deny:3729:R:feature/x:git rebase --root develop && git push origin"
+    "|allow:3729:R:feature/x:git rebase --onto main origin/develop && git push origin"
+    "|allow:3729:R:feature/x:git rebase origin/develop && git push origin HEAD"
+    "|allow:3729:R:feature/x:git symbolic-ref --short HEAD && git push origin"
+    "|deny:3729:R:feature/x:git symbolic-ref -d HEAD && git push origin"
+    "|allow:3729:R:feature/x:git checkout -- f && git push origin"
+    "|deny:3729:R:feature/x:git checkout develop -- && git push origin"
+    "|deny:R4:U:feature/x:git push origin develop|allow:R4:U:feature/x:git push origin feature/x"
+    '|allow:R4 run-time refspec:U:feature/x:git push origin "$BRANCH"'
+    "|deny:R4:R:feature/x:cd /c/work/wt && git push origin develop"
+    "|deny:R4:R:feature/x:timeout 60 git push origin develop"
+    "|deny:R4:R:feature/x:bash -c 'git push origin develop'"
+    "|deny:R4:R:feature/x:xargs -I{} sh -c 'git push origin develop'"
+    "|allow:R4:E:feature/x:git push origin develop"
+    "|deny:3729:L:release:git push origin; git switch develop"
+)
+_RULE_SETS: dict[str, dict[str, set[str] | None]] = {
+    "R": _RULES,
+    "U": _UNREADABLE,
+    "E": {"develop": set()},
+    "L": {"release": {"pull_request"}},
+}
 _PUSH_CASES: list[tuple[str, dict[str, set[str] | None], str, str, str]] = [
-    ("git push origin develop", _RULES, "feature/x", "deny", "R4"),
-    ("git push origin feature/x", _RULES, "feature/x", "allow", "R4"),
-    ("git push -u origin feature/x", _RULES, "feature/x", "allow", "R4"),
-    ("git push origin HEAD:develop", _RULES, "feature/x", "deny", "R4"),
-    ("git push origin feature/x:refs/heads/develop", _RULES, "feature/x", "deny", "R4"),
-    ("git push --force origin feature/x", _RULES, "feature/x", "allow", "R4"),
-    ("git push origin main", _RULES, "feature/x", "allow", "R4"),
-    ("git push origin +main", _RULES, "feature/x", "deny", "R4"),
-    ("git push -f origin main", _RULES, "feature/x", "deny", "R4"),
-    ("git push -ofoo origin develop", _RULES, "feature/x", "deny", "3720"),
-    ("git push -o foo origin develop", _RULES, "feature/x", "deny", "3720"),
-    ("git push -fofoo origin main", _RULES, "feature/x", "deny", "3720"),
-    ("git push -ofoo origin main", _RULES, "feature/x", "allow", "3720"),
-    ("git push -4f origin main", _RULES, "feature/x", "deny", "3720"),
-    ("git push -uo ci.skip origin", _RULES, "develop", "deny", "3720"),
-    ("git push -o ci.skip origin", _RULES, "develop", "deny", "3783"),
-    ("git push origin :main", _RULES, "feature/x", "deny", "R4"),
-    ("git push origin --delete main", _RULES, "feature/x", "deny", "R4"),
-    ("git push origin --delete feature/example", _RULES, "feature/x", "allow", "3314"),
-    ("git push origin :feature/example", _RULES, "feature/x", "allow", "3314"),
-    ("git push", _RULES, "develop", "deny", "R4"),
-    ("git push", _RULES, "feature/x", "allow", "R4"),
-    ("git push origin HEAD", _RULES, "develop", "deny", "R4"),
-    ("git push origin --tags", _RULES, "develop", "allow", "R4"),
-    ("git push --all origin", _RULES, "feature/x", "deny", "R4"),
-    ("git push --mirror origin", _RULES, "feature/x", "deny", "R4"),
-    ("git push origin develop", {"develop": set()}, "feature/x", "allow", "R4"),
-    ("git switch develop && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git checkout -b feature/y && git push -u origin HEAD", _RULES, "feature/x", "deny", "3729"),
-    ("git push origin; git switch develop", _RULES, "feature/x", "deny", "3729 loop or function"),
-    ("sh -c 'cd /c/a && git switch develop && git push'", _RULES, "feature/x", "deny", "3729"),
-    ("git rebase origin/develop develop && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git stash branch develop && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git branch -M develop && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git branch -umain && git push origin", _RULES, "feature/x", "allow", "3783"),
-    ("git branch -u -m && git push origin", _RULES, "feature/x", "allow", "3783"),
-    ("git branch -tm && git push origin", _RULES, "feature/x", "allow", "3783"),
-    ("git rebase -ix make develop && git push origin", _RULES, "feature/x", "allow", "3783"),
-    ("git rebase -i develop topic && git push origin", _RULES, "feature/x", "deny", "3783"),
-    ("git symbolic-ref -qd HEAD && git push origin", _RULES, "feature/x", "deny", "3783"),
-    (
-        "git symbolic-ref -- HEAD refs/heads/develop && git push origin",
-        _RULES,
-        "feature/x",
-        "deny",
-        "3783",
-    ),
-    ("git symbolic-ref HEAD refs/heads/develop && git push", _RULES, "feature/x", "deny", "3729"),
-    ("gh pr checkout 5 && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git switch develop && git push origin feature/x", _RULES, "feature/x", "allow", "3729"),
-    ("git branch -d feature/y && git push origin", _RULES, "feature/x", "allow", "3729"),
-    ("git commit -m x && git push origin", _RULES, "feature/x", "allow", "3729"),
-    (
-        "git push origin; git switch develop",
-        {"release": {"pull_request"}},
-        "release",
-        "deny",
-        "3729",
-    ),
-    ("git rebase --root develop && git push origin", _RULES, "feature/x", "deny", "3729"),
-    (
-        "git rebase --onto main origin/develop && git push origin",
-        _RULES,
-        "feature/x",
-        "allow",
-        "3729",
-    ),
-    ("git rebase origin/develop && git push origin HEAD", _RULES, "feature/x", "allow", "3729"),
-    ("git symbolic-ref --short HEAD && git push origin", _RULES, "feature/x", "allow", "3729"),
-    ("git symbolic-ref -d HEAD && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git checkout -- f && git push origin", _RULES, "feature/x", "allow", "3729"),
-    ("git checkout develop -- && git push origin", _RULES, "feature/x", "deny", "3729"),
-    ("git push origin develop", _UNREADABLE, "feature/x", "deny", "R4"),
-    ("git push origin feature/x", _UNREADABLE, "feature/x", "allow", "R4"),
-    ('git push origin "$BRANCH"', _UNREADABLE, "feature/x", "allow", "R4 run-time refspec"),
-    ("cd /c/work/wt && git push origin develop", _RULES, "feature/x", "deny", "R4"),
-    ("timeout 60 git push origin develop", _RULES, "feature/x", "deny", "R4"),
-    ("bash -c 'git push origin develop'", _RULES, "feature/x", "deny", "R4"),
-    ("xargs -I{} sh -c 'git push origin develop'", _RULES, "feature/x", "deny", "R4"),
-    (_COMMIT_THEN_PUSH, _RULES, "feature/x", "deny", "R4"),
-]
+    (c, _RULE_SETS[k], b, w, s)
+    for w, s, k, b, c in (x.split(":", 4) for x in "".join(_PUSH_PACKED).split("|"))
+] + [(_COMMIT_THEN_PUSH, _RULES, "feature/x", "deny", "R4")]
 
 _IN_PLACE_GROUPS: list[tuple[str | None, str | tuple[str, ...]]] = [
     (
@@ -1963,7 +1992,7 @@ _IN_PLACE_GROUPS: list[tuple[str | None, str | tuple[str, ...]]] = [
             "|deny:git commit -m x -- automations|deny:git commit -o -m x automations.yaml"
             '|deny:git commit --pathspec-from-file=list -m x|allow:git commit -m "-p fix"'
             "|deny:git commit -nm x|deny:git commit -minit .|deny:git commit -minit -n"
-            '|allow:git commit -m"Fix a typo"'
+            '|allow:git commit -m"Fix a typo"|deny:git add {.,a.txt}|allow:git add {a,b}.yaml'
             "|deny:git checkout main && git add a.yaml && git commit -m x"
             '|deny:git push origin develop --tags|deny:git push origin develop "$B"'
             "|deny:git push origin develop refs/tags/v1|allow:git push -u origin develop"
@@ -2015,7 +2044,8 @@ _CHECKOUT_GROUPS: list[tuple[str, dict[str, str], str | tuple[str, ...]]] = [
             "|deny:1642:git push origin --delete develop|deny:1642:git push origin :refs/heads/main"
             "|deny:1642:git push origin --delete feature/x develop"
             "|deny:1642:git push origin :feature/x feature/y|deny:1642:git push origin +:feature/x"
-            "|deny:1642:git push -f origin :feature/x|deny:1642:git push -u origin --delete feature/x"
+            "|deny:1642:git push -f origin :feature/x"
+            "|deny:1642:git push -u origin --delete feature/x"
             "|deny:1642:git push --prune origin :feature/x|deny:1642:git push origin :"
             "|deny:1642:git push origin :refs/tags/v1|deny:1642:git push origin --delete :feature/x"
             "|deny:1642:git push --delete origin|deny:1642:git push . --delete feature/x"
@@ -2057,15 +2087,18 @@ _NO_ORIGIN_CASES: list[tuple[str, str, str]] = [
 
 
 _BLANKET = (
-    "deny:git add -N .|deny:git add -A|deny:git add -u|deny:git add .|deny:git add 'src/*.py'|deny:git add"
-    '|deny:git add "$F"|deny:git commit -am x|allow:git add -N a.txt|allow:git add -p a.txt'
-    "|allow:git add -v -- a.txt|allow:git commit -m '-a fix'|deny:git stage -A|deny:git commit -m x ."
-    "|deny:git add --pathspec-from-file list.txt|deny:git add -A --chmod +x|deny:git commit -m x -- ."
-    "|allow:git add -n .|allow:git add --dry-run -A|allow:git commit --dry-run -a|allow:git add -N -- a.txt"
-    "|allow:git commit -m x a.txt|allow:git commit -m '--pathspec topic'|deny:git --attr-source HEAD add -A"
-    '|deny:cd "$X" && git add "$F"|allow:cd "$X" && git add a.txt'
-    '|deny:cd "$X" && git add ./|deny:git -C "$D" add src/|deny:git -C "$D" add ..|deny:cd "$X" && git add ./.'
-    '|allow:cd "$X" && git add ./a.txt'
+    "deny:git add -N .|deny:git add -A|deny:git add -u|deny:git add .|deny:git add 'src/*.py'"
+    '|deny:git add|deny:git add "$F"|deny:git commit -am x|allow:git add -N a.txt'
+    "|allow:git add -p a.txt|allow:git add -v -- a.txt|allow:git commit -m '-a fix'"
+    "|deny:git stage -A|deny:git commit -m x .|deny:git add --pathspec-from-file list.txt"
+    "|deny:git add -A --chmod +x|deny:git commit -m x -- .|allow:git add -n ."
+    "|allow:git add --dry-run -A|allow:git commit --dry-run -a|allow:git add -N -- a.txt"
+    "|allow:git commit -m x a.txt|allow:git commit -m '--pathspec topic'"
+    '|deny:git --attr-source HEAD add -A|deny:cd "$X" && git add "$F"'
+    '|allow:cd "$X" && git add a.txt|deny:cd "$X" && git add ./|deny:git -C "$D" add src/'
+    '|deny:git -C "$D" add ..|deny:cd "$X" && git add ./.|allow:cd "$X" && git add ./a.txt'
+    "|deny:git add {.,a.txt}|deny:git commit {-a,-m} x|allow:git add '{.,a.txt}'"
+    "|allow:git add {a,b}.txt|allow:git add {....}"
 )
 
 
@@ -2100,7 +2133,11 @@ def _blanket_live_selftest() -> bool | str:
         ]
         os.mkdir(os.path.join(linked, "d"))
         got += [verdict("git add d", linked), verdict('cd "$X" && git add -A', bare)]
-        return got == ["deny", "deny", "allow", "deny", "allow", "deny", "deny"]
+        os.mkdir(os.path.join(live, "01"))
+        for name, arg in (("a[1].txt", "'a[1].txt'"), ("a1.txt", "'a[1].txt'"), ("1", "{01..01}")):
+            open(os.path.join(live, name), "w").close()
+            got.append(verdict(f"git add {arg}", live))
+        return ",".join(got) == "deny,deny,allow,deny,allow,deny,deny,allow,deny,deny"
 
 
 def _fixture_lookup(directory: str) -> bool | None:
@@ -2219,111 +2256,83 @@ def _in_place_selftest() -> bool | str:
         return got == [None, None, "develop", "allow", "deny", "develop", None]
 
 
+def _rows(packed: str, expand: str) -> list[list[str]]:
+    """Split packed `command => verdict` records on `|`, each `@` standing for `expand`."""
+    return [x.replace("@", expand).split(" => ") for x in packed.split("|")]
+
+
+_PUSH_REPO_PACKED = (
+    "@ => example|git --git-dir={b}/.@ => stranger|git --git-dir {b}/.@ => stranger"
+    "|git -C {b} push origin :feature/x => stranger|git -C {b} --git-dir=.@ => stranger"
+    "|git --work-tree={b} push origin :feature/x => example|GIT_DIR={b}/.git @ => stranger"
+    '|env GIT_DIR={b}/.git @ => stranger|cd "$X" && git --git-dir={b}/.@ => stranger'
+    "|export GIT_DIR={b}/.git; @ => -|GIT_DIR={b}/.git; @ => -"
+    '|git --git-dir="$D" push origin :feature/x => -'
+    "|git -c remote.origin.pushurl=https://github.com/x/y push origin :feature/x => -"
+    "|git --git-dir={b}/.git push https://github.com/example/x :feature/x => example"
+    "|env --chdir={b} GIT_DIR=.git @ => stranger|env --chdir=../b GIT_DIR=.git @ => stranger"
+    "|env -C {b} @ => stranger|env -iC{b} @ => stranger|env -C /nowhere -C ../b @ => stranger"
+    "|env -C {b} env -C . @ => stranger|env -C {b} sh -c '@' => stranger|env -C \"$D\" @ => -"
+    "|GIT_DIR={b}/.git env -i @ => example|GIT_DIR={b}/.git env -u GIT_DIR @ => example"
+    "|export GIT_DIR={b}/.git; env --unset=GIT_DIR @ => example"
+    "|env -S 'GIT_DIR={b}/.git @' => stranger|env --ch={b} GIT_DIR=.git @ => -"
+    "|env --chd {b} GIT_DIR=.git @ => -|env -X {b} @ => -|env --nu sh -c '@' => -"
+    "|env --ch={b} git push https://github.com/stranger/x :feature/x => stranger"
+    "|env --ch=/nowhere git --git-dir={b}/.@ => stranger|env --nu sh -c 'cd {b} && @' => stranger"
+    "|env --ch={b} sh -c '(cd /nowhere && make); @' => -|env --ignore-env --ch {b} @ => -"
+    "|env --ch {b} --nu @ => -|env -0v - -- @ => example|env --null --debug @ => example"
+    "|env --default-signal=INT --ignore-signal --block-signal @ => example"
+    "|env --list-signal-handling -C {b} @ => stranger"
+)
 _PUSH_REPO_CASES: list[tuple[str, str | None]] = [
-    ("git push origin :feature/x", "example"),
-    ("git --git-dir={b}/.git push origin :feature/x", "stranger"),
-    ("git --git-dir {b}/.git push origin :feature/x", "stranger"),
-    ("git -C {b} push origin :feature/x", "stranger"),
-    ("git -C {b} --git-dir=.git push origin :feature/x", "stranger"),
-    ("git --work-tree={b} push origin :feature/x", "example"),
-    ("GIT_DIR={b}/.git git push origin :feature/x", "stranger"),
-    ("env GIT_DIR={b}/.git git push origin :feature/x", "stranger"),
-    ('cd "$X" && git --git-dir={b}/.git push origin :feature/x', "stranger"),
-    ("export GIT_DIR={b}/.git; git push origin :feature/x", None),
-    ("GIT_DIR={b}/.git; git push origin :feature/x", None),
-    ('git --git-dir="$D" push origin :feature/x', None),
-    ("git -c remote.origin.pushurl=https://github.com/x/y push origin :feature/x", None),
-    ("GIT_CONFIG_COUNT=1 git push origin :feature/x", None),
-    ("git --git-dir={b}/.git push https://github.com/example/x :feature/x", "example"),
-    ("env --chdir={b} GIT_DIR=.git git push origin :feature/x", "stranger"),
-    ("env --chdir=../b GIT_DIR=.git git push origin :feature/x", "stranger"),
-    ("env -C {b} git push origin :feature/x", "stranger"),
-    ("env -iC{b} git push origin :feature/x", "stranger"),
-    ("env -C /nowhere -C ../b git push origin :feature/x", "stranger"),
-    ("env -C {b} env -C . git push origin :feature/x", "stranger"),
-    ("env -C {b} sh -c 'git push origin :feature/x'", "stranger"),
-    ('env -C "$D" git push origin :feature/x', None),
-    ("GIT_DIR={b}/.git env -i git push origin :feature/x", "example"),
-    ("GIT_DIR={b}/.git env -u GIT_DIR git push origin :feature/x", "example"),
-    ("export GIT_DIR={b}/.git; env --unset=GIT_DIR git push origin :feature/x", "example"),
-    ("env -S 'GIT_DIR={b}/.git git push origin :feature/x'", "stranger"),
-    ("env --ch={b} GIT_DIR=.git git push origin :feature/x", None),
-    ("env --chd {b} GIT_DIR=.git git push origin :feature/x", None),
-    ("env -X {b} git push origin :feature/x", None),
-    ("env --nu sh -c 'git push origin :feature/x'", None),
-    ("env --ch={b} git push https://github.com/stranger/x :feature/x", "stranger"),
-    ("env --ch=/nowhere git --git-dir={b}/.git push origin :feature/x", "stranger"),
-    ("env --nu sh -c 'cd {b} && git push origin :feature/x'", "stranger"),
-    ("env --ch={b} sh -c '(cd /nowhere && make); git push origin :feature/x'", None),
-    ("env --ignore-env --ch {b} git push origin :feature/x", None),
-    ("env --ch {b} --nu git push origin :feature/x", None),
-    ("env -0v - -- git push origin :feature/x", "example"),
-    ("env --null --debug git push origin :feature/x", "example"),
-    (
-        "env --default-signal=INT --ignore-signal --block-signal git push origin :feature/x",
-        "example",
-    ),
-    ("env --list-signal-handling -C {b} git push origin :feature/x", "stranger"),
+    (c, None if o == "-" else o) for c, o in _rows(_PUSH_REPO_PACKED, "git push origin :feature/x")
 ]
+_PUSH_BRANCH_PACKED = (
+    "@ => feature/a|git --git-dir={b}/.@ => develop|GIT_DIR={b}/.git @ => develop"
+    '|cd "$X" && git --git-dir={b}/.@ => develop|GIT_DIR={b}/.git; @ => -'
+    '|git --git-dir="$D" push origin => -|env -C {b} @ => develop|env -C "$D" @ => -'
+    '|env -C "$D" git -C {b} push origin => develop|cd "$X" && git -C {b} push origin => develop'
+    '|cd "$X" && git -C sub push origin => -|env --ch={b} @ => -'
+    "|env --ch=/nowhere GIT_DIR={b}/.git @ => -|env --nu sh -c 'GIT_DIR={b}/.git @' => -"
+    "|env --ch=/nowhere git --git-dir={b}/.@ => develop"
+    "|env --ch={b} git --git-dir={b}/.@ => develop"
+    "|env --ch=/nowhere git -C {b} push origin => develop"
+    "|env --nu git -C {b} push origin => develop|env --nu sh -c 'cd {b} && @' => develop"
+)
 _PUSH_BRANCH_CASES: list[tuple[str, str | None]] = [
-    ("git push origin", "feature/a"),
-    ("git --git-dir={b}/.git push origin", "develop"),
-    ("GIT_DIR={b}/.git git push origin", "develop"),
-    ('cd "$X" && git --git-dir={b}/.git push origin', "develop"),
-    ("GIT_DIR={b}/.git; git push origin", None),
-    ('git --git-dir="$D" push origin', None),
-    ("env -C {b} git push origin", "develop"),
-    ('env -C "$D" git push origin', None),
-    ('env -C "$D" git -C {b} push origin', "develop"),
-    ('cd "$X" && git -C {b} push origin', "develop"),
-    ('cd "$X" && git -C sub push origin', None),
-    ("env --ch={b} git push origin", None),
-    ("env --ch=/nowhere GIT_DIR={b}/.git git push origin", None),
-    ("env --nu sh -c 'GIT_DIR={b}/.git git push origin'", None),
-    ("env --ch=/nowhere git --git-dir={b}/.git push origin", "develop"),
-    ("env --ch={b} git --git-dir={b}/.git push origin", "develop"),
-    ("env --ch=/nowhere git -C {b} push origin", "develop"),
-    ("env --nu git -C {b} push origin", "develop"),
-    ("env --nu sh -c 'cd {b} && git push origin'", "develop"),
+    (c, None if o == "-" else o) for c, o in _rows(_PUSH_BRANCH_PACKED, "git push origin")
 ]
+_PUSH_UNDETERMINED_PACKED = (
+    "env --ch={b} @ feature/x => allow|env --chd {b} @ feature/x => allow"
+    "|env -X @ feature/x => allow|cd {b} && env --ch=.. git push -u origin HEAD => deny*"
+    "|cd {b} && env --ignore-env git push => deny*|env --ch={b} git push -u origin HEAD => deny*"
+    "|env --ch={b} @ => deny*|env --ch=/nowhere @ => deny*"
+    "|env --ch=/nowhere git -C {a} push nowhere => allow"
+    "|env --ch=/nowhere git -C {b} push nowhere => deny"
+    "|env --ch=/nowhere git push --all nowhere => deny"
+    "|GIT_DIR=x; git push nowhere HEAD develop => deny|GIT_DIR=x; git push nowhere => deny*"
+    '|cd "$D" && @ => deny*|git -C "$D" push origin => deny*|env -C "$D" @ => deny*'
+    "|git -C {a}/absent push origin => deny*|GIT_DIR={b}/.git sh -c '@' => deny*"
+    '|export GIT_DIR={b}/.git; @ => deny*|cd "$D" && @ feature/x => allow|@ => allow'
+    "|env --split='@ develop' => deny"
+    "|GH_REPO=stranger/x env --nu true && gh issue comment 5 --body hi => allow"
+    "|GH_REPO=stranger/x env --a -i gh issue comment 5 --body hi => deny"
+)
 _PUSH_UNDETERMINED_CASES: list[tuple[str, str]] = [
-    ("env --ch={b} git push origin feature/x", "allow"),
-    ("env --chd {b} git push origin feature/x", "allow"),
-    ("env -X git push origin feature/x", "allow"),
-    ("cd {b} && env --ch=.. git push -u origin HEAD", "deny*"),
-    ("cd {b} && env --ignore-env git push", "deny*"),
-    ("env --ch={b} git push -u origin HEAD", "deny*"),
-    ("env --ch={b} git push origin", "deny*"),
-    ("env --ch=/nowhere git push origin", "deny*"),
-    ("env --ch=/nowhere git -C {a} push nowhere", "allow"),
-    ("env --ch=/nowhere git -C {b} push nowhere", "deny"),
-    ("env --ch=/nowhere git push --all nowhere", "deny"),
-    ("GIT_DIR=x; git push nowhere HEAD develop", "deny"),
-    ("GIT_DIR=x; git push nowhere", "deny*"),
-    ('cd "$D" && git push origin', "deny*"),
-    ('git -C "$D" push origin', "deny*"),
-    ('env -C "$D" git push origin', "deny*"),
-    ("git -C {a}/absent push origin", "deny*"),
-    ("GIT_DIR={b}/.git sh -c 'git push origin'", "deny*"),
-    ("export GIT_DIR={b}/.git; git push origin", "deny*"),
-    ('cd "$D" && git push origin feature/x', "allow"),
-    ("git push origin", "allow"),
-    ("env --split='git push origin develop'", "deny"),
-    ("GH_REPO=stranger/x env --nu true && gh issue comment 5 --body hi", "allow"),
-    ("GH_REPO=stranger/x env --a -i gh issue comment 5 --body hi", "deny"),
+    (c, w) for c, w in _rows(_PUSH_UNDETERMINED_PACKED, "git push origin")
 ]
 
+_PUSH_UNREAD_PACKED = (
+    " => main => deny*| HEAD => master => deny*| @ => develop => deny*| => - => allow"
+    "| HEAD main => main => deny| HEAD develop => main,develop => deny"
+)
 _PUSH_UNREAD_RULES_CASES: list[tuple[str, dict[str, set[str]] | None, str]] = [
-    ("env --ch=/nowhere git push origin", {"main": {"pull_request"}}, "deny*"),
-    ("env --ch=/nowhere git push origin HEAD", {"master": {"pull_request"}}, "deny*"),
-    ("env --ch=/nowhere git push origin @", {"develop": {"pull_request"}}, "deny*"),
-    ("env --ch=/nowhere git push origin", {}, "allow"),
-    ("env --ch=/nowhere git push origin HEAD main", {"main": {"pull_request"}}, "deny"),
     (
-        "env --ch=/nowhere git push origin HEAD develop",
-        {"main": {"pull_request"}, "develop": {"pull_request"}},
-        "deny",
-    ),
+        f"env --ch=/nowhere git push origin{c}",
+        {k: {"pull_request"} for k in r.split(",") if k != "-"},
+        w,
+    )
+    for c, r, w in (x.split(" => ") for x in "".join(_PUSH_UNREAD_PACKED).split("|"))
 ]
 
 
@@ -2346,23 +2355,23 @@ def _push_repo_selftest() -> bool | str:
             if not _build_selftest_repo(repo, [["remote", "add", "origin", url], *steps]):
                 return "skip"
         ok = True
-        for cmd, want in _PUSH_REPO_CASES:
+
+        def last_git(cmd: str) -> tuple[_Cmd, _Git]:
             reading = _Reading()
             _read(cmd.format(b=b), a, {}, reading)
             c = [r for r in reading.cmds if _base(r.argv[0]) == "git"][-1]
-            git = _git(c.argv)
-            got = _push_repo(c, git, _push_targets(git.args, lambda: ())[0])
-            passed = (got[0] if got else None) == want
-            ok = ok and passed
-            print(f"  {'ok  ' if passed else 'FAIL'} [repo ] want={want} R4: {cmd}")
-        for cmd, branch in _PUSH_BRANCH_CASES:
-            reading = _Reading()
-            _read(cmd.format(b=b), a, {}, reading)
-            c = [r for r in reading.cmds if _base(r.argv[0]) == "git"][-1]
-            git = _git(c.argv)
-            passed = _bare_branch(c, git) == branch
-            ok = ok and passed
-            print(f"  {'ok  ' if passed else 'FAIL'} [branch] want={branch} R4: {cmd}")
+            return c, _git(c.argv)
+
+        for tag, table in (("repo ", _PUSH_REPO_CASES), ("branch", _PUSH_BRANCH_CASES)):
+            for cmd, want in table:
+                c, git = last_git(cmd)
+                if tag == "repo ":
+                    pushed = _push_repo(c, git, _push_targets(git.args, lambda: ())[0])
+                    got = pushed[0] if pushed else None
+                else:
+                    got = _bare_branch(c, git)
+                ok = ok and got == want
+                print(f"  {'ok  ' if got == want else 'FAIL'} [{tag}] want={want} R4: {cmd}")
         cases: list[tuple[str, dict[str, set[str]] | None, str]] = [
             (cmd, None, want) for cmd, want in _PUSH_UNDETERMINED_CASES
         ]
@@ -2443,21 +2452,14 @@ def _selftest_cases() -> int:
     ok = ok and repos in (True, "skip")
     if repos == "skip":
         print("  ok   [repo ] the push-repository checkouts could not be built: skip")
-    live = _is_primary_checkout_selftest()
-    ok = ok and live in (True, "skip")
-    print(
-        f"  {'FAIL' if live is False else 'ok  '} [live ] a real checkout reads as primary: {live}"
-    )
-    blanket = _blanket_live_selftest()
-    ok = ok and blanket in (True, "skip")
-    print(
-        f"  {'FAIL' if blanket is False else 'ok  '} [live ] a real origin decides a blanket stage: {blanket}"
-    )
-    policy = _in_place_selftest()
-    ok = ok and policy in (True, "skip")
-    print(
-        f"  {'FAIL' if policy is False else 'ok  '} [live ] a real agent policy reads from main: {policy}"
-    )
+    for what, run in (
+        ("a real checkout reads as primary", _is_primary_checkout_selftest),
+        ("a real origin decides a blanket stage", _blanket_live_selftest),
+        ("a real agent policy reads from main", _in_place_selftest),
+    ):
+        res = run()
+        ok = ok and res in (True, "skip")
+        print(f"  {'FAIL' if res is False else 'ok  '} [live ] {what}: {res}")
     print("SELFTEST PASS" if ok else "SELFTEST FAIL")
     return 0 if ok else 1
 
