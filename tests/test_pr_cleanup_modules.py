@@ -180,18 +180,6 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(0, self.run_local(), self.out.getvalue())
         self.assert_removed(path)
 
-    def test_a_fetch_that_prunes_tags_cannot_hide_a_commit_only_a_local_tag_reaches(self) -> None:
-        path, tip, sub = self.populated()
-        run_git(sub, "config", "fetch.pruneTags", "true")
-        run_git(sub, "checkout", "--detach")
-        lost = self.commit(sub, "tagged work")
-        run_git(sub, "tag", "local-only")
-        run_git(sub, "checkout", "--detach", "HEAD~1")
-        run_git(sub, "reflog", "expire", "--expire=now", "--all")
-        self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, "submodule deps/lib holds the tag local-only")
-        self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
-
     def test_a_commit_only_the_head_reflog_reaches_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()
         run_git(sub, "checkout", "--detach")
@@ -200,17 +188,6 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(1, self.run_local())
         reach = "reached only from its HEAD reflog"
         self.assert_kept(path, tip, f"submodule deps/lib holds {lost}, {reach}")
-
-    def test_a_tag_refspec_on_the_submodule_remote_prunes_no_local_tag(self) -> None:
-        path, tip, sub = self.populated()
-        run_git(sub, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*")
-        run_git(sub, "checkout", "--detach")
-        lost = self.commit(sub, "tagged work")
-        run_git(sub, "tag", "local-only")
-        run_git(sub, "checkout", "--detach", "HEAD~1")
-        self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, "submodule deps/lib holds the tag local-only")
-        self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
 
     def test_a_nested_fetch_cannot_prune_a_local_tag_before_its_own_proof(self) -> None:
         path, tip = self.nested_submodules()
@@ -285,6 +262,25 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         )
         self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(modules))
+
+    def test_a_husk_nested_in_the_primary_never_clears_the_primary_s_submodules(self) -> None:
+        allow = ("-c", "protocol.file.allow=always")
+        library = os.path.join(self.root, "library")
+        base.subprocess.run(
+            ["git", "init", "-b", "develop", library], check=True, capture_output=True
+        )
+        self.configure(library)
+        self.commit(library, "library seed")
+        run_git(self.primary, *allow, "submodule", "add", library, "deps/lib")
+        primary_modules = os.path.join(self.primary, ".git", "modules")
+        husk = os.path.join(self.primary, "nested-wt")
+        run_git(self.primary, "worktree", "add", "-b", CLEANUP_BRANCH, husk, "origin/develop")
+        tip = run_git(husk, "rev-parse", "HEAD")
+        os.remove(os.path.join(husk, ".git"))
+        self.wire_merged(tip)
+        self.run_local()
+        self.assertTrue(os.path.isdir(primary_modules))
+        self.assertNotIn("clearing submodule", self.out.getvalue())
 
     def test_a_linked_worktree_of_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()

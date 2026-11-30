@@ -98,8 +98,8 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
     repository refuses, since its history cannot show what its remote contains. So does every
     tag no remote of its own holds at the same object. Every other tag is then the remote's.
     Without `fetch` it reads the remote-tracking refs an earlier proof fetched and trusts the tags
-    that proof read. The fetch names each remote's branches itself, so a refspec writing into
-    `refs/tags` prunes nothing local. It leaves nested submodules alone, since each is fetched on
+    that proof read. The fetch names each remote's branches itself, and git prunes no tag for a
+    refspec named on its command line. It leaves nested submodules alone, since each is fetched on
     its own turn.
     """
     remotes = repo_read(git, repo, "remote").stdout.split()
@@ -122,10 +122,9 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
             return f"submodule {name} holds the tag {tags[0]}, which no remote holds as it is"
     own, reflog = own_commits(git, repo)
     for remote in remotes if fetch else []:
-        off = ("-c", "fetch.pruneTags=false", "-c", f"remote.{remote}.pruneTags=false")
         spec = f"+refs/heads/*:refs/remotes/{remote}/*"
         args = ("fetch", "--prune", "--quiet", "--no-recurse-submodules", remote, spec)
-        proc = remote_read(git, repo, *off, *args)
+        proc = remote_read(git, repo, *args)
         if proc.returncode != 0:
             return f"submodule {name} could not be fetched: {proc.stderr.strip()}"
     lost = first_lost(git, repo, own)

@@ -751,6 +751,8 @@ def cleanup_preflight(
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
             else f"its tree is gone, and {orphan} still holds its submodule repositories (submodules)"
             if w.prunable and (orphan := modules.orphaned(common, w.path))
+            else None
+            if w.prunable
             else cleanup_submodule_kept(w.path, fetch)
         )
         if why is not None:
@@ -784,7 +786,7 @@ def cleanup_local(primary: str, branch: str, head: str) -> int:
     except CleanupRefused as exc:
         raise CleanupRefused(exc.status, f"nothing local was removed: {exc}") from exc
     for w in linked:
-        if cleanup_holds_submodule(w.path):
+        if not w.prunable and cleanup_holds_submodule(w.path):
             modules.clear(cleanup_git, w.path, *cleanup_submodule_reads(w.path))
         cleanup_remove_worktree(primary, w.path)
         print(f"  removed worktree {w.path}")
@@ -964,9 +966,10 @@ class CleanupSweep:
             else:
                 old.append(w)
         held = [w for w in stale if modules.orphaned(self.common, w.path) is not None]
-        for w in (w for w in held if w in old):
-            self.keep("submodules", f"prunable worktree entry {w.path}")
-        old = [w for w in old if w not in held]
+        for w in (w for w in old if w in held or held and os.path.isdir(w.path)):
+            why = "submodules" if w in held else "prune-held-by-submodules"
+            self.keep(why, f"prunable worktree entry {w.path}")
+        old = [w for w in old if w not in held and not (held and os.path.isdir(w.path))]
         if not old:
             return set()
         if not self.apply:

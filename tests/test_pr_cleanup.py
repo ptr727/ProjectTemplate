@@ -1543,6 +1543,27 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertIn(gone, self.listed())
         self.assertNotIn(other, self.listed())
 
+    def test_a_held_sweep_keeps_an_entry_whose_directory_outlived_its_git_file(self) -> None:
+        self.gone_on_branch("gone-modular")
+        modules = Path(self.primary, ".git", "worktrees", "gone-modular", "modules", "lib")
+        (modules / "objects").mkdir(parents=True)
+        (modules / "HEAD").write_text("ref: refs/heads/develop\n", encoding="utf-8")
+        husk = os.path.join(self.root, "wt", "husk")
+        run_git(self.primary, "worktree", "add", "-b", "husk", husk, "origin/develop")
+        admin = Path(husk, ".git").read_text(encoding="utf-8").split(":", 1)[1].strip()
+        os.remove(os.path.join(husk, ".git"))
+        old = time.time() - 48 * 3600
+        os.utime(os.path.join(admin, "index"), (old, old))
+        self.age_branch("husk", 48)
+        self.advance_origin()
+        self.wire_sweep(remote_tip=None)
+        self.assertEqual(0, self.sweep())
+        self.assertIn(
+            f"keep prune-held-by-submodules prunable worktree entry {husk}", self.out.getvalue()
+        )
+        self.assertEqual(0, self.sweep("--apply"))
+        self.assertIn(husk, self.listed())
+
     def test_a_failed_prune_is_counted_and_the_other_items_still_run(self) -> None:
         made = self.scenario()
         self.gone_on_branch("gone-failed")
