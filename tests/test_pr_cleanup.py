@@ -973,6 +973,24 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertIn("(submodules)", self.out.getvalue())
         self.assertFalse(self.deleted())
 
+    def test_a_gitlink_whose_git_entry_is_a_broken_symlink_is_removed(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        embedded = os.path.join(path, "deps", "emb")
+        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
+        self.configure(embedded)
+        self.commit(embedded, "embedded seed")
+        run_git(path, "add", "deps/emb")
+        tip = self.commit(path, "add embedded repository")
+        os.rename(os.path.join(embedded, ".git"), os.path.join(self.root, "parked-git"))
+        try:
+            os.symlink("missing", os.path.join(embedded, ".git"))
+        except OSError:
+            self.skipTest("this host cannot create a symlink")
+        self.wire_merged(tip)
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assertNotIn("(submodules)", self.out.getvalue())
+        self.assertFalse(os.path.isdir(path))
+
     def test_a_git_run_that_never_ran_with_the_worktree_still_listed_is_exit_2(self) -> None:
         path, tip = self.worktree(CLEANUP_BRANCH)
         self.wire_merged(tip)

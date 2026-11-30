@@ -66,13 +66,13 @@ def cleanup_cwd_inside(path: str) -> bool:
 def holds_submodule(path: str, git_dir: str, gitlinks: str) -> bool:
     """Whether git's own `worktree remove` would refuse the worktree at `path` for a submodule.
 
-    Git refuses where the worktree's git directory holds a `modules` directory, or where a
-    gitlink in its index has a `.git` entry at its path. `gitlinks` is `git ls-files -s -z`. An
-    uninitialized submodule has neither.
+    Git refuses where the worktree's git directory holds a `modules` directory. It also refuses
+    where a gitlink in its index has a `.git` entry at its path. A broken symlink is no entry.
+    `gitlinks` is `git ls-files -s -z`. An uninitialized submodule has neither.
     """
     if os.path.isdir(os.path.join(git_dir, "modules")):
         return True
     for entry in (e for e in gitlinks.split("\0") if e.startswith("160000 ")):
-        if os.path.lexists(os.path.join(path, entry.partition("\t")[2], ".git")):
+        if os.path.exists(os.path.join(path, entry.partition("\t")[2], ".git")):
             return True
     return False
