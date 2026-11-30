@@ -81,7 +81,7 @@ def unsaved(git: Git, path: str, git_dir: str, gitlinks: str, fetch: bool = True
         tree = working_tree(git, repo)
         if tree is None:
             continue
-        flags = ("-uall", "--ignored=matching", "--ignore-submodules=all")
+        flags = ("-uall", "--ignore-submodules=dirty")
         if status_split(git(tree, "status", "--porcelain", "-z", *flags).stdout)[0]:
             name = label(git, repo, path, modules)
             return f"submodule {name} has uncommitted changes, untracked files included"

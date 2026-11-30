@@ -100,7 +100,8 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
 
     A tag its remote holds counts as the remote's. Without `fetch` it reads the remote-tracking
     refs an earlier proof fetched and trusts the tags that proof read. The fetch names each
-    remote's branches itself, so a refspec writing into `refs/tags` prunes nothing local.
+    remote's branches itself, so a refspec writing into `refs/tags` prunes nothing local. It
+    leaves nested submodules alone, since each is fetched on its own turn after its snapshot.
     """
     remotes = repo_read(git, repo, "remote").stdout.split()
     if not remotes:
@@ -122,7 +123,8 @@ def unsaved_commit(git: Git, repo: str, name: str, fetch: bool) -> str | None:
     for remote in remotes if fetch else []:
         off = ("-c", "fetch.pruneTags=false", "-c", f"remote.{remote}.pruneTags=false")
         spec = f"+refs/heads/*:refs/remotes/{remote}/*"
-        proc = remote_read(git, repo, *off, "fetch", "--prune", "--quiet", remote, spec)
+        args = ("fetch", "--prune", "--quiet", "--no-recurse-submodules", remote, spec)
+        proc = remote_read(git, repo, *off, *args)
         if proc.returncode != 0:
             return f"submodule {name} could not be fetched: {proc.stderr.strip()}"
     lost = first_lost(git, repo, own, tags)
