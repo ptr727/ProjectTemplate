@@ -444,11 +444,11 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   return.** A hand-back it is continued from is not one. The brief names one scratch directory for
   the group under the scratchpad, and the worker makes all of it there. That is its environments,
   copied data, build roots, and any comparison or baseline tree it added. A baseline added as a
-  worktree goes through a non-force `git worktree remove`, and an extra comparison clone is
-  deleted. A baseline git refuses to remove is left and reported with its path. The worker never deletes its own working worktree or fallback clone, which "Cleanup Is
-  the Orchestrator's" verifies and removes. The brief names the run's one `UV_CACHE_DIR`, which
-  the worker's own uv commands use. Its `scripts/pr_review.py` calls keep the quoted spelling and
-  carry no such variable. The worker builds a
+  worktree goes through a non-force `git worktree remove`, and an extra comparison clone is deleted.
+  A baseline git refuses to remove is left and reported with its path. The worker never deletes its
+  own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
+  removes. The brief names the run's one `UV_CACHE_DIR`, which the worker's own uv commands use. Its
+  `scripts/pr_review.py` calls follow the spelling rule the brief quotes. The worker builds a
   baseline with `git worktree add` over the repository it is already working in, never a second
   clone.
 - **The worker does no cleanup of its working checkout or branches.** That is this skill's one
