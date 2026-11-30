@@ -577,24 +577,27 @@ def cleanup_remove_worktree(primary: str, path: str) -> None:
     inside = cleanup_cwd_inside(path)
     if inside:
         os.chdir(primary)
+    proc = None
+    error: CleanupUnread | None = None
     try:
         proc = cleanup_git(primary, "worktree", "remove", path, ok=ANY_EXIT_CODE)
-    except CleanupUnread:
-        if any(w.path == path for w in cleanup_worktrees(primary)):
-            raise
-        if os.path.exists(path):
-            raise CleanupUnread(f"git failed to remove {path}, which is unlisted but still on disk")
+    except CleanupUnread as exc:
+        error = exc
+    listed = any(w.path == path for w in cleanup_worktrees(primary))
+    failed = error is not None or (proc is not None and proc.returncode != 0)
+    reason = proc.stderr.strip() if proc is not None else str(error)
+    if listed and error is not None:
+        raise error
+    if listed and failed:
+        raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {reason}")
+    if failed and os.path.exists(path):
+        raise CleanupUnread(
+            f"git failed to remove {path}, which is unlisted but still on disk: {reason}"
+        )
+    if failed:
         print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
-    else:
-        listed = any(w.path == path for w in cleanup_worktrees(primary))
-        if proc.returncode != 0 and listed:
-            raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {proc.stderr.strip()}")
-        if proc.returncode != 0 and os.path.exists(path):
-            raise CleanupUnread(f"git failed to remove {path}, which is unlisted but still on disk")
-        if proc.returncode != 0:
-            print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
-        elif listed:
-            raise CleanupUnread(f"the worktree {path} is still listed after its removal")
+    elif listed:
+        raise CleanupUnread(f"the worktree {path} is still listed after its removal")
     if inside:
         print(f"  note: the shell's directory was {path}, which is gone, so change directory")
 

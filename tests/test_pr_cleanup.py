@@ -959,6 +959,20 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(path))
 
+    def test_a_gitlink_with_an_embedded_repository_is_kept(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        embedded = os.path.join(path, "deps", "emb")
+        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
+        self.configure(embedded)
+        self.commit(embedded, "embedded seed")
+        run_git(path, "add", "deps/emb")
+        tip = self.commit(path, "add embedded repository")
+        self.assertFalse(Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules").exists())
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        self.assertIn("(submodules)", self.out.getvalue())
+        self.assertFalse(self.deleted())
+
     def test_git_s_own_refusal_after_the_checks_is_reported_as_kept(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         tip = self.add_submodule(path, populated=True)
@@ -1063,7 +1077,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
             if args[:2] == ("worktree", "remove"):
                 real(root, *args)
                 os.makedirs(path)
-                raise pr_cleanup.CleanupUnread("could not delete every file")
+                return subprocess.CompletedProcess([], 1, "", "error: could not delete every file")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=partial):
@@ -1104,7 +1118,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         def racing(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if args[:2] == ("worktree", "remove"):
                 real(root, *args)
-                raise pr_cleanup.CleanupUnread("another process got there first")
+                return subprocess.CompletedProcess([], 1, "", "error: another process got there")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=racing):
