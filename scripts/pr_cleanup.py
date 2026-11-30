@@ -30,7 +30,8 @@ With `--checkout <primary clone>`, a local half follows a remote half that exite
 is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
 a branch tip neither at the merged head nor behind it. So does a worktree git would keep for
 holding a submodule's repository. That is a `modules` directory in its git directory, or a
-gitlink whose path holds a `.git` entry. An uninitialized submodule alone does not refuse. The
+gitlink whose path holds a `.git` entry, a broken symlink being none. An uninitialized
+submodule alone does not refuse. The
 local half removes the worktrees holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
 reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
 clone left behind is reported and does not fail the run.
