@@ -129,6 +129,75 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertEqual(0, self.run_local(), self.out.getvalue())
         self.assert_removed(path)
 
+    def test_a_fetch_that_prunes_tags_cannot_hide_a_commit_only_a_local_tag_reaches(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "config", "fetch.pruneTags", "true")
+        run_git(sub, "checkout", "--detach")
+        lost = self.commit(sub, "tagged work")
+        run_git(sub, "tag", "local-only")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        run_git(sub, "reflog", "expire", "--expire=now", "--all")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+        self.assertEqual(lost, run_git(sub, "rev-parse", "local-only"))
+
+    def test_a_commit_only_the_head_reflog_reaches_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "checkout", "--detach")
+        lost = self.commit(sub, "orphaned work")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule deps/lib holds {lost}")
+
+    def test_a_shallow_submodule_reaching_past_its_history_names_itself_shallow(self) -> None:
+        library = os.path.join(self.root, "library")
+        base.subprocess.run(
+            ["git", "init", "-b", "develop", library], check=True, capture_output=True
+        )
+        self.configure(library)
+        run_git(library, "config", "uploadpack.allowAnySHA1InWant", "true")
+        pin = self.commit(library, "library release")
+        self.commit(library, "library tip")
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        url = Path(library).as_uri()
+        add = ("submodule", "add", "--depth", "1", url, "deps/lib")
+        run_git(path, "-c", "protocol.file.allow=always", *add)
+        sub = os.path.join(path, "deps", "lib")
+        run_git(sub, "fetch", "--depth", "1", "origin", pin)
+        run_git(sub, "checkout", "--detach", pin)
+        run_git(path, "add", "deps/lib")
+        tip = self.commit(path, "pin a shallow library")
+        self.wire_merged(tip)
+        self.assertEqual(1, self.run_local())
+        why = f"submodule deps/lib is shallow, so git cannot show that its remote holds {pin}"
+        self.assert_kept(path, tip, why)
+
+    def test_a_linked_worktree_of_the_submodule_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        run_git(sub, "worktree", "add", "--detach", os.path.join(self.root, "lib-wt"))
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, "submodule deps/lib has linked worktrees of its own")
+
+    def test_a_multi_commit_pick_still_pending_keeps_the_worktree(self) -> None:
+        path, tip, sub = self.populated()
+        Path(run_git(sub, "rev-parse", "--absolute-git-dir"), "sequencer").mkdir()
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, "submodule deps/lib has a rebase, am, merge")
+
+    def test_a_moved_submodule_is_named_by_its_path_in_the_tree(self) -> None:
+        path, _, sub = self.populated()
+        os.mkdir(os.path.join(path, "vendor"))
+        run_git(path, "mv", "deps/lib", "vendor/lib")
+        tip = self.commit(path, "move the library")
+        self.wire_merged(tip)
+        sub = os.path.join(path, "vendor", "lib")
+        self.configure(sub)
+        run_git(sub, "checkout", "-b", "side")
+        lost = self.commit(sub, "side work")
+        run_git(sub, "checkout", "--detach", "HEAD~1")
+        self.assertEqual(1, self.run_local())
+        self.assert_kept(path, tip, f"submodule vendor/lib holds {lost}")
+
     def test_a_repository_embedded_in_the_submodule_keeps_the_worktree(self) -> None:
         path, _, sub = self.populated()
         inner = os.path.join(sub, "emb")
@@ -186,12 +255,12 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(nested, "checkout", "--detach", "HEAD~1")
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib/modules/inner holds {lost}")
+        self.assert_kept(path, tip, f"submodule deps/lib/inner holds {lost}")
 
     def test_a_nested_commit_left_checked_out_names_the_nested_submodule(self) -> None:
         path, tip, nested, lost = self.nested_work()
         self.assertEqual(1, self.run_local())
-        self.assert_kept(path, tip, f"submodule deps/lib/modules/inner holds {lost}")
+        self.assert_kept(path, tip, f"submodule deps/lib/inner holds {lost}")
         self.assertEqual(lost, run_git(nested, "rev-parse", "HEAD"))
 
     def test_the_skill_s_recovery_steps_followed_literally_remove_the_worktree(self) -> None:

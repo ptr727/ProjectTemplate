@@ -62,7 +62,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import gh_graphql as shared
 import handoff
@@ -477,12 +477,15 @@ GITHUB_REMOTE = re.compile(
 
 
 def cleanup_git(
-    root: str, *args: str, ok: tuple[int, ...] = (0,), env: dict[str, str] | None = None
+    root: str, *args: str, ok: tuple[int, ...] = (0,), **popen: Any
 ) -> subprocess.CompletedProcess[str]:
-    """One git call in `root` as an argv list, raising with its stderr on an unexpected code."""
+    """One git call in `root` as an argv list, raising with its stderr on an unexpected code.
+
+    `popen` goes to `subprocess.Popen`, such as an `env` or a `stdin`.
+    """
     try:
         proc = run_with_deadline(
-            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace", env=env
+            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace", **popen
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CleanupUnread(f"`git {' '.join(args)}` did not run: {exc}") from exc

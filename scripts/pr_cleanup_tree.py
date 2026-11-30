@@ -18,6 +18,7 @@ IN_PROGRESS = (
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
+    "sequencer",
 )
 
 
