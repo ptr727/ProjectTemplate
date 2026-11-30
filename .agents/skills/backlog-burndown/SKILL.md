@@ -103,7 +103,8 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
-   clone is verified and removed, delete the group's scratch directory the brief named. Before
+   clone is verified and removed, delete the group's scratch directory the brief named. Never delete one that still holds a
+   worktree git lists. Before
    each new dispatch, check the filesystem holding the scratchpad, for example with Python's
    `shutil.disk_usage`. Where it is more than 80% used, dispatch no more groups and report to
    the maintainer. Otherwise run steps 1 to 3 afresh for the free slots and dispatch the groups
@@ -444,9 +445,10 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   the group under the scratchpad, and the worker makes all of it there. That is its environments,
   copied data, build roots, and any comparison or baseline tree it added. A baseline added as a
   worktree goes through a non-force `git worktree remove`, and an extra comparison clone is
-  deleted. The worker never deletes its own working worktree or fallback clone, which "Cleanup Is
+  deleted. A baseline git refuses to remove is left and reported with its path. The worker never deletes its own working worktree or fallback clone, which "Cleanup Is
   the Orchestrator's" verifies and removes. The brief names the run's one `UV_CACHE_DIR`, which
-  the worker exports rather than prefixing a `scripts/pr_review.py` call. The worker builds a
+  the worker's own uv commands use. Its `scripts/pr_review.py` calls keep the quoted spelling and
+  carry no such variable. The worker builds a
   baseline with `git worktree add` over the repository it is already working in, never a second
   clone.
 - **The worker does no cleanup of its working checkout or branches.** That is this skill's one

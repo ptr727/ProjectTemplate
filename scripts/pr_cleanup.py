@@ -447,6 +447,7 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
 
 ON_WINDOWS = os.name == "nt"
 ANY_EXIT_CODE = tuple(range(256))
+GIT_FATAL = 128
 
 
 class CleanupRefused(Exception):
@@ -588,8 +589,10 @@ def cleanup_remove_worktree(primary: str, path: str) -> None:
     reason = proc.stderr.strip() if proc is not None else str(error)
     if listed and error is not None:
         raise error
-    if listed and failed:
+    if listed and failed and proc is not None and proc.returncode == GIT_FATAL:
         raise CleanupRefused("WORKTREE_KEPT", f"git kept {path}: {reason}")
+    if listed and failed:
+        raise CleanupUnread(f"git failed to remove {path}, which is still listed: {reason}")
     if failed and os.path.exists(path):
         raise CleanupUnread(
             f"git failed to remove {path}, which is unlisted but still on disk: {reason}"

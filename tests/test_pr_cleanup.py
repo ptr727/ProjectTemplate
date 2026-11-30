@@ -973,6 +973,37 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertIn("(submodules)", self.out.getvalue())
         self.assertFalse(self.deleted())
 
+    def test_a_git_run_that_never_ran_with_the_worktree_still_listed_is_exit_2(self) -> None:
+        path, tip = self.worktree(CLEANUP_BRANCH)
+        self.wire_merged(tip)
+        real = pr_cleanup.cleanup_git
+
+        def silent(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ("worktree", "remove"):
+                raise pr_cleanup.CleanupUnread("git timed out")
+            return real(root, *args, **kw)
+
+        with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=silent):
+            self.assertEqual(2, self.run_local())
+        self.assertTrue(os.path.isdir(path))
+        self.assertIn(CLEANUP_BRANCH, self.branches())
+
+    def test_a_nonzero_git_exit_other_than_its_refusal_with_the_worktree_listed_is_exit_2(
+        self,
+    ) -> None:
+        _, tip = self.worktree(CLEANUP_BRANCH)
+        self.wire_merged(tip)
+        real = pr_cleanup.cleanup_git
+
+        def interrupted(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ("worktree", "remove"):
+                return subprocess.CompletedProcess([], 1, "", "error: could not delete the admin")
+            return real(root, *args, **kw)
+
+        with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=interrupted):
+            self.assertEqual(2, self.run_local())
+        self.assertNotIn("status=WORKTREE_KEPT", self.out.getvalue())
+
     def test_git_s_own_refusal_after_the_checks_is_reported_as_kept(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         tip = self.add_submodule(path, populated=True)
@@ -1619,6 +1650,18 @@ class TestCleanupSweep(LocalCleanupCase):
             out = self.out.getvalue()
             self.assertIn(f"keep submodules worktree {path}", out)
             self.assertNotIn("would-remove", out)
+        self.assertIn(path, self.listed())
+        self.assertIn("modular-work", self.branches())
+
+    def test_git_s_own_refusal_during_a_sweep_removal_is_kept_and_the_sweep_goes_on(self) -> None:
+        path, _ = self.worktree("modular-work")
+        tip = self.add_submodule(path, populated=True)
+        self.merged_pr("modular-work", tip)
+        self.age(path, 48)
+        self.wire_sweep(remote_tip=tip)
+        with mock.patch.object(pr_cleanup, "cleanup_holds_submodule", return_value=False):
+            self.assertEqual(0, self.sweep("--apply"))
+        self.assertIn("keep worktree-kept", self.out.getvalue())
         self.assertIn(path, self.listed())
         self.assertIn("modular-work", self.branches())
 
