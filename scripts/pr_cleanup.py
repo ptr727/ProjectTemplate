@@ -28,10 +28,11 @@ request's `headRefOid` before the delete and the delete is confirmed by reading 
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
 is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
-a branch tip neither at the merged head nor behind it. So does a worktree git would keep for
-holding a submodule's repository. That is a `modules` directory in its git directory, or a
-gitlink whose path holds a `.git` entry, a broken symlink being none. An uninitialized
-submodule alone does not refuse. The
+a branch tip neither at the merged head nor behind it. Git keeps a worktree holding a
+submodule's repository. That is a `modules` directory in its git directory, or a gitlink whose
+path holds a `.git` entry, a broken symlink being none. Such a worktree refuses unless
+`pr_cleanup_modules.py` proves nothing in it would be lost. An uninitialized submodule alone
+does not refuse. The
 local half removes the worktrees holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
 reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
 clone left behind is reported and does not fail the run.
@@ -65,6 +66,7 @@ from typing import NamedTuple
 
 import gh_graphql as shared
 import handoff
+import pr_cleanup_modules as modules
 import pr_cleanup_tree as tree
 import pr_review as core
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
@@ -475,12 +477,20 @@ GITHUB_REMOTE = re.compile(
 
 
 def cleanup_git(
-    root: str, *args: str, ok: tuple[int, ...] = (0,)
+    root: str, *args: str, ok: tuple[int, ...] = (0,), env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """One git call in `root` as an argv list, raising with its stderr on an unexpected code."""
+    """One git call in `root` as an argv list, raising with its stderr on an unexpected code.
+
+    Its input is closed, so a call that would prompt fails instead of waiting on a terminal.
+    """
     try:
         proc = run_with_deadline(
-            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace"
+            ["git", "-C", root, *args],
+            300,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CleanupUnread(f"`git {' '.join(args)}` did not run: {exc}") from exc
@@ -558,12 +568,23 @@ def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     return len(ignored) < len(entries), note
 
 
+def cleanup_submodule_reads(path: str) -> tuple[str, str]:
+    """The worktree at `path`'s git directory and its `git ls-files -s -z` listing."""
+    git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
+    return git_dir, cleanup_git(path, "ls-files", "-s", "-z").stdout
+
+
 def cleanup_holds_submodule(path: str) -> bool:
     """Whether git's own `worktree remove` would refuse `path` for holding a submodule."""
-    if not os.path.isdir(path):
-        return False
-    git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
-    return tree.holds_submodule(path, git_dir, cleanup_git(path, "ls-files", "-s", "-z").stdout)
+    return os.path.isdir(path) and tree.holds_submodule(path, *cleanup_submodule_reads(path))
+
+
+def cleanup_submodule_kept(path: str) -> str | None:
+    """Why the worktree at `path` stays for its submodules, or None where nothing would be lost."""
+    if not cleanup_holds_submodule(path):
+        return None
+    why = modules.unsaved(cleanup_git, path, *cleanup_submodule_reads(path))
+    return why and f"it holds a submodule's repository, so git keeps it (submodules): {why}"
 
 
 def cleanup_remove_worktree(primary: str, path: str) -> None:
@@ -721,11 +742,9 @@ def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None,
             if w.locked
             else "a rebase, bisect, merge, cherry-pick, or revert is in progress in it"
             if cleanup_in_progress(w.path)
-            else "it holds a submodule's repository, so git keeps it (submodules)"
-            if cleanup_holds_submodule(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
-            else None
+            else cleanup_submodule_kept(w.path)
         )
         if why is not None:
             raise CleanupRefused("WORKTREE_KEPT", f"{w.path}, {why}")
@@ -758,6 +777,8 @@ def cleanup_local(primary: str, branch: str, head: str) -> int:
     except CleanupRefused as exc:
         raise CleanupRefused(exc.status, f"nothing local was removed: {exc}") from exc
     for w in linked:
+        if cleanup_holds_submodule(w.path):
+            modules.clear(cleanup_git, w.path, *cleanup_submodule_reads(w.path))
         cleanup_remove_worktree(primary, w.path)
         print(f"  removed worktree {w.path}")
     if tip is None:

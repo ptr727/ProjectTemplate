@@ -933,32 +933,6 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertNotIn(CLEANUP_BRANCH, self.branches())
         self.assertIn("status=CLEANED", self.out.getvalue())
 
-    def test_a_worktree_with_a_populated_submodule_is_kept_before_any_delete(self) -> None:
-        path, _ = self.worktree(CLEANUP_BRANCH)
-        tip = self.add_submodule(path, populated=True)
-        self.assertTrue(Path(path, "deps", "lib", ".git").exists())
-        self.wire_merged(tip)
-        self.assertEqual(1, self.run_local())
-        out = self.out.getvalue()
-        self.assertIn("status=WORKTREE_KEPT", out)
-        self.assertIn("nothing was deleted, remote branch included", out)
-        self.assertIn("(submodules)", out)
-        self.assertFalse(self.deleted())
-        self.assertTrue(os.path.isdir(path))
-        self.assertIn(path, self.listed())
-        self.assertEqual(tip, run_git(self.primary, "rev-parse", CLEANUP_BRANCH))
-
-    def test_a_deinitialized_submodule_whose_modules_directory_remains_is_kept(self) -> None:
-        path, _ = self.worktree(CLEANUP_BRANCH)
-        tip = self.add_submodule(path, populated=True)
-        run_git(path, "submodule", "deinit", "--all")
-        self.assertFalse(Path(path, "deps", "lib", ".git").exists())
-        self.wire_merged(tip)
-        self.assertEqual(1, self.run_local())
-        self.assertIn("(submodules)", self.out.getvalue())
-        self.assertFalse(self.deleted())
-        self.assertTrue(os.path.isdir(path))
-
     def test_a_gitlink_with_an_embedded_repository_is_kept(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         embedded = os.path.join(path, "deps", "emb")
