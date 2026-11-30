@@ -1144,17 +1144,13 @@ def actions_runs(
     return runs
 
 
-def head_runs(owner: str, name: str, pr: Mapping[str, Any], truncated: list[str]) -> Items:
-    """The Actions runs of a pull request's head.
+def head_runs(owner: str, name: str, number: object, oid: str, truncated: list[str]) -> Items:
+    """The Actions runs of pull request `number`'s head commit `oid`.
 
     Actions read is all this needs, which a fine-grained token can be granted.
     """
-    oid = str(head_commit(dict(pr)).get("oid") or "")
-    if not oid:
-        return []
     fields = "databaseId,workflowName,workflowDatabaseId,conclusion"
-    label = f"#{pr.get('number')}"
-    return actions_runs(owner, name, ["--commit", oid], fields, label, truncated)
+    return actions_runs(owner, name, ["--commit", oid], fields, f"#{number}", truncated)
 
 
 def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -1284,10 +1280,12 @@ def collect_attention(
             if pr.get("isDraft"):
                 continue
             if page.get(LEAN_PAGE):
-                state = rollup_state(head_commit(dict(pr)))
+                commit = head_commit(dict(pr))
+                state = rollup_state(commit)
                 names = []
                 if state in FAILED_STATES:
-                    runs = head_runs(owner, name, pr, result["truncated"])
+                    oid = str(commit["oid"])
+                    runs = head_runs(owner, name, pr.get("number"), oid, result["truncated"])
                     names = failing_workflows(state, runs, lambda run: run_jobs(owner, name, run))
             else:
                 names = failing_checks(pr)
