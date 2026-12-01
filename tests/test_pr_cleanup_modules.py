@@ -278,9 +278,12 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         tip = run_git(husk, "rev-parse", "HEAD")
         os.remove(os.path.join(husk, ".git"))
         self.wire_merged(tip)
-        self.run_local()
+        self.assertEqual(1, self.run_local())
+        out = self.out.getvalue()
+        self.assertIn("its directory survives without its .git file", out)
+        self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(primary_modules))
-        self.assertNotIn("clearing submodule", self.out.getvalue())
+        self.assertNotIn("clearing submodule", out)
 
     def test_a_linked_worktree_of_the_submodule_keeps_the_worktree(self) -> None:
         path, tip, sub = self.populated()
@@ -377,12 +380,14 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         path, tip = self.nested_submodules()
         nested = os.path.join(path, "deps", "lib", "inner")
         self.configure(nested)
-        run_git(nested, "checkout", "-b", "task-work")
-        lost = self.commit(nested, "task work")
+        Path(nested, "task.txt").write_text("task work\n", encoding="utf-8")
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
-        reason = f"submodule deps/lib/inner holds {lost}, reached from task-work"
+        reason = "submodule deps/lib/inner has uncommitted changes"
         self.assertIn(reason, self.out.getvalue())
+        run_git(nested, "checkout", "-b", "task-work")
+        run_git(nested, "add", "task.txt")
+        self.commit(nested, "task work")
         run_git(nested, "push", "origin", "task-work")
         run_git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--recursive")
         self.wire_merged(tip)

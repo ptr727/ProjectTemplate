@@ -6,7 +6,8 @@ So `pr_cleanup.py` proves each repository under it can go before it removes the 
 repository can go once `pr_cleanup_reach.py` finds no commit or state only it holds. Its working
 tree must also be clean, untracked files included. A gitlink whose `.git` entry is not a
 submodule's link into that directory is an embedded repository, and it always refuses, at any
-depth.
+depth. A prunable worktree never reaches this proof, since git run at a directory with no `.git`
+reads the repository around it.
 """
 
 from __future__ import annotations
@@ -169,7 +170,10 @@ def unlink_read_only(func: Callable[..., object], path: str, exc: BaseException)
 
 
 def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
-    """Delete each submodule's link and the worktree's `modules`, once `unsaved` found none.
+    """Delete the worktree's `modules`, then each submodule's link, once `unsaved` found none.
+
+    The links go last, so a delete that stops partway leaves them naming what is left, and a
+    rerun proves and clears the rest.
 
     The git-ignored entries a populated submodule's tree holds are named first, since the
     worktree's removal deletes them.
@@ -181,10 +185,11 @@ def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
         name = label(git, repo, path, modules)
         print(f"  clearing submodule {name}, clean and contained in its remote{note and ','}{note}")
     try:
-        for entry in gitlink_entries(path, gitlinks):
-            os.unlink(entry)
+        links = gitlink_entries(path, gitlinks)
         if os.path.isdir(modules):
             shutil.rmtree(modules, onexc=unlink_read_only)
+        for entry in links:
+            os.unlink(entry)
     except OSError as exc:
         raise CleanupUnread(
             f"the submodule repositories in {modules} were not cleared: {exc}"

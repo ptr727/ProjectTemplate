@@ -572,11 +572,13 @@ def cleanup_holds_submodule(path: str) -> bool:
     )
 
 
-def cleanup_submodule_kept(path: str, fetch: bool) -> str | None:
-    """Why the worktree at `path` stays for its submodules, or None where nothing would be lost."""
-    if not cleanup_holds_submodule(path):
+def cleanup_submodule_kept(w: Worktree, fetch: bool) -> str | None:
+    """Why `w` stays, or None: git at a prunable one would read the repository around it."""
+    if w.prunable:
+        return "its directory survives without its .git file" if os.path.isdir(w.path) else None
+    if not cleanup_holds_submodule(w.path):
         return None
-    why = modules.unsaved(cleanup_git, path, *cleanup_submodule_reads(path), fetch=fetch)
+    why = modules.unsaved(cleanup_git, w.path, *cleanup_submodule_reads(w.path), fetch=fetch)
     return why and f"it holds a submodule (submodules): {why}"
 
 
@@ -751,9 +753,7 @@ def cleanup_preflight(
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
             else f"its tree is gone, and {orphan} still holds its submodule repositories (submodules)"
             if w.prunable and (orphan := modules.orphaned(common, w.path))
-            else None
-            if w.prunable
-            else cleanup_submodule_kept(w.path, fetch)
+            else cleanup_submodule_kept(w, fetch)
         )
         if why is not None:
             raise CleanupRefused("WORKTREE_KEPT", f"{w.path}, {why}")
@@ -966,10 +966,9 @@ class CleanupSweep:
             else:
                 old.append(w)
         held = [w for w in stale if modules.orphaned(self.common, w.path) is not None]
-        for w in (w for w in old if w in held or held and os.path.isdir(w.path)):
-            why = "submodules" if w in held else "prune-held-by-submodules"
-            self.keep(why, f"prunable worktree entry {w.path}")
-        old = [w for w in old if w not in held and not (held and os.path.isdir(w.path))]
+        for w in (w for w in old if w in held):
+            self.keep("submodules", f"prunable worktree entry {w.path}")
+        old = [w for w in old if w not in held]
         if not old:
             return set()
         if not self.apply:
