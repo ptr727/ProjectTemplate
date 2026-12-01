@@ -1093,8 +1093,8 @@ def check_detail_forbidden(error: object) -> bool:
 
     The path ends at a `contexts` or `checkSuites` connection or at one of its nodes. A field
     deeper inside a node is left out, such as `workflowRun`. A token that can read checks can still
-    be refused that field, and it is no reason to read lean. `collect_attention` tolerates it as the
-    review gate does, by `workflow_run_error`.
+    be refused that field, and it is no reason to read lean. `collect_attention` tolerates any
+    per-field error there, of any type, as the review gate does, by `workflow_run_error`.
 
     `FULL_CHECKS` reads the head's checks as the review gate reads them. That needs a Checks read,
     which a fine-grained token cannot be granted, so a private repository answers FORBIDDEN there.
@@ -1267,7 +1267,8 @@ def collect_attention(
     forbidden node reads back null, so the reader's null check can raise after every error was
     tolerated. A null node counts as the token's only where a tolerated error says so.
 
-    A suite's `workflowRun` refused on a full page is tolerated as the review gate tolerates it.
+    A per-field error of any type on a suite's `workflowRun`, on a full page, is tolerated as the
+    review gate tolerates it.
     The pull request whose path the error runs through then has its checks grouped by suite rather
     than by workflow, and `unread` names it.
     Any other error still raises.
