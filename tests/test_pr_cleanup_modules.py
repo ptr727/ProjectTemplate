@@ -11,6 +11,8 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -99,6 +101,33 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertIn("holds files no submodule repository tracks", self.out.getvalue())
         self.assertFalse(self.deleted())
         self.assertTrue(Path(path, "deps", "lib", "vendored.txt").is_file())
+
+    def test_an_interrupted_clear_s_hand_step_followed_literally_finishes_it(self) -> None:
+        path, _, sub = self.populated()
+        Path(sub, "tracked.txt").write_text("content\n", encoding="utf-8")
+        run_git(sub, "add", "tracked.txt")
+        self.commit(sub, "library content")
+        run_git(sub, "push", os.path.join(self.root, "library"), "HEAD:refs/heads/pushed")
+        run_git(path, "add", "deps/lib")
+        tip = self.commit(path, "bump the library")
+        self.wire_merged(tip)
+        git_dir = os.path.realpath(run_git(path, "rev-parse", "--absolute-git-dir"))
+        modules = os.path.join(git_dir, "modules")
+
+        def held(target: str, **_: Any) -> None:
+            raise PermissionError("held by another process")
+
+        with mock.patch.object(pr_cleanup_modules.shutil, "rmtree", side_effect=held):
+            self.assertEqual(2, self.run_local())
+        out = self.out.getvalue()
+        self.assertIn(f"delete {modules} and each submodule's .git link in {path} by hand", out)
+        base.shutil.rmtree(modules)
+        os.remove(os.path.join(sub, ".git"))
+        run_git(self.primary, "worktree", "remove", path)
+        self.wire_merged(tip)
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assertFalse(os.path.exists(path))
+        self.assertNotIn(CLEANUP_BRANCH, self.branches())
 
     def test_a_deinitialized_submodule_whose_modules_directory_remains_is_removed(self) -> None:
         path, _, _ = self.populated()

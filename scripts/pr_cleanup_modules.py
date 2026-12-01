@@ -172,8 +172,8 @@ def unlink_read_only(func: Callable[..., object], path: str, exc: BaseException)
 def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
     """Delete the worktree's `modules`, then each submodule's link, once `unsaved` found none.
 
-    The links go last, so a delete that stops partway still names what is left. Every later run
-    then stops reading the half-deleted repositories, so the failure names the hand step.
+    A later run cannot read half-deleted repositories, and with the links gone their files are
+    ones no repository tracks. So a delete that stops partway names the hand step that finishes.
 
     The git-ignored entries a populated submodule's tree holds are named first, since the
     worktree's removal deletes them.
@@ -194,5 +194,5 @@ def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
         raise CleanupUnread(
             f"the submodule repositories in {modules} were not cleared: {exc}. They were proved,"
             f" so once nothing holds them, delete {modules} and each submodule's .git link in"
-            f" {path} by hand, then run cleanup again"
+            f" {path} by hand. Then run `git worktree remove {path}`, and run cleanup again"
         ) from exc

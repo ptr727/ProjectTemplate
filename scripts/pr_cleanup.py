@@ -955,8 +955,8 @@ class CleanupSweep:
         """Prune the entries whose directory is gone and whose record is old enough.
 
         While any prunable entry's git directory holds submodule repositories, that entry is kept.
-        `git worktree prune` cannot skip it, so the old entries then go on their own through `git
-        worktree remove`. Otherwise `git worktree prune` removes them, a `.git` file gone included.
+        `git worktree prune` cannot skip it, so the others go one at a time through `git worktree
+        remove`, keeping one whose directory outlived its `.git`. Otherwise `prune` removes them.
         """
         old = []
         for w in stale:
