@@ -1821,7 +1821,7 @@ class TokenLimitTests(unittest.TestCase):
             [(1, ["compile"])],
         )
         self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
-        self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
 
     def test_a_refused_workflow_run_marks_only_its_own_page(self) -> None:
         path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
@@ -1841,7 +1841,7 @@ class TokenLimitTests(unittest.TestCase):
             result, sent, _ = self.read(answers)
         self.assertEqual([self.lean_sent(a) for a in sent], [False, False])
         self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None])
-        self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
 
     def test_a_refused_workflow_run_marks_only_the_pull_request_it_names(self) -> None:
         path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
@@ -1868,7 +1868,7 @@ class TokenLimitTests(unittest.TestCase):
         with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
             result, _, _ = self.read([{"data": attention_page(prs), "errors": [error]}])
         self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [None, True])
-        self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
+        self.assertEqual(result["unread"], [bm.workflow_unread(2)])
 
     def test_a_refused_workflow_run_beside_forbidden_detail_reads_lean(self) -> None:
         path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")

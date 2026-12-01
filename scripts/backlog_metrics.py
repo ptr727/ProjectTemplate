@@ -1064,10 +1064,12 @@ CHECK_DETAIL_UNREAD = (
 )
 
 
-WORKFLOW_UNREAD = (
-    "a check suite's workflow run was unreadable, so that pull request's checks are grouped by"
-    " suite rather than by workflow"
-)
+def workflow_unread(number: object) -> str:
+    """The `unread` note for pull request `number`, whose check suite's workflow run was unread."""
+    return (
+        f"a check suite's workflow run on #{number} was unreadable, so its checks are grouped by"
+        " suite rather than by workflow"
+    )
 
 
 def errored_pull_request(error: object) -> int | None:
@@ -1260,7 +1262,7 @@ def collect_attention(
 
     A suite's `workflowRun` refused on a full page is tolerated as the review gate tolerates it.
     The pull request whose path the error runs through then has its checks grouped by suite rather
-    than by workflow, and `unread` says so. An error naming no pull request marks the whole page.
+    than by workflow, and `unread` names it.
     Any other error still raises.
     """
     lean = False
@@ -1327,10 +1329,10 @@ def collect_attention(
                     runs = head_runs(owner, name, pr.get("number"), oid, result["truncated"])
                     names = failing_workflows(state, runs, lambda run: run_jobs(owner, name, run))
             else:
-                keyless = bool(unkeyed & {index, None})
+                keyless = index in unkeyed
                 names = failing_checks({**pr, WORKFLOW_KEYS_UNAVAILABLE: True} if keyless else pr)
-                if keyless and WORKFLOW_UNREAD not in result["unread"]:
-                    result["unread"].append(WORKFLOW_UNREAD)
+                if keyless:
+                    result["unread"].append(workflow_unread(pr.get("number")))
                 if checks_truncated(dict(pr)):
                     result["truncated"].append(
                         f"checks of #{pr.get('number')} cut at {CHECKS_WINDOW}"
