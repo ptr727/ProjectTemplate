@@ -136,6 +136,12 @@ def build_argv(query: str, variables: dict[str, object]) -> list[str]:
     return argv
 
 
+def workflow_run_error(error: object) -> bool:
+    """True where the error is a per-field failure on `workflowRun` and nothing else."""
+    path = error.get("path") if isinstance(error, dict) else None
+    return isinstance(path, list) and bool(path) and path[-1] == "workflowRun"
+
+
 def request(
     query: str,
     variables: dict[str, object],

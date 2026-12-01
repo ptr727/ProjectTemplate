@@ -68,8 +68,23 @@ from typing import Any
 
 import pr_review_rounds as rounds
 import pr_review_side as side
-from gh_graphql import GraphQLError, NullNodeError, request, run_subprocess, said_absent, walk
-from pr_review_checks import CHECKS_WINDOW, check_nodes, checks_truncated, head_commit, utc_instant
+from gh_graphql import (
+    GraphQLError,
+    NullNodeError,
+    request,
+    run_subprocess,
+    said_absent,
+    walk,
+    workflow_run_error,
+)
+from pr_review_checks import (
+    CHECKS_WINDOW,
+    WORKFLOW_KEYS_UNAVAILABLE,
+    check_nodes,
+    checks_truncated,
+    head_commit,
+    utc_instant,
+)
 from pr_review_copilot import VOCABULARIES
 from pr_review_policy import BOTS, COMMANDS, POLICY_PATH, PolicyError, fetch
 
@@ -1056,12 +1071,30 @@ CHECK_DETAIL_UNREAD = (
 )
 
 
+def workflow_unread(number: object) -> str:
+    """The `unread` note for pull request `number`, whose check suite's workflow run was unread."""
+    return (
+        f"a check suite's workflow run on #{number} was unreadable, so that suite's check runs are"
+        " grouped by suite rather than by workflow"
+    )
+
+
+def errored_pull_request(error: object) -> int | None:
+    """The index on its page of the pull request an error's path runs through, or None."""
+    path = error.get("path") if isinstance(error, dict) else None
+    if not isinstance(path, list) or "pullRequests" not in path:
+        return None
+    at = path.index("pullRequests") + 2
+    return path[at] if len(path) > at and isinstance(path[at], int) else None
+
+
 def check_detail_forbidden(error: object) -> bool:
     """True where `error` is a FORBIDDEN on the head's check detail and nothing else.
 
     The path ends at a `contexts` or `checkSuites` connection or at one of its nodes. A field
     deeper inside a node is left out, such as `workflowRun`. A token that can read checks can still
-    be refused that field, and it is no reason to read lean.
+    be refused that field, and it is no reason to read lean. `collect_attention` tolerates any
+    per-field error there, of any type, as the review gate does, by `workflow_run_error`.
 
     `FULL_CHECKS` reads the head's checks as the review gate reads them. That needs a Checks read,
     which a fine-grained token cannot be granted, so a private repository answers FORBIDDEN there.
@@ -1232,24 +1265,35 @@ def collect_attention(
     `lean` says how the page in hand was read. A lean page's failing pull requests are named by
     `failing_workflows`. `unread` says what was not read. A
     forbidden node reads back null, so the reader's null check can raise after every error was
-    tolerated. A null node counts as the token's only where a tolerated error says so. Any other
-    error still raises.
+    tolerated. A null node counts as the token's only where a tolerated error says so.
+
+    A per-field error of any type on a suite's `workflowRun`, on a full page, is tolerated as the
+    review gate tolerates it.
+    The error's path names a pull request. There, an Actions suite whose workflow run went unread
+    has its check runs grouped by that suite rather than by workflow. `unread` names the pull
+    request.
+    Any other error still raises.
     """
     lean = False
+    unkeyed: set[object] = set()
 
     def fetch(after: str | None) -> dict:
-        nonlocal lean
+        nonlocal lean, unkeyed
         variables: dict[str, object] = {"owner": owner, "name": name}
         if after is not None:
             variables["after"] = after
         if not lean:
             forbidden: list[object] = []
+            runs: set[object] = set()
 
             def tolerate(error: object) -> bool:
                 if check_detail_forbidden(error):
                     forbidden.append(error)
-                    return True
-                return False
+                elif workflow_run_error(error):
+                    runs.add(errored_pull_request(error))
+                else:
+                    return False
+                return True
 
             try:
                 data = graphql(ATTENTION_QUERY, variables, tolerate)
@@ -1258,6 +1302,7 @@ def collect_attention(
                     raise
             else:
                 if not forbidden:
+                    unkeyed = runs
                     return data
             lean = True
         return graphql(ATTENTION_LEAN_QUERY, variables)
@@ -1278,7 +1323,7 @@ def collect_attention(
             branch = str((page.get(ref) or {}).get("name") or "")
             if branch and branch not in branches:
                 branches.append(branch)
-        for pr in page["pullRequests"].get("nodes") or []:
+        for index, pr in enumerate(page["pullRequests"].get("nodes") or []):
             if seen >= PR_CAP:
                 break
             seen += 1
@@ -1293,7 +1338,10 @@ def collect_attention(
                     runs = head_runs(owner, name, pr.get("number"), oid, result["truncated"])
                     names = failing_workflows(state, runs, lambda run: run_jobs(owner, name, run))
             else:
-                names = failing_checks(pr)
+                keyless = index in unkeyed
+                names = failing_checks({**pr, WORKFLOW_KEYS_UNAVAILABLE: True} if keyless else pr)
+                if keyless:
+                    result["unread"].append(workflow_unread(pr.get("number")))
                 if checks_truncated(dict(pr)):
                     result["truncated"].append(
                         f"checks of #{pr.get('number')} cut at {CHECKS_WINDOW}"

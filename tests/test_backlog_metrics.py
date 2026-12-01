@@ -1797,12 +1797,88 @@ class TokenLimitTests(unittest.TestCase):
     def test_a_forbidden_error_elsewhere_still_fails_the_read(self) -> None:
         for errors in (
             [forbidden("author")],
-            [forbidden("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")],
             [forbidden("checkSuites", "nodes", 0), {"type": "INTERNAL", "path": ["repository"]}],
             [{"message": "checkSuites went wrong", "path": ["checkSuites"]}],
         ):
             with self.subTest(errors=errors), self.assertRaises(bm.GhError):
                 self.read([{"data": attention_page([open_pr(1)]), "errors": errors}])
+
+    def test_an_unread_workflow_run_of_any_type_reads_full_and_marks_its_pull_request(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        page_ = attention_page([open_pr(1, check("compile", "FAILURE"))])
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            error = {**forbidden(*path), "type": "INTERNAL"}
+            result, sent, _ = self.read([{"data": page_, "errors": [error]}])
+        self.assertEqual([self.lean_sent(a) for a in sent], [False])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"])],
+        )
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
+
+    def test_an_unread_workflow_run_marks_only_its_own_page(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        first = attention_page([open_pr(1, check("compile", "FAILURE"))], more=True)
+        answers = [
+            {"data": first, "errors": [forbidden(*path)]},
+            {"data": attention_page([open_pr(2, check("lint", "FAILURE"))])},
+        ]
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, False])
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
+
+    def test_an_unread_workflow_run_marks_only_the_pull_request_it_names(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        on_second = [
+            "repository",
+            "pullRequests",
+            "nodes",
+            1,
+            "commits",
+            "nodes",
+            0,
+            "commit",
+            *path,
+        ]
+        error = {**forbidden(*path), "path": on_second}
+        prs = [open_pr(1, check("compile", "FAILURE")), open_pr(2, check("lint", "FAILURE"))]
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, _, _ = self.read([{"data": attention_page(prs), "errors": [error]}])
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [None, True])
+        self.assertEqual(result["unread"], [bm.workflow_unread(2)])
+
+    def test_an_unread_workflow_run_beside_forbidden_detail_reads_lean(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        full = self.forbidden_full_page()
+        full["errors"] = [*self.FULL_ERRORS, forbidden(*path)]
+        answers = [full, {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True])
+        self.assertEqual(result["unread"], [bm.CHECK_DETAIL_UNREAD])
 
     def test_a_null_node_with_no_error_still_fails_the_read(self) -> None:
         pr = open_pr(1)
