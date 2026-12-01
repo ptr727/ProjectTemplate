@@ -142,7 +142,7 @@ flowchart TD
     isgit -- yes --> deny4["DENY - requirement 4\n(fails closed for a\nprotected-default branch\nwith undeterminable rules)"]
     isgit -- no --> isprimary{"A mutating git op\ntargeting a primary\ncheckout, not exempt?"}
     isprimary -- yes --> deny6["DENY - requirement 6"]
-    isprimary -- no --> isblanket{"A blanket git add, or\na commit with -a or a\nsweeping or unread\npathspec, in a checkout\nwith an origin remote?"}
+    isprimary -- no --> isblanket{"A blanket git add or\nstage, or a commit with\n-a or a sweeping or unread\npathspec, not a dry run,\nin a checkout with\nan origin remote?"}
     isblanket -- yes --> deny11["DENY - requirement 11"]
     isblanket -- no --> iswait{"A while, until or\narithmetic-for loop\nthat sleeps, with no\narithmetic guard, no\nwhile read,\nand (no timeout, or a\nfork out of the timeout's\nreach)?"}
     iswait -- yes --> deny7["DENY - requirement 7"]
