@@ -136,11 +136,15 @@ Requirements 1 to 7 and 11 judge a command's text, read the way a simple lexer r
 
 ```mermaid
 flowchart TD
-    cmd["Tool call: a shell/git/gh command"] --> isgit{"A git operation\nthat bypasses a\nbranch rule\nor a bypass flag?"}
+    cmd["Tool call: a shell/git/gh command"] --> isbig{"A git or gh command\nwhose brace expansion\npasses 64 distinct or\n1024 words in all?"}
+    isbig -- yes --> denybig["DENY - too large\nto read"]
+    isbig -- no --> isgit{"A git operation\nthat bypasses a\nbranch rule\nor a bypass flag?"}
     isgit -- yes --> deny4["DENY - requirement 4\n(fails closed for a\nprotected-default branch\nwith undeterminable rules)"]
     isgit -- no --> isprimary{"A mutating git op\ntargeting a primary\ncheckout, not exempt?"}
     isprimary -- yes --> deny6["DENY - requirement 6"]
-    isprimary -- no --> iswait{"A while, until or\narithmetic-for loop\nthat sleeps, with no\narithmetic guard, no\nwhile read,\nand (no timeout, or a\nfork out of the timeout's\nreach)?"}
+    isprimary -- no --> isblanket{"A blanket git add or\nstage, or a commit with\n-a or a sweeping or unread\npathspec, not a dry run,\nin a checkout with\nan origin remote?"}
+    isblanket -- yes --> deny11["DENY - requirement 11"]
+    isblanket -- no --> iswait{"A while, until or\narithmetic-for loop\nthat sleeps, with no\narithmetic guard, no\nwhile read,\nand (no timeout, or a\nfork out of the timeout's\nreach)?"}
     iswait -- yes --> deny7["DENY - requirement 7"]
     iswait -- no --> isghwrite{"A GitHub-write\ncommand at all?"}
     isghwrite -- no --> allow["ALLOW"]
