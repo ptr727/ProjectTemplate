@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pr_cleanup_clear
 import pr_cleanup_modules
 import test_pr_cleanup as base
 from test_pr_cleanup import CLEANUP_BRANCH, run_git
@@ -117,13 +118,16 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         def held(target: str, **_: Any) -> None:
             raise PermissionError("held by another process")
 
-        with mock.patch.object(pr_cleanup_modules.shutil, "rmtree", side_effect=held):
+        with mock.patch.object(pr_cleanup_clear.shutil, "rmtree", side_effect=held):
             self.assertEqual(2, self.run_local())
         out = self.out.getvalue()
-        self.assertIn(f"delete {modules} and each submodule's .git link in {path} by hand", out)
+        self.assertIn(
+            f"the maintainer deletes {modules} and each submodule's .git link in {path} by hand",
+            out,
+        )
         common = os.path.dirname(os.path.dirname(git_dir))
         self.assertIn(f'`git -C "{common}" worktree remove "{path}"`', out)
-        base.shutil.rmtree(modules, onexc=pr_cleanup_modules.unlink_read_only)
+        base.shutil.rmtree(modules, onexc=pr_cleanup_clear.unlink_read_only)
         os.remove(os.path.join(sub, ".git"))
         run_git(common, "worktree", "remove", path)
         self.wire_merged(tip)
@@ -420,7 +424,15 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(nested, "add", "task.txt")
         self.commit(nested, "task work")
         run_git(nested, "push", "origin", "task-work")
-        run_git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--recursive")
+        run_git(
+            path,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--checkout",
+            "--recursive",
+        )
         self.wire_merged(tip)
         self.out.truncate(0)
         self.out.seek(0)
@@ -481,10 +493,10 @@ class TestSubmoduleRepositories(unittest.TestCase):
         locked = root / "object"
         locked.write_text("x", encoding="utf-8")
         locked.chmod(0o444)
-        pr_cleanup_modules.unlink_read_only(os.unlink, str(locked), PermissionError())
+        pr_cleanup_clear.unlink_read_only(os.unlink, str(locked), PermissionError())
         self.assertFalse(locked.exists())
         with self.assertRaises(OSError):
-            pr_cleanup_modules.unlink_read_only(os.rmdir, str(root), OSError("busy"))
+            pr_cleanup_clear.unlink_read_only(os.rmdir, str(root), OSError("busy"))
 
     def test_a_nested_repository_is_listed_after_its_parent(self) -> None:
         root = Path(self.enterContext(base.tempfile.TemporaryDirectory()))

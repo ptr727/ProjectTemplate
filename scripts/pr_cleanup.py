@@ -65,6 +65,7 @@ from typing import Any, NamedTuple
 
 import gh_graphql as shared
 import handoff
+import pr_cleanup_clear as clearing
 import pr_cleanup_modules as modules
 import pr_cleanup_tree as tree
 import pr_review as core
@@ -556,17 +557,11 @@ def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     return modules.tree_status(cleanup_git, path, untracked)
 
 
-def cleanup_submodule_reads(path: str) -> tuple[str, str]:
-    """The worktree at `path`'s git directory and its `git ls-files -s -z` listing."""
-    git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
-    return os.path.realpath(git_dir), cleanup_git(path, "ls-files", "-s", "-z").stdout
-
-
 def cleanup_holds_submodule(path: str) -> bool:
     """Whether `worktree remove` would refuse `path` for a submodule, or lose a gitlink's files."""
     if not os.path.isdir(path):
         return False
-    git_dir, gitlinks = cleanup_submodule_reads(path)
+    git_dir, gitlinks = modules.reads(cleanup_git, path)
     return tree.holds_submodule(path, git_dir, gitlinks) or bool(
         modules.loose_gitlink(path, gitlinks)
     )
@@ -578,7 +573,7 @@ def cleanup_submodule_kept(w: Worktree, fetch: bool) -> str | None:
         return "its directory survives without its .git file" if os.path.isdir(w.path) else None
     if not cleanup_holds_submodule(w.path):
         return None
-    why = modules.unsaved(cleanup_git, w.path, *cleanup_submodule_reads(w.path), fetch=fetch)
+    why = modules.unsaved(cleanup_git, w.path, *modules.reads(cleanup_git, w.path), fetch=fetch)
     return why and f"it holds a submodule (submodules): {why}"
 
 
@@ -787,7 +782,7 @@ def cleanup_local(primary: str, branch: str, head: str) -> int:
         raise CleanupRefused(exc.status, f"nothing local was removed: {exc}") from exc
     for w in linked:
         if not w.prunable and cleanup_holds_submodule(w.path):
-            modules.clear(cleanup_git, w.path, *cleanup_submodule_reads(w.path))
+            clearing.clear(cleanup_git, w.path, *modules.reads(cleanup_git, w.path))
         cleanup_remove_worktree(primary, w.path)
         print(f"  removed worktree {w.path}")
     if tip is None:
@@ -979,7 +974,9 @@ class CleanupSweep:
         expire = f"{int(self.min_age * 3600)}.seconds.ago"
         try:
             for w in old if held else []:
-                cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
+                proc = cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
+                if proc.returncode:
+                    print(f"  git kept {w.path}: {proc.stderr.strip()}")
             if not held:
                 cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
             left = {w.path for w in cleanup_worktrees(self.primary)}
@@ -989,7 +986,7 @@ class CleanupSweep:
         for w in old:
             if w.path in left:
                 self.problems += 1
-                print(f"unread prunable worktree entry {w.path} is still listed after the prune")
+                print(f"unread prunable worktree entry {w.path} is still listed after its removal")
             else:
                 print(f"removed prunable worktree entry {w.path}")
         return {w.path for w in old if w.path not in left}
