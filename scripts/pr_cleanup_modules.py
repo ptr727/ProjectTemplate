@@ -1,4 +1,4 @@
-"""Whether a worktree git keeps for a submodule can go with nothing lost, and its clearing.
+"""Whether a worktree git keeps for a submodule can go with nothing lost.
 
 This is a library module and has no command line. git's own `worktree remove` refuses a worktree
 whose git directory holds a `modules` directory, and `git submodule deinit` keeps that directory.
@@ -25,16 +25,20 @@ def reads(git: Git, path: str) -> tuple[str, str]:
     return os.path.realpath(git_dir), git(path, "ls-files", "-s", "-z").stdout
 
 
+OS_METADATA = frozenset((".git", ".DS_Store", "Thumbs.db", "desktop.ini"))
+
+
 def loose_gitlink(tree: str, gitlinks: str) -> str | None:
     """The first gitlink path in `tree` holding files with no `.git` entry beside them, or None.
 
-    No repository tracks such files, so no status lists them, and the removal deletes them.
+    No repository tracks such files, so no status lists them, and the removal deletes them. The
+    folder metadata a file manager writes, such as `.DS_Store`, is not work.
     """
     for gitlink in gitlink_paths(gitlinks):
         full = os.path.normpath(os.path.join(tree, gitlink))
         if os.path.exists(os.path.join(full, ".git")) or not os.path.isdir(full):
             continue
-        if any(name != ".git" for name in os.listdir(full)):
+        if any(name not in OS_METADATA for name in os.listdir(full)):
             return full
     return None
 

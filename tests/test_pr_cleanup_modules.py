@@ -93,6 +93,14 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assert_kept(path, tip, f"{sub} holds files no submodule repository tracks")
         self.assertTrue(Path(sub, "vendored.txt").is_file())
 
+    def test_folder_metadata_in_a_never_initialized_submodule_s_path_is_not_work(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        tip = self.add_submodule(path, populated=False)
+        Path(path, "deps", "lib", ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+        self.wire_merged(tip)
+        self.assertEqual(0, self.run_local(), self.out.getvalue())
+        self.assertFalse(os.path.exists(path))
+
     def test_files_in_a_never_initialized_submodule_s_path_keep_the_worktree(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         tip = self.add_submodule(path, populated=False)
@@ -292,9 +300,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         base.shutil.rmtree(path)
         self.assertEqual(1, self.run_local())
         out = self.out.getvalue()
-        self.assertIn(
-            f"its tree is gone, and {modules} still holds its submodule repositories", out
-        )
+        self.assertIn(f"it is prunable, and {modules} still holds its submodule repositories", out)
         self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(modules))
 

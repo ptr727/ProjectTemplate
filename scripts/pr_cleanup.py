@@ -746,7 +746,7 @@ def cleanup_preflight(
             if cleanup_in_progress(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
-            else f"its tree is gone, and {orphan} still holds its submodule repositories (submodules)"
+            else f"it is prunable, and {orphan} still holds its submodule repositories (submodules)"
             if w.prunable and (orphan := modules.orphaned(common, w.path))
             else cleanup_submodule_kept(w, fetch)
         )
