@@ -74,12 +74,12 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         path, tip, sub = self.populated()
         run_git(sub, "checkout", "--detach")
         lost = self.commit(sub, "noted work")
-        run_git(sub, "update-ref", "refs/original/kept", lost)
+        run_git(sub, "update-ref", "refs/notes/kept", lost)
         run_git(sub, "checkout", "--detach", "HEAD~1")
         run_git(sub, "reflog", "expire", "--expire=now", "--all")
         self.assertEqual(1, self.run_local())
         self.assert_kept(
-            path, tip, f"submodule deps/lib holds {lost}, reached from refs/original/kept"
+            path, tip, f"submodule deps/lib holds {lost}, reached from refs/notes/kept"
         )
 
     def test_files_left_in_a_deinitialized_submodule_s_path_keep_the_worktree(self) -> None:

@@ -966,9 +966,10 @@ class CleanupSweep:
             else:
                 old.append(w)
         held = [w for w in stale if modules.orphaned(self.common, w.path) is not None]
-        for w in (w for w in old if w in held):
-            self.keep("submodules", f"prunable worktree entry {w.path}")
-        old = [w for w in old if w not in held]
+        skip = [w for w in old if w in held or held and os.path.isdir(w.path)]
+        for w in skip:
+            self.keep("submodules" if w in held else "no-git-file", f"prunable worktree {w.path}")
+        old = [w for w in old if w not in skip]
         if not old:
             return set()
         if not self.apply:
