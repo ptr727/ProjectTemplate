@@ -7,10 +7,10 @@ It prints a deny decision with a reason when the command matches a requirement i
 
 It bounds a good-faith agent's mistake rather than an adversary, and it is not a sandbox. One
 simple lexer reads the command, and a requirement denies only the shape it names where that shape
-appears plainly. A shape the lexer does not read is allowed, except where a requirement fails
-closed. Requirements 4 and 11 each do so in a case they name. A git or gh brace expansion too large
-to read is denied as well. The README "Requirements" section is the spec this implements, and its
-"Why This Exists" section states the threat model.
+appears plainly. A shape the lexer does not read is allowed, except where a requirement says it
+fails closed. A git or gh brace expansion too large to read is denied as well. The README
+"Requirements" section is the spec this implements, and its "Why This Exists" section states the
+threat model.
 
 The denied shapes, numbered as the README numbers them:
 
