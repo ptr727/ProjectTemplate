@@ -1971,7 +1971,7 @@ _RULE_SETS: dict[str, dict[str, set[str] | None]] = {
 }
 _PUSH_CASES: list[tuple[str, dict[str, set[str] | None], str, str, str]] = [
     (c, _RULE_SETS[k], b, w, s)
-    for w, s, k, b, c in (x.split(":", 4) for x in "".join(_PUSH_PACKED).split("|"))
+    for w, s, k, b, c in (x.split(":", 4) for x in _PUSH_PACKED.split("|"))
 ] + [(_COMMIT_THEN_PUSH, _RULES, "feature/x", "deny", "R4")]
 
 _IN_PLACE_GROUPS: list[tuple[str | None, str | tuple[str, ...]]] = [
@@ -2332,7 +2332,7 @@ _PUSH_UNREAD_RULES_CASES: list[tuple[str, dict[str, set[str]] | None, str]] = [
         {k: {"pull_request"} for k in r.split(",") if k != "-"},
         w,
     )
-    for c, r, w in (x.split(" => ") for x in "".join(_PUSH_UNREAD_PACKED).split("|"))
+    for c, r, w in _rows(_PUSH_UNREAD_PACKED, "@")
 ]
 
 

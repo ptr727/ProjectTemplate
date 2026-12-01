@@ -136,7 +136,9 @@ Requirements 1 to 7 and 11 judge a command's text, read the way a simple lexer r
 
 ```mermaid
 flowchart TD
-    cmd["Tool call: a shell/git/gh command"] --> isgit{"A git operation\nthat bypasses a\nbranch rule\nor a bypass flag?"}
+    cmd["Tool call: a shell/git/gh command"] --> isbig{"A git or gh command\nwhose brace expansion\npasses 64 distinct or\n1024 words in all?"}
+    isbig -- yes --> denybig["DENY - too large\nto read"]
+    isbig -- no --> isgit{"A git operation\nthat bypasses a\nbranch rule\nor a bypass flag?"}
     isgit -- yes --> deny4["DENY - requirement 4\n(fails closed for a\nprotected-default branch\nwith undeterminable rules)"]
     isgit -- no --> isprimary{"A mutating git op\ntargeting a primary\ncheckout, not exempt?"}
     isprimary -- yes --> deny6["DENY - requirement 6"]
