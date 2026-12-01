@@ -68,7 +68,15 @@ from typing import Any
 
 import pr_review_rounds as rounds
 import pr_review_side as side
-from gh_graphql import GraphQLError, NullNodeError, request, run_subprocess, said_absent, walk
+from gh_graphql import (
+    GraphQLError,
+    NullNodeError,
+    request,
+    run_subprocess,
+    said_absent,
+    walk,
+    workflow_run_error,
+)
 from pr_review_checks import (
     CHECKS_WINDOW,
     WORKFLOW_KEYS_UNAVAILABLE,
@@ -76,7 +84,6 @@ from pr_review_checks import (
     checks_truncated,
     head_commit,
     utc_instant,
-    workflow_run_error,
 )
 from pr_review_copilot import VOCABULARIES
 from pr_review_policy import BOTS, COMMANDS, POLICY_PATH, PolicyError, fetch

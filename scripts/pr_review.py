@@ -270,7 +270,6 @@ from pr_review_checks import (
     checks_settling,
     checks_stuck,
     held_checks_open,
-    workflow_run_error,
 )
 from pr_review_copilot import has_prose
 from pr_review_digest import digest_refusal, render, run_log_reading
@@ -525,7 +524,7 @@ def gh_graphql(query: str, **variables) -> dict:
 
     def send() -> shared.Response | shared.NullNodeError:
         try:
-            return shared.request(query, variables, tolerate=workflow_run_error)
+            return shared.request(query, variables, tolerate=shared.workflow_run_error)
         except shared.NullNodeError as exc:
             return exc
         except shared.GraphQLError as exc:
