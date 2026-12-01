@@ -7,10 +7,10 @@ It prints a deny decision with a reason when the command matches a requirement i
 
 It bounds a good-faith agent's mistake rather than an adversary, and it is not a sandbox. One
 simple lexer reads the command, and a requirement denies only the shape it names where that shape
-appears plainly. A shape the lexer does not read is allowed, with two exceptions that deny. One is
-a push to a protected-by-default branch whose live rules cannot be read. The other is a git or gh
-brace expansion too large to read. The README "Requirements" section is the spec this implements,
-and its "Why This Exists" section states the threat model.
+appears plainly. A shape the lexer does not read is allowed, except where a requirement fails
+closed. Requirements 4 and 11 each do so in a case they name. A git or gh brace expansion too large
+to read is denied as well. The README "Requirements" section is the spec this implements, and its
+"Why This Exists" section states the threat model.
 
 The denied shapes, numbered as the README numbers them:
 
@@ -1829,7 +1829,7 @@ _CASES_PACKED = (
     "|deny:4582:declare -x GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x"
     "|deny:4582:typeset -gx HOME=/tmp/x; git commit -m x"
     "|deny:4582:declare HOME=/tmp/x; git commit -m x"
-    "|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
+    "|allow:4582:env -X HOME declare HOME=/tmp/x; git commit -m x|deny:4582:readonly HOME=/tmp/x; git commit -m x|deny:4514:git commit -m{,} --no-verify"
     "|deny:4514:git commit -m{,} -a|deny:4514:git commit -m{,} -n"
     "|deny:4514:git status a{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}|deny:4514:git status {1..65}|deny:4514:git status {+1..65}"
     '|allow:4514:git status {1..64}|allow:4514:for i in {1..100}; do echo "$i"; done'

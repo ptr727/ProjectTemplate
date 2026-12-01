@@ -1823,6 +1823,35 @@ class TokenLimitTests(unittest.TestCase):
         self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
         self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
 
+    def test_a_refused_workflow_run_marks_only_its_own_page(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        first = attention_page([open_pr(1, check("compile", "FAILURE"))], more=True)
+        answers = [
+            {"data": first, "errors": [forbidden(*path)]},
+            {"data": attention_page([open_pr(2, check("lint", "FAILURE"))])},
+        ]
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, False])
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None])
+        self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
+
+    def test_a_refused_workflow_run_beside_forbidden_detail_reads_lean(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        full = self.forbidden_full_page()
+        full["errors"] = [*self.FULL_ERRORS, forbidden(*path)]
+        answers = [full, {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True])
+        self.assertEqual(result["unread"], [bm.CHECK_DETAIL_UNREAD])
+
     def test_a_null_node_with_no_error_still_fails_the_read(self) -> None:
         pr = open_pr(1)
         pr["commits"]["nodes"][0]["commit"]["checkSuites"] = {"nodes": [None]}  # type: ignore[index]

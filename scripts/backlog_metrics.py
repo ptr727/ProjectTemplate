@@ -1065,8 +1065,8 @@ CHECK_DETAIL_UNREAD = (
 
 
 WORKFLOW_UNREAD = (
-    "a check suite's workflow run was unreadable under this token, so those checks are grouped by"
-    " suite rather than by workflow"
+    "a check suite's workflow run was unreadable, so those checks are grouped by suite rather than"
+    " by workflow"
 )
 
 
@@ -1260,7 +1260,6 @@ def collect_attention(
         variables: dict[str, object] = {"owner": owner, "name": name}
         if after is not None:
             variables["after"] = after
-        unkeyed = False
         if not lean:
             forbidden: list[object] = []
             runs: list[object] = []
