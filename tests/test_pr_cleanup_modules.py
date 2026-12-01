@@ -122,7 +122,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         out = self.out.getvalue()
         self.assertIn(f"delete {modules} and each submodule's .git link in {path} by hand", out)
         common = os.path.dirname(os.path.dirname(git_dir))
-        self.assertIn(f"`git -C {common} worktree remove {path}`", out)
+        self.assertIn(f'`git -C "{common}" worktree remove "{path}"`', out)
         base.shutil.rmtree(modules, onexc=pr_cleanup_modules.unlink_read_only)
         os.remove(os.path.join(sub, ".git"))
         run_git(common, "worktree", "remove", path)
