@@ -1065,9 +1065,18 @@ CHECK_DETAIL_UNREAD = (
 
 
 WORKFLOW_UNREAD = (
-    "a check suite's workflow run was unreadable, so those checks are grouped by suite rather than"
-    " by workflow"
+    "a check suite's workflow run was unreadable, so that pull request's checks are grouped by"
+    " suite rather than by workflow"
 )
+
+
+def errored_pull_request(error: object) -> int | None:
+    """The index on its page of the pull request an error's path runs through, or None."""
+    path = error.get("path") if isinstance(error, dict) else None
+    if not isinstance(path, list) or "pullRequests" not in path:
+        return None
+    at = path.index("pullRequests") + 2
+    return path[at] if len(path) > at and isinstance(path[at], int) else None
 
 
 def check_detail_forbidden(error: object) -> bool:
@@ -1250,10 +1259,12 @@ def collect_attention(
     tolerated. A null node counts as the token's only where a tolerated error says so.
 
     A suite's `workflowRun` refused on a full page is tolerated as the review gate tolerates it.
-    That page's checks are then grouped by suite rather than by workflow, and `unread` says so. Any
-    other error still raises.
+    The pull request whose path the error runs through then has its checks grouped by suite rather
+    than by workflow, and `unread` says so. An error naming no pull request marks the whole page.
+    Any other error still raises.
     """
-    lean = unkeyed = False
+    lean = False
+    unkeyed: set[object] = set()
 
     def fetch(after: str | None) -> dict:
         nonlocal lean, unkeyed
@@ -1262,13 +1273,13 @@ def collect_attention(
             variables["after"] = after
         if not lean:
             forbidden: list[object] = []
-            runs: list[object] = []
+            runs: set[object] = set()
 
             def tolerate(error: object) -> bool:
                 if check_detail_forbidden(error):
                     forbidden.append(error)
                 elif workflow_run_error(error):
-                    runs.append(error)
+                    runs.add(errored_pull_request(error))
                 else:
                     return False
                 return True
@@ -1280,7 +1291,7 @@ def collect_attention(
                     raise
             else:
                 if not forbidden:
-                    unkeyed = bool(runs)
+                    unkeyed = runs
                     return data
             lean = True
         return graphql(ATTENTION_LEAN_QUERY, variables)
@@ -1301,7 +1312,7 @@ def collect_attention(
             branch = str((page.get(ref) or {}).get("name") or "")
             if branch and branch not in branches:
                 branches.append(branch)
-        for pr in page["pullRequests"].get("nodes") or []:
+        for index, pr in enumerate(page["pullRequests"].get("nodes") or []):
             if seen >= PR_CAP:
                 break
             seen += 1
@@ -1316,8 +1327,9 @@ def collect_attention(
                     runs = head_runs(owner, name, pr.get("number"), oid, result["truncated"])
                     names = failing_workflows(state, runs, lambda run: run_jobs(owner, name, run))
             else:
-                names = failing_checks({**pr, WORKFLOW_KEYS_UNAVAILABLE: True} if unkeyed else pr)
-                if unkeyed and WORKFLOW_UNREAD not in result["unread"]:
+                keyless = bool(unkeyed & {index, None})
+                names = failing_checks({**pr, WORKFLOW_KEYS_UNAVAILABLE: True} if keyless else pr)
+                if keyless and WORKFLOW_UNREAD not in result["unread"]:
                     result["unread"].append(WORKFLOW_UNREAD)
                 if checks_truncated(dict(pr)):
                     result["truncated"].append(
