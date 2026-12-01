@@ -194,5 +194,6 @@ def clear(git: Git, path: str, git_dir: str, gitlinks: str) -> None:
         raise CleanupUnread(
             f"the submodule repositories in {modules} were not cleared: {exc}. They were proved,"
             f" so once nothing holds them, delete {modules} and each submodule's .git link in"
-            f" {path} by hand. Then run `git worktree remove {path}`, and run cleanup again"
+            f" {path} by hand. Then run `git -C {os.path.dirname(os.path.dirname(git_dir))} worktree"
+            f" remove {path}`, and run cleanup again"
         ) from exc
