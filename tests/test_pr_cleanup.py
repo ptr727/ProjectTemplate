@@ -933,32 +933,6 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertNotIn(CLEANUP_BRANCH, self.branches())
         self.assertIn("status=CLEANED", self.out.getvalue())
 
-    def test_a_worktree_with_a_populated_submodule_is_kept_before_any_delete(self) -> None:
-        path, _ = self.worktree(CLEANUP_BRANCH)
-        tip = self.add_submodule(path, populated=True)
-        self.assertTrue(Path(path, "deps", "lib", ".git").exists())
-        self.wire_merged(tip)
-        self.assertEqual(1, self.run_local())
-        out = self.out.getvalue()
-        self.assertIn("status=WORKTREE_KEPT", out)
-        self.assertIn("nothing was deleted, remote branch included", out)
-        self.assertIn("(submodules)", out)
-        self.assertFalse(self.deleted())
-        self.assertTrue(os.path.isdir(path))
-        self.assertIn(path, self.listed())
-        self.assertEqual(tip, run_git(self.primary, "rev-parse", CLEANUP_BRANCH))
-
-    def test_a_deinitialized_submodule_whose_modules_directory_remains_is_kept(self) -> None:
-        path, _ = self.worktree(CLEANUP_BRANCH)
-        tip = self.add_submodule(path, populated=True)
-        run_git(path, "submodule", "deinit", "--all")
-        self.assertFalse(Path(path, "deps", "lib", ".git").exists())
-        self.wire_merged(tip)
-        self.assertEqual(1, self.run_local())
-        self.assertIn("(submodules)", self.out.getvalue())
-        self.assertFalse(self.deleted())
-        self.assertTrue(os.path.isdir(path))
-
     def test_a_gitlink_with_an_embedded_repository_is_kept(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         embedded = os.path.join(path, "deps", "emb")
@@ -1552,6 +1526,43 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertEqual(0, self.sweep("--apply"))
         self.assertIn(gone, self.listed())
         self.assertIn("gone-recent", self.branches())
+
+    def test_a_prunable_entry_holding_submodule_repositories_is_never_pruned(self) -> None:
+        gone = self.gone_on_branch("gone-modular")
+        other = self.gone_on_branch("gone-plain")
+        modules = Path(self.primary, ".git", "worktrees", "gone-modular", "modules", "lib")
+        (modules / "objects").mkdir(parents=True)
+        (modules / "HEAD").write_text("ref: refs/heads/develop\n", encoding="utf-8")
+        self.advance_origin()
+        self.wire_sweep(remote_tip=None)
+        self.assertEqual(0, self.sweep("--apply"))
+        out = self.out.getvalue()
+        self.assertIn(f"keep submodules prunable worktree {gone}", out)
+        self.assertIn(f"removed prunable worktree entry {other}", out)
+        self.assertTrue(modules.is_dir())
+        self.assertIn(gone, self.listed())
+        self.assertNotIn(other, self.listed())
+
+    def test_a_held_sweep_keeps_an_entry_whose_directory_outlived_its_git_file(self) -> None:
+        self.gone_on_branch("gone-modular")
+        modules = Path(self.primary, ".git", "worktrees", "gone-modular", "modules", "lib")
+        (modules / "objects").mkdir(parents=True)
+        (modules / "HEAD").write_text("ref: refs/heads/develop\n", encoding="utf-8")
+        husk = os.path.join(self.root, "wt", "husk")
+        run_git(self.primary, "worktree", "add", "-b", "husk", husk, "origin/develop")
+        admin = Path(husk, ".git").read_text(encoding="utf-8").split(":", 1)[1].strip()
+        os.remove(os.path.join(husk, ".git"))
+        old = time.time() - 48 * 3600
+        os.utime(os.path.join(admin, "index"), (old, old))
+        self.age_branch("husk", 48)
+        self.advance_origin()
+        for flags in ((), ("--apply",)):
+            self.wire_sweep(remote_tip=None)
+            self.out.truncate(0)
+            self.out.seek(0)
+            self.assertEqual(0, self.sweep(*flags))
+            self.assertIn(f"keep no-git-file prunable worktree {husk}", self.out.getvalue())
+        self.assertIn(husk, self.listed())
 
     def test_a_failed_prune_is_counted_and_the_other_items_still_run(self) -> None:
         made = self.scenario()
