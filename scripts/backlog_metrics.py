@@ -1074,8 +1074,8 @@ CHECK_DETAIL_UNREAD = (
 def workflow_unread(number: object) -> str:
     """The `unread` note for pull request `number`, whose check suite's workflow run was unread."""
     return (
-        f"a check suite's workflow run on #{number} was unreadable, so its checks are grouped by"
-        " suite rather than by workflow"
+        f"a check suite's workflow run on #{number} was unreadable, so that suite's check runs are"
+        " grouped by suite rather than by workflow"
     )
 
 
@@ -1269,8 +1269,9 @@ def collect_attention(
 
     A per-field error of any type on a suite's `workflowRun`, on a full page, is tolerated as the
     review gate tolerates it.
-    The pull request whose path the error runs through then has its checks grouped by suite rather
-    than by workflow, and `unread` names it.
+    The error's path names a pull request. There, an Actions suite whose workflow run went unread
+    has its check runs grouped by that suite rather than by workflow. `unread` names the pull
+    request.
     Any other error still raises.
     """
     lean = False
