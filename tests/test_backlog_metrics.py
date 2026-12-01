@@ -1797,12 +1797,31 @@ class TokenLimitTests(unittest.TestCase):
     def test_a_forbidden_error_elsewhere_still_fails_the_read(self) -> None:
         for errors in (
             [forbidden("author")],
-            [forbidden("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")],
             [forbidden("checkSuites", "nodes", 0), {"type": "INTERNAL", "path": ["repository"]}],
             [{"message": "checkSuites went wrong", "path": ["checkSuites"]}],
         ):
             with self.subTest(errors=errors), self.assertRaises(bm.GhError):
                 self.read([{"data": attention_page([open_pr(1)]), "errors": errors}])
+
+    def test_a_refused_workflow_run_reads_full_and_groups_checks_by_suite(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        page_ = attention_page([open_pr(1, check("compile", "FAILURE"))])
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, sent, _ = self.read([{"data": page_, "errors": [forbidden(*path)]}])
+        self.assertEqual([self.lean_sent(a) for a in sent], [False])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"])],
+        )
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
+        self.assertEqual(result["unread"], [bm.WORKFLOW_UNREAD])
 
     def test_a_null_node_with_no_error_still_fails_the_read(self) -> None:
         pr = open_pr(1)

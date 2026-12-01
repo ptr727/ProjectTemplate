@@ -72,6 +72,12 @@ def head_commit(pr: dict) -> dict:
     return next((c.get("commit") or {} for c in nodes if commit_oid(c) == head), {})
 
 
+def workflow_run_error(error: object) -> bool:
+    """True where the error is a per-field failure on `workflowRun` and nothing else."""
+    path = error.get("path") if isinstance(error, dict) else None
+    return isinstance(path, list) and bool(path) and path[-1] == "workflowRun"
+
+
 def unkeyed_actions_suite(pr: dict, suite: dict) -> bool:
     """True where `suite` is an Actions suite whose workflow run this read could not key it by."""
     return (

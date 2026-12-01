@@ -7,10 +7,10 @@ It prints a deny decision with a reason when the command matches a requirement i
 
 It bounds a good-faith agent's mistake rather than an adversary, and it is not a sandbox. One
 simple lexer reads the command, and a requirement denies only the shape it names where that shape
-appears plainly. A shape the lexer does not read is allowed. The one exception is a push to a
-protected-by-default branch whose live rules cannot be read, which is denied. The README
-"Requirements" section is the spec this implements, and its "Why This Exists" section states the
-threat model.
+appears plainly. A shape the lexer does not read is allowed, with two exceptions that deny. One is
+a push to a protected-by-default branch whose live rules cannot be read. The other is a git or gh
+brace expansion too large to read. The README "Requirements" section is the spec this implements,
+and its "Why This Exists" section states the threat model.
 
 The denied shapes, numbered as the README numbers them:
 
@@ -162,8 +162,8 @@ _ENV_LONG = {
     "split-string": "S",
     "unset": "u",
 }
-_ENV_VALUE_LETTERS = frozenset("aCPSu")
-_ENV_FLAG_LETTERS = frozenset("0iv")
+_ENV_VALUE_LETTERS, _ENV_FLAG_LETTERS = frozenset("aCPSu"), frozenset("0iv")
+_DECLARERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
 _HOME_PREFIX = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|\\|$)")
 
 _MSYS_DRIVE_PATHS = os.name == "nt"
@@ -673,7 +673,7 @@ def _read(
         for n, launch in enumerate(_launches(words)):
             argv = launch.argv
             name = _base(argv[0]) if argv else ""
-            if n and name in ("", "export", "cd", "pushd", "popd"):
+            if n and (name in ("", "cd", "pushd", "popd") or name in _DECLARERS):
                 continue
             if not argv:
                 env.update(assigns)
@@ -685,7 +685,7 @@ def _read(
             where = _moved(cwd, launch.chdirs)
             unread = undetermined or launch.undetermined
             silenced = quiet or _discards(seg.redirs) or _forced(segs, k)
-            if name in ("export", "declare", "typeset", "readonly", "local"):
+            if name in _DECLARERS:
                 env.update((m[1], m[2]) for a in argv[1:] if (m := _ASSIGN.match(a)))
             elif name in ("cd", "pushd"):
                 cwd = _cd(cwd, argv[1:])

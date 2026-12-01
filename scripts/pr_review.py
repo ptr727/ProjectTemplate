@@ -270,6 +270,7 @@ from pr_review_checks import (
     checks_settling,
     checks_stuck,
     held_checks_open,
+    workflow_run_error,
 )
 from pr_review_copilot import has_prose
 from pr_review_digest import digest_refusal, render, run_log_reading
@@ -524,7 +525,7 @@ def gh_graphql(query: str, **variables) -> dict:
 
     def send() -> shared.Response | shared.NullNodeError:
         try:
-            return shared.request(query, variables, tolerate=_is_workflow_run_error)
+            return shared.request(query, variables, tolerate=workflow_run_error)
         except shared.NullNodeError as exc:
             return exc
         except shared.GraphQLError as exc:
@@ -542,12 +543,6 @@ def gh_graphql(query: str, **variables) -> dict:
         sys.stderr.write("gh graphql: workflowRun unreadable, checks are not deduped by workflow\n")
         data[WORKFLOW_KEYS_UNAVAILABLE] = True
     return data
-
-
-def _is_workflow_run_error(error: object) -> bool:
-    """True where the error is a per-field failure on `workflowRun` and nothing else."""
-    path = error.get("path") if isinstance(error, dict) else None
-    return isinstance(path, list) and bool(path) and path[-1] == "workflowRun"
 
 
 def unconfirmed(status: str, why: str, response: dict, code: int) -> int:
