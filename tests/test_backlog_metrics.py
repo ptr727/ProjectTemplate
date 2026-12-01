@@ -1803,7 +1803,7 @@ class TokenLimitTests(unittest.TestCase):
             with self.subTest(errors=errors), self.assertRaises(bm.GhError):
                 self.read([{"data": attention_page([open_pr(1)]), "errors": errors}])
 
-    def test_an_unread_workflow_run_of_any_type_reads_full_and_groups_checks_by_suite(self) -> None:
+    def test_an_unread_workflow_run_of_any_type_reads_full_and_marks_its_pull_request(self) -> None:
         path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
         page_ = attention_page([open_pr(1, check("compile", "FAILURE"))])
         seen: list[dict[str, object]] = []
