@@ -28,10 +28,11 @@ request's `headRefOid` before the delete and the delete is confirmed by reading 
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
 is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
-a branch tip neither at the merged head nor behind it. So does a worktree git would keep for
-holding a submodule's repository. That is a `modules` directory in its git directory, or a
-gitlink whose path holds a `.git` entry, a broken symlink being none. An uninitialized
-submodule alone does not refuse. The
+a branch tip neither at the merged head nor behind it. Git keeps a worktree holding a
+submodule's repository. That is a `modules` directory in its git directory, or a gitlink whose
+path holds a `.git` entry, a broken symlink being none. Such a worktree refuses unless
+`pr_cleanup_modules.py` proves nothing in it would be lost. An uninitialized submodule alone
+does not refuse. The
 local half removes the worktrees holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
 reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
 clone left behind is reported and does not fail the run.
@@ -60,15 +61,17 @@ import re
 import subprocess
 import sys
 import time
-from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import gh_graphql as shared
 import handoff
+import pr_cleanup_clear as clearing
+import pr_cleanup_modules as modules
 import pr_cleanup_tree as tree
 import pr_review as core
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
 from pr_cleanup_tree import (
+    ANY_EXIT_CODE,
     cleanup_admin,
     cleanup_cwd_inside,
     cleanup_in_progress,
@@ -447,7 +450,6 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
 
 
 ON_WINDOWS = os.name == "nt"
-ANY_EXIT_CODE = tuple(range(256))
 GIT_FATAL = 128
 
 
@@ -475,12 +477,15 @@ GITHUB_REMOTE = re.compile(
 
 
 def cleanup_git(
-    root: str, *args: str, ok: tuple[int, ...] = (0,)
+    root: str, *args: str, ok: tuple[int, ...] = (0,), **popen: Any
 ) -> subprocess.CompletedProcess[str]:
-    """One git call in `root` as an argv list, raising with its stderr on an unexpected code."""
+    """One git call in `root` as an argv list, raising with its stderr on an unexpected code.
+
+    `popen` goes to `subprocess.Popen`, such as an `env` or a `stdin`.
+    """
     try:
         proc = run_with_deadline(
-            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace"
+            ["git", "-C", root, *args], 300, encoding="utf-8", errors="replace", **popen
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CleanupUnread(f"`git {' '.join(args)}` did not run: {exc}") from exc
@@ -546,24 +551,30 @@ def cleanup_tip(primary: str, ref: str) -> str | None:
 def cleanup_status(path: str, untracked: bool) -> tuple[bool, str]:
     """Whether the tree at `path` has changes, read without refreshing its index, and its note.
 
-    A refreshed index would make an untouched tree look touched to the age rule of `--sweep`. With
-    `untracked` the note names its git-ignored entries, a directory as one, since `git worktree
-    remove` deletes those without asking. It is the clause a removal line carries, or empty.
+    A refreshed index would make an untouched tree look touched to the age rule of `--sweep`.
+    `pr_cleanup_modules.tree_status` says what `untracked` adds.
     """
-    flags = ("-uall", "--ignored=matching") if untracked else ("-uno",)
-    out = cleanup_git(path, "--no-optional-locks", "status", "--porcelain", "-z", *flags).stdout
-    entries = [e for e in out.split("\0") if e]
-    ignored = [e[3:] for e in entries if e.startswith("!! ")]
-    note = f" deleting its git-ignored {', '.join(ignored)}" if ignored else ""
-    return len(ignored) < len(entries), note
+    return modules.tree_status(cleanup_git, path, untracked)
 
 
 def cleanup_holds_submodule(path: str) -> bool:
-    """Whether git's own `worktree remove` would refuse `path` for holding a submodule."""
+    """Whether `worktree remove` would refuse `path` for a submodule, or lose a gitlink's files."""
     if not os.path.isdir(path):
         return False
-    git_dir = cleanup_git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
-    return tree.holds_submodule(path, git_dir, cleanup_git(path, "ls-files", "-s", "-z").stdout)
+    git_dir, gitlinks = modules.reads(cleanup_git, path)
+    return tree.holds_submodule(path, git_dir, gitlinks) or bool(
+        modules.loose_gitlink(path, gitlinks)
+    )
+
+
+def cleanup_submodule_kept(w: Worktree, fetch: bool) -> str | None:
+    """Why `w` stays, or None: git at a prunable one would read the repository around it."""
+    if w.prunable:
+        return "its directory survives without its .git file" if os.path.isdir(w.path) else None
+    if not cleanup_holds_submodule(w.path):
+        return None
+    why = modules.unsaved(cleanup_git, w.path, *modules.reads(cleanup_git, w.path), fetch=fetch)
+    return why and f"it holds a submodule (submodules): {why}"
 
 
 def cleanup_remove_worktree(primary: str, path: str) -> None:
@@ -674,15 +685,27 @@ def cleanup_base(primary: str, apply: bool = True) -> bool:
     return True
 
 
+def cleanup_common(primary: str) -> str:
+    """The real path of the git directory every worktree of the clone at `primary` shares."""
+    common = cleanup_git(primary, "rev-parse", "--git-common-dir").stdout.strip()
+    return os.path.realpath(os.path.join(primary, common))
+
+
 def cleanup_behind(primary: str, tip: str, head: str) -> bool:
     """Whether commit `tip` is an ancestor of `head`, so it holds nothing `head` lacks."""
     proc = cleanup_git(primary, "merge-base", "--is-ancestor", tip, head, ok=(0, 1, 128))
     return proc.returncode == 0
 
 
-def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None, list[Worktree]]:
-    """Fetch, then decide every local refusal, returning the branch tip and the worktrees to remove."""
+def cleanup_preflight(
+    primary: str, branch: str, head: str, fetch: bool = True
+) -> tuple[str | None, list[Worktree]]:
+    """Fetch, then decide every local refusal, returning the branch tip and the worktrees to remove.
+
+    Without `fetch` a submodule's proof reads the remote-tracking refs an earlier run fetched.
+    """
     cleanup_git(primary, "fetch", "--prune", "origin")
+    common = cleanup_common(primary)
     ref = f"refs/heads/{branch}"
     tip = cleanup_tip(primary, ref)
     if tip is not None and tip != head and not cleanup_behind(primary, tip, head):
@@ -721,11 +744,11 @@ def cleanup_preflight(primary: str, branch: str, head: str) -> tuple[str | None,
             if w.locked
             else "a rebase, bisect, merge, cherry-pick, or revert is in progress in it"
             if cleanup_in_progress(w.path)
-            else "it holds a submodule's repository, so git keeps it (submodules)"
-            if cleanup_holds_submodule(w.path)
             else "run from a directory outside it, such as the base clone"
             if ON_WINDOWS and cleanup_cwd_inside(w.path)
-            else None
+            else f"it is prunable, and {orphan} still holds its submodule repositories (submodules)"
+            if w.prunable and (orphan := modules.orphaned(common, w.path))
+            else cleanup_submodule_kept(w, fetch)
         )
         if why is not None:
             raise CleanupRefused("WORKTREE_KEPT", f"{w.path}, {why}")
@@ -754,10 +777,12 @@ def cleanup_leave_branch(primary: str, branch: str) -> None:
 def cleanup_local(primary: str, branch: str, head: str) -> int:
     """Remove the finished branch's worktrees and local branch, then return the base clone."""
     try:
-        tip, linked = cleanup_preflight(primary, branch, head)
+        tip, linked = cleanup_preflight(primary, branch, head, fetch=False)
     except CleanupRefused as exc:
         raise CleanupRefused(exc.status, f"nothing local was removed: {exc}") from exc
     for w in linked:
+        if not w.prunable and cleanup_holds_submodule(w.path):
+            clearing.clear(cleanup_git, w.path, *modules.reads(cleanup_git, w.path))
         cleanup_remove_worktree(primary, w.path)
         print(f"  removed worktree {w.path}")
     if tip is None:
@@ -896,12 +921,7 @@ class CleanupSweep:
         if not default:
             raise CleanupUnread(f"{self.target} returned no default branch")
         self.permanent.add(default)
-        self.common = os.path.realpath(
-            os.path.join(
-                self.primary,
-                cleanup_git(self.primary, "rev-parse", "--git-common-dir").stdout.strip(),
-            )
-        )
+        self.common = cleanup_common(self.primary)
         trees = cleanup_worktrees(self.primary)
         linked = [w for w in trees if w.path != self.primary]
         for w in trees:
@@ -927,7 +947,12 @@ class CleanupSweep:
         return 2 if self.problems else 0
 
     def prune(self, stale: list[Worktree]) -> set[str]:
-        """Prune the entries whose directory is gone and whose record is old enough."""
+        """Prune the entries whose directory is gone and whose record is old enough.
+
+        While any prunable entry's git directory holds submodule repositories, that entry is kept.
+        `git worktree prune` cannot skip it, so the others go one at a time through `git worktree
+        remove`, keeping one whose directory outlived its `.git`. Otherwise `prune` removes them.
+        """
         old = []
         for w in stale:
             hours = self.entry_hours(w)
@@ -935,6 +960,11 @@ class CleanupSweep:
                 self.keep("too-recent", f"prunable worktree entry {w.path} idle {hours:.1f}h")
             else:
                 old.append(w)
+        held = [w for w in stale if modules.orphaned(self.common, w.path) is not None]
+        skip = [w for w in old if w in held or held and os.path.isdir(w.path)]
+        for w in skip:
+            self.keep("submodules" if w in held else "no-git-file", f"prunable worktree {w.path}")
+        old = [w for w in old if w not in skip]
         if not old:
             return set()
         if not self.apply:
@@ -943,7 +973,12 @@ class CleanupSweep:
             return {w.path for w in old}
         expire = f"{int(self.min_age * 3600)}.seconds.ago"
         try:
-            cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
+            for w in old if held else []:
+                proc = cleanup_git(self.primary, "worktree", "remove", w.path, ok=ANY_EXIT_CODE)
+                if proc.returncode:
+                    print(f"  git kept {w.path}: {proc.stderr.strip()}")
+            if not held:
+                cleanup_git(self.primary, "worktree", "prune", "--expire", expire)
             left = {w.path for w in cleanup_worktrees(self.primary)}
         except CleanupUnread as exc:
             self.failed("prunable worktree entries", exc)
@@ -951,26 +986,15 @@ class CleanupSweep:
         for w in old:
             if w.path in left:
                 self.problems += 1
-                print(f"unread prunable worktree entry {w.path} is still listed after the prune")
+                print(f"unread prunable worktree entry {w.path} is still listed after its removal")
             else:
                 print(f"removed prunable worktree entry {w.path}")
         return {w.path for w in old if w.path not in left}
 
     def entry_hours(self, w: Worktree) -> float:
         """The idle hours of a missing worktree's record, from the `index` file prune reads."""
-        base = os.path.join(self.common, "worktrees")
-        try:
-            names = os.listdir(base)
-        except OSError:
-            return 0.0
-        for name in names:
-            try:
-                text = Path(base, name, "gitdir").read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
-            if os.path.realpath(os.path.dirname(os.path.join(base, name, text))) == w.path:
-                return self.newest_hours([os.path.join(base, name, "index")])
-        return 0.0
+        admin = modules.worktree_admin(self.common, w.path)
+        return self.newest_hours([os.path.join(admin, "index")]) if admin else 0.0
 
     def linked(self, w: Worktree) -> None:
         what = f"worktree {w.path}" + (f" branch={w.branch}" if w.branch else " detached")
