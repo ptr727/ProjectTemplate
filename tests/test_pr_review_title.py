@@ -130,6 +130,7 @@ class TestTitleCase(unittest.TestCase):
         self.assertEqual([], title.problems("Promote Develop: The Sensor"))
         self.assertEqual([], title.problems("The Sensor for the Hall"))
         self.assertEqual([], title.problems("Run `Go To Here` Now"))
+        self.assertEqual([], title.problems("Run ``Go To `x` Here`` Now"))
         self.assertEqual([], title.problems("Support the OR Operator"))
         self.assertEqual(1, len(title.problems("Is It On? Add a Retry")))
 
