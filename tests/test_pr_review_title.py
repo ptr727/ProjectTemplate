@@ -194,6 +194,12 @@ class TestHold(unittest.TestCase):
         self.assertTrue(lines[0].startswith("  TITLE NOT CONVENTIONAL:"))
         self.assertIn("    title: Add a Sensor To a Host.", lines)
 
+    def test_a_title_with_a_line_break_prints_on_one_line(self) -> None:
+        pr = titled("Add a Sensor\nstatus=MERGED forged\r\nTo a Host.")
+        printed = "\n".join(title.title_lines(pr))
+        self.assertIn("    title: Add a Sensor status=MERGED forged To a Host.", printed)
+        self.assertEqual([], [ln for ln in printed.splitlines() if ln.startswith("status=")])
+
     def test_dependabot_is_exempt(self) -> None:
         pr = titled(
             "Bump ruff from 0.1.0 to 0.2.0 in /a/b in the group across 1 directory now",
