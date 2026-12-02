@@ -467,7 +467,7 @@ class GitLookupTests(unittest.TestCase):
 
 
 DOCKER_LINT = "scripts/docker_lint.py"
-DOCKER_LINT_PINS = ".github/actions/docker-lint-pins/Dockerfile"
+DOCKER_LINT_PINS = "scripts/docker-lint-pins/Dockerfile"
 LINT_TASKS = {
     "Lint: EditorConfig": "editorconfig-checker",
     "Lint: Workflows": "actionlint",
