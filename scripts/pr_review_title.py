@@ -7,7 +7,7 @@ the fixes.
 
 The contract is `comment-and-doc-style` "PR titles and commit messages". A squash merge into
 `develop` takes the title as the commit subject, so the title becomes history at the merge. This
-reads only what a pattern decides with no false positive on a correct title, which is these:
+reads only what a pattern decides, which is these:
 
 - The title is 72 characters or fewer, a promotion title included.
 - It has no trailing period.
@@ -21,7 +21,9 @@ A bind word is read only as a whole word. The first and last word of the title, 
 in `Hand It Over`, are never held. Nor is a word opening a subtitle after a colon. Nor is a word
 inside a code span or joined to one. Nor is any part of a hyphenated word such as `Opt-In`. Nor is
 a single letter, since `Plan A` names one, or a word ending in a colon, such as the `From:` of a
-header field. A closing period or comma is not part of a word.
+header field. A trailing period, comma, semicolon, exclamation mark, or question mark is not part
+of a word. A name written with a capitalized bind word, such as `The Things Network`, goes in a
+code span. No pattern tells it from a word needing lower case.
 """
 
 from __future__ import annotations

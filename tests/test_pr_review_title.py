@@ -126,6 +126,13 @@ class TestTitleCase(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual([], title.problems(name))
 
+    def test_each_exemption_has_a_case_that_fails_without_it(self) -> None:
+        self.assertEqual([], title.problems("Promote Develop: The Sensor"))
+        self.assertEqual([], title.problems("The Sensor for the Hall"))
+        self.assertEqual([], title.problems("Run `Go To Here` Now"))
+        self.assertEqual([], title.problems("Support the OR Operator"))
+        self.assertEqual(1, len(title.problems("Is It On? Add a Retry")))
+
     def test_a_name_that_looks_like_a_bind_word_is_not_held(self) -> None:
         for name in (
             "Fix Plan A Failover",
