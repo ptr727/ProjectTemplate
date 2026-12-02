@@ -445,7 +445,7 @@ def check_eol_coverage(root: Path, files: list[str]) -> list[str]:
 ACTION_FILE = re.compile(r"^\.github/actions/(?:.+/)?action\.ya?ml$")
 # A GitHub expression is not shell, so shellcheck would read its braces as syntax.
 EXPRESSION_START = "${{"
-PIN_MANIFEST = ".github/actions/docker-lint-pins/Dockerfile"
+PIN_MANIFEST = "scripts/docker-lint-pins/Dockerfile"
 SHELLCHECK_TIMEOUT = 300
 SCHEMA_TIMEOUT = 300
 YAML_TIMEOUT = 60

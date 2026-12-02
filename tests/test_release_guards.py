@@ -14,7 +14,7 @@ import tempfile
 import unittest
 import zipfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from subprocess import run
 from typing import NamedTuple
 
@@ -24,6 +24,8 @@ from sdk_baseline import baseline_line
 from workflow_steps import job_texts, step_script, step_script_text, yaml_step, yaml_value
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spec"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import docker_lint
 from git_env import without_git_location
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1676,10 +1678,9 @@ gh() {
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         if manifest is not None:
             hub = root / "hub"
-            pins = hub / ".github/actions/docker-lint-pins/Dockerfile"
+            pins = hub / "scripts/docker-lint-pins/Dockerfile"
             pins.parent.mkdir(parents=True)
             pins.write_text(manifest, encoding="utf-8")
-            (hub / "scripts").mkdir()
             shutil.copyfile(REPO / "scripts/docker_lint.py", hub / "scripts/docker_lint.py")
         return run_step_script(
             step_script(definition, "Read Docker lint pins step"),
@@ -1854,13 +1855,20 @@ gh() {
                     self.assertLess(pulled.start(), run_match.start(), run_match.group(0))
 
     def test_docker_pins_manifest_is_dependabot_tracked_on_both_branches(self) -> None:
-        """A digest nothing bumps goes stale, so each branch's docker entry watches the manifest's directory."""
+        """A digest nothing bumps goes stale, so each branch's docker entry watches the manifest's directory.
+
+        That directory is never under `/.github/`, since GitHub refuses a docker-ecosystem pull request
+        that changes a file there and Dependabot reports the update as `dependency_file_not_supported`.
+        """
+        manifest_dir = "/" + str(PurePosixPath(docker_lint.PIN_MANIFEST).parent)
+        self.assertFalse(manifest_dir.startswith("/.github/"), manifest_dir)
         config = (REPO / ".github/dependabot.yml").read_text(encoding="utf-8")
         watched = set()
         for entry in re.split(r"(?m)^  - ", config)[1:]:
             fields = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
-            if fields.get("package-ecosystem") == "docker" and fields.get("directory") == (
-                "/.github/actions/docker-lint-pins"
+            if (
+                fields.get("package-ecosystem") == "docker"
+                and fields.get("directory") == manifest_dir
             ):
                 watched.add(fields.get("target-branch"))
         self.assertEqual({"main", "develop"}, watched)

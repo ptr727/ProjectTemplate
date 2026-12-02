@@ -1,5 +1,5 @@
 name: Docker lint pins
-description: Read the Docker lint image references, each a version tag with its digest, from the Dockerfile beside this action.
+description: Read the Docker lint image references, each a version tag with its digest, from scripts/docker-lint-pins/Dockerfile.
 
 outputs:
   editorconfig-checker:
@@ -43,7 +43,7 @@ runs:
         errors=$(mktemp)
         if ! pins=$(python3 "$DOCKER_LINT" "${args[@]}" 2> "$errors"); then
           cat "$errors" >&2
-          echo "::error::$GITHUB_ACTION_PATH/Dockerfile could not be read for its lint pins: $(tail -n 1 "$errors")"
+          echo "::error::scripts/docker-lint-pins/Dockerfile could not be read for its lint pins: $(tail -n 1 "$errors")"
           exit 1
         fi
         rm -f "$errors"

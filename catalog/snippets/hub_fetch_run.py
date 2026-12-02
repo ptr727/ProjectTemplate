@@ -37,7 +37,7 @@ COMPANIONS = {
         ".github/actions/prose-gate/markdown_toc.py",
     ),
     "scripts/toc_lint.py": (".github/actions/prose-gate/markdown_toc.py",),
-    "scripts/docker_lint.py": (".github/actions/docker-lint-pins/Dockerfile",),
+    "scripts/docker_lint.py": ("scripts/docker-lint-pins/Dockerfile",),
 }
 LOOKUP_TIMEOUT = 5
 STOP_TIMEOUT = 10
