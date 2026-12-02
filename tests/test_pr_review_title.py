@@ -117,9 +117,32 @@ class TestTitleCase(unittest.TestCase):
                 self.assertEqual([], title.problems(name))
 
     def test_a_word_in_or_joined_to_a_code_span_is_not_held(self) -> None:
-        for name in ("Run `On` the Tests", "Drop the `A` Record", "Fix `pr_review.py`'s Exit Code"):
+        for name in (
+            "Run `On` the Tests",
+            "Drop the `A` Record",
+            "Fix `pr_review.py`'s Exit Code",
+            "Build `x`To Y",
+        ):
             with self.subTest(name):
                 self.assertEqual([], title.problems(name))
+
+    def test_a_name_that_looks_like_a_bind_word_is_not_held(self) -> None:
+        for name in (
+            "Fix Plan A Failover",
+            "Support C and A Records",
+            "Replace Into() Calls in Test",
+            "Use .With() Here",
+            "Read the <To> Element",
+            "Use [In] Attribute Here",
+            'Say "To" Here',
+            "Parse the From: Header",
+        ):
+            with self.subTest(name):
+                self.assertEqual([], title.problems(name))
+
+    def test_a_word_beside_a_code_span_is_held_unless_joined(self) -> None:
+        self.assertEqual(1, len(title.problems("Build `x` To Y")))
+        self.assertEqual(1, len(title.problems("Say Yes, Then Of, Now")))
 
     def test_a_lower_case_word_is_left_to_review(self) -> None:
         for name in (
