@@ -13,6 +13,7 @@ The script imports the review gate's Markdown readers, so it needs those require
 import base64
 import contextlib
 import datetime
+import functools
 import importlib.metadata
 import io
 import json
@@ -1285,6 +1286,7 @@ def run_record(
 ) -> dict[str, object]:
     return {
         "event": event,
+        "attempt": 1,
         "workflowDatabaseId": sum(map(ord, workflow)),
         "workflowName": workflow,
         "conclusion": conclusion,
@@ -1396,6 +1398,14 @@ class AttentionTests(unittest.TestCase):
     def test_the_query_reads_the_head_check_suites_the_gate_reads(self) -> None:
         self.assertIn("checkSuites(last: 50)", bm.ATTENTION_QUERY)
         self.assertIn(f"contexts(first: {bm.CHECKS_WINDOW})", bm.ATTENTION_QUERY)
+
+    def test_the_lean_query_reads_no_check_detail_and_walks_the_same_connection(self) -> None:
+        for field in sorted(bm.CHECK_DETAIL_FIELDS):
+            self.assertNotIn(field, bm.ATTENTION_LEAN_QUERY)
+        self.assertIn("statusCheckRollup { state }", bm.ATTENTION_LEAN_QUERY)
+        head = bm.ATTENTION_TEMPLATE.split("@CHECKS@")[0]
+        self.assertTrue(bm.ATTENTION_QUERY.startswith(head))
+        self.assertTrue(bm.ATTENTION_LEAN_QUERY.startswith(head))
 
     def test_a_copilot_review_run_is_not_a_branch_failure(self) -> None:
         runs = {
@@ -1535,7 +1545,9 @@ class AttentionTests(unittest.TestCase):
         self.assertEqual([p["number"] for p in result["failing_pull_requests"]], [1, 2])
 
     def test_a_failed_read_leaves_attention_null_and_exits_one(self) -> None:
-        def graphql(query: str, variables: dict[str, object]) -> dict[str, object]:
+        def graphql(
+            query: str, variables: dict[str, object], tolerate: object = None
+        ) -> dict[str, object]:
             if "pullRequests" in query:
                 raise bm.GhError("attention down")
             return page([], False, 0)
@@ -1555,7 +1567,9 @@ class AttentionTests(unittest.TestCase):
         self.assertIn("reading the attention lists failed", err.getvalue())
 
     def test_markdown_reads_no_attention_lists(self) -> None:
-        def graphql(query: str, variables: dict[str, object]) -> dict[str, object]:
+        def graphql(
+            query: str, variables: dict[str, object], tolerate: object = None
+        ) -> dict[str, object]:
             self.assertNotIn("pullRequests", query)
             return page([], False, 0)
 
@@ -1565,6 +1579,344 @@ class AttentionTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(bm.main(["--owner", "o", "--repo", "alpha"]), 0)
+
+
+def forbidden(*path: object) -> dict[str, object]:
+    """One per-field error of the shape a fine-grained token gets on a head's check detail."""
+    return {
+        "type": "FORBIDDEN",
+        "path": ["repository", "pullRequests", "nodes", 0, "commits", "nodes", 0, "commit", *path],
+        "message": "Resource not accessible by personal access token",
+    }
+
+
+def lean_pr(number: int, state: str | None, **fields: object) -> dict[str, object]:
+    """An open pull request as the lean query returns it: its head's rollup state alone."""
+    rollup = {"state": state} if state else None
+    pr = open_pr(number, headRefOid=f"h{number}", **fields)
+    pr["commits"] = {"nodes": [{"commit": {"oid": f"h{number}", "statusCheckRollup": rollup}}]}
+    return pr
+
+
+class TokenLimitTests(unittest.TestCase):
+    """A token that cannot read check detail, as a fine-grained one cannot on a private repository.
+
+    These drive `gh_graphql.request` itself under a fake `gh`, rather than patching `bm.graphql`,
+    because `request` is where a response's `errors` decide whether the read raises.
+    """
+
+    START = AttentionTests.START
+    NOW = AttentionTests.NOW
+    FULL_ERRORS: typing.ClassVar[list[dict[str, object]]] = [
+        forbidden("checkSuites", "nodes", 0),
+        forbidden("statusCheckRollup", "contexts", "nodes", 0),
+    ]
+
+    def forbidden_full_page(self, more: bool = False) -> dict[str, object]:
+        """The full query's answer: the errors, and the forbidden nodes read back null."""
+        pr = open_pr(1)
+        commit = pr["commits"]["nodes"][0]["commit"]  # type: ignore[index]
+        commit["statusCheckRollup"]["contexts"]["nodes"] = [None]  # type: ignore[index]
+        commit["checkSuites"] = {"nodes": [None]}  # type: ignore[index]
+        return {"data": attention_page([pr], more=more), "errors": self.FULL_ERRORS}
+
+    def read(
+        self,
+        answers: list[typing.Any],
+        runs: dict[str, list[dict[str, object]]] | None = None,
+        jobs: dict[int, typing.Any] | None = None,
+    ) -> tuple[dict[str, object], list[list[str]], list[list[str]]]:
+        """Collect one repository, each `gh api graphql` answered from `answers` in turn.
+
+        An answer carrying errors exits 1 with its JSON still on stdout, as `gh api graphql` does.
+        """
+        sent: list[list[str]] = []
+        rest: list[list[str]] = []
+        pending = list(answers)
+
+        def fake_gh(argv: list[str]) -> tuple[int, str, str]:
+            sent.append(argv)
+            payload = pending.pop(0)
+            return (1 if payload.get("errors") else 0), json.dumps(payload), ""
+
+        def fake_rest(args: list[str]) -> object:
+            rest.append(args)
+            if "--commit" in args:
+                return (runs or {}).get(args[args.index("--commit") + 1], [])
+            if args[0] == "api":
+                run = int(args[1].split("/")[5])
+                return [{"jobs": (jobs or {}).get(run, [])}]
+            return []
+
+        with (
+            unittest.mock.patch.object(
+                bm, "request", functools.partial(gh_graphql.request, run=fake_gh)
+            ),
+            unittest.mock.patch.object(bm, "run_gh", side_effect=fake_rest),
+        ):
+            result = bm.collect_attention("o", "alpha", self.START, self.NOW, 7)
+        self.assertEqual(pending, [], "every answer was read")
+        return result, sent, rest
+
+    @staticmethod
+    def lean_sent(argv: list[str]) -> bool:
+        return "checkSuites" not in next(a for a in argv if a.startswith("query="))
+
+    def test_forbidden_check_detail_reads_the_page_again_lean_and_names_what_was_unread(
+        self,
+    ) -> None:
+        failing = lean_pr(1, "FAILURE")
+        passing = lean_pr(2, "SUCCESS")
+        answers = [self.forbidden_full_page(), {"data": attention_page([failing, passing])}]
+        runs = {
+            "h1": [
+                {
+                    **run_record("CI", "failure", "2026-11-23", "r1", "pull_request"),
+                    "databaseId": 7,
+                    "attempt": 2,
+                },
+                {
+                    **run_record("Lint", "success", "2026-11-23", "r2", "pull_request"),
+                    "databaseId": 8,
+                },
+                {**run_record("Boot", "startup_failure", "2026-11-23", "r3"), "databaseId": 9},
+            ]
+        }
+        jobs = {
+            7: [
+                {"name": "build", "conclusion": "failure"},
+                {"name": "test", "conclusion": "success"},
+            ]
+        }
+        result, sent, rest = self.read(answers, runs, jobs)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["CI / build", "Boot"])],
+        )
+        self.assertEqual(
+            [a[1].split("?")[0] for a in rest if a[0] == "api"],
+            [
+                "repos/o/alpha/actions/runs/7/attempts/2/jobs",
+                "repos/o/alpha/actions/runs/9/attempts/1/jobs",
+            ],
+            "only a failing run costs a jobs read, and it reads the listed attempt",
+        )
+        self.assertEqual(result["unread"], [bm.CHECK_DETAIL_UNREAD])
+        self.assertEqual(
+            [a[a.index("--commit") + 1] for a in rest if "--commit" in a],
+            ["h1"],
+            "only a failed rollup costs a runs read",
+        )
+
+    def test_a_tolerated_error_with_no_null_node_still_reads_lean(self) -> None:
+        page_ = attention_page([open_pr(1, check("x", "SUCCESS"))])
+        answers = [
+            {"data": page_, "errors": [forbidden("checkSuites")]},
+            {"data": attention_page([lean_pr(1, "ERROR")])},
+        ]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True])
+        self.assertEqual(
+            result["failing_pull_requests"][0]["failing_checks"],  # type: ignore[index]
+            ["status check rollup ERROR"],
+        )
+
+    def lean_names(self, runs: list[dict[str, object]], jobs: typing.Any = None) -> object:
+        """The failing check names of one lean pull request whose rollup failed."""
+        answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, _, _ = self.read(answers, {"h1": runs}, jobs)
+        return [p["failing_checks"] for p in result["failing_pull_requests"]]  # type: ignore[attr-defined]
+
+    def test_a_newer_run_of_the_same_workflow_replaces_its_failure(self) -> None:
+        runs = [
+            run_record("CI", "success", "2026-11-23", "new"),
+            run_record("CI", "failure", "2026-11-22", "old"),
+        ]
+        self.assertEqual(self.lean_names(runs), [["status check rollup FAILURE"]])
+
+    def test_a_cancelled_run_never_drops_a_failed_rollup(self) -> None:
+        runs = [
+            run_record("CI", "cancelled", "2026-11-23", "c"),
+            run_record("Lint", "success", "2026-11-23", "l"),
+        ]
+        self.assertEqual(self.lean_names(runs), [["status check rollup FAILURE"]])
+
+    def test_an_action_required_run_and_job_fail_as_the_full_read_counts_them(self) -> None:
+        runs = [{**run_record("Deploy", "action_required", "2026-11-23", "d"), "databaseId": 5}]
+        jobs = {5: [{"name": "approve", "conclusion": "action_required"}]}
+        self.assertEqual(self.lean_names(runs, jobs), [["Deploy / approve"]])
+
+    def test_a_failed_rollup_with_no_failing_actions_run_stays_listed(self) -> None:
+        answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, _, _ = self.read(answers)
+        self.assertEqual(
+            result["failing_pull_requests"][0]["failing_checks"],  # type: ignore[index]
+            ["status check rollup FAILURE"],
+        )
+
+    def test_a_fallback_on_page_two_rereads_that_cursor_and_keeps_page_one(self) -> None:
+        answers = [
+            {"data": attention_page([open_pr(1, check("compile", "FAILURE"))], more=True)},
+            self.forbidden_full_page(),
+            {"data": attention_page([lean_pr(2, "FAILURE")])},
+        ]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, False, True])
+        self.assertIn("after=c", sent[1])
+        self.assertIn("after=c", sent[2])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"]), (2, ["status check rollup FAILURE"])],
+        )
+
+    def test_every_page_after_a_fallback_is_read_lean_with_no_full_retry(self) -> None:
+        answers = [
+            self.forbidden_full_page(more=True),
+            {"data": attention_page([lean_pr(1, "SUCCESS")], more=True)},
+            {"data": attention_page([lean_pr(2, "FAILURE")])},
+        ]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True, True])
+        self.assertIn("after=c", sent[2])
+        self.assertEqual(
+            [p["number"] for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [2],
+        )
+
+    def test_a_readable_token_reads_full_detail_and_notes_nothing(self) -> None:
+        answers = [{"data": attention_page([open_pr(1, check("compile", "FAILURE"))])}]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"])],
+        )
+        self.assertEqual(result["unread"], [])
+
+    def test_a_forbidden_error_elsewhere_still_fails_the_read(self) -> None:
+        for errors in (
+            [forbidden("author")],
+            [forbidden("checkSuites", "nodes", 0), {"type": "INTERNAL", "path": ["repository"]}],
+            [{"message": "checkSuites went wrong", "path": ["checkSuites"]}],
+        ):
+            with self.subTest(errors=errors), self.assertRaises(bm.GhError):
+                self.read([{"data": attention_page([open_pr(1)]), "errors": errors}])
+
+    def test_an_unread_workflow_run_of_any_type_reads_full_and_marks_its_pull_request(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        page_ = attention_page([open_pr(1, check("compile", "FAILURE"))])
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            error = {**forbidden(*path), "type": "INTERNAL"}
+            result, sent, _ = self.read([{"data": page_, "errors": [error]}])
+        self.assertEqual([self.lean_sent(a) for a in sent], [False])
+        self.assertEqual(
+            [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
+            [(1, ["compile"])],
+        )
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
+
+    def test_an_unread_workflow_run_marks_only_its_own_page(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        first = attention_page([open_pr(1, check("compile", "FAILURE"))], more=True)
+        answers = [
+            {"data": first, "errors": [forbidden(*path)]},
+            {"data": attention_page([open_pr(2, check("lint", "FAILURE"))])},
+        ]
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, False])
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None])
+        self.assertEqual(result["unread"], [bm.workflow_unread(1)])
+
+    def test_an_unread_workflow_run_marks_only_the_pull_request_it_names(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        on_second = [
+            "repository",
+            "pullRequests",
+            "nodes",
+            1,
+            "commits",
+            "nodes",
+            0,
+            "commit",
+            *path,
+        ]
+        error = {**forbidden(*path), "path": on_second}
+        prs = [open_pr(1, check("compile", "FAILURE")), open_pr(2, check("lint", "FAILURE"))]
+        seen: list[dict[str, object]] = []
+        keyed = bm.check_nodes
+
+        def spy(pr: dict[str, object]) -> list[dict[str, object]]:
+            seen.append(pr)
+            return keyed(pr)
+
+        with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
+            result, _, _ = self.read([{"data": attention_page(prs), "errors": [error]}])
+        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [None, True])
+        self.assertEqual(result["unread"], [bm.workflow_unread(2)])
+
+    def test_an_unread_workflow_run_beside_forbidden_detail_reads_lean(self) -> None:
+        path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
+        full = self.forbidden_full_page()
+        full["errors"] = [*self.FULL_ERRORS, forbidden(*path)]
+        answers = [full, {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        result, sent, _ = self.read(answers)
+        self.assertEqual([self.lean_sent(a) for a in sent], [False, True])
+        self.assertEqual(result["unread"], [bm.CHECK_DETAIL_UNREAD])
+
+    def test_a_null_node_with_no_error_still_fails_the_read(self) -> None:
+        pr = open_pr(1)
+        pr["commits"]["nodes"][0]["commit"]["checkSuites"] = {"nodes": [None]}  # type: ignore[index]
+        with self.assertRaises(bm.GhError):
+            self.read([{"data": attention_page([pr])}])
+
+    def test_main_exits_zero_and_notes_the_unread_detail(self) -> None:
+        answers = [self.forbidden_full_page(), {"data": attention_page([lean_pr(1, "FAILURE")])}]
+        pending: list[typing.Any] = list(answers)
+
+        def fake_gh(argv: list[str]) -> tuple[int, str, str]:
+            payload = pending.pop(0)
+            return (1 if payload.get("errors") else 0), json.dumps(payload), ""
+
+        def graphql(
+            query: str, variables: dict[str, object], tolerate: object = None
+        ) -> dict[str, object]:
+            if "pullRequests" in query:
+                return dict(
+                    gh_graphql.request(query, variables, run=fake_gh, tolerate=tolerate).data  # type: ignore[arg-type]
+                )
+            return page([], False, 0)
+
+        out = io.StringIO()
+        with (
+            unittest.mock.patch.object(bm, "graphql", side_effect=graphql),
+            unittest.mock.patch.object(bm, "run_gh", side_effect=quiet_rest),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = bm.main(["--owner", "o", "--repo", "alpha", "--format", "json"])
+        self.assertEqual(code, 0)
+        doc = json.loads(out.getvalue())
+        attention = doc["repositories"][0]["attention"]
+        self.assertEqual([p["number"] for p in attention["failing_pull_requests"]], [1])
+        self.assertEqual(attention["unread"], [bm.CHECK_DETAIL_UNREAD])
+        self.assertIn(f"alpha attention: {bm.CHECK_DETAIL_UNREAD}", doc["notes"])
 
 
 class BillingOptInTests(unittest.TestCase):
@@ -1582,7 +1934,7 @@ class BillingOptInTests(unittest.TestCase):
             unittest.mock.patch.object(
                 bm,
                 "graphql",
-                side_effect=lambda q, v: (
+                side_effect=lambda q, v, t=None: (
                     attention_page([]) if "pullRequests" in q else page([], False, 0)
                 ),
             ),
@@ -1654,7 +2006,9 @@ class MainTests(unittest.TestCase):
                 return [{"databaseId": 5, "name": "Build", "url": "r5"}]
             return [{"number": 2, "url": "https://github.com/o/alpha/pull/2"}]
 
-        def graphql(query: str, variables: dict[str, object]) -> dict[str, object]:
+        def graphql(
+            query: str, variables: dict[str, object], tolerate: object = None
+        ) -> dict[str, object]:
             return attention_page([]) if "pullRequests" in query else page([], False, 0)
 
         out = io.StringIO()

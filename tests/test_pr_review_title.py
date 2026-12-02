@@ -91,51 +91,57 @@ class TestTrailingPeriod(unittest.TestCase):
 
 class TestTitleCase(unittest.TestCase):
     def test_a_capitalized_bind_word_inside_the_title_is_lowered(self) -> None:
-        (fix,) = title.problems("Read the Value From the Header")
-        self.assertTrue(
-            fix.startswith("write `From` as `from`, since a bind word stays lower case")
+        self.assertEqual(
+            ["write `From` as `from`, since a bind word stays lower case"],
+            title.problems("Read the Value From the Header"),
         )
-        self.assertIn("or put it in a code span", fix)
 
-    def test_a_lower_case_word_is_raised_or_marked_as_a_name(self) -> None:
-        (fix,) = title.problems("Read the value")
-        self.assertTrue(fix.startswith("write `value` as `Value`, or put it in a code span"))
-
-    def test_the_first_word_is_capitalized_even_as_a_bind_word(self) -> None:
+    def test_the_first_and_last_word_are_not_held_as_bind_words(self) -> None:
         self.assertEqual([], title.problems("A Sensor for the Hall"))
-        self.assertEqual(1, len(title.problems("a Sensor for the Hall")))
+        self.assertEqual([], title.problems("Hand the Gate Over"))
+        self.assertEqual([], title.problems("Log In"))
 
-    def test_a_bind_word_opening_a_subtitle_takes_either_case(self) -> None:
+    def test_a_bind_word_after_a_colon_takes_either_case(self) -> None:
         self.assertEqual([], title.problems("Promote Develop: A Sensor"))
         self.assertEqual([], title.problems("Promote Develop: a Sensor"))
-        self.assertEqual(1, len(title.problems("Promote Develop: sensor Reads")))
+        self.assertEqual(1, len(title.problems("Promote Develop: Add Sensors To Hosts")))
 
-    def test_a_hyphenated_word_capitalizes_each_part_but_a_bind_word(self) -> None:
-        self.assertEqual([], title.problems("Add Built-in Multi-Targeting"))
-        (fix,) = title.problems("Add Built-In Support")
-        self.assertTrue(fix.startswith("write `Built-In` as `Built-in`, since a bind word stays"))
-        self.assertEqual([], title.problems("Use an In-Memory Cache and an On-Demand Scan"))
-        (fix,) = title.problems("Add Read-only Mounts")
-        self.assertTrue(fix.startswith("write `Read-only` as `Read-Only`"))
-
-    def test_a_word_no_pattern_can_case_is_exempt(self) -> None:
+    def test_a_compound_is_never_held(self) -> None:
         for name in (
-            "Pin softprops/action-gh-release to Commit SHA",
-            "Drop net8.0 Multi-Targeting",
-            "Support macOS Hosts",
-            "Read the README",
-            "Run `ruff` on the Tests",
-            "Run `uv lock --upgrade` on the Tests",
-            "Read the Head's Value",
-            "Fix `pr_review.py`'s Exit Code",
-            "Drop Stale `Item`s",
+            "Add Opt-Out",
+            "Add an Opt-In Flag",
+            "Add In-Memory Cache",
+            "Add Built-in Use",
         ):
             with self.subTest(name):
                 self.assertEqual([], title.problems(name))
 
+    def test_a_word_in_or_joined_to_a_code_span_is_not_held(self) -> None:
+        for name in ("Run `On` the Tests", "Drop the `A` Record", "Fix `pr_review.py`'s Exit Code"):
+            with self.subTest(name):
+                self.assertEqual([], title.problems(name))
+
+    def test_a_lower_case_word_is_left_to_review(self) -> None:
+        for name in (
+            "Read the value",
+            "Promote develop to main",
+            "Run ruff on the Tests",
+            "Pin softprops/action-gh-release to Commit SHA",
+            "Drop net8.0 Multi-Targeting",
+            "Support macOS Hosts",
+            "add a sensor",
+        ):
+            with self.subTest(name):
+                self.assertEqual([], title.problems(name))
+
+    def test_a_correct_title_passes(self) -> None:
+        for name in ("Add a Sensor", "Read the README", "Target .NET"):
+            with self.subTest(name):
+                self.assertEqual([], title.problems(name))
+
     def test_each_rule_broken_is_named_once(self) -> None:
-        found = title.problems("fix the Value From the header" + " Pad" * 12 + ".")
-        self.assertEqual(5, len(found), found)
+        found = title.problems("Fix the Value From the Header" + " Pad" * 12 + ".")
+        self.assertEqual(3, len(found), found)
 
 
 class TestHold(unittest.TestCase):
@@ -147,15 +153,15 @@ class TestHold(unittest.TestCase):
         self.assertEqual([], title.title_lines(pr))
 
     def test_a_broken_title_holds_and_names_each_fix(self) -> None:
-        pr = titled("add a sensor.")
+        pr = titled("Add a Sensor To a Host.")
         self.assertEqual(title.HELD, title.title_field(pr))
         status = title.title_status(pr)
         self.assertTrue(status.startswith(f"status={title.STATUS} "), status)
         self.assertIn("Drop the trailing period", status)
-        self.assertIn("Write `add` as `Add`", status)
+        self.assertIn("Write `To` as `to`", status)
         lines = title.title_lines(pr)
         self.assertTrue(lines[0].startswith("  TITLE NOT CONVENTIONAL:"))
-        self.assertIn("    title: add a sensor.", lines)
+        self.assertIn("    title: Add a Sensor To a Host.", lines)
 
     def test_dependabot_is_exempt(self) -> None:
         pr = titled(
@@ -169,7 +175,7 @@ class TestHold(unittest.TestCase):
         for state in ("MERGED", "CLOSED"):
             with self.subTest(state):
                 for login in ("someone", "dependabot"):
-                    pr = titled("add a sensor.", login, state)
+                    pr = titled("Add a Sensor To a Host.", login, state)
                     self.assertIsNone(title.title_hold(pr))
                     self.assertIsNone(title.title_field(pr))
 
@@ -196,7 +202,7 @@ class TestGate(fixtures.GqlCase):
 
     def test_a_held_title_before_any_review_prints_its_line_and_keeps_the_exit(self) -> None:
         """Exit 0 there says no review covers the head, which a refusal reading relies on."""
-        code, out = self.verdict(titled("add a sensor"))
+        code, out = self.verdict(titled("Add a Sensor To a Host"))
         self.assertEqual(0, code)
         self.assertIn(f"status={title.STATUS} ", out)
 
@@ -206,10 +212,10 @@ class TestGate(fixtures.GqlCase):
     def test_a_held_title_exits_fifty_over_a_clean_head_review(self) -> None:
         clean = {**titled("Add a Sensor"), **fixtures.payload([fixtures.review()])}
         self.assertEqual(0, self.verdict({**clean, "title": "Add a Sensor"})[0])
-        self.assertEqual(50, self.verdict({**clean, "title": "add a sensor"})[0])
+        self.assertEqual(50, self.verdict({**clean, "title": "Add a Sensor To a Host"})[0])
 
     def test_the_digest_carries_the_field_and_the_fixes(self) -> None:
-        out, _ = pr_review.digest("o", "r", 7, pr=titled("add a sensor"))
+        out, _ = pr_review.digest("o", "r", 7, pr=titled("Add a Sensor To a Host"))
         self.assertIn(" title=HELD ", out)
         self.assertIn("TITLE NOT CONVENTIONAL", out)
         out, _ = pr_review.digest("o", "r", 7, pr=titled("Add a Sensor"))
@@ -217,7 +223,7 @@ class TestGate(fixtures.GqlCase):
         self.assertNotIn("TITLE NOT CONVENTIONAL", out)
 
     def test_merge_names_the_hold_and_redrives(self) -> None:
-        held = answers.unmet(titled("add a sensor"), {}, [])
+        held = answers.unmet(titled("Add a Sensor To a Host"), {}, [])
         self.assertIn(title.STATUS, [status for status, _ in held])
         clear = answers.unmet(titled("Add a Sensor"), {}, [])
         self.assertNotIn(title.STATUS, [status for status, _ in clear])

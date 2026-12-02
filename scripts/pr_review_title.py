@@ -7,25 +7,20 @@ the fixes.
 
 The contract is `comment-and-doc-style` "PR titles and commit messages". A squash merge into
 `develop` takes the title as the commit subject, so the title becomes history at the merge. This
-reads only the parts of that contract a pattern decides, which are these:
+reads only what a pattern decides with no false positive on a correct title, which is these:
 
-- The title is 72 characters or fewer.
+- The title is 72 characters or fewer, a promotion title included.
 - It has no trailing period.
-- It is in title case, lowercasing only the bind words, whose list is exhaustive.
+- No bind word is capitalized inside the title.
 
-Imperative mood, a vague title, and a release-bump magnitude stay with review, since no pattern
-decides them. Dependabot's titles are exempt, as the contract says.
+The casing of every other lower-case word stays with review. A pattern cannot tell a name that
+keeps its own casing from a word that needs a capital. Imperative mood, a vague title, and a
+release-bump magnitude stay with review too. Dependabot's titles are exempt, as the contract says.
 
-Title case is read one word at a time, and a word is exempt where a pattern cannot tell its casing
-is wrong. One is a word inside a code span. Another carries a character no English word carries,
-such as a digit, a dot, a slash, or an underscore. A third has an upper-case letter after its
-first, such as `macOS`. So `net8.0`, `softprops/action-gh-release`, and `README` pass as
-written. A lower-case tool name such as `ruff` goes in a code span. A word joined to a code span,
-such as the `'s` after one, is part of the name and skipped too. A hyphenated word capitalizes its
-first part, and each later part unless it is a bind word, so `Built-in`, `24-Hour`, and
-`On-Demand` pass. The first word is
-capitalized whatever it is. A bind word opening a subtitle after a colon takes either case.
-Punctuation around a word, such as a closing period or comma, is not part of it.
+A bind word is read only as a whole word. The first and last word of the title, such as `Over`
+in `Hand It Over`, are never held. Nor is a word opening a subtitle after a colon. Nor is a word
+inside a code span or joined to one. Nor is any part of a hyphenated word such as `Opt-In`. Punctuation around
+a word, such as a closing period or comma, is not part of it.
 """
 
 from __future__ import annotations
@@ -43,55 +38,14 @@ BIND_WORDS = frozenset(
 CODE_SPAN = re.compile(r"`[^`]*`")
 SPAN = "\0"
 EDGE = "\"'()[]{}<>,.;:!?*"
-WORDLIKE = re.compile(r"^[^\W\d_]+(?:['\u2019][^\W\d_]+)*(?:-[^\W\d_]*(?:['\u2019][^\W\d_]+)*)*$")
 OK, HELD, EXEMPT = "ok", "HELD", "exempt"
 STATUS = "TITLE_NOT_CONVENTIONAL"
 
 
-def mixed_case(part: str) -> bool:
-    """Whether an upper-case letter follows the first, the mark of a name such as `macOS`."""
-    return any(c.isupper() for c in part[1:])
-
-
-def wanted(part: str, index: int, parts: int, first: bool, opens: bool) -> bool | None:
-    """Whether a word part's first letter is owed upper case, or None where either case reads.
-
-    `index` is the part's place in a hyphenated word of `parts` parts. `first` marks the word
-    opening the title, and `opens` one opening a subtitle after a colon. There a bind word takes
-    either case.
-    """
-    bind = part.lower() in BIND_WORDS
-    if index == 0 and (first or parts > 1):
-        return True
-    if index == 0 and opens and bind:
-        return None
-    return not bind
-
-
-def word_fix(word: str, first: bool, opens: bool) -> str:
-    """The case fix one word owes, or empty, naming the word as it should read."""
+def capitalized_bind_word(word: str) -> bool:
+    """Whether `word` is a bind word written with a capital and nothing else raised."""
     core = word.strip(EDGE)
-    if not WORDLIKE.match(core):
-        return ""
-    parts, raised = core.split("-"), False
-    for i, part in enumerate(parts):
-        upper = wanted(part, i, len(parts), first, opens) if part and not mixed_case(part) else None
-        if upper is None or part[0].isupper() == upper:
-            continue
-        raised = raised or upper
-        parts[i] = (part[0].upper() if upper else part[0].lower()) + part[1:]
-    fixed = "-".join(parts)
-    if fixed == core:
-        return ""
-    if raised:
-        return (
-            f"write `{core}` as `{fixed}`, or put it in a code span where it is a name that "
-            "keeps its own casing"
-        )
-    return (
-        f"write `{core}` as `{fixed}`, since a bind word stays lower case, or put it in a code "
-        "span where it is a name or a label that keeps its own casing"
-    )
+    return core.lower() in BIND_WORDS and core == core.capitalize()
 
 
 def problems(title: str) -> list[str]:
@@ -102,10 +56,11 @@ def problems(title: str) -> list[str]:
     if title.rstrip().endswith("."):
         found.append("drop the trailing period")
     words = CODE_SPAN.sub(SPAN, title).split()
-    for i, word in enumerate(words):
-        opens = i > 0 and words[i - 1].endswith(":")
-        if SPAN not in word and (fix := word_fix(word, i == 0, opens)):
-            found.append(fix)
+    for i, word in enumerate(words[1:-1], 1):
+        if SPAN in word or words[i - 1].endswith(":") or not capitalized_bind_word(word):
+            continue
+        core = word.strip(EDGE)
+        found.append(f"write `{core}` as `{core.lower()}`, since a bind word stays lower case")
     return found
 
 

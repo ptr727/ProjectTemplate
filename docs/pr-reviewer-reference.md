@@ -1,4 +1,4 @@
-# Pull Request Reviewer Reference
+# Pull Request Reviewer Reference <!-- omit from toc -->
 
 This document is the operational reference for how each pull request reviewer in this fleet behaves. It records which repositories each covers, how each is triggered, what its output looks like, and which committed file shapes it. It answers what a reviewer will actually do here, separately from [`pr-reviewer-evaluation.md`][pr-reviewer-evaluation]. That file measures whether a candidate is worth keeping, and changes as that measurement changes.
 
@@ -10,6 +10,11 @@ Much of what follows is external product state that the fleet observes rather th
 
 - [Coverage](#coverage)
 - [Interaction and Operations](#interaction-and-operations)
+  - [GitHub Copilot](#github-copilot)
+  - [CodeRabbit](#coderabbit)
+  - [Qodo](#qodo)
+  - [Generated Mirrors](#generated-mirrors)
+  - [Review Configuration](#review-configuration)
 - [Plan and Repository Scope](#plan-and-repository-scope)
 
 ## Coverage

@@ -3824,6 +3824,114 @@ class TestHomePathRule(BaitCase):
                 )
 
 
+class TestTocRule(unittest.TestCase):
+    """The opt-in `toc` rule, which judges a whole Markdown file even under a diff."""
+
+    STALE = (
+        "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
+        "- [Old](#old)\n\n## A\n\nA changed line.\n"
+    )
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.tmp / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_the_rule_is_off_by_default_and_named_in_the_rule_list(self) -> None:
+        self.assertNotIn("toc", prose_lint.DEFAULT_RULES)
+        self.assertIn("toc", prose_lint.RULES)
+
+    def test_a_stale_list_is_flagged_on_the_heading(self) -> None:
+        found = prose_lint.check_file(self.write("DOC.md", self.STALE), {"toc"}, self.tmp)
+        self.assertEqual([(3, "toc", "Table of Contents is stale, run toc_lint.py --fix")], found)
+
+    def test_a_current_list_and_a_non_markdown_file_are_clean(self) -> None:
+        fixed = self.STALE.replace("- [Old](#old)", "- [A](#a)")
+        self.assertEqual([], prose_lint.check_file(self.write("DOC.md", fixed), {"toc"}, self.tmp))
+        self.assertEqual(
+            [], prose_lint.check_file(self.write("x.txt", self.STALE), {"toc"}, self.tmp)
+        )
+
+    def test_the_root_readme_must_carry_a_list(self) -> None:
+        found = prose_lint.check_file(self.write("README.md", "# T\n"), {"toc"}, self.tmp)
+        self.assertEqual(["toc"], [kind for _, kind, _ in found])
+
+    def test_a_diff_reports_a_finding_on_a_line_it_did_not_change(self) -> None:
+        """The stale list sits on line 3 and the diff touches line 9 only."""
+        path = self.write("DOC.md", self.STALE)
+        with (
+            mock.patch.object(prose_lint, "discover", return_value=[path]),
+            mock.patch.object(prose_lint, "changed_lines", return_value={"DOC.md": {9}}),
+        ):
+            self.assertEqual(
+                1, prose_lint.main(["--check", "toc", "--diff", "HEAD", str(self.tmp)])
+            )
+
+
+class TestTocListExemption(BaitCase):
+    """A TOC line is skipped only where it is exactly the entry `markdown_toc` generates."""
+
+    RULES: ClassVar[set[str]] = {"dash", "spelling", "sentence-length", "dupword", "charset"}
+    ENTRY = "- [Colour - the the tone](#colour---the-the-tone)"
+    HEAD = "## Colour - the the tone"
+
+    def doc(self, entry: str, heading: str = "Table of Contents") -> str:
+        return f"# T <!-- omit from toc -->\n\n## {heading}\n\n{entry}\n\n{self.HEAD}\n\nText.\n"
+
+    def lines(self, text: str, rules: set[str] | None = None) -> set[int]:
+        path = self.tmp / "bait.md"
+        path.write_text(text, encoding="utf-8")
+        found = prose_lint.check_file(path, rules or self.RULES)
+        return {n for n, _kind, _msg in found}
+
+    def test_the_exact_generated_entry_is_not_read(self) -> None:
+        self.assertEqual({7}, self.lines(self.doc(self.ENTRY)))
+
+    def test_the_listed_heading_is_still_flagged_on_its_own_line(self) -> None:
+        path = self.tmp / "bait.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        kinds = sorted(k for n, k, _m in prose_lint.check_file(path, self.RULES) if n == 7)
+        self.assertEqual(["dash", "dupword", "spelling"], kinds)
+
+    def test_a_stale_or_hand_edited_entry_is_still_read(self) -> None:
+        stale = self.ENTRY.replace("tone", "tune")
+        self.assertEqual({5, 7}, self.lines(self.doc(stale)))
+        edited = self.ENTRY.replace("#colour---the-the-tone", "#colour")
+        self.assertEqual({5, 7}, self.lines(self.doc(edited)))
+
+    def test_the_anchor_list_shape_outside_a_toc_section_is_flagged(self) -> None:
+        self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY, "Links")))
+
+    def test_a_fenced_toc_heading_exempts_nothing(self) -> None:
+        text = f"```md\n## Table of Contents\n```\n\n{self.ENTRY}\n\n{self.HEAD}\n"
+        self.assertEqual({5, 7}, self.lines(text))
+
+    def test_a_missing_sibling_exempts_nothing(self) -> None:
+        with mock.patch.object(prose_lint, "toc_module", side_effect=ImportError("markdown_toc")):
+            self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY)))
+
+    def test_the_toc_rule_still_reads_the_entry(self) -> None:
+        text = (
+            "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
+            "- [Old](#old)\n\n## A\n"
+        )
+        self.assertEqual(["toc"], self.kinds(text, {"toc"}, name="DOC.md"))
+
+    def test_an_exempt_line_under_a_diff_is_not_reported(self) -> None:
+        path = self.tmp / "DOC.md"
+        path.write_text(self.doc(self.ENTRY), encoding="utf-8")
+        with (
+            mock.patch.object(prose_lint, "discover", return_value=[path]),
+            mock.patch.object(prose_lint, "changed_lines", return_value={"DOC.md": {5}}),
+        ):
+            self.assertEqual(
+                0, prose_lint.main(["--check", "dash", "--diff", "HEAD", str(self.tmp)])
+            )
+
+
 class TestDeadPathRule(unittest.TestCase):
     """The `dead-path` rule on Markdown prose units."""
 
@@ -6809,6 +6917,7 @@ class TestCli(unittest.TestCase):
             "    if sys.argv[2] == 'packages':\n"
             "        sys.modules['markdown_it'] = None\n"
             "        shutil.copy(sys.argv[1].replace('prose_lint.py', 'prose-gate.json'), tmp)\n"
+            "        shutil.copy(sys.argv[1].replace('prose_lint.py', 'markdown_toc.py'), tmp)\n"
             "    try:\n"
             "        runpy.run_path(script, run_name='__main__')\n"
             "    except SystemExit as exc:\n"
@@ -7964,7 +8073,7 @@ class TestTheVerdictNamesTheCopyThatRaisedIt(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         (root / "seed.txt").write_text("seed\n", encoding="utf-8")
         script = root / "prose_lint.py"
-        for name in ("prose_lint.py", "prose-gate.json"):
+        for name in ("prose_lint.py", "prose-gate.json", "markdown_toc.py"):
             (root / name).write_text(
                 (PROSE_LINT_SCRIPT.parent / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
@@ -8072,7 +8181,7 @@ class TestTheVerdictNamesTheCopyThatRaisedIt(unittest.TestCase):
         """The plain case, a copy extracted to a scratch directory, which the runbook documents."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         script = tmp / "prose_lint.py"
-        for name in ("prose_lint.py", "prose-gate.json"):
+        for name in ("prose_lint.py", "prose-gate.json", "markdown_toc.py"):
             (tmp / name).write_text(
                 (PROSE_LINT_SCRIPT.parent / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
@@ -9126,6 +9235,8 @@ def held(*args, **kwargs):
 
 subprocess.run = held
 sys.argv = [sys.argv[1], *sys.argv[3:]]
+# A script run directly has its own directory first on the path, which run_path does not do.
+sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 

@@ -78,7 +78,7 @@ Subcommands
            50 is also a head round's part the adapter cannot place, `shapes=HELD` with an
            excerpt under `UNPLACED ON THE HEAD`. A trusted comment acknowledging its
            fingerprint clears it, `shapes=ACKNOWLEDGED`. 50 is also a title over 72 characters, ending
-           in a period, or off the bind-word case where a Copilot round covers the head, `title=HELD` with each fix under `TITLE NOT CONVENTIONAL`. A retitle clears it, `merge` refuses it on any head, and Dependabot's reads `title=exempt`.
+           in a period, or with a capitalized bind word inside it, where a Copilot round covers the head, `title=HELD` with each fix under `TITLE NOT CONVENTIONAL`. A retitle clears it, `merge` refuses it on any head, and Dependabot's reads `title=exempt`.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body the reader failed
            on (`PARTIAL` instead where an earlier round states partial coverage), `table` where a
@@ -525,7 +525,7 @@ def gh_graphql(query: str, **variables) -> dict:
 
     def send() -> shared.Response | shared.NullNodeError:
         try:
-            return shared.request(query, variables, tolerate=_is_workflow_run_error)
+            return shared.request(query, variables, tolerate=shared.workflow_run_error)
         except shared.NullNodeError as exc:
             return exc
         except shared.GraphQLError as exc:
@@ -543,12 +543,6 @@ def gh_graphql(query: str, **variables) -> dict:
         sys.stderr.write("gh graphql: workflowRun unreadable, checks are not deduped by workflow\n")
         data[WORKFLOW_KEYS_UNAVAILABLE] = True
     return data
-
-
-def _is_workflow_run_error(error: object) -> bool:
-    """True where the error is a per-field failure on `workflowRun` and nothing else."""
-    path = error.get("path") if isinstance(error, dict) else None
-    return isinstance(path, list) and bool(path) and path[-1] == "workflowRun"
 
 
 def unconfirmed(status: str, why: str, response: dict, code: int) -> int:
