@@ -54,9 +54,19 @@ sys.exit(subprocess.run(["jq", "-rc", expr], input=json.dumps(response["json"]),
 
 
 def check_run(
-    name: str, status: str = "completed", conclusion: str | None = "success", run_id: int = 1
+    name: str,
+    status: str = "completed",
+    conclusion: str | None = "success",
+    run_id: int = 1,
+    app_id: int = 1,
 ) -> dict[str, Any]:
-    return {"id": run_id, "name": name, "status": status, "conclusion": conclusion}
+    return {
+        "id": run_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"id": app_id},
+    }
 
 
 def runs(*checks: dict[str, Any]) -> dict[str, Any]:
@@ -116,7 +126,7 @@ class MergeStepCase(unittest.TestCase):
         merge: list[dict[str, Any]] | None = None,
         **env: str,
     ) -> tuple[CompletedProcess[str], list[str]]:
-        dependabot, _, _ = merge_steps()
+        dependabot, _, workflow = merge_steps()
         fixtures = {
             "rules": [{"json": rules}],
             "check-runs": checks,
@@ -149,6 +159,7 @@ class MergeStepCase(unittest.TestCase):
                     "PR_URL": PR_URL,
                     "MERGE_METHOD": "--squash",
                     "OWN_JOBS": dependabot["env"]["OWN_JOBS"],
+                    "READ_API_FUNCTION": workflow["env"]["READ_API_FUNCTION"],
                     "WAIT_LIMIT_SECONDS": "30",
                     "SETTLE_SECONDS": "0",
                     "POLL_SECONDS": "0",
@@ -264,6 +275,18 @@ class MergeStepCase(unittest.TestCase):
         )
         self.assertEqual([], self.merges(calls))
 
+    def test_an_empty_check_set_is_never_passing(self) -> None:
+        result, calls = self.merge(
+            UNREQUIRED, [runs(check_run(OWN_JOB, "in_progress", None))], WAIT_LIMIT_SECONDS="0"
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "No check other than this workflow's own has posted on "
+            f"{HEAD} within 0 seconds, so the pull request is not merged",
+            result.stdout,
+        )
+        self.assertEqual([], self.merges(calls))
+
     def test_a_refused_check_read_names_the_unaccepted_permission(self) -> None:
         refused = {"error": "gh: Resource not accessible by integration (HTTP 403)"}
         result, calls = self.merge(UNREQUIRED, [refused])
@@ -314,6 +337,15 @@ class MergeStepCase(unittest.TestCase):
         result, calls = self.merge(UNREQUIRED, [runs(check_run("Lint job", run_id=2), failed)])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(1, len(self.merges(calls)))
+
+    def test_a_passing_run_of_another_app_does_not_hide_a_failed_one(self) -> None:
+        failed = check_run("Lint job", conclusion="failure", run_id=1, app_id=1)
+        result, calls = self.merge(
+            UNREQUIRED, [runs(check_run("Lint job", run_id=2, app_id=2), failed)]
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Lint job (failure)", result.stdout + result.stderr)
+        self.assertEqual(0, len(self.merges(calls)))
 
     def test_a_pull_request_closed_during_the_merge_retry_ends_without_failing(self) -> None:
         refused = {"error": "GraphQL: Pull request is closed"}

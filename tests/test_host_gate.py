@@ -2,7 +2,7 @@
 """Tests for scripts/host_gate.py.
 
 Two of these exist because the first live run produced them rather than because they were designed.
-A probe that ran and failed was read as the tool being unreadable rather than absent. The
+A probe that ran and failed was read as the tool being unmatched rather than absent. The
 remedy line under a floor failure was counted as a second issue. Both are cheap to assert and
 neither was visible from reading the code.
 """
@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_gate
 
 
@@ -24,7 +26,7 @@ def tool(name, minimum=None, required=True, probes=None, pattern=r"v(\d+(?:\.\d+
 
     The default probe is a Python one-liner rather than `true`, for two reasons. `true` is not a
     binary on native Windows, and it prints nothing. A case that forgot to override `probes`
-    would therefore read as `unreadable` and pass or fail for a reason unrelated to what it tests.
+    would therefore read as `unmatched` and pass or fail for a reason unrelated to what it tests.
     This one exists wherever the tests run and answers the default pattern.
     """
     entry = {
@@ -72,8 +74,8 @@ class TestProbe(unittest.TestCase):
     def test_a_failing_probe_is_not_an_answer(self):
         """The live bug: `git restore-mtime --version` prints git's error and exits 1 when absent.
 
-        Reading that as output made the tool report unreadable, whose remedy is to fix the pattern,
-        rather than absent, whose remedy is to install it.
+        Reading that as output made the tool report unmatched rather than absent.
+        Those two states have different remedies.
         """
         self.assertIsNone(
             host_gate.probe([sys.executable, "-c", 'import sys; print("nope"); sys.exit(1)'])
@@ -95,10 +97,10 @@ class TestReadTool(unittest.TestCase):
         )
         self.assertEqual((status, version), ("absent", None))
 
-    def test_unreadable_when_a_probe_answers_but_the_pattern_misses(self):
+    def test_unmatched_when_a_probe_answers_but_a_compiling_pattern_misses(self):
         entry = tool("odd", probes=[[sys.executable, "-c", 'print("no version here")']])
         status, version, _ = host_gate.read_tool(entry)
-        self.assertEqual((status, version), ("unreadable", None))
+        self.assertEqual((status, version), ("unmatched", None))
 
     def test_the_second_probe_answers_when_the_first_does_not(self):
         """The platform whose interpreter is not called python3 is the case this exists for."""
@@ -112,7 +114,7 @@ class TestReadTool(unittest.TestCase):
         status, version, _ = host_gate.read_tool(entry)
         self.assertEqual((status, version), ("read", "3.13.5"))
 
-    def test_unreadable_names_the_probe_that_answered_not_the_first_declared(self):
+    def test_unmatched_names_the_probe_that_answered_not_the_first_declared(self):
         """Naming a probe that never ran sends the reader to fix a pattern against output they cannot reproduce."""
         entry = tool(
             "odd",
@@ -122,11 +124,11 @@ class TestReadTool(unittest.TestCase):
             ],
         )
         status, _, how = host_gate.read_tool(entry)
-        self.assertEqual(status, "unreadable")
+        self.assertEqual(status, "unmatched")
         self.assertIn(sys.executable, how)
         self.assertNotIn("xyzzy", how)
 
-    def test_unreadable_names_every_probe_that_answered(self):
+    def test_unmatched_names_every_probe_that_answered(self):
         """The pattern has to match one of them, so citing one of several sends the reader to the wrong output."""
         entry = tool(
             "odd",
@@ -136,7 +138,7 @@ class TestReadTool(unittest.TestCase):
             ],
         )
         status, _, how = host_gate.read_tool(entry)
-        self.assertEqual(status, "unreadable")
+        self.assertEqual(status, "unmatched")
         self.assertIn("first has none", how)
         self.assertIn("second has none", how)
         self.assertNotIn(
@@ -151,6 +153,67 @@ class TestReadTool(unittest.TestCase):
         _, _, how = host_gate.read_tool(entry)
         self.assertIn("ran", how)
         self.assertNotIn("xyzzy", how)
+
+
+class TestProbeDirectory(unittest.TestCase):
+    """A probe answers for the repository under measurement, not for the gate's own directory."""
+
+    def test_the_directory_reaches_the_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = host_gate.probe(
+                [sys.executable, "-c", "import os; print(os.getcwd())"], Path(tmp)
+            )
+            self.assertIsNotNone(out)
+            self.assertEqual(Path(out.split("\n")[0]).resolve(), Path(tmp).resolve())
+
+    def test_the_directory_reaches_a_probe_through_read_tool_and_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = tool(
+                "where",
+                minimum="1.0",
+                pattern=r"(\d+)",
+                probes=[[sys.executable, "-c", "import os; print(len(os.listdir('.')))"]],
+            )
+            Path(tmp, "marker").write_text("x", encoding="utf-8")
+            self.assertEqual(host_gate.read_tool(entry, Path(tmp))[:2], ("read", "1"))
+            host_gate.NOTES.clear()
+            self.assertEqual(host_gate.check([entry], Path(tmp)), [])
+            self.assertTrue(any("where 1 meets" in n for n in host_gate.NOTES))
+
+
+class TestMainProbeDirectory(unittest.TestCase):
+    """The --repo tree, not the working directory, is where main() runs each probe."""
+
+    def run_main(self, extra):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as spec_dir:
+            spec = Path(spec_dir) / "host-tools.json"
+            entry = tool(
+                "where",
+                minimum="1",
+                pattern=r"(?m)^(\d+)$",
+                source={"linux": "x", "macos": "x", "windows": "x"},
+                probes=[[sys.executable, "-c", "import os; print(len(os.listdir('.')))"]],
+            )
+            spec.write_text(json.dumps({"tools": [entry]}), encoding="utf-8")
+            Path(repo, "marker-a").write_text("x", encoding="utf-8")
+            Path(repo, "marker-b").write_text("x", encoding="utf-8")
+            args = ["--spec", str(spec), "--no-local", *extra(repo)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = host_gate.main(args)
+            return code, out.getvalue()
+
+    def test_repo_names_the_probe_directory(self):
+        code, out = self.run_main(lambda repo: ["--repo", repo])
+        self.assertEqual(code, 0, out)
+        self.assertIn("where 2 meets", out)
+
+    def test_a_repo_that_is_not_a_directory_still_runs_the_probes(self):
+        code, out = self.run_main(lambda repo: ["--repo", str(Path(repo, "marker-a"))])
+        self.assertEqual(code, 0, out)
 
 
 class TestCheck(unittest.TestCase):
@@ -614,6 +677,91 @@ class TestContractAfterLayering(unittest.TestCase):
     def test_the_shipped_declaration_meets_its_own_contract(self):
         data = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
         self.assertEqual(host_gate.contract_problems(data["tools"]), [])
+
+
+class TestUnmatchedPattern(unittest.TestCase):
+    """A compiling pattern that reads nothing names what is missing rather than blaming the declaration."""
+
+    def setUp(self):
+        host_gate.NOTES.clear()
+
+    def entry(self, **extra):
+        return tool(
+            "runtime-10",
+            minimum="10.0",
+            pattern=r"Runtime (10\.\d+\.\d+)",
+            probes=[[sys.executable, "-c", 'print("Runtime 11.0.0")']],
+            why="The lower test leg needs this runtime.",
+            **extra,
+        )
+
+    def test_the_finding_carries_why_and_install_source(self):
+        issues = host_gate.check(
+            [self.entry(source={"linux": "the vendor repo", "macos": "m", "windows": "w"})]
+        )
+        self.assertEqual(len(issues), 1)
+        head, *rest = issues[0].split("\n")
+        self.assertIn("its pattern matched nothing", head)
+        self.assertNotIn("declared pattern", head)
+        self.assertIn("WHY: The lower test leg needs this runtime.", rest)
+        self.assertTrue(any(line.startswith("INSTALL FROM: ") for line in rest))
+
+    def test_an_optional_tool_is_reported_too(self):
+        issues = host_gate.check([self.entry(required=False)])
+        self.assertEqual(len(issues), 1)
+        self.assertIn("matched nothing", issues[0])
+
+    def test_a_pattern_that_does_not_compile_keeps_the_declaration_message(self):
+        entry = tool("odd", pattern="(unclosed", probes=[[sys.executable, "-c", 'print("v1.0")']])
+        issues = host_gate.check([entry])
+        self.assertEqual(len(issues), 1)
+        self.assertIn("declared pattern read no version", issues[0])
+        self.assertNotIn("WHY:", issues[0])
+
+
+class TestDotnetSnippet(unittest.TestCase):
+    """The canonical .NET overlay fragment a repository copies into its own host-tools.json."""
+
+    def setUp(self):
+        root = host_gate.SPEC.parent.parent
+        self.snippet = json.loads(
+            (root / "catalog" / "snippets" / "configs" / "host-tools-dotnet.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.schema = json.loads(
+            (root / "spec" / "host-tools-local.schema.json").read_text(encoding="utf-8")
+        )
+
+    def test_every_entry_is_well_formed_and_uses_only_schema_fields(self):
+        allowed = set(self.schema["$defs"]["override"]["properties"])
+        self.assertLessEqual(set(self.snippet), {"note", "tools"})
+        for entry in self.snippet["tools"]:
+            self.assertLessEqual(set(entry), allowed)
+            self.assertEqual(host_gate.field_problems(entry), [], entry["name"])
+            for field in host_gate.REQUIRED_FIELDS:
+                self.assertIn(field, entry)
+            for platform in ("linux", "macos", "windows"):
+                self.assertIn(platform, entry["source"])
+            re.compile(entry["pattern"])
+
+    def test_the_dotnet_floor_is_the_baseline_line(self):
+        from sdk_baseline import baseline_line
+
+        entry = next(t for t in self.snippet["tools"] if t["name"] == "dotnet")
+        self.assertEqual(entry["probes"], [["dotnet", "--version"]])
+        self.assertEqual(int(entry["minimum"].split(".")[0]), baseline_line()[0])
+
+    def test_the_runtime_pattern_reads_one_line_alone(self):
+        entry = next(t for t in self.snippet["tools"] if t["name"].startswith("dotnet-runtime-"))
+        listing = "Microsoft.NETCore.App 10.0.7 [/x]\nMicrosoft.NETCore.App 11.0.0 [/x]"
+        found = re.search(entry["pattern"], listing)
+        assert found is not None
+        self.assertEqual(found.group(1), "10.0.7")
+        self.assertIsNone(re.search(entry["pattern"], "Microsoft.NETCore.App 11.0.0 [/x]"))
+        self.assertIsNone(
+            re.search(entry["pattern"], "Microsoft.NETCore.App 10.0.0-rc.2.25502.107 [/x]")
+        )
 
 
 class TestUncompilablePatternAtReadTime(unittest.TestCase):
@@ -1223,7 +1371,7 @@ class TestShippedDeclaration(unittest.TestCase):
         The tool serves a repository that keeps its secrets in 1Password rather than a fleet
         procedure. So it is optional and carries no floor, and a host without it is skipped.
         A notice on stderr follows stdout, and a number inside a sentence is not a version line.
-        A pre-release suffix still reads, since an unreadable version fails the gate even here.
+        A pre-release suffix still reads, since an unmatched version fails the gate even here.
         """
         op = {t["name"]: t for t in self.data["tools"]}["op"]
         self.assertIs(op["required"], False)
@@ -1243,8 +1391,8 @@ class TestShippedDeclaration(unittest.TestCase):
         """Stock macOS bash and a Homebrew one each read as their own version.
 
         The floor is for the platform's 3.2, so that banner has to read as below it rather than as
-        unreadable. An unreadable result would send the reader to fix the pattern instead of
-        installing a newer bash.
+        unmatched. An unmatched result would send the reader to install what the pattern names
+        instead of a newer bash.
         """
         bash = {t["name"]: t for t in self.data["tools"]}["bash"]
         self.assertIs(bash["required"], True)

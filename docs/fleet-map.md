@@ -1,4 +1,4 @@
-# Fleet Map and Gap Register (Hub-Only)
+# Fleet Map and Gap Register (Hub-Only) <!-- omit from toc -->
 
 The **map** of how a human or an agent enters the fleet system. The **register** of the gaps and loose ends between its parts. The roadmap that closes them. This doc is **hub-only** and is not carried downstream, because it describes the hub's own seams rather than a fact about any one repo. It is a map and never the procedure. [`AGENTS.md`][agents], [`STANDUP.md`][standup], [`RESYNC.md`][resync], and [`AUDIT.md`][audit] keep authority over their flows. Where this doc and a procedure doc disagree, the procedure doc wins and this map is what needs fixing.
 
@@ -16,6 +16,19 @@ The **map** of how a human or an agent enters the fleet system. The **register**
   - [Hub-Side Operations](#hub-side-operations)
 - [Skills Install Model](#skills-install-model)
 - [Gap Register](#gap-register)
+  - [G1: Skills Install Is Absent From the Cold Start (Closed)](#g1-skills-install-is-absent-from-the-cold-start-closed)
+  - [G2: Host-Tools Repo Overlay Is Silently Skippable (Closed)](#g2-host-tools-repo-overlay-is-silently-skippable-closed)
+  - [G3: A Failed Tool Floor Names No Install Remedy (Closed)](#g3-a-failed-tool-floor-names-no-install-remedy-closed)
+  - [G4: Deletion Sweeps Miss Prose (Closed)](#g4-deletion-sweeps-miss-prose-closed)
+  - [G5: Intent-Fidelity Drift Is Invisible (Closed)](#g5-intent-fidelity-drift-is-invisible-closed)
+  - [G6: Session Entry Never Checks Skill Staleness (Closed)](#g6-session-entry-never-checks-skill-staleness-closed)
+  - [G7: Operational Develop PR-Only Is Prose-Enforced (Closed)](#g7-operational-develop-pr-only-is-prose-enforced-closed)
+  - [G8: Generated Plugin Can Ship Stale (Closed)](#g8-generated-plugin-can-ship-stale-closed)
+  - [G9: WORKFLOW.md and AUDIT.md Have No Skill (Closed)](#g9-workflowmd-and-auditmd-have-no-skill-closed)
+  - [G10: The Skill Lifecycle Has No Skill (Closed)](#g10-the-skill-lifecycle-has-no-skill-closed)
+  - [G11: Peer Messaging Is Live but Undeclared (Closed)](#g11-peer-messaging-is-live-but-undeclared-closed)
+  - [G12: General Conduct Rules Have No Skill (Closed)](#g12-general-conduct-rules-have-no-skill-closed)
+  - [G13: The Local Review Gate Reaches the Hub Only (Open)](#g13-the-local-review-gate-reaches-the-hub-only-open)
 - [Proposed Skills](#proposed-skills)
   - [audit-a-repo](#audit-a-repo)
   - [workflow-ci-contract](#workflow-ci-contract)

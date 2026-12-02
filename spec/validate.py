@@ -171,6 +171,7 @@ CARRIED_PATH_PINS = frozenset(
         ".github/workflows/validate-task.yml",
         ".gitignore",
         ".markdownlint-cli2.jsonc",
+        ".python-version",
         ".vscode/tasks.json",
         "AGENTS.md",
         "AUDIT.md",
@@ -248,6 +249,11 @@ CHECK_ID_RE = re.compile(r"\(([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\)")
 CHECK_SCOPES = ("repo", "baseline", "file")
 CHECK_KEYS = {"id", "family", "description", "spec", "hub", "scope", "ground", "suppression"}
 TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
+
+
+def is_sentence(text):
+    """True where text opens with a capital and closes with a full stop, the form a tool description takes."""
+    return text[0].isupper() and text.endswith(".")
 
 
 def _bracket_matches(text, open_char, close_char):
@@ -1513,7 +1519,7 @@ def main(argv=()):
                 )
             seen.add(name.lower())
             desc = t["description"]
-            if not (desc[0].isupper() and desc.endswith(".")):
+            if not is_sentence(desc):
                 errors.append(
                     f"third-party-tools.json: '{name}' description {desc!r} is not a sentence - open with a capital and close with a full stop"
                 )

@@ -113,6 +113,7 @@ class HookCase(unittest.TestCase):
             (self.hook, ".husky/pre-commit"),
             (GATE, ".github/actions/prose-gate/prose_lint.py"),
             (GATE.with_name("prose-gate.json"), ".github/actions/prose-gate/prose-gate.json"),
+            (GATE.with_name("markdown_toc.py"), ".github/actions/prose-gate/markdown_toc.py"),
         ):
             target = self.root / dest
             target.parent.mkdir(parents=True, exist_ok=True)

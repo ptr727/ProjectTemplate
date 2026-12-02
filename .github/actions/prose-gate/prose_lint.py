@@ -1044,6 +1044,17 @@ TAG = re.compile(r"<[^<>]*>")
 BLOCK_PARENTS = (["paragraph_open"], ["th_open"], ["td_open"])
 
 
+def without_lines(units: list[Unit], drop: frozenset[int]) -> list[Unit]:
+    """The units with the numbered lines removed, the `source` unit kept whole for the `toc` and `home-path` rules, which read every line."""
+    out: list[Unit] = []
+    for unit in units:
+        if unit.kind == "source" or not drop:
+            out.append(unit)
+        elif kept := tuple(line for line in unit.lines if line.number not in drop):
+            out.append(unit._replace(lines=kept))
+    return out
+
+
 def extract_markdown(lines: list[str]) -> Extracted:
     """Markdown units from markdown-it-py's block line maps, front matter lines read alone.
 
@@ -1674,6 +1685,63 @@ def rule_dead_path(unit: Unit, ctx: Context) -> list[Finding]:
                     out.append(finding(line.number, "dead-path", token=token))
                     break
     return out
+
+
+TOC_MODULE = Path(__file__).resolve().with_name("markdown_toc.py")
+
+
+def toc_module() -> Any:
+    """The sibling Table of Contents module, imported only when the `toc` rule runs.
+
+    A downstream copy of the gate may sit beside its data file alone, and every other rule must run there.
+    """
+    import markdown_toc
+
+    return markdown_toc
+
+
+@functools.cache
+def toc_levels(root: str) -> tuple[int, int]:
+    """The heading levels the repository's workspace file lists in a Table of Contents."""
+    return toc_module().repo_levels(Path(root))  # type: ignore[no-any-return]
+
+
+def generated_toc_lines(text: str, root: Path | None) -> frozenset[int]:
+    """The numbers of the list lines that equal the entry `markdown_toc` generates at their position.
+
+    A hand-written or stale entry is not exempt. Nor is any line when the sibling module is absent,
+    so a gate copy without it reads every line as before.
+    """
+    try:
+        toc = toc_module()
+    except ImportError:
+        return frozenset()
+    levels = toc_levels(str(root)) if root else toc.DEFAULT_LEVELS
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    parsed = toc.parse(lines)
+    if parsed.toc_at is None or not parsed.list_spans:
+        return frozenset()
+    start, end = parsed.list_spans[0]
+    owed = toc.expected_entries(parsed.headings, parsed.toc_at, levels)
+    shown = [n for n in range(start, end) if lines[n].strip()]
+    return frozenset(n + 1 for n, entry in zip(shown, owed) if lines[n] == entry)
+
+
+def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
+    """A Table of Contents that is stale, or an omit marker that is missing or misplaced.
+
+    The rule reads the whole file, since a heading edited anywhere changes the list.
+    """
+    if ctx.path.suffix.lower() != ".md":
+        return []
+    root = ctx.root
+    levels = toc_levels(str(root)) if root else toc_module().DEFAULT_LEVELS
+    top = root is not None and ctx.path.resolve() == (root / "README.md").resolve()
+    text = "\n".join(line.text for line in unit.lines)
+    return [
+        finding(f.line, "toc", "toc", detail=f.message)
+        for f in toc_module().check_text(text, levels, top)
+    ]
 
 
 PASTE_SHAPES = {
@@ -2591,6 +2659,7 @@ RULE_TABLE: dict[str, tuple[Rule, frozenset[str]]] = {
     "charset": (rule_charset, frozenset({"spanless", "code"})),
     "charset-unknown": (rule_charset, frozenset({"spanless", "code"})),
     "dead-path": (rule_dead_path, frozenset({"masked"})),
+    "toc": (rule_toc, frozenset({"source"})),
     "paste-safe": (rule_paste_safe, frozenset({"command"})),
     "semicolon": (rule_semicolon, frozenset({"codeless"})),
     "dash": (rule_dash, frozenset({"codeless"})),
@@ -2599,6 +2668,8 @@ RULE_TABLE: dict[str, tuple[Rule, frozenset[str]]] = {
     "sentence-split": (rule_sentence_split, frozenset({"codeless"})),
 }
 LINE_ORDERED = frozenset(list(RULE_TABLE)[list(RULE_TABLE).index("home-path") :])
+# A rule judging a whole file, so a diff that touches the file reports every finding in it.
+FILE_SCOPED = frozenset({"toc"})
 MARKDOWN_LINES = frozenset({"prose", "spanless", "codeless", "masked", "command"})
 
 
@@ -2633,6 +2704,8 @@ def check_file(
     config = config_for(str(root) if root else None)
     ctx = Context(judged, root, fenced, language_of(lexer) or {}, config, allowed)
     units = [without_metadata_blocks(unit, ctx) for unit in units]
+    if judged.suffix.lower() == ".md" and rules - {"toc"}:
+        units = without_lines(units, generated_toc_lines(text, root))
     passes: dict[Rule, set[str]] = {}
     for name in RULE_TABLE:
         if name in rules:
@@ -2711,6 +2784,8 @@ def main(argv: list[str] | None = None) -> int:
         return refuse("error-override", path=scan_root / OVERRIDE_NAME, why=exc)
     if a.diff_commit:
         a.diff = commit_base(scan_root)
+    if "toc" in rules and not TOC_MODULE.is_file():
+        return refuse("error-toc-missing", path=TOC_MODULE)
     stand_downs(rules, a, scan_root, in_git)
 
     files = discover(scan_paths, tuple(a.exclude), scan_root, a.skip_generated)
@@ -2782,7 +2857,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         for found in findings:
             ln, kind, msg = found
-            if allowed is not None and ln not in allowed:
+            if allowed is not None and ln not in allowed and kind not in FILE_SCOPED:
                 if not added[found]:
                     continue
                 added[found] -= 1

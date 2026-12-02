@@ -1,4 +1,4 @@
-# Hub-Hosted Reusable Workflows (Hub-Only)
+# Hub-Hosted Reusable Workflows (Hub-Only) <!-- omit from toc -->
 
 The design for moving the fleet's standard GitHub Actions workflows out of every repo and into the hub, once. They become reusable workflows a downstream repo reaches rather than carries. This doc is **hub-only** and is not carried downstream. It states the target model, the hook contract, and the pin and secrets policy. It also states the staged rollout with its completion state, and the measurement that tracks the burn-down. [GOVERNANCE.md "Hub-Hosted Tooling"][governance-hub-hosted-tooling] is the law this doc applies to workflows. [WORKFLOW.md][workflow] keeps the CI/CD contract every hosted workflow still has to satisfy.
 
@@ -297,7 +297,7 @@ The task's inputs are `app-login` (default `ptr727-codegen[bot]`), `rules`, and 
 
 GitHub can disable auto-merge with every check green, so the stub also triggers on `auto_merge_disabled`. The task then re-arms once the base branch has settled. Where every check is green, `gh` merges at once instead, so a refused merge fails the job. [WORKFLOW.md D8.1][workflow-d8] is the contract. A stub carrying the event under an older pin runs nothing on it, since every job of an older task skips that event. The App keeps its permissions for this. A merge it may not perform surfaces as that failed job rather than as a pull request left open and green.
 
-GitHub arms auto-merge only on a base whose rules require status checks. An operational repository's `develop` requires none. On such a base the merge job waits for every check run and commit status on the pinned head, apart from the merge-bot's own jobs. It merges directly once they pass, and fails on a failed check, a moved head, or its bound, per [WORKFLOW.md D8.1][workflow-d8]. That wait reads checks under the App token, so the App holds `checks: read` and `statuses: read`. A read refused there fails the job naming the permission, which means an installation has not accepted it yet.
+The merge jobs arm auto-merge only on a base whose rules require status checks, since those checks then gate the merge. An operational repository's `develop` requires none. On such a base the merge job waits for every check run and commit status on the pinned head, apart from the merge-bot's own jobs. It merges directly once they pass, and fails on a failed check, a moved head, or its bound, per [WORKFLOW.md D8.1][workflow-d8]. A head with no check but the merge-bot's own never passes. So a bot pull request that nothing else checks fails at the bound. That wait reads checks under the App token, so the App holds `checks: read` and `statuses: read`. A read refused there fails the job naming the permission, which means an installation has not accepted it yet.
 
 Two copies today filter Dependabot by ecosystem and semver tier before merging. [WORKFLOW.md D8.1][workflow-d8] says every Dependabot tier auto-merges and the required checks are the gate. Those two repos therefore drop the filter on adoption unless the [Open Decisions][open-decisions] below settle otherwise.
 
@@ -505,6 +505,8 @@ A caller carrying a .NET test project as well repeats that half of the job once 
 
 The .NET upload carries one fixed `dotnet` flag, the same in every leg. A caller whose `.codecov.yml` configures flags names `dotnet` for the .NET unit-test share, beside the Python legs' own flags. A .NET caller's coverage reads as a `dotnet` series from its first pin bump onto a release carrying the flag, rather than unflagged.
 
+A repo whose .NET projects multi-target names every line they build in `dotnet-versions`, such as `'["11.0", "10.0"]'` for `net10.0;net11.0`. It is the .NET counterpart of `python-versions`, and it adds no matrix leg. One SDK builds every target framework, and one `dotnet test` runs each framework's tests under that framework's own runtime. So the one `unit-test` job installs every listed line beside the selected one. The first entry is the `X.Y` line the root `global.json` selects, the highest target framework's, since the release builds on it. The `dotnet-sdk` action refuses a first entry naming another line, with a named cause. It also refuses an entry that is not a quoted `X.Y` line. The `Build test matrix job` runs that check first, before any job builds, as it does for `python-versions`. The `lint` job repeats it, since it does not wait on that job. A caller carrying no `global.json` `sdk.version` installs every entry instead of the fallback line. Without the input, a lower framework's tests run only where the runner image happens to carry its runtime.
+
 A repo whose pytest legs differ by dependency versions names them in `test-matrix`, a JSON array of objects, one leg per entry. It replaces the `python-versions` legs. Each entry needs a string `label` naming the leg and its Codecov flag. It may carry a `python-version`, defaulting to the first `python-versions` entry, or to the selected line where `python-versions` is empty. Any other key is the repo's own, passed through to its hook.
 
 ```yaml
@@ -642,17 +644,24 @@ jobs:
       contents: read
       actions: write
     steps:
+      # The checkout comes first because it empties a workspace holding no repository, which would delete the download.
+      - name: Checkout global.json step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /global.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Download build artifacts step
         id: download
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: nuget-build-${{ github.ref_name }}
           path: ./nuget
-      # This job checks out nothing, so no global.json selects the line, and dotnet nuget push runs the same on every SDK line.
+      # Only global.json is read, so the job installs the repository's own SDK line rather than a literal that lags it.
       - name: Setup .NET SDK step
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.x
+          global-json-file: global.json
       # Trades the GitHub OIDC token for a short-lived NuGet key, so there is no stored API key.
       - name: NuGet login step
         id: nuget-login

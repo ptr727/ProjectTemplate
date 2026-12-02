@@ -2453,6 +2453,33 @@ class TestAutoMode(StampCase):
                 else:
                     self.assertNotIn(name, auto, "a list the kit owns nothing in was created")
 
+    def test_the_routine_commit_and_worktree_rules_are_owned_and_replaced_idempotently(self):
+        """The prose-gate variable and the non-force worktree removal are covered in the environment and allow lists."""
+        wanted = {
+            "environment": ("PROSE_ALLOW_COMMENTS", "git worktree remove"),
+            "allow": ("PROSE_ALLOW_COMMENTS=1 git commit", "worktree remove"),
+        }
+        self.install()
+        first = self._settings()["autoMode"]
+        for name, needles in wanted.items():
+            for needle in needles:
+                with self.subTest(list=name, needle=needle):
+                    hits = [e for e in first[name] if needle in e and install.tagged(e)]
+                    self.assertEqual(len(hits), 1, hits)
+        self.install()
+        self.assertEqual(self._settings()["autoMode"], first)
+        self.assertEqual(run(self.home, "--report").returncode, 0)
+        self.assertIn("comment-added", " ".join(first["allow"]))
+        for entry in filter(install.tagged, first["environment"]):
+            self.assertIn("CLAUDE.md rules", entry)
+        self.assertIn("without any force option", " ".join(first["environment"]))
+        for entry in first["allow"]:
+            if "worktree remove" in entry:
+                self.assertIn("no force option", entry)
+        for rule in self._settings().get("permissions", {}).get("allow", []):
+            self.assertNotIn("worktree remove", rule)
+            self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
+
     def test_an_existing_list_without_defaults_gets_it_first_and_keeps_every_other_entry(self):
         self._write({"autoMode": {"allow": list(self.OWN)}})
         r = self.install()
