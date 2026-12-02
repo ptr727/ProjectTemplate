@@ -165,6 +165,9 @@ class TestTitleCase(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual([], title.problems(name))
 
+    def test_a_code_span_holding_a_line_break_is_skipped(self) -> None:
+        self.assertEqual([], title.problems("Fix `Name\nTo Header` Value"))
+
     def test_a_correct_title_passes(self) -> None:
         for name in ("Add a Sensor", "Read the README", "Target .NET"):
             with self.subTest(name):
