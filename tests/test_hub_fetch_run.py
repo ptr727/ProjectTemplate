@@ -456,6 +456,7 @@ class StopTests(unittest.TestCase):
         child = subprocess.Popen(
             [sys.executable, "-c", STOPPED_CHILD, str(ready), str(TIMEOUT), mode],
             text=True,
+            encoding="utf-8",
             start_new_session=True,
         )
         try:
