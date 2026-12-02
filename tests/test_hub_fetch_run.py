@@ -459,6 +459,7 @@ class StopTests(unittest.TestCase):
         mode = "ignore" if ignore_term else "honor"
         child = subprocess.Popen(
             [sys.executable, "-c", STOPPED_CHILD, str(ready), str(TIMEOUT), mode],
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             text=True,
             encoding="utf-8",
             start_new_session=True,
