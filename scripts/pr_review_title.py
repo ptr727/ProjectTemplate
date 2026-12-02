@@ -38,7 +38,7 @@ BIND_WORDS = frozenset(
     ("a", "an", "the", "and", "but", "or", "of", "in", "on", "at", "to", "by", "for", "from")
     + ("with", "as", "via", "into", "over", "per")
 )
-CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
 SPAN = "\0"
 TRAIL = ".,;!?"
 OK, HELD, EXEMPT = "ok", "HELD", "exempt"
