@@ -79,8 +79,9 @@ Subcommands
            excerpt under `UNPLACED ON THE HEAD`. A trusted comment acknowledging its
            fingerprint clears it, `shapes=ACKNOWLEDGED`. 50 is also a held title, `title=HELD` with
            each fix under `TITLE NOT CONVENTIONAL`. It is over 72 characters, ends in a period, or
-           holds a capitalized bind word. It exits 50 where a Copilot round covers the head and its
-           coverage does not read partial. A retitle clears it, and `merge` refuses it on any head.
+           holds a capitalized bind word inside it. It exits 50 where a Copilot round covers the
+           head and its coverage does not read partial. A retitle clears it, and `merge` refuses
+           it on any head.
            Dependabot's reads `title=exempt`.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body the reader failed
