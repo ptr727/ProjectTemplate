@@ -1470,7 +1470,6 @@ class TestCompositeActions(TreeCase):
                     manifest = hub / repo_gate.PIN_MANIFEST
                     manifest.parent.mkdir(parents=True)
                     manifest.write_text(text, encoding="utf-8")
-                    (hub / "scripts").mkdir()
                     shutil.copyfile(REPO / "scripts/docker_lint.py", hub / "scripts/docker_lint.py")
                 with mock.patch.object(repo_gate, "gate_hub_root", return_value=hub):
                     hits, unreachable = self.pin_hits()

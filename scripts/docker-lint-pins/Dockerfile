@@ -1,4 +1,4 @@
-# The Docker lint images, read by action.yml beside this file, by repo_gate.py, and by scripts/docker_lint.py.
+# The Docker lint images, read by .github/actions/docker-lint-pins/action.yml, by repo_gate.py, and by scripts/docker_lint.py.
 # It is never built, and is a Dockerfile only so Dependabot's docker ecosystem bumps each tag and its digest.
 FROM ghcr.io/editorconfig-checker/editorconfig-checker:4.0.2@sha256:2ba6232bfa0058f72f5f7d7816711590aa764afab1542af30b3ecb4553587918 AS editorconfig-checker
 FROM rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 AS actionlint

@@ -219,7 +219,7 @@ jobs:
       - name: Lint workflows step
         uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
 
-      # Each image is a version tag with its digest, from the Dockerfile beside the action, which Dependabot's docker ecosystem bumps.
+      # Each image is a version tag with its digest, from scripts/docker-lint-pins/Dockerfile, which Dependabot's docker ecosystem bumps.
       # A fresh runner still pulls a pinned image, so each step retries a failed pull before it runs a container.
       - name: Read Docker lint pins step
         id: docker-pins
