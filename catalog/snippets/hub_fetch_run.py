@@ -8,7 +8,7 @@ The script runs as `uv run --no-project --script`.
 The packages its PEP 723 block declares therefore resolve, beside the data files it reads, which are fetched from the same ref.
 Usage: hub_fetch_run.py <hub-relative-path> [script-args...]
 Example: hub_fetch_run.py .github/actions/prose-gate/prose_lint.py --diff-commit -- <paths>
-On SIGINT or SIGTERM it stops the script's direct child, removes the fetched tree, and re-raises the signal.
+On SIGINT or SIGTERM it stops its direct child, the `uv run` that runs the script. It then removes the fetched tree and re-raises the signal.
 """
 
 import contextlib
