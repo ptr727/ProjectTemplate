@@ -102,7 +102,7 @@ def title_lines(pr: dict) -> list[str]:
     )
     return [
         head,
-        f"    title: {pr.get('title')}",
+        f"    title: {' '.join((pr.get('title') or '').split())}",
         *(f"    {fix}" for fix in hold),
     ]
 
