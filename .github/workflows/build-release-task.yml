@@ -302,7 +302,7 @@ jobs:
           feed-dir: ${{ runner.temp }}/publish
 
   # PyPI publishing happens in the caller stub's own publish-pypi job, since id-token: write is granted only at that one entry point.
-  # This job just builds and uploads the artifact for that job to download.
+  # This job builds and uploads the artifact for that job to download, and the release asset for the github-release job.
   build-pypi:
     name: Build PyPI library job
     if: ${{ inputs.enable_pypi }}

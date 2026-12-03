@@ -1,5 +1,5 @@
 name: Build PyPI package default
-description: Build a wheel and source distribution for the publish-pypi job.
+description: Build a wheel and source distribution for the publish-pypi job and the GitHub release.
 
 inputs:
   branch:

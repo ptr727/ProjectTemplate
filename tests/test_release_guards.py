@@ -629,26 +629,21 @@ class ReleaseGuardCase(unittest.TestCase):
                 self.assertFalse(names_a_ref(form))
 
     def test_default_leaves_upload_a_smoke_gated_release_asset(self) -> None:
-        # A leaf contributing the package to the GitHub release uploads it under the pattern the release job collects.
         # A typo in the name leaves the release without the files, and a missing gate lets a smoke run upload.
-        for leaf, target in (("nuget", "nuget"), ("pypi", "pypi")):
+        for leaf in ("nuget", "pypi"):
             with self.subTest(leaf=leaf):
-                action = (REPO / f".github/actions/{leaf}-build-default/action.yml").read_text(
-                    encoding="utf-8"
+                step = yaml_step(
+                    (REPO / f".github/actions/{leaf}-build-default/action.yml").read_text(
+                        encoding="utf-8"
+                    ),
+                    "Upload release asset step",
                 )
-                match = re.search(
-                    r"(?ms)^    - name: Upload release asset step\n(?P<body>.*?)(?=^    - name: |\Z)",
-                    action,
+                self.assertEqual("${{ inputs.smoke != 'true' }}", yaml_value(step, "if"))
+                self.assertEqual(
+                    f"release-asset-${{{{ inputs.branch }}}}-{leaf}",
+                    yaml_value(step, "with", "name"),
                 )
-                self.assertIsNotNone(match)
-                assert match is not None
-                body = match.group("body")
-                self.assertIn("if: ${{ inputs.smoke != 'true' }}", body)
-                self.assertRegex(
-                    body,
-                    rf"(?m)^[ \t]*name: release-asset-\$\{{\{{ inputs\.branch \}}\}}-{target}[ \t]*$",
-                )
-                self.assertRegex(body, r"(?m)^[ \t]*retention-days: 1[ \t]*$")
+                self.assertEqual("1", yaml_value(step, "with", "retention-days"))
 
         # The wheel and sdist are attached as they are, so the upload takes the files rather than an archive.
         pypi = yaml_step(
