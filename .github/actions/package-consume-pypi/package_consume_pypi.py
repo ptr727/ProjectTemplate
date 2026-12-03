@@ -298,6 +298,9 @@ def consume(
             for r in rows.get("IMPORT", [])
             if not r[1] or not is_under(r[1], roots)
         ]
+        # A package that ends the probe early, with SystemExit(0) for one, prints no row for the names after it.
+        answered = {r[0] for key in ("IMPORT", "IMPORTFAIL") for r in rows.get(key, [])}
+        bad += [f"{n} was never reported" for n in names if n not in answered]
         if imported.returncode != 0 and not bad:
             bad.append("the import probe failed")
         report.add(

@@ -119,9 +119,17 @@ def main(argv: Sequence[str] = ()) -> int:
         code, output = consume(good, root / "work-good")
         print("Good package:")
         print("\n".join(verdicts(output)))
-        if code != 0 or any(line.startswith("FAIL ") for line in verdicts(output)):
+        # A healthy run covers every artifact and line, so an empty or skip-only output is not a pass.
+        joined = "\n".join(verdicts(output))
+        absent = [
+            f"{kind} py{line}"
+            for line in LINES
+            for kind in ("wheel", "sdist")
+            if f"PASS [{kind} py{line}] tests:" not in joined
+        ]
+        if code != 0 or any(line.startswith("FAIL ") for line in verdicts(output)) or absent:
             print(output)
-            print("EXPECTED PASS and the check failed.")
+            print(f"EXPECTED PASS on every tests row and the check failed, missing {absent}.")
             failures += 1
         code, output = consume(bad, root / "work-bad")
         print("Package whose wheel excludes the extra module:")

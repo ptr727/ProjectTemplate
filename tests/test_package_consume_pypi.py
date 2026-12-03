@@ -244,6 +244,11 @@ class ConsumeTests(unittest.TestCase):
             )
         self.assertEqual(rows["import location"], "skip")
 
+    def test_a_name_the_probe_never_reported_fails_the_location_row(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            rows = self.drive(Path(name), {"files": self.FILES, "import": "ROOTS\t/venv/site\n"})
+        self.assertEqual(rows["import location"], "fail")
+
     def test_a_version_mismatch_fails_and_a_missing_tests_folder_skips(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             rows = self.drive(
