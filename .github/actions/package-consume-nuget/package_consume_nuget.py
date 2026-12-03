@@ -468,12 +468,22 @@ def consume(
         own = [r for r in rows if r[0] == "FRAMEWORK" and r[1].lower() in names]
         got = {r[2] for r in (own or [r for r in rows if r[0] == "FRAMEWORK"])}
         failures = [r[2] for r in rows if r[0] == "LOADFAIL"]
-        report.add(
-            framework,
-            "TargetFrameworkAttribute matches the folder",
-            expected is not None and got == {expected},
-            f"folder lib/{folder} expects {expected}, assembly reports {sorted(got) or failures}",
-        )
+        if expected is None:
+            # A netstandard consumer can resolve a folder the check does not assert, such as netcoreapp3.1.
+            report.add(
+                framework,
+                "TargetFrameworkAttribute matches the folder",
+                True,
+                f"lib/{folder} is not a framework the check asserts",
+                skipped=True,
+            )
+        else:
+            report.add(
+                framework,
+                "TargetFrameworkAttribute matches the folder",
+                got == {expected},
+                f"folder lib/{folder} expects {expected}, assembly reports {sorted(got) or failures}",
+            )
         report.add(
             framework,
             "load and GetExportedTypes",
