@@ -38,7 +38,14 @@ from xml.sax.saxutils import quoteattr
 
 COMMAND_TIMEOUT_SECONDS = 900
 FALLBACK_LINE = "10.0"
-PROPERTIES = ("TargetFrameworks", "TargetFramework", "IncludeSymbols", "SymbolPackageFormat")
+PROPERTIES = (
+    "TargetFrameworks",
+    "TargetFramework",
+    "IncludeSymbols",
+    "SymbolPackageFormat",
+    "PackageId",
+    "AssemblyName",
+)
 NET_MODERN = re.compile(r"^net(\d+)\.(\d+)$")
 NET_STANDARD = re.compile(r"^netstandard\d+\.\d+$")
 
@@ -78,6 +85,9 @@ def normalize_tfm(value: str) -> str:
     if match:
         major, minor = int(match.group(1)), match.group(2)
         return f"net{major}.{minor}" if major >= 5 else f"netcoreapp{major}.{minor}"
+    match = re.fullmatch(r"\.netcoreapp(\d+\.\d+)", text)
+    if match:
+        return f"netcoreapp{match.group(1)}"
     match = re.fullmatch(r"\.netstandard,?(?:version=v)?(\d+\.\d+)", text)
     if match:
         return f"netstandard{match.group(1)}"
@@ -151,10 +161,20 @@ def global_json_line(path: Path) -> str | None:
 
 
 def project_properties(project: str) -> dict[str, str]:
+    # The leaf packs Release on main and Debug elsewhere, and a property can be conditioned on it.
+    configuration = "Release" if os.environ.get("BRANCH") == "main" else "Debug"
     result = subprocess.run(
-        ["dotnet", "msbuild", project, "-nologo", "-getProperty:" + ",".join(PROPERTIES)],
+        [
+            "dotnet",
+            "msbuild",
+            project,
+            "-nologo",
+            f"-property:Configuration={configuration}",
+            "-getProperty:" + ",".join(PROPERTIES),
+        ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=COMMAND_TIMEOUT_SECONDS,
     )
@@ -163,10 +183,15 @@ def project_properties(project: str) -> dict[str, str]:
     return {k: str(v) for k, v in json.loads(result.stdout)["Properties"].items()}
 
 
-def find_package(package_dir: Path) -> Path:
+def find_package(package_dir: Path, package_id: str = "") -> Path:
+    """The one package built for the project, chosen by its ID where a referenced project packed one too."""
     found = sorted(
         path for path in package_dir.glob("*.nupkg") if not path.name.endswith(".symbols.nupkg")
     )
+    if len(found) > 1 and package_id:
+        found = [
+            p for p in found if nuspec_text(read_nuspec(p), "id").lower() == package_id.lower()
+        ]
     if len(found) != 1:
         raise SystemExit(f"Expected exactly one .nupkg in {package_dir}, found {len(found)}.")
     return found[0]
@@ -193,16 +218,19 @@ class Result:
     check: str
     ok: bool
     detail: str
+    skipped: bool = False
 
 
 @dataclass
 class Report:
     results: list[Result] = field(default_factory=list)
 
-    def add(self, target: str, check: str, ok: bool, detail: str) -> bool:
-        self.results.append(Result(target, check, ok, detail))
+    def add(self, target: str, check: str, ok: bool, detail: str, skipped: bool = False) -> bool:
+        self.results.append(Result(target, check, ok, detail, skipped))
         # A detail can carry command output, so a line break must not start a line of its own and forge a command.
-        print(f"{'PASS' if ok else 'FAIL'} [{target}] {check}: {escape_command(detail)}")
+        print(
+            f"{'SKIP' if skipped else 'PASS' if ok else 'FAIL'} [{target}] {check}: {escape_command(detail)}"
+        )
         if not ok:
             print(f"::error::{escape_command(f'package-consume [{target}] {check}: {detail}')}")
         return ok
@@ -213,7 +241,7 @@ class Report:
 
         rows = ["| Target | Check | Result | Detail |", "| --- | --- | --- | --- |"]
         rows += [
-            f"| {cell(r.target)} | {cell(r.check)} | {'pass' if r.ok else 'fail'} | {cell(r.detail)} |"
+            f"| {cell(r.target)} | {cell(r.check)} | {'skip' if r.skipped else 'pass' if r.ok else 'fail'} | {cell(r.detail)} |"
             for r in self.results
         ]
         return "\n".join(rows) + "\n"
@@ -316,6 +344,7 @@ def run(
         env=dict(env),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=COMMAND_TIMEOUT_SECONDS,
     )
@@ -445,6 +474,10 @@ def write_outputs(values: Mapping[str, str]) -> None:
             output.write(f"{key}={value}\n")
 
 
+def project_package_id(properties: Mapping[str, str]) -> str:
+    return properties.get("PackageId") or properties.get("AssemblyName", "")
+
+
 def plan(project: str, package_dir: Path) -> int:
     properties = project_properties(project)
     frameworks = declared_frameworks(properties)
@@ -452,7 +485,8 @@ def plan(project: str, package_dir: Path) -> int:
         print(f"::error::{escape_command(f'{project} declares no target framework.')}")
         return 1
     versions = plan_versions(frameworks, global_json_line(Path("global.json")))
-    package_id = nuspec_text(read_nuspec(find_package(package_dir)), "id")
+    package = find_package(package_dir, project_package_id(properties))
+    package_id = nuspec_text(read_nuspec(package), "id")
     write_outputs(
         {
             "sdk-versions": json.dumps(versions) if versions else "",
@@ -467,7 +501,7 @@ def plan(project: str, package_dir: Path) -> int:
 def check(project: str, version: str, package_dir: Path, work: Path) -> int:
     properties = project_properties(project)
     frameworks = declared_frameworks(properties)
-    package = find_package(package_dir)
+    package = find_package(package_dir, project_package_id(properties))
     package_id = nuspec_text(read_nuspec(package), "id")
     versions = plan_versions(frameworks, global_json_line(Path("global.json")))
     consumer_line = versions[0] if versions else FALLBACK_LINE
@@ -478,11 +512,17 @@ def check(project: str, version: str, package_dir: Path, work: Path) -> int:
     )
     for framework in frameworks:
         if modern_line(framework) is None and not NET_STANDARD.fullmatch(framework):
-            report.add(framework, "consume", True, "skipped, a runner cannot run this framework")
+            report.add(
+                framework, "consume", True, "a Linux runner cannot run this framework", skipped=True
+            )
             continue
-        consume(
-            package_id, version, framework, frameworks, consumer_line, package_dir, work, report
-        )
+        try:
+            consume(
+                package_id, version, framework, frameworks, consumer_line, package_dir, work, report
+            )
+        except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError) as error:
+            # One framework's unexpected failure must not hide the rows of the others.
+            report.add(framework, "consume", False, f"{type(error).__name__}: {error}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
@@ -495,12 +535,12 @@ def check(project: str, version: str, package_dir: Path, work: Path) -> int:
 def main(argv: Sequence[str] = ()) -> int:
     argparse.ArgumentParser(
         description=(__doc__ or "").splitlines()[0],
-        epilog="Reads PACKAGE_CONSUME_MODE (plan or check), PROJECT_FILE, SEMVER2, PACKAGE_DIR, and WORK_DIR from the environment.",
+        epilog="Reads PACKAGE_CONSUME_MODE (plan or check), BRANCH, PROJECT_FILE, SEMVER2, PACKAGE_DIR, and WORK_DIR from the environment.",
     ).parse_args(list(argv))
     os.environ.setdefault("MSBUILDDISABLENODEREUSE", "1")
     mode = os.environ.get("PACKAGE_CONSUME_MODE", "")
     project = os.environ.get("PROJECT_FILE", "")
-    package_dir = Path(os.environ.get("PACKAGE_DIR", ""))
+    package_dir = Path(os.environ.get("PACKAGE_DIR", "")).resolve()
     if mode not in {"plan", "check"} or not project or not package_dir.is_dir():
         print(
             "::error::package-consume needs a mode of plan or check, a project file, and the package directory."

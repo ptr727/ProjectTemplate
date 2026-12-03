@@ -12,6 +12,9 @@ inputs:
   mode:
     description: "plan reads the declared frameworks and outputs. check runs the shape assertions and the consumers."
     required: true
+  branch:
+    description: Logical branch the package was built for. main reads the project's properties as Release, anything else as Debug, as the build leaf packs.
+    required: true
   project-file:
     description: Path to the .NET project file the package was built from.
     required: true
@@ -37,12 +40,21 @@ runs:
   using: composite
   steps:
 
+    - name: Require a known mode step
+      if: ${{ inputs.mode != 'plan' && inputs.mode != 'check' }}
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        echo "::error::package-consume-nuget takes a mode of plan or check."
+        exit 1
+
     - name: Plan the package consume step
       id: plan
       if: ${{ inputs.mode == 'plan' }}
       shell: bash
       env:
         PACKAGE_CONSUME_MODE: plan
+        BRANCH: ${{ inputs.branch }}
         PROJECT_FILE: ${{ inputs.project-file }}
         PACKAGE_DIR: ${{ inputs.package-dir }}
       run: |
@@ -54,6 +66,7 @@ runs:
       shell: bash
       env:
         PACKAGE_CONSUME_MODE: check
+        BRANCH: ${{ inputs.branch }}
         PROJECT_FILE: ${{ inputs.project-file }}
         SEMVER2: ${{ inputs.semver2 }}
         PACKAGE_DIR: ${{ inputs.package-dir }}

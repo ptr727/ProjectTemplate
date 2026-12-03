@@ -23,6 +23,8 @@ import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from run_deadline import run_with_deadline
+
 ACTION = Path(__file__).resolve().parents[1] / ".github/actions/package-consume-nuget"
 PACKAGE_ID = "Contoso.Widget"
 VERSION = "1.2.3"
@@ -41,22 +43,17 @@ SOURCE = 'namespace Contoso.Widget;\n\npublic sealed class Widget\n{\n    public
 
 
 def run(command: Sequence[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
-    result = subprocess.run(
-        list(command),
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=900,
+    result = run_with_deadline(
+        list(command), 900, cwd=cwd, env=env, text=True, encoding="utf-8", stderr=subprocess.STDOUT
     )
-    return result.returncode, result.stdout + result.stderr
+    return result.returncode, result.stdout
 
 
 def consume(project: Path, feed: Path, work: Path) -> tuple[int, str]:
     env = {
         **os.environ,
         "PACKAGE_CONSUME_MODE": "check",
+        "BRANCH": "develop",
         "PROJECT_FILE": str(project),
         "SEMVER2": VERSION,
         "PACKAGE_DIR": str(feed),

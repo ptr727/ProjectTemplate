@@ -261,6 +261,7 @@ jobs:
         uses: $/.github/actions/package-consume-nuget
         with:
           mode: plan
+          branch: ${{ inputs.branch }}
           project-file: ${{ inputs.nuget_project }}
           semver2: ${{ needs.get-version.outputs.SemVer2 }}
           package-dir: ${{ runner.temp }}/publish
@@ -277,6 +278,7 @@ jobs:
         uses: $/.github/actions/package-consume-nuget
         with:
           mode: check
+          branch: ${{ inputs.branch }}
           project-file: ${{ inputs.nuget_project }}
           semver2: ${{ needs.get-version.outputs.SemVer2 }}
           package-dir: ${{ runner.temp }}/publish

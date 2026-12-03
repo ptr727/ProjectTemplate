@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".github/actions/package-consume-nuget")
@@ -73,6 +76,7 @@ class NormalizeTests(unittest.TestCase):
             ".NETCoreApp,Version=v10.0": "net10.0",
             ".NETCoreApp,Version=v3.1": "netcoreapp3.1",
             ".NETStandard2.0": "netstandard2.0",
+            ".NETCoreApp3.1": "netcoreapp3.1",
             ".NETStandard,Version=v2.1": "netstandard2.1",
             ".NETFramework4.8": "net48",
             "net10.0-windows7.0": "net10.0-windows",
@@ -233,6 +237,63 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(report.failed)
         self.assertIn("a\\|b", report.table())
         self.assertEqual(len(report.table().splitlines()), 3)
+
+
+class PackageSelectionTests(unittest.TestCase):
+    def test_a_referenced_project_package_does_not_hide_the_projects_own(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            own = build_package(directory)
+            other = directory / "Contoso.Other.1.0.0.nupkg"
+            with zipfile.ZipFile(other, "w") as archive:
+                archive.writestr(
+                    "Contoso.Other.nuspec",
+                    NUSPEC.format(version="1.0.0", groups="").replace(
+                        "Contoso.Widget", "Contoso.Other"
+                    ),
+                )
+            self.assertEqual(pcn.find_package(directory, "Contoso.Widget"), own)
+            with self.assertRaises(SystemExit):
+                pcn.find_package(directory)
+
+
+class WiringTests(unittest.TestCase):
+    """No hub run reaches the build-nuget job, so the step wiring is held here."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_the_fallback_line_matches_the_dotnet_sdk_action(self) -> None:
+        text = (self.ROOT / ".github/actions/dotnet-sdk/action.yml").read_text(encoding="utf-8")
+        match = re.search(r"fallback=(\d+)\.x", text)
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertEqual(match.group(1), pcn.FALLBACK_LINE.split(".")[0])
+
+    def test_the_build_nuget_job_plans_installs_and_consumes_in_order(self) -> None:
+        text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        job = yaml.safe_load(text)["jobs"]["build-nuget"]
+        steps = {step["name"]: (index, step) for index, step in enumerate(job["steps"])}
+        build = steps["Run hub build-nuget default step"]
+        plan = steps["Plan package consume step"]
+        install = steps["Setup consumer .NET runtimes step"]
+        check = steps["Run package consume check step"]
+        hook = steps["Run caller package-consume hook step"]
+        self.assertLess(build[0], plan[0])
+        self.assertLess(plan[0], install[0])
+        self.assertLess(install[0], check[0])
+        self.assertLess(check[0], hook[0])
+        self.assertEqual(plan[1]["with"]["mode"], "plan")
+        self.assertEqual(check[1]["with"]["mode"], "check")
+        self.assertEqual(
+            install[1]["with"]["versions"], "${{ steps.package-consume-plan.outputs.sdk-versions }}"
+        )
+        for _, step in (plan, install, check):
+            self.assertEqual(step["if"], build[1]["if"])
+        self.assertIn(
+            "hashFiles('.github/actions/package-consume/action.yml') != ''", hook[1]["if"]
+        )
+        for _, step in (plan, install, check, hook):
+            self.assertNotIn("upload-artifact", step.get("uses", ""))
 
 
 if __name__ == "__main__":

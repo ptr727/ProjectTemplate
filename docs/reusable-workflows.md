@@ -89,7 +89,7 @@ The target set. A row exists once its hub task ships, and until then the row is 
 | `merge-bot-task.yml` | none, extra bot rules are a `with:` input | not applicable |
 | `validate-task.yml` | `validate` (a repo's own domain checks, beyond the fleet doc-lint block and the generic unit-test job), `install-test-deps` (a `test-matrix` leg's dependency install and per-leg checks). Also `pre-test`, for system tools the .NET tests need | no-op for `validate`, none for `install-test-deps`, which is required where `test-matrix` or `test-matrix-file` is set. None for `pre-test` |
 | `get-version-task.yml`, `publish-plan-task.yml` | none | not applicable |
-| `build-release-task.yml` | `dotnet-publish`, `build-nuget`, `build-pypi`, `build-release-asset` | `dotnet-publish-default`, `nuget-build-default`, `pypi-build-default`, none for `build-release-asset`, which is required where `enable_release_asset` is set |
+| `build-release-task.yml` | `dotnet-publish`, `build-nuget`, `build-pypi`, `build-release-asset` | `dotnet-publish-default`, `nuget-build-default` followed by `package-consume-nuget`, `pypi-build-default`, none for `build-release-asset`, which is required where `enable_release_asset` is set |
 | `build-docker-task.yml` | `docker-prepare` (extra tags, build-args, matrix), `docker-build-base` | vanilla single-target from `image`, base build required when `build-base` |
 | `publish-docker-readme-task.yml` | `docker-readme-transform` | publish `Docker/README.md` or `README.md` as-is |
 | `check-upstream-version-task.yml` | `resolve-upstream` | none, required |
