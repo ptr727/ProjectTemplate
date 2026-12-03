@@ -14,14 +14,17 @@ Exits 1 when any run does not behave as expected.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
+from types import FrameType
 
 from run_deadline import run_with_deadline
 
@@ -143,5 +146,53 @@ def main(argv: Sequence[str] = ()) -> int:
     return 1 if failures else 0
 
 
+received: list[int] = []
+
+
+def on_signal(signum: int, frame: FrameType | None) -> None:
+    """Record the signal and raise KeyboardInterrupt, so every signal unwinds one path.
+
+    A later signal is passed over, since it would cut the unwinding short.
+    A later signal can start inside this handler, so a call from this frame returns too.
+    """
+    if received or (frame is not None and frame.f_code is on_signal.__code__):
+        return
+    received.append(signum)
+    raise KeyboardInterrupt
+
+
+def interrupted() -> int:
+    """Name the recorded signal, and return it as the status the caller re-raises."""
+    signum = signal.Signals(received[0] if received else signal.SIGINT)
+    print(f"{Path(__file__).name}: interrupted by {signum.name}.", file=sys.stderr)
+    return signum
+
+
+def reraise(signum: signal.Signals) -> None:
+    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    if sys.platform == "win32":
+        sys.exit(130)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+    sys.exit(128 + signum)
+
+
+def entry(argv: Sequence[str]) -> int:
+    """Run main with one handler for both signals, returning the signal's number where one arrived."""
+    signal.signal(signal.SIGTERM, on_signal)
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, on_signal)
+    try:
+        return main(argv)
+    except KeyboardInterrupt:
+        return interrupted()
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    status = entry(sys.argv[1:])
+    if received:
+        reraise(signal.Signals(received[0]))
+    sys.exit(status)

@@ -17,6 +17,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -259,6 +260,31 @@ class PackageSelectionTests(unittest.TestCase):
                 pcn.find_package(directory)
             with self.assertRaises(SystemExit):
                 pcn.find_package(directory, "Contoso.Missing")
+
+
+class InterruptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        pcn.received.clear()
+        self.addCleanup(pcn.received.clear)
+
+    def test_the_first_signal_is_recorded_and_a_later_one_is_passed_over(self) -> None:
+        with self.assertRaises(KeyboardInterrupt):
+            pcn.on_signal(15, None)
+        pcn.on_signal(2, None)
+        self.assertEqual(pcn.received, [15])
+
+    def test_an_interrupt_in_main_returns_the_recorded_signal(self) -> None:
+        def interrupt(_argv: object) -> int:
+            pcn.received.append(15)
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(pcn, "main", interrupt),
+            mock.patch.object(pcn.signal, "signal"),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(pcn.entry([]), 15)
+        self.assertIn("interrupted by SIGTERM", err.getvalue())
 
 
 class WiringTests(unittest.TestCase):
