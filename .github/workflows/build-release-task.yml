@@ -107,6 +107,13 @@ on:
         required: false
         type: string
         default: ''
+      # Read by the build-pypi job's package consume check, which installs the built wheel and sdist once per entry.
+      # A caller passes validate-task.yml the same value, so the lines its tests run under are the lines the artifact is consumed under (WORKFLOW.md D1.7).
+      python-versions:
+        description: JSON array of the Python versions the built wheel and sdist are installed and tested under, one environment per entry and artifact, for example ["3.13", "3.14"]. Pass the same value as validate-task.yml's python-versions. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty consumes under the one line the caller's root .python-version selects, or the hub's fallback line, where it carries none.
+        required: false
+        type: string
+        default: ''
     secrets:
       # Not needed when enable_docker is false.
       DOCKER_HUB_USERNAME:
@@ -319,6 +326,25 @@ jobs:
           assembly-file-version: ${{ needs.get-version.outputs.AssemblyFileVersion }}
           project-dir: ${{ inputs.pypi_project_dir }}
 
+      # An entry holding no non-whitespace character would otherwise run uv on an interpreter nobody chose.
+      # An unquoted entry is the other half of the same slip, which uv can resolve to a real interpreter rather than refusing.
+      - name: Validate python-versions input step
+        if: ${{ inputs.python-versions != '' && hashFiles('.github/actions/build-pypi/action.yml') == '' }}
+        env:
+          PYTHON_VERSIONS: ${{ inputs.python-versions }}
+        run: |
+          set -Eeuo pipefail
+          if ! jq -e -s 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "string" and test("\\S")))' <<<"$PYTHON_VERSIONS" >/dev/null 2>&1; then
+            # The annotation carries the rejected value, so it is escaped per the workflow command encoding rules first.
+            # A raw newline would end the annotation and let whatever follows it start a command of its own.
+            # The percent substitution runs first, since running it after the others would re-encode the percent each of them just introduced.
+            escaped=${PYTHON_VERSIONS//'%'/%25}
+            escaped=${escaped//$'\r'/%0D}
+            escaped=${escaped//$'\n'/%0A}
+            echo "::error::The python-versions input must be a non-empty JSON array of non-empty quoted version strings, for example '[\"3.13\", \"3.14\"]', got: $escaped"
+            exit 1
+          fi
+
       - name: Select Python version step
         id: python-version
         if: ${{ hashFiles('.github/actions/build-pypi/action.yml') == '' }}
@@ -327,6 +353,7 @@ jobs:
           warn: 'false'
 
       - name: Run hub build-pypi default step
+        id: pypi-build-default
         if: ${{ hashFiles('.github/actions/build-pypi/action.yml') == '' }}
         uses: $/.github/actions/pypi-build-default
         with:
@@ -336,6 +363,17 @@ jobs:
           project-dir: ${{ inputs.pypi_project_dir }}
           version-file: ${{ inputs.pypi_version_file }}
           python-version: ${{ steps.python-version.outputs.selected }}
+
+      # The wheel and sdist are installed into fresh environments and the caller's tests run against them, before anything publishes, in smoke and publish runs alike.
+      # It uploads nothing, so D1.3 holds.
+      # A caller's own build-pypi hook is outside the check, since the hub cannot know where that hook wrote its distributions.
+      - name: Run package consume check step
+        if: ${{ hashFiles('.github/actions/build-pypi/action.yml') == '' }}
+        uses: $/.github/actions/package-consume-pypi
+        with:
+          project-dir: ${{ inputs.pypi_project_dir }}
+          version: ${{ steps.pypi-build-default.outputs.version }}
+          python-versions: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
 
   # The hook only writes files, so the upload, its smoke gate (D1.3), and its retention (D5.4) stay here for every caller.
   build-release-asset:

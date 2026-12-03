@@ -84,6 +84,32 @@ jobs:
           set -Eeuo pipefail
           python3 scripts/package_consume_nuget_selftest.py
 
+  # The hub holds no shippable Python project, so this builds a constructed two-module package, builds it, and runs the package consume check against it.
+  # A correct package must pass, and one whose wheel excludes a module its tests import must fail.
+  # That proves the check can still see the defect it exists for.
+  pypi-consume-test:
+    name: PyPI package consume self-test job
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv step
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          ignore-nothing-to-cache: true
+
+      - name: Run package consume self-test step
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/package_consume_pypi_selftest.py
+
   # GitHub Actions does not support required status checks on conditional jobs, so a single always-run aggregator gates the merge.
   # Its name is the ruleset-bound required status-check context, so rename it and the ruleset context together.
   # Only a pull_request run takes that name.
@@ -91,7 +117,7 @@ jobs:
   check-workflow-status:
     name: ${{ github.event_name == 'pull_request' && 'Check pull request workflow status job' || 'Check workflow status job' }}
     runs-on: ubuntu-latest
-    needs: [ validate, windows-test, nuget-consume-test ]
+    needs: [ validate, windows-test, nuget-consume-test, pypi-consume-test ]
     if: always()
     steps:
       - name: Check workflow results step
@@ -107,5 +133,9 @@ jobs:
           fi
           if [[ "${{ needs.nuget-consume-test.result }}" != "success" ]]; then
             echo "Job 'nuget-consume-test' did not succeed (${{ needs.nuget-consume-test.result }}); refusing to pass."
+            exit 1
+          fi
+          if [[ "${{ needs.pypi-consume-test.result }}" != "success" ]]; then
+            echo "Job 'pypi-consume-test' did not succeed (${{ needs.pypi-consume-test.result }}); refusing to pass."
             exit 1
           fi

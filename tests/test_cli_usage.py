@@ -107,6 +107,7 @@ BEFORE_FLAG = {
 NO_REQUIRED_ARGUMENT = frozenset(
     {
         ".github/actions/package-consume-nuget/package_consume_nuget.py",
+        ".github/actions/package-consume-pypi/package_consume_pypi.py",
         ".github/actions/prose-gate/prose_lint.py",
         ".github/actions/python-directories/python_directories.py",
         ".github/actions/repo-gate/repo_gate.py",
@@ -139,6 +140,7 @@ NO_REQUIRED_ARGUMENT = frozenset(
         "scripts/enable_hooks.py",
         "scripts/host_gate.py",
         "scripts/package_consume_nuget_selftest.py",
+        "scripts/package_consume_pypi_selftest.py",
         "scripts/pr_review_copilot.py",
         "scripts/prose_lint.py",
         "scripts/repo_gate.py",

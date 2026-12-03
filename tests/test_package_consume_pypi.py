@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Drive the PyPI package consume check's pure logic against constructed projects.
+
+Nothing here builds or installs a package.
+The end-to-end proof is the hub's own self-test job in test-pull-request.yml.
+
+Run as `python3 tests/test_package_consume_pypi.py`, or under `python3 -m unittest discover -s tests`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / ".github/actions/package-consume-pypi")
+)
+import package_consume_pypi as pcp
+
+
+class VersionsTests(unittest.TestCase):
+    def test_a_json_array_of_strings_is_the_list_without_duplicates(self) -> None:
+        self.assertEqual(pcp.parse_versions('["3.13", " 3.14 ", "3.13"]'), ["3.13", "3.14"])
+
+    def test_anything_else_is_refused(self) -> None:
+        for raw in ("", "not json", "[]", "[3.13]", '["  "]', '"3.13"', '{"a": "3.13"}'):
+            with self.subTest(raw=raw), self.assertRaises(SystemExit):
+                pcp.parse_versions(raw)
+
+
+class TopLevelNamesTests(unittest.TestCase):
+    def test_packages_modules_and_extensions_are_names_and_metadata_is_not(self) -> None:
+        files = [
+            "contoso_widget/__init__.py",
+            "contoso_widget/core.py",
+            "contoso_widget/__pycache__/core.cpython-313.pyc",
+            "single.py",
+            "speedups.cpython-313-x86_64-linux-gnu.so",
+            "contoso_widget-1.2.3.dist-info/METADATA",
+            "contoso_widget-1.2.3.data/scripts/tool",
+            "contoso_widget.pth",
+            "../../../bin/contoso-tool",
+            "not-an-identifier/x.py",
+        ]
+        self.assertEqual(pcp.top_level_names(files), ["contoso_widget", "single", "speedups"])
+
+    def test_windows_separators_are_read(self) -> None:
+        self.assertEqual(pcp.top_level_names(["contoso_widget\\core.py"]), ["contoso_widget"])
+
+
+class LocationTests(unittest.TestCase):
+    def test_under_a_root_is_inside_and_a_sibling_prefix_is_not(self) -> None:
+        roots = ["/venv/lib/site-packages"]
+        self.assertTrue(pcp.is_under("/venv/lib/site-packages/contoso_widget/__init__.py", roots))
+        self.assertFalse(pcp.is_under("/venv/lib/site-packages-other/contoso_widget.py", roots))
+        self.assertFalse(pcp.is_under("/work/src/contoso_widget/__init__.py", roots))
+        self.assertFalse(pcp.is_under("/venv/lib/site-packages/x.py", []))
+
+    def test_probe_rows_group_by_their_first_column(self) -> None:
+        rows = pcp.probe_rows("noise\nIMPORT\ta\t/x\nIMPORT\tb\t/y\nROOTS\t/r\n")
+        self.assertEqual(rows["IMPORT"], [["a", "/x"], ["b", "/y"]])
+        self.assertEqual(rows["ROOTS"], [["/r"]])
+
+
+class ProjectTests(unittest.TestCase):
+    def test_name_and_groups_are_read_from_the_pyproject(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "pyproject.toml"
+            path.write_text(
+                '[project]\nname = "contoso-widget"\n\n[dependency-groups]\ndev = ["pytest"]\n'
+                'docs = ["mkdocs"]\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(pcp.project_name(path), "contoso-widget")
+            self.assertEqual(pcp.dependency_groups(path), ["dev", "docs"])
+            path.write_text("[tool.x]\n", encoding="utf-8")
+            self.assertEqual(pcp.dependency_groups(path), [])
+            with self.assertRaises(SystemExit):
+                pcp.project_name(path)
+
+    def test_one_wheel_and_one_sdist_are_required(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            dist = Path(name)
+            with self.assertRaises(SystemExit):
+                pcp.find_artifacts(dist)
+            (dist / "contoso_widget-1.0-py3-none-any.whl").write_bytes(b"")
+            with self.assertRaises(SystemExit):
+                pcp.find_artifacts(dist)
+            (dist / "contoso_widget-1.0.tar.gz").write_bytes(b"")
+            self.assertEqual(sorted(pcp.find_artifacts(dist)), ["sdist", "wheel"])
+            (dist / "contoso_widget-1.1-py3-none-any.whl").write_bytes(b"")
+            with self.assertRaises(SystemExit):
+                pcp.find_artifacts(dist)
+
+    def test_a_project_without_a_lock_installs_pytest_and_each_group(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            (project / "pyproject.toml").write_text(
+                '[project]\nname = "contoso-widget"\n\n[dependency-groups]\ndev = ["x"]\n',
+                encoding="utf-8",
+            )
+            arguments = pcp.export_requirements(project, project / "r.txt", {})
+        self.assertEqual(arguments[0], "pytest")
+        self.assertEqual(arguments[1:], ["--group", f"{project / 'pyproject.toml'}:dev"])
+
+    def test_a_project_with_a_lock_installs_the_exported_file(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            (project / "uv.lock").write_text("", encoding="utf-8")
+            done = mock.Mock(returncode=0, stdout="", stderr="")
+            with (
+                mock.patch.object(pcp.subprocess, "run", return_value=done) as runner,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                arguments = pcp.export_requirements(project, project / "r.txt", {})
+            command = runner.call_args.args[0]
+        self.assertEqual(arguments, ["-r", str(project / "r.txt")])
+        for flag in ("--frozen", "--all-groups", "--no-emit-project"):
+            self.assertIn(flag, command)
+
+    def test_a_failed_export_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            (project / "uv.lock").write_text("", encoding="utf-8")
+            done = mock.Mock(returncode=2, stdout="", stderr="")
+            with (
+                mock.patch.object(pcp.subprocess, "run", return_value=done),
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(OSError),
+            ):
+                pcp.export_requirements(project, project / "r.txt", {})
+
+
+class ReportTests(unittest.TestCase):
+    def test_a_failure_is_an_escaped_annotation_and_a_table_row(self) -> None:
+        report = pcp.Report()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            report.add("wheel py3.13", "tests", False, "a|b\n::error::forged")
+        lines = buffer.getvalue().splitlines()
+        self.assertEqual(len([line for line in lines if line.startswith("::error::")]), 1)
+        self.assertIn("%0A", lines[1])
+        self.assertTrue(report.failed)
+        self.assertIn("a\\|b", report.table())
+
+    def test_a_skipped_row_is_not_a_failure_and_reads_skip(self) -> None:
+        report = pcp.Report()
+        with contextlib.redirect_stdout(io.StringIO()):
+            report.add("wheel py3.13", "tests", True, "no tests", skipped=True)
+        self.assertFalse(report.failed)
+        self.assertIn("| skip |", report.table())
+
+
+class InterruptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        pcp.received.clear()
+        self.addCleanup(pcp.received.clear)
+
+    def test_the_first_signal_is_recorded_and_a_later_one_is_passed_over(self) -> None:
+        with self.assertRaises(KeyboardInterrupt):
+            pcp.on_signal(15, None)
+        pcp.on_signal(2, None)
+        self.assertEqual(pcp.received, [15])
+
+    def test_an_interrupt_in_main_returns_the_recorded_signal(self) -> None:
+        def interrupt(_argv: object) -> int:
+            pcp.received.append(15)
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(pcp, "main", interrupt),
+            mock.patch.object(pcp.signal, "signal"),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(pcp.entry([]), 15)
+        self.assertIn("interrupted by SIGTERM", err.getvalue())
+
+
+class WiringTests(unittest.TestCase):
+    """No hub run reaches the build-pypi job, so the step wiring is held here."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def workflow(self) -> dict:
+        text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        return yaml.safe_load(text)
+
+    def test_the_check_follows_the_hub_default_under_its_condition_and_uploads_nothing(
+        self,
+    ) -> None:
+        job = self.workflow()["jobs"]["build-pypi"]
+        steps = {step["name"]: (index, step) for index, step in enumerate(job["steps"])}
+        build = steps["Run hub build-pypi default step"]
+        check = steps["Run package consume check step"]
+        self.assertLess(build[0], check[0])
+        self.assertEqual(check[1]["if"], build[1]["if"])
+        self.assertNotIn("upload-artifact", check[1]["uses"])
+        self.assertEqual(
+            check[1]["with"]["version"], "${{ steps.pypi-build-default.outputs.version }}"
+        )
+        self.assertEqual(build[1]["id"], "pypi-build-default")
+
+    def test_the_default_build_exports_the_version_it_wrote(self) -> None:
+        text = (self.ROOT / ".github/actions/pypi-build-default/action.yml").read_text("utf-8")
+        outputs = yaml.safe_load(text)["outputs"]
+        self.assertEqual(outputs["version"]["value"], "${{ steps.pypiver.outputs.version }}")
+
+    def test_the_input_is_validated_like_the_unit_test_input(self) -> None:
+        workflow = self.workflow()
+        declared = workflow[True]["workflow_call"]["inputs"]["python-versions"]
+        self.assertEqual(declared["type"], "string")
+        self.assertEqual(declared["default"], "")
+        validate = (self.ROOT / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        job = workflow["jobs"]["build-pypi"]
+        step = next(s for s in job["steps"] if s["name"] == "Validate python-versions input step")
+        jq = next(line for line in step["run"].splitlines() if "jq -e -s" in line)
+        self.assertIn(jq.split("<<<")[0].split("if ! ")[1].strip(), validate)
+        self.assertEqual(step["env"]["PYTHON_VERSIONS"], "${{ inputs.python-versions }}")
+        self.assertIn("%25", step["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()

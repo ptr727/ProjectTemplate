@@ -1,0 +1,35 @@
+name: Package consume PyPI
+description: >-
+  Check the wheel and sdist a build produced by installing each into a fresh environment, once per declared Python line, before anything publishes.
+  Each environment installs the project's locked test dependencies, asserts the installed version and that the package imports from site-packages, and runs the caller's tests against the installed copy.
+  The environments live in the runner's temp folder, outside the checkout, so the source tree is never on the import path.
+  A caller's own build-pypi hook replaces the whole default build and is outside this check.
+  Nothing is uploaded, so a smoke run runs it unchanged.
+
+inputs:
+  project-dir:
+    description: Working directory of the PyPI project, whose dist folder holds the wheel and sdist, whose uv.lock names the test dependencies, and whose tests folder is run.
+    required: true
+  version:
+    description: The PEP 440 version the build wrote, which the installed distribution must report.
+    required: true
+  python-versions:
+    description: JSON array of the X.Y Python lines to consume under, one environment per line and artifact.
+    required: true
+
+runs:
+  using: composite
+  steps:
+
+    - name: Consume the PyPI package step
+      shell: bash
+      env:
+        PROJECT_DIR: ${{ inputs.project-dir }}
+        PYPI_VERSION: ${{ inputs.version }}
+        PYTHON_VERSIONS: ${{ inputs.python-versions }}
+      run: |
+        set -Eeuo pipefail
+        # The environments live in the runner's temp folder, outside the checkout, so the source tree is never on the import path.
+        WORK_DIR="$(mktemp -d "$RUNNER_TEMP/package-consume.XXXXXX")"
+        export WORK_DIR
+        python3 "$GITHUB_ACTION_PATH/package_consume_pypi.py"
