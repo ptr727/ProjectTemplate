@@ -45,20 +45,27 @@ print("VERSION\\t" + dist.version)
 print("FILES\\t" + json.dumps([str(f) for f in (dist.files or [])]))
 """
 IMPORT_PROBE = """import importlib, os, sys, sysconfig
+
+
+def emit(text):
+    # The import can leave a partial line on stdout, so each row starts on a line of its own.
+    print("\\n" + text)
+
+
 roots = {os.path.realpath(sysconfig.get_paths()[key]) for key in ("purelib", "platlib")}
-print("ROOTS\\t" + "\\t".join(sorted(roots)))
+emit("ROOTS\\t" + "\\t".join(sorted(roots)))
 for name in sys.argv[1:]:
     try:
         module = importlib.import_module(name)
     except Exception as error:
         text = str(error).splitlines()
-        print(f"IMPORTFAIL\\t{name}\\t{type(error).__name__}: {text[0] if text else ''}")
+        emit(f"IMPORTFAIL\\t{name}\\t{type(error).__name__}: {text[0] if text else ''}")
         continue
     location = getattr(module, "__file__", None)
     if location is None:
         paths = list(getattr(module, "__path__", []))
         location = paths[0] if paths else ""
-    print(f"IMPORT\\t{name}\\t{os.path.realpath(location) if location else ''}")
+    emit(f"IMPORT\\t{name}\\t{os.path.realpath(location) if location else ''}")
 """
 
 

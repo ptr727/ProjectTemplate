@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -65,6 +66,22 @@ class OutputTests(unittest.TestCase):
         self.assertIn("  : :notice::indented", out)
         self.assertIn("mid ::x", out)
         self.assertIn(": :error::forged", out)
+
+
+class ProbeTests(unittest.TestCase):
+    def test_an_import_that_leaves_a_partial_line_does_not_swallow_the_row(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "noisy.py").write_text("import sys\nsys.stdout.write('loading')\n")
+            result = subprocess.run(
+                [sys.executable, "-c", pcp.IMPORT_PROBE, "noisy"],
+                cwd=name,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        rows = pcp.probe_rows(result.stdout)
+        self.assertEqual([r[0] for r in rows["IMPORT"]], ["noisy"])
 
 
 class LocationTests(unittest.TestCase):
