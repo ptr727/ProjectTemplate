@@ -743,16 +743,21 @@ class CheckInterfaceCase(unittest.TestCase):
                     self.assertIn(want, message)
 
 
-def carried_contract(path: str) -> dict[str, Any]:
-    """The contract spec/files.json gives the carried interface unit at `path`."""
+def manifest_unit(path: str) -> dict[str, Any]:
+    """The unit spec/files.json declares at `path`."""
     spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
     return next(
-        unit["contract"]
+        unit
         for units in spec.values()
         if isinstance(units, list)
         for unit in units
         if isinstance(unit, dict) and unit.get("path") == path
     )
+
+
+def carried_contract(path: str) -> dict[str, Any]:
+    """The contract spec/files.json gives the carried interface unit at `path`."""
+    return manifest_unit(path)["contract"]
 
 
 class ShippedPullRequestStubCase(unittest.TestCase):
@@ -3475,9 +3480,9 @@ class IntentAdvisoryCase(unittest.TestCase):
             ),
             ("a fleet value dropped", '{"sdk": {"version": "11.0.100"}}', rolled),
             (
-                "a leaf of its own inside a block",
+                "a leaf added inside a canonical block",
                 '{"sdk": {"version": "11.0.100", "rollForward": "latestFeature", "paths": ["x"]}}',
-                None,
+                ("snip/global.json", dates, ["sdk.paths"]),
             ),
             (
                 "a byte-order mark",
@@ -3504,6 +3509,56 @@ class IntentAdvisoryCase(unittest.TestCase):
         ]
         for down, want in cases:
             with self.subTest(down=down):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
+    def test_an_owned_array_may_grow_but_not_shrink(self) -> None:
+        unit = {"repoOwnedKeys": ["skip"]}
+        canon = '{"skip": ["a", true], "on": 1}'
+        cases = [
+            ('{"skip": [true, "z", "a"], "on": 1}', []),
+            ('{"skip": ["a"], "on": 1}', ["skip"]),
+            ('{"skip": ["a", 1], "on": 1}', ["skip"]),
+            ('{"skip": "a", "on": 1}', ["skip"]),
+            ('{"on": 1}', ["skip"]),
+        ]
+        for down, want in cases:
+            with self.subTest(down=down):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
+    def test_an_added_leaf_is_reported_only_inside_a_canonical_object(self) -> None:
+        unit = {"repoOwnedKeys": ["sdk.version", "skip"]}
+        canon = '{"sdk": {"version": "10.0.100"}, "Disable": {"Charset": false}, "skip": ["a"]}'
+        base = '"sdk": {"version": "11.0.100"}, "Disable": {"Charset": false}, "skip": ["a"]'
+        cases = [
+            (
+                "an added Disable leaf",
+                '{"sdk": {"version": "11.0.100"}, "Disable": {"Charset": false, "EndOfLine": true}, "skip": ["a"]}',
+                ["Disable.EndOfLine"],
+            ),
+            ("an added top-level key", "{" + base + ', "test": {"runner": "x"}}', []),
+            (
+                "an added leaf under an owned key",
+                '{"sdk": {"version": {"min": 1}}, "Disable": {"Charset": false}, "skip": ["a"]}',
+                [],
+            ),
+            (
+                "a nested object added inside a canonical object",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": false, "X": {"EndOfLine": true}}, "skip": ["a"]}',
+                ["Disable.X.EndOfLine"],
+            ),
+            (
+                "a canonical leaf turned into an object",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": {"x": 1}}, "skip": ["a"]}',
+                ["Disable.Charset"],
+            ),
+            (
+                "a leaf dropped from an object the canonical keeps",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": false, "Old": 1}, "skip": ["a"]}',
+                ["Disable.Old"],
+            ),
+        ]
+        for label, down, want in cases:
+            with self.subTest(label):
                 self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
 
     def test_a_repo_owned_verdict_outranks_the_dates(self) -> None:
@@ -3548,6 +3603,32 @@ class IntentAdvisoryCase(unittest.TestCase):
                 "o/r", "main", "global.json", unit, '{"sdk": {"version": "11.0.100"}}'
             )
         self.assertIsNotNone(got)
+
+    def test_the_line_ending_configs_date_by_the_hub_copy_at_their_path(self) -> None:
+        for path in (".editorconfig", ".editorconfig-checker.json", ".gitattributes"):
+            with self.subTest(path=path):
+                self.assertEqual(audit.intent_ref(manifest_unit(path), path), (path, None))
+
+    def test_the_checker_config_is_judged_by_its_disable_block(self) -> None:
+        unit = manifest_unit(".editorconfig-checker.json")
+        canon = (REPO_ROOT / ".editorconfig-checker.json").read_text(encoding="utf-8")
+        local = json.loads(canon)
+        local["Exclude"] = [*local["Exclude"], "^\\.artifacts/"]
+        dropped = json.loads(canon)
+        dropped["Exclude"] = dropped["Exclude"][1:]
+        flipped = json.loads(canon)
+        flipped["Disable"]["Charset"] = False
+        added = json.loads(canon)
+        added["Disable"]["EndOfLine"] = True
+        cases = [
+            ("a local Exclude entry", json.dumps(local), []),
+            ("an added Disable rule", json.dumps(added), ["Disable.EndOfLine"]),
+            ("a dropped baseline Exclude entry", json.dumps(dropped), ["Exclude"]),
+            ("a flipped Disable rule", json.dumps(flipped), ["Disable.Charset"]),
+        ]
+        for label, down, want in cases:
+            with self.subTest(label):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
 
     def test_the_trail_dates_by_the_intent_ref_anchor(self) -> None:
         asked: list[tuple[str, str | None]] = []

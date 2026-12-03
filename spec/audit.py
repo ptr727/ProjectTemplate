@@ -1852,27 +1852,7 @@ def baseline_file_findings(slug, ground, path, item, ref=None):
     return content, contents_text(content), []
 
 
-def fleet_owned_differences(item, canon_text, down_text):
-    """The leaves outside a unit's `repoOwnedKeys` that its copy holds differently from its JSON canonical, or lacks.
-
-    An empty list means the copy is current, and None means the two cannot be compared.
-    A value at one of those keys is the repository's own choice, and so is a leaf the copy adds.
-    So a key the canonical drops goes unreported, and a text either side that is not plain JSON is dated as before.
-    """
-    owned = item.get("repoOwnedKeys")
-    if not owned or canon_text is None:
-        return None
-    try:
-        canon = json.loads(canon_text)
-        down = json.loads(down_text.lstrip("\ufeff"))
-    except ValueError:
-        return None
-    held = {k: json.dumps(v, sort_keys=True) for k, v in validate.json_leaves(down)}
-    return [
-        k
-        for k, v in validate.json_leaves(canon)
-        if k not in owned and held.get(k) != json.dumps(v, sort_keys=True)
-    ]
+fleet_owned_differences = validate.fleet_owned_differences
 
 
 def intent_trail(slug, ref, path, item, down_text):
@@ -1881,7 +1861,8 @@ def intent_trail(slug, ref, path, item, down_text):
     A last-modified comparison, since intent has no content check. A copy content-identical to the
     canonical, or to the hub's own file at `path` where the unit names no `reference`, is current.
     A `repoOwnedKeys` unit's copy is judged by its fleet-owned values instead, whatever the dates read.
-    `differences` names each fleet-owned leaf that copy trails, and is None for a copy judged by date.
+    `differences` names each leaf that copy differs at, an added leaf inside a canonical object included.
+    It is None for a copy judged by date.
     `ref` is the branch or commit its last change is looked up from.
     """
     canonical_rel, anchor = intent_ref(item, path)
