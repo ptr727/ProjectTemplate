@@ -33,7 +33,7 @@ from types import FrameType
 COMMAND_TIMEOUT_SECONDS = 900
 # The pytest rootdir is the project, so its own pythonpath setting would put the source tree back on sys.path.
 PYTEST_ARGUMENTS = ("--import-mode=importlib", "-p", "no:cacheprovider", "-o", "pythonpath=")
-# Python's exit code for a run that collected nothing.
+# Pytest's exit code for a run that collected nothing.
 PYTEST_NO_TESTS = 5
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -97,7 +97,13 @@ def top_level_names(files: Sequence[str]) -> list[str]:
         if head.endswith((".dist-info", ".data", ".pth")):
             continue
         # A single-file module or an extension module carries its suffix after the first dot.
-        name = head.split(".", 1)[0] if len(parts) == 1 else head
+        if len(parts) == 1:
+            # A data file at the wheel root, such as a force-included LICENSE, is not importable.
+            if not head.endswith((".py", ".pyc", ".so", ".pyd")):
+                continue
+            name = head.split(".", 1)[0]
+        else:
+            name = head
         if IDENTIFIER.fullmatch(name) and name not in names:
             names.append(name)
     return names
@@ -116,13 +122,6 @@ def project_name(pyproject: Path) -> str:
     if not isinstance(name, str) or not name:
         raise SystemExit(f"{pyproject} declares no [project] name.")
     return name
-
-
-def dependency_groups(pyproject: Path) -> list[str]:
-    """The dependency group names a project declares, for a project that has no lock."""
-    with pyproject.open("rb") as handle:
-        groups = tomllib.load(handle).get("dependency-groups", {})
-    return sorted(groups) if isinstance(groups, dict) else []
 
 
 def find_artifacts(dist: Path) -> dict[str, Path]:
@@ -214,34 +213,29 @@ def venv_python(venv: Path) -> Path:
 
 
 def export_requirements(project: Path, destination: Path, env: Mapping[str, str]) -> list[str]:
-    """The pip arguments that install the project's test dependency groups without the project itself.
+    """The pip arguments that install the project's locked dependency groups without the project itself.
 
-    A project with a lock gets its locked resolution.
-    One without a lock gets each declared group resolved fresh, plus pytest, which the caller's tests need.
+    The leaf's own `uv sync --frozen` has already required the lock by the time this runs.
     """
-    if (project / "uv.lock").is_file():
-        result = run(
-            [
-                "uv",
-                "export",
-                "--frozen",
-                "--all-groups",
-                "--no-emit-project",
-                "--no-hashes",
-                "--output-file",
-                str(destination),
-            ],
-            project,
-            env,
-        )
-        if result.returncode != 0:
-            raise OSError("uv export of the locked dependency groups failed")
-        return ["-r", str(destination)]
-    pyproject = project / "pyproject.toml"
-    arguments = ["pytest"]
-    for group in dependency_groups(pyproject):
-        arguments += ["--group", f"{pyproject}:{group}"]
-    return arguments
+    if not (project / "uv.lock").is_file():
+        raise OSError("the project has no uv.lock to read its test dependencies from")
+    result = run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--all-groups",
+            "--no-emit-project",
+            "--no-hashes",
+            "--output-file",
+            str(destination),
+        ],
+        project,
+        env,
+    )
+    if result.returncode != 0:
+        raise OSError("uv export of the locked dependency groups failed")
+    return ["-r", str(destination)]
 
 
 def consume(

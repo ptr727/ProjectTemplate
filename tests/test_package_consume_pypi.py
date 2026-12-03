@@ -48,6 +48,8 @@ class TopLevelNamesTests(unittest.TestCase):
             "contoso_widget.pth",
             "../../../bin/contoso-tool",
             "not-an-identifier/x.py",
+            "LICENSE",
+            "README.md",
         ]
         self.assertEqual(pcp.top_level_names(files), ["contoso_widget", "single", "speedups"])
 
@@ -79,9 +81,7 @@ class ProjectTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(pcp.project_name(path), "contoso-widget")
-            self.assertEqual(pcp.dependency_groups(path), ["dev", "docs"])
             path.write_text("[tool.x]\n", encoding="utf-8")
-            self.assertEqual(pcp.dependency_groups(path), [])
             with self.assertRaises(SystemExit):
                 pcp.project_name(path)
 
@@ -99,16 +99,9 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pcp.find_artifacts(dist)
 
-    def test_a_project_without_a_lock_installs_pytest_and_each_group(self) -> None:
-        with tempfile.TemporaryDirectory() as name:
-            project = Path(name)
-            (project / "pyproject.toml").write_text(
-                '[project]\nname = "contoso-widget"\n\n[dependency-groups]\ndev = ["x"]\n',
-                encoding="utf-8",
-            )
-            arguments = pcp.export_requirements(project, project / "r.txt", {})
-        self.assertEqual(arguments[0], "pytest")
-        self.assertEqual(arguments[1:], ["--group", f"{project / 'pyproject.toml'}:dev"])
+    def test_a_project_without_a_lock_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as name, self.assertRaises(OSError):
+            pcp.export_requirements(Path(name), Path(name) / "r.txt", {})
 
     def test_a_project_with_a_lock_installs_the_exported_file(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -136,6 +129,75 @@ class ProjectTests(unittest.TestCase):
                 self.assertRaises(OSError),
             ):
                 pcp.export_requirements(project, project / "r.txt", {})
+
+
+class ConsumeTests(unittest.TestCase):
+    """consume() with its commands stubbed, so each early return and skip is driven."""
+
+    def drive(
+        self, project: Path, probes: dict[str, str], pytest_status: int = 0
+    ) -> dict[str, str]:
+        def fake_run(command: list[str], cwd: Path, env: dict[str, str]) -> mock.Mock:
+            if "-c" in command:
+                probe = command[command.index("-c") + 1]
+                key = "files" if "dist.version" in probe else "import"
+                return mock.Mock(returncode=0, stdout=probes[key], stderr="")
+            if "pytest" in command:
+                return mock.Mock(returncode=pytest_status, stdout="", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        report = pcp.Report()
+        with (
+            mock.patch.object(pcp, "run", fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pcp.consume(
+                "wheel",
+                Path("w.whl"),
+                "3.13",
+                "contoso-widget",
+                "1.2.3",
+                project,
+                [],
+                project,
+                {},
+                report,
+            )
+        return {
+            r.check: ("skip" if r.skipped else "pass" if r.ok else "fail") for r in report.results
+        }
+
+    FILES = 'VERSION\t1.2.3\nFILES\t["contoso_widget/__init__.py"]\n'
+    GOOD = "ROOTS\t/venv/site\nIMPORT\tcontoso_widget\t/venv/site/contoso_widget/__init__.py\n"
+
+    def test_a_source_tree_import_fails_the_location_row(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            rows = self.drive(
+                Path(name),
+                {
+                    "files": self.FILES,
+                    "import": "ROOTS\t/venv/site\nIMPORT\tcontoso_widget\t/src/contoso_widget/__init__.py\n",
+                },
+            )
+        self.assertEqual(rows["import location"], "fail")
+
+    def test_a_version_mismatch_fails_and_a_missing_tests_folder_skips(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            rows = self.drive(
+                Path(name), {"files": self.FILES.replace("1.2.3", "9.9.9"), "import": self.GOOD}
+            )
+        self.assertEqual(rows["version"], "fail")
+        self.assertEqual(rows["import location"], "pass")
+        self.assertEqual(rows["tests"], "skip")
+
+    def test_pytest_collecting_nothing_skips_and_a_failing_run_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            (project / "tests").mkdir()
+            probes = {"files": self.FILES, "import": self.GOOD}
+            self.assertEqual(self.drive(project, probes, 5)["tests"], "skip")
+            self.assertEqual(self.drive(project, probes, 1)["tests"], "fail")
+            self.assertEqual(self.drive(project, probes, 0)["tests"], "pass")
 
 
 class ReportTests(unittest.TestCase):
