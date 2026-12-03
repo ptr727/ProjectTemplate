@@ -547,7 +547,7 @@ def check(project: str, version: str, package_dir: Path, work: Path) -> int:
                 framework,
                 "consume",
                 True,
-                "the check consumes net5.0 and later and netstandard only",
+                "the check consumes plain net5.0 and later and netstandard frameworks only",
                 skipped=True,
             )
             continue
