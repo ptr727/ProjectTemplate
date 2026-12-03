@@ -244,10 +244,13 @@ class ReportTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     def test_a_line_leading_workflow_command_in_child_output_is_broken(self) -> None:
-        out = pcn.neutralize("ok\n::error::forged\n  ::notice::indented\nmid ::x")
+        out = pcn.neutralize(
+            "ok\n::error::forged\n  ::notice::indented\nmid ::x\n::stop-commands::t"
+        )
         self.assertFalse(any(line.lstrip().startswith("::") for line in out.splitlines()))
         self.assertIn("  : :notice::indented", out)
         self.assertIn("mid ::x", out)
+        self.assertIn(": :error::forged", out)
 
 
 class PackageSelectionTests(unittest.TestCase):
