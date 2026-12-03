@@ -3549,6 +3549,29 @@ class IntentAdvisoryCase(unittest.TestCase):
             )
         self.assertIsNotNone(got)
 
+    def test_the_line_ending_configs_date_by_the_hub_copy_at_their_path(self) -> None:
+        baseline = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
+        units = {u["path"]: u for u in baseline["baseline"]}
+        for path in (".editorconfig", ".editorconfig-checker.json", ".gitattributes"):
+            with self.subTest(path=path):
+                self.assertEqual(audit.intent_ref(units[path], path), (path, None))
+
+    def test_the_checker_config_is_judged_by_its_disable_block(self) -> None:
+        baseline = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
+        unit = next(u for u in baseline["baseline"] if u["path"] == ".editorconfig-checker.json")
+        canon = (REPO_ROOT / ".editorconfig-checker.json").read_text(encoding="utf-8")
+        local = json.loads(canon)
+        local["Exclude"] = [*local["Exclude"], "^\\.artifacts/"]
+        flipped = json.loads(canon)
+        flipped["Disable"]["Charset"] = False
+        cases = [
+            ("a local Exclude entry", json.dumps(local), []),
+            ("a flipped Disable rule", json.dumps(flipped), ["Disable.Charset"]),
+        ]
+        for label, down, want in cases:
+            with self.subTest(label):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
     def test_the_trail_dates_by_the_intent_ref_anchor(self) -> None:
         asked: list[tuple[str, str | None]] = []
 
