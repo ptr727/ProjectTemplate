@@ -136,7 +136,8 @@ runs:
         retention-days: 1
 
     # GitHub-release asset, uploaded under the release-asset-<branch>-<target> pattern the github-release job collects.
-    # The wheel and sdist go up unzipped, so the release attaches the files directly, since the job downloads with merge-multiple.
+    # The wheel and sdist go up as bare files, so the release attaches them directly.
+    # That holds because the job downloads with merge-multiple.
     - name: Upload release asset step
       if: ${{ inputs.smoke != 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

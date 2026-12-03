@@ -47,9 +47,9 @@ Pick by where each artifact *goes*, not by language:
 - **Files attached to the GitHub Release** (zips, binaries, packaged libraries): a dotnet-publish
   hook or a build-nuget hook per output, each uploading `release-asset-<branch>-<target>`.
   The default PyPI leaf uploads one too.
-  The .NET `dotnet publish` or `dotnet build` lives in the first kind, though a package push does not.
-  The hub default takes an explicit
-  project path, and a project needing different build behavior replaces the hook. A data-only
+  The .NET `dotnet publish` or `dotnet build` lives in the dotnet-publish hook, though a package push does not.
+  The hub default takes an explicit project path.
+  A project needing different build behavior replaces the hook. A data-only
   repo's own output (e.g. a symbol library) is a file target, which the `build-release-asset` hook
   builds when the caller sets `enable_release_asset: true`. The hook has no hub default, so the caller provides
   `.github/actions/build-release-asset/action.yml` and the task fails without it.

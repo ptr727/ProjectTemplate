@@ -488,7 +488,7 @@ jobs:
       # A skipped needs job still lets this job run, since it only needs a real, non-smoke publish.
       # The release step guards fail_on_unmatched_files: true, so at least one release-asset-* must match.
       # A repo that drops every file-producing target relaxes that guard.
-      # A Docker-only repo is the case, its release carrying only the source zip + README + LICENSE.
+      # A Docker-only or source-only repo is the case, its release carrying only the source zip + README + LICENSE.
       - name: Download release asset artifacts step
         if: ${{ inputs.expect_release_assets }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
