@@ -392,6 +392,8 @@ jobs:
       # This one-target caller turns off the ones it does not build and leaves its own on that default, the same set its publish-release.yml passes.
       enable_docker: false
       enable_pypi: false
+      # A PyPI caller sets python-versions here to the value it passes validate-task.yml.
+      # The built wheel and sdist are then consumed under the lines its tests run under (WORKFLOW.md D1.8).
       enable_dotnet_publish: false
       nuget_project: ./Widget/Widget.csproj
       # On a pull_request event github.ref_name is the PR ref (for example 123/merge), never the target branch.
@@ -632,6 +634,8 @@ jobs:
       github: true
       enable_docker: false
       enable_pypi: false
+      # A PyPI caller sets python-versions here to the value it passes validate-task.yml.
+      # The built wheel and sdist are then consumed under the lines its tests run under (WORKFLOW.md D1.8).
       enable_dotnet_publish: false
       nuget_project: ./Widget/Widget.csproj
 
