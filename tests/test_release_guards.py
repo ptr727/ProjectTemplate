@@ -653,6 +653,14 @@ class ReleaseGuardCase(unittest.TestCase):
         self.assertEqual("${{ inputs.project-dir }}/dist/*", yaml_value(pypi, "with", "path"))
         self.assertEqual("error", yaml_value(pypi, "with", "if-no-files-found"))
 
+        # Without merge-multiple the files land in a per-artifact subdirectory that ./Publish/* never attaches as files.
+        task = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        download = yaml_step(task, "Download release asset artifacts step")
+        self.assertEqual(
+            "release-asset-${{ inputs.branch }}-*", yaml_value(download, "with", "pattern")
+        )
+        self.assertEqual("true", yaml_value(download, "with", "merge-multiple"))
+
     def test_nuget_artifact_name_matches_contracts_and_consumers(self) -> None:
         canonical_name = "nuget-build-"
         legacy_name = "nuget-push" + "-default"

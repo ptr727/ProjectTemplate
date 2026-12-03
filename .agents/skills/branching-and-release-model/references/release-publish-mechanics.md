@@ -45,7 +45,9 @@ project-path inputs among them.
 Pick by where each artifact *goes*, not by language:
 
 - **Files attached to the GitHub Release** (zips, binaries, packaged libraries): a dotnet-publish
-  hook or a build-nuget hook per output, each uploading `release-asset-<branch>-<target>`. The default PyPI leaf uploads one too. This is where the
+  hook or a build-nuget hook per output, each uploading `release-asset-<branch>-<target>`.
+  The default PyPI leaf uploads one too.
+  This is where the
   .NET `dotnet publish` or `dotnet build` lives, though a package push does not. The hub default takes an explicit
   project path, and a project needing different build behavior replaces the hook. A data-only
   repo's own output (e.g. a symbol library) is a file target, which the `build-release-asset` hook
@@ -66,8 +68,7 @@ Pick by where each artifact *goes*, not by language:
   The hub default leaf uploads the `pypi-build-<branch>` artifact and a `release-asset-<branch>-pypi` carrying the wheel and sdist.
   The separate `publish-pypi` job in the caller's own `publish-release.yml` does the OIDC Trusted-Publishing upload.
   It runs behind an `environment: pypi` gate and with `skip-existing: true`.
-  The `id-token: write` permission is granted only at that
-  one entry point.
+  The `id-token: write` permission is granted only at that one entry point.
 - **Image-registry pushes** (Docker Hub): `build-docker-task.yml`, hub-hosted like
   `build-release-task.yml`, pushes the default branch multi-arch (amd64+arm64) and any other
   branch `amd64`-only, and contributes **no** `release-asset-*`. The image set comes from a docker-prepare hook (the hub default emits the

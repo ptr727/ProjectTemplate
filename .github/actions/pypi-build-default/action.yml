@@ -144,6 +144,6 @@ runs:
         name: release-asset-${{ inputs.branch }}-pypi
         path: ${{ inputs.project-dir }}/dist/*
         if-no-files-found: error
-        # Consumed within the run by the github-release job, which a caller passing expect_release_assets false skips.
-        # The short retention bounds what such a caller leaves behind.
+        # Consumed within the run by the github-release job's download step, which expect_release_assets false skips.
+        # The short retention bounds what a caller skipping that download leaves behind.
         retention-days: 1
