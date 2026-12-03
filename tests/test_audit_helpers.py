@@ -3541,6 +3541,21 @@ class IntentAdvisoryCase(unittest.TestCase):
                 '{"sdk": {"version": {"min": 1}}, "Disable": {"Charset": false}, "skip": ["a"]}',
                 [],
             ),
+            (
+                "a nested object added inside a canonical object",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": false, "X": {"EndOfLine": true}}, "skip": ["a"]}',
+                ["Disable.X.EndOfLine"],
+            ),
+            (
+                "a canonical leaf turned into an object",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": {"x": 1}}, "skip": ["a"]}',
+                ["Disable.Charset"],
+            ),
+            (
+                "a leaf dropped from an object the canonical keeps",
+                '{"sdk": {"version": "1"}, "Disable": {"Charset": false, "Old": 1}, "skip": ["a"]}',
+                ["Disable.Old"],
+            ),
         ]
         for label, down, want in cases:
             with self.subTest(label):

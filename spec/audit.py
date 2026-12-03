@@ -1859,7 +1859,8 @@ def fleet_owned_differences(item, canon_text, down_text):
     A value at one of those keys is the repository's own choice, and so is a top-level key the copy adds.
     A leaf the copy adds inside an object the canonical holds is reported, since it can switch a fleet check off.
     An owned array is the repository's to extend rather than to shrink, so it is named where it lacks a canonical entry.
-    So a key the canonical drops goes unreported, and a text either side that is not plain JSON is dated as before.
+    So a top-level key the canonical drops goes unreported, while a leaf it drops from an object it keeps reads as an added leaf.
+    A text either side that is not plain JSON is dated as before.
     """
     owned = item.get("repoOwnedKeys")
     if not owned or canon_text is None:
@@ -1890,7 +1891,9 @@ def fleet_owned_differences(item, canon_text, down_text):
         parts = k.split(".")
         objects.update(".".join(parts[:i]) for i in range(1, len(parts)))
     for k in held:
-        if k not in held_canon and k.rpartition(".")[0] in objects:
+        parts = k.split(".")
+        above = {".".join(parts[:i]) for i in range(1, len(parts))}
+        if k not in held_canon and not above & held_canon.keys() and above & objects:
             differences.append(k)
     return differences
 
