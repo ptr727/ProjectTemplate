@@ -3618,8 +3618,11 @@ class IntentAdvisoryCase(unittest.TestCase):
         dropped["Exclude"] = dropped["Exclude"][1:]
         flipped = json.loads(canon)
         flipped["Disable"]["Charset"] = False
+        added = json.loads(canon)
+        added["Disable"]["EndOfLine"] = True
         cases = [
             ("a local Exclude entry", json.dumps(local), []),
+            ("an added Disable rule", json.dumps(added), ["Disable.EndOfLine"]),
             ("a dropped baseline Exclude entry", json.dumps(dropped), ["Exclude"]),
             ("a flipped Disable rule", json.dumps(flipped), ["Disable.Charset"]),
         ]
