@@ -32,7 +32,8 @@ from types import FrameType
 
 COMMAND_TIMEOUT_SECONDS = 900
 # The pytest rootdir is the project, so its own pythonpath setting would put the source tree back on sys.path.
-PYTEST_ARGUMENTS = ("--import-mode=importlib", "-p", "no:cacheprovider", "-o", "pythonpath=")
+# The cache goes to the work folder rather than off, so a caller's addopts naming a cache option still parses.
+PYTEST_ARGUMENTS = ("--import-mode=importlib", "-o", "pythonpath=")
 # Pytest's exit code for a run that collected nothing.
 PYTEST_NO_TESTS = 5
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -261,7 +262,8 @@ def consume(
     if not report.add(target, "install", installed.returncode == 0, artifact.name):
         return
     # The project is excluded from the groups, so only its dependencies and tools are added to the artifact's.
-    groups = run(["uv", "pip", "install", "--python", python, *requirements], work, env)
+    # The exported file names a local path dependency relative to the project, so the install runs there.
+    groups = run(["uv", "pip", "install", "--python", python, *requirements], project, env)
     report.add(target, "test dependencies", groups.returncode == 0, "locked groups, no project")
 
     files = run([python, "-I", "-c", FILES_PROBE, name], work, env)
@@ -298,7 +300,8 @@ def consume(
         report.add(target, "tests", True, f"{tests.name} folder is absent", skipped=True)
         return
     # The working directory is outside the project, so the source tree is not on sys.path.
-    outcome = run([python, "-m", "pytest", str(tests), *PYTEST_ARGUMENTS], work, env)
+    cache = f"cache_dir={work / '.pytest_cache'}"
+    outcome = run([python, "-m", "pytest", str(tests), *PYTEST_ARGUMENTS, "-o", cache], work, env)
     if outcome.returncode == PYTEST_NO_TESTS:
         report.add(target, "tests", True, "pytest collected no tests", skipped=True)
     else:

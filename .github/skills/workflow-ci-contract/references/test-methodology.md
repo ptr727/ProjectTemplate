@@ -16,7 +16,7 @@ Most of the evidence is in the workflow files and the composite actions they rea
 
 D1.7 is read in the build job. A step after the default leaf plans the declared frameworks, then the `dotnet-sdk` action installs those runtime lines, then the consume check runs. None of them uploads.
 
-D1.8 is read in the build job. A step after the default leaf runs the consume check. It receives the build's computed version and the `python-versions` list, or the one line the root `.python-version` selects. It uploads nothing.
+D1.8 is read in the build job. A step after the default leaf runs the consume check. It receives the build's computed version and the `python-versions` list. Empty becomes the one line the root `.python-version` selects, or the hub's fallback line where there is none. It uploads nothing.
 
 Cite what each verdict rests on. That is `file:line` for a file in the audited repo. It is the evidence's own name where a setting, a ruleset, or a secret name rather than a file is the evidence. Where the guarantee binds a workflow or composite action the audited repo only reaches, it is `<owner>/<repo>@<sha>` plus the `file:line` in that repo. The callee is read at the SHA the caller pins. An **N/A** verdict names the absent construct instead, there being no line to cite.
 
