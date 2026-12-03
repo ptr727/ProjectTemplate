@@ -81,7 +81,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # This job cannot tell whether the caller holds Python, so the lint job, which can, warns of a fallback instead.
+      # The lint job warns of a fallback line, so this job selects it without repeating the warning.
       - name: Select Python version step
         id: python-version
         if: ${{ inputs.python-versions == '' }}
