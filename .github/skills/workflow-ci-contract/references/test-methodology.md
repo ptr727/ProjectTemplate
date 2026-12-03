@@ -18,6 +18,8 @@ D1.7 is read in the build job. A step after the default leaf plans the declared 
 
 D1.8 is read in the build job. A step after the default leaf runs the consume check. It receives the build's computed version and the `python-versions` list. Empty becomes the one line the root `.python-version` selects, or the hub's fallback line where there is none. It uploads nothing.
 
+D1.9 is read in the validate task's job list. The `Build test matrix job` outputs one matrix per kind, and each unit-test job's `matrix` reads its output. The .NET job's `dotnet test` carries `--framework` for its matrix line, and the Python job holds no .NET step. Each job's `if:` reads the output that says its kind exists.
+
 Cite what each verdict rests on. That is `file:line` for a file in the audited repo. It is the evidence's own name where a setting, a ruleset, or a secret name rather than a file is the evidence. Where the guarantee binds a workflow or composite action the audited repo only reaches, it is `<owner>/<repo>@<sha>` plus the `file:line` in that repo. The callee is read at the SHA the caller pins. An **N/A** verdict names the absent construct instead, there being no line to cite.
 
 ### 5B. End-to-End Trace Scenarios (No Execution, Deterministic from the YAML)
