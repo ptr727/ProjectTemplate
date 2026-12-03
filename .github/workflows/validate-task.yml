@@ -28,7 +28,7 @@ on:
         type: string
         default: ''
       dotnet-versions:
-        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. A leg runs only the test projects declaring netX.Y in their TargetFramework or TargetFrameworks, skips and names the others, and fails where no test project declares its line. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
+        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. A leg runs only the tracked *Tests*.csproj projects declaring netX.Y in their TargetFramework or TargetFrameworks, skips and names the others, and fails where no test project declares its line. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
         required: false
         type: string
         default: ''
@@ -1074,40 +1074,29 @@ jobs:
         with:
           versions: ${{ inputs.dotnet-versions }}
 
-      - name: Resolve .NET workspaces step
-        id: dotnet
-        if: hashFiles('**/*Tests*.csproj') != ''
-        uses: $/.github/actions/dotnet-workspaces
-        with:
-          projects: ':(glob)**/*Tests*.csproj'
-
       # --coverage-output stays unset because pinning one filename gives every test project in the solution the same path, and the last to finish overwrites the rest.
       # The default <guid>.cobertura.xml written instead is a name codecov-cli's finder does not match.
       # Each report is therefore prefixed rather than renamed, keeping the guid that makes it unique.
       - name: Run unit tests step
         if: hashFiles('**/*Tests*.csproj') != ''
         env:
-          WORKSPACES: ${{ steps.dotnet.outputs.workspaces }}
           DOTNET_VERSION: ${{ matrix.dotnet-version }}
         run: |
           set -Eeuo pipefail
           rm -rf ./coverage
-          # A solution holding no test project fails dotnet test with no test projects found, so the tests are named one project at a time.
-          # An empty list means a bare dotnet test resolved the root's one workspace, so its test projects are listed here instead.
-          projects="$WORKSPACES"
-          if [ -z "$projects" ]; then
-            projects="$(git ls-files -- ':(glob)**/*Tests*.csproj')"
-          fi
+          # A solution holding no test project fails dotnet test with no test projects found, and a project not declaring the leg's line fails --framework.
+          # So every tracked test project is read and named one at a time, whatever the root holds.
+          projects="$(git ls-files -- ':(glob)**/*Tests*.csproj')"
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
           selected=()
           while IFS= read -r project; do
             [ -n "$project" ] || continue
             properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"
-            declared="$(jq -r '.Properties | [.TargetFramework, .TargetFrameworks] | map(select(. != null)) | join(";")' <<< "$properties")"
-            if [[ ";$declared;" == *";net$DOTNET_VERSION;"* ]]; then
+            # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
+            if jq -e --arg line "net$DOTNET_VERSION" '[.Properties.TargetFramework, .Properties.TargetFrameworks] | map(select(. != null) | split(";")[] | gsub("\\s"; "") | ascii_downcase) | any(. == $line)' <<< "$properties" > /dev/null; then
               selected+=("$project")
             else
-              echo "Skipping $project, which declares [$declared] and not net$DOTNET_VERSION."
+              echo "Skipping $project, which does not declare net$DOTNET_VERSION."
             fi
           done <<< "$projects"
           # A declared line must never pass by running nothing.

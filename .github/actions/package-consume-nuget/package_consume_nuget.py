@@ -190,10 +190,11 @@ def project_properties(project: str) -> dict[str, str]:
             timeout=COMMAND_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as error:
-        # An uncaught timeout is a traceback with no annotation, so it is reported as the failure it is.
-        raise SystemExit(
-            f"Reading {project}'s properties timed out after {COMMAND_TIMEOUT_SECONDS} seconds."
-        ) from error
+        # An uncaught timeout is a bare traceback, so it is reported as the annotated failure it is.
+        print(
+            f"::error::{escape_command(f'Reading {project} properties timed out after {COMMAND_TIMEOUT_SECONDS} seconds.')}"
+        )
+        raise SystemExit(1) from error
     if result.returncode != 0:
         raise SystemExit(f"Reading {project}'s properties failed:\n{result.stdout}{result.stderr}")
     return {k: str(v) for k, v in json.loads(result.stdout)["Properties"].items()}

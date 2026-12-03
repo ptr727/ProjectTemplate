@@ -279,10 +279,12 @@ class PropertyTimeoutTests(unittest.TestCase):
         timeout = subprocess.TimeoutExpired(["dotnet", "msbuild"], 900)
         with (
             mock.patch.object(pcn.subprocess, "run", side_effect=timeout),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
             self.assertRaises(SystemExit) as raised,
         ):
             pcn.project_properties("src/Widget.csproj")
-        self.assertIn("timed out", str(raised.exception))
+        self.assertEqual(1, raised.exception.code)
+        self.assertIn("::error::Reading src/Widget.csproj properties timed out", printed.getvalue())
 
 
 class InterruptTests(unittest.TestCase):
