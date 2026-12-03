@@ -138,6 +138,7 @@ class ConsumeTests(unittest.TestCase):
         self, project: Path, probes: dict[str, str], pytest_status: int = 0
     ) -> dict[str, str]:
         def fake_run(command: list[str], cwd: Path, env: dict[str, str]) -> mock.Mock:
+            self.cwds.append((command, cwd))
             if "-c" in command:
                 probe = command[command.index("-c") + 1]
                 key = "files" if "dist.version" in probe else "import"
@@ -166,6 +167,47 @@ class ConsumeTests(unittest.TestCase):
         return {
             r.check: ("skip" if r.skipped else "pass" if r.ok else "fail") for r in report.results
         }
+
+    cwds: list[tuple[list[str], Path]]
+
+    def setUp(self) -> None:
+        self.cwds = []
+
+    def test_installs_run_in_the_project_and_the_tests_run_outside_it(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name) / "project"
+            work = Path(name) / "work"
+            (project / "tests").mkdir(parents=True)
+            work.mkdir()
+            report = pcp.Report()
+            probes = {"files": self.FILES, "import": self.GOOD}
+
+            def fake_run(command: list[str], cwd: Path, env: dict[str, str]) -> mock.Mock:
+                self.cwds.append((command, cwd))
+                if "-c" in command:
+                    key = (
+                        "files" if "dist.version" in command[command.index("-c") + 1] else "import"
+                    )
+                    return mock.Mock(returncode=0, stdout=probes[key], stderr="")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(pcp, "run", fake_run), contextlib.redirect_stdout(io.StringIO()):
+                pcp.consume(
+                    "wheel",
+                    Path("w.whl"),
+                    "3.13",
+                    "contoso-widget",
+                    "1.2.3",
+                    project,
+                    ["-r", "x"],
+                    work,
+                    {},
+                    report,
+                )
+        installs = [cwd for command, cwd in self.cwds if command[:3] == ["uv", "pip", "install"]]
+        pytests = [cwd for command, cwd in self.cwds if "pytest" in command]
+        self.assertEqual(installs, [project, project])
+        self.assertEqual(pytests, [work])
 
     FILES = 'VERSION\t1.2.3\nFILES\t["contoso_widget/__init__.py"]\n'
     GOOD = "ROOTS\t/venv/site\nIMPORT\tcontoso_widget\t/venv/site/contoso_widget/__init__.py\n"

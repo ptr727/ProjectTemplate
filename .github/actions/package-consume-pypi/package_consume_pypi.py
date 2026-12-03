@@ -216,7 +216,7 @@ def venv_python(venv: Path) -> Path:
 def export_requirements(project: Path, destination: Path, env: Mapping[str, str]) -> list[str]:
     """The pip arguments that install the project's locked dependency groups without the project itself.
 
-    The leaf's own `uv sync --frozen` has already required the lock by the time this runs.
+    The lock sits in the project directory itself, which a workspace member's does not.
     """
     if not (project / "uv.lock").is_file():
         raise OSError("the project has no uv.lock to read its test dependencies from")
@@ -258,11 +258,11 @@ def consume(
     if not report.add(target, "environment", created.returncode == 0, f"uv venv --python {line}"):
         return
     python = str(venv_python(venv))
-    installed = run(["uv", "pip", "install", "--python", python, str(artifact)], work, env)
+    # Both installs run from the project, so uv reads the project's own index settings and resolves a path dependency.
+    installed = run(["uv", "pip", "install", "--python", python, str(artifact)], project, env)
     if not report.add(target, "install", installed.returncode == 0, artifact.name):
         return
     # The project is excluded from the groups, so only its dependencies and tools are added to the artifact's.
-    # The exported file names a local path dependency relative to the project, so the install runs there.
     groups = run(["uv", "pip", "install", "--python", python, *requirements], project, env)
     report.add(target, "test dependencies", groups.returncode == 0, "locked groups, no project")
 
