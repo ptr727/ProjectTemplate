@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -75,8 +76,10 @@ class ProbeTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-c", pcp.IMPORT_PROBE, "noisy"],
                 cwd=name,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=False,
                 timeout=60,
             )
