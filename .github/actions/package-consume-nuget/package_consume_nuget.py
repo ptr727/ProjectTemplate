@@ -188,7 +188,7 @@ def find_package(package_dir: Path, package_id: str = "") -> Path:
     found = sorted(
         path for path in package_dir.glob("*.nupkg") if not path.name.endswith(".symbols.nupkg")
     )
-    if len(found) > 1 and package_id:
+    if package_id:
         found = [
             p for p in found if nuspec_text(read_nuspec(p), "id").lower() == package_id.lower()
         ]
@@ -302,12 +302,13 @@ def static_shape(
         )
         if symbols_expected:
             suffix = ".snupkg" if symbol_format.lower() == "snupkg" else ".symbols.nupkg"
-            found = sorted(p.name for p in package.parent.glob("*" + suffix))
+            wanted = package.with_suffix("").name + suffix
+            found = [wanted] if (package.parent / wanted).is_file() else []
             report.add(
                 "package",
                 "symbol package exists",
                 bool(found),
-                f"found {found}" if found else f"no *{suffix} beside {package.name}",
+                f"found {found}" if found else f"no {wanted} beside {package.name}",
             )
     finally:
         print("::endgroup::")
@@ -353,7 +354,12 @@ def run(
 
 
 def write_consumer(
-    directory: Path, package_id: str, version: str, consumer_tfm: str, feed: Path
+    directory: Path,
+    package_id: str,
+    version: str,
+    consumer_tfm: str,
+    feed: Path,
+    local_ids: Sequence[str],
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     # A global.json of its own stops the lookup short of the caller's, and rolls forward so any installed SDK serves.
@@ -378,7 +384,9 @@ def write_consumer(
         f'    <add key="local" value={quoteattr(str(feed))} />\n'
         '    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />\n'
         "  </packageSources>\n  <packageSourceMapping>\n"
-        f'    <packageSource key="local"><package pattern={quoteattr(package_id)} /></packageSource>\n'
+        '    <packageSource key="local">\n'
+        + "".join(f"      <package pattern={quoteattr(i)} />\n" for i in local_ids)
+        + "    </packageSource>\n"
         '    <packageSource key="nuget.org"><package pattern="*" /></packageSource>\n'
         "  </packageSourceMapping>\n</configuration>\n",
         encoding="utf-8",
@@ -394,6 +402,7 @@ def consume(
     feed: Path,
     work: Path,
     report: Report,
+    primary: Sequence[str] = (),
 ) -> None:
     """Restore, build, and run a consumer of the exact package, then assert what it resolved and loaded."""
     label = f"consume {framework}"
@@ -402,7 +411,16 @@ def consume(
         line = modern_line(framework)
         consumer_tfm = f"net{line or consumer_line}"
         directory = work / framework / "app"
-        write_consumer(directory, package_id, version, consumer_tfm, feed)
+        # A sibling package a referenced project packed beside this one exists only in the folder, so it maps there too.
+        local_ids = sorted(
+            {package_id}
+            | {
+                nuspec_text(read_nuspec(p), "id")
+                for p in feed.glob("*.nupkg")
+                if not p.name.endswith(".symbols.nupkg")
+            }
+        )
+        write_consumer(directory, package_id, version, consumer_tfm, feed, local_ids)
         env = {
             **os.environ,
             "NUGET_PACKAGES": str(work / framework / "packages"),
@@ -445,7 +463,10 @@ def consume(
         exported = [r[1] for r in rows if r[0] == "EXPORTED"]
         # The framework assertion runs even where the load failed, since a mispacked assembly often cannot load.
         expected = expected_attribute(folder)
-        got = {r[2] for r in rows if r[0] == "FRAMEWORK"}
+        # A bundled helper assembly can legitimately carry another framework's attribute, so only the package's own assembly is held to the folder.
+        names = {n.lower() for n in primary if n}
+        own = [r for r in rows if r[0] == "FRAMEWORK" and r[1].lower() in names]
+        got = {r[2] for r in (own or [r for r in rows if r[0] == "FRAMEWORK"])}
         failures = [r[2] for r in rows if r[0] == "LOADFAIL"]
         report.add(
             framework,
@@ -513,12 +534,24 @@ def check(project: str, version: str, package_dir: Path, work: Path) -> int:
     for framework in frameworks:
         if modern_line(framework) is None and not NET_STANDARD.fullmatch(framework):
             report.add(
-                framework, "consume", True, "a Linux runner cannot run this framework", skipped=True
+                framework,
+                "consume",
+                True,
+                "the check consumes net5.0 and later and netstandard only",
+                skipped=True,
             )
             continue
         try:
             consume(
-                package_id, version, framework, frameworks, consumer_line, package_dir, work, report
+                package_id,
+                version,
+                framework,
+                frameworks,
+                consumer_line,
+                package_dir,
+                work,
+                report,
+                [package_id, properties.get("AssemblyName", "")],
             )
         except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError) as error:
             # One framework's unexpected failure must not hide the rows of the others.

@@ -182,6 +182,8 @@ class StaticShapeTests(unittest.TestCase):
             directory = Path(name)
             package = build_package(directory, symbols=False)
             self.assertFalse(shape(directory, package)["symbol package exists"])
+            (directory / "Contoso.Other.9.9.9.snupkg").write_bytes(b"sibling")
+            self.assertFalse(shape(directory, package)["symbol package exists"])
             self.assertNotIn(
                 "symbol package exists", shape(directory, package, symbols_expected=False)
             )
@@ -255,6 +257,8 @@ class PackageSelectionTests(unittest.TestCase):
             self.assertEqual(pcn.find_package(directory, "Contoso.Widget"), own)
             with self.assertRaises(SystemExit):
                 pcn.find_package(directory)
+            with self.assertRaises(SystemExit):
+                pcn.find_package(directory, "Contoso.Missing")
 
 
 class WiringTests(unittest.TestCase):
