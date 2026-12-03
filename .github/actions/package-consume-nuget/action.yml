@@ -30,7 +30,7 @@ outputs:
     description: JSON array of the X.Y lines to install, the one global.json selects first. Empty where nothing needs a specific line.
     value: ${{ steps.plan.outputs.sdk-versions }}
   frameworks:
-    description: JSON array of the declared target frameworks, normalized to their lib folder names.
+    description: JSON array of the declared target frameworks in the short folder-style spelling, a platform version dropped, so `net10.0-windows10.0.19041.0` reads `net10.0-windows`.
     value: ${{ steps.plan.outputs.frameworks }}
   package-id:
     description: The package ID read from the built nuspec.
