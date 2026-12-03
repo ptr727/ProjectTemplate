@@ -49,7 +49,8 @@ PROPERTIES = (
 NET_MODERN = re.compile(r"^net(\d+)\.(\d+)$")
 NET_STANDARD = re.compile(r"^netstandard\d+\.\d+$")
 
-PROGRAM = """using System.Reflection;
+PROGRAM = """using System;
+using System.Reflection;
 using System.Runtime.Versioning;
 
 // The attribute is read before the types, so a package whose assembly cannot load still reports why.
@@ -370,7 +371,6 @@ def write_consumer(
         '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
         "    <OutputType>Exe</OutputType>\n"
         f"    <TargetFramework>{consumer_tfm}</TargetFramework>\n"
-        "    <ImplicitUsings>enable</ImplicitUsings>\n"
         "    <NuGetAudit>false</NuGetAudit>\n"
         "    <UseSharedCompilation>false</UseSharedCompilation>\n"
         "  </PropertyGroup>\n  <ItemGroup>\n"
