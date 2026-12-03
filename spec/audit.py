@@ -1857,6 +1857,7 @@ def fleet_owned_differences(item, canon_text, down_text):
 
     An empty list means the copy is current, and None means the two cannot be compared.
     A value at one of those keys is the repository's own choice, and so is a leaf the copy adds.
+    An owned array is the repository's to extend rather than to shrink, so it is named where it lacks a canonical entry.
     So a key the canonical drops goes unreported, and a text either side that is not plain JSON is dated as before.
     """
     owned = item.get("repoOwnedKeys")
@@ -1867,12 +1868,22 @@ def fleet_owned_differences(item, canon_text, down_text):
         down = json.loads(down_text.lstrip("\ufeff"))
     except ValueError:
         return None
-    held = {k: json.dumps(v, sort_keys=True) for k, v in validate.json_leaves(down)}
-    return [
-        k
-        for k, v in validate.json_leaves(canon)
-        if k not in owned and held.get(k) != json.dumps(v, sort_keys=True)
-    ]
+
+    def key(value):
+        return json.dumps(value, sort_keys=True)
+
+    held = dict(validate.json_leaves(down))
+    differences = []
+    for k, v in validate.json_leaves(canon):
+        mine = held.get(k)
+        if k not in owned:
+            trails = k not in held or key(mine) != key(v)
+        else:
+            have = {key(e) for e in mine} if isinstance(mine, list) else set()
+            trails = isinstance(v, list) and any(key(e) not in have for e in v)
+        if trails:
+            differences.append(k)
+    return differences
 
 
 def intent_trail(slug, ref, path, item, down_text):

@@ -743,16 +743,21 @@ class CheckInterfaceCase(unittest.TestCase):
                     self.assertIn(want, message)
 
 
-def carried_contract(path: str) -> dict[str, Any]:
-    """The contract spec/files.json gives the carried interface unit at `path`."""
+def manifest_unit(path: str) -> dict[str, Any]:
+    """The unit spec/files.json declares at `path`."""
     spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
     return next(
-        unit["contract"]
+        unit
         for units in spec.values()
         if isinstance(units, list)
         for unit in units
         if isinstance(unit, dict) and unit.get("path") == path
     )
+
+
+def carried_contract(path: str) -> dict[str, Any]:
+    """The contract spec/files.json gives the carried interface unit at `path`."""
+    return manifest_unit(path)["contract"]
 
 
 class ShippedPullRequestStubCase(unittest.TestCase):
@@ -3506,6 +3511,20 @@ class IntentAdvisoryCase(unittest.TestCase):
             with self.subTest(down=down):
                 self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
 
+    def test_an_owned_array_may_grow_but_not_shrink(self) -> None:
+        unit = {"repoOwnedKeys": ["skip"]}
+        canon = '{"skip": ["a", true], "on": 1}'
+        cases = [
+            ('{"skip": [true, "z", "a"], "on": 1}', []),
+            ('{"skip": ["a"], "on": 1}', ["skip"]),
+            ('{"skip": ["a", 1], "on": 1}', ["skip"]),
+            ('{"skip": "a", "on": 1}', ["skip"]),
+            ('{"on": 1}', ["skip"]),
+        ]
+        for down, want in cases:
+            with self.subTest(down=down):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
     def test_a_repo_owned_verdict_outranks_the_dates(self) -> None:
         unit = {
             "path": "global.json",
@@ -3550,22 +3569,22 @@ class IntentAdvisoryCase(unittest.TestCase):
         self.assertIsNotNone(got)
 
     def test_the_line_ending_configs_date_by_the_hub_copy_at_their_path(self) -> None:
-        baseline = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
-        units = {u["path"]: u for u in baseline["baseline"]}
         for path in (".editorconfig", ".editorconfig-checker.json", ".gitattributes"):
             with self.subTest(path=path):
-                self.assertEqual(audit.intent_ref(units[path], path), (path, None))
+                self.assertEqual(audit.intent_ref(manifest_unit(path), path), (path, None))
 
     def test_the_checker_config_is_judged_by_its_disable_block(self) -> None:
-        baseline = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
-        unit = next(u for u in baseline["baseline"] if u["path"] == ".editorconfig-checker.json")
+        unit = manifest_unit(".editorconfig-checker.json")
         canon = (REPO_ROOT / ".editorconfig-checker.json").read_text(encoding="utf-8")
         local = json.loads(canon)
         local["Exclude"] = [*local["Exclude"], "^\\.artifacts/"]
+        dropped = json.loads(canon)
+        dropped["Exclude"] = dropped["Exclude"][1:]
         flipped = json.loads(canon)
         flipped["Disable"]["Charset"] = False
         cases = [
             ("a local Exclude entry", json.dumps(local), []),
+            ("a dropped baseline Exclude entry", json.dumps(dropped), ["Exclude"]),
             ("a flipped Disable rule", json.dumps(flipped), ["Disable.Charset"]),
         ]
         for label, down, want in cases:
