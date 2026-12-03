@@ -3480,9 +3480,9 @@ class IntentAdvisoryCase(unittest.TestCase):
             ),
             ("a fleet value dropped", '{"sdk": {"version": "11.0.100"}}', rolled),
             (
-                "a leaf of its own inside a block",
+                "a leaf added inside a canonical block",
                 '{"sdk": {"version": "11.0.100", "rollForward": "latestFeature", "paths": ["x"]}}',
-                None,
+                ("snip/global.json", dates, ["sdk.paths"]),
             ),
             (
                 "a byte-order mark",
@@ -3523,6 +3523,27 @@ class IntentAdvisoryCase(unittest.TestCase):
         ]
         for down, want in cases:
             with self.subTest(down=down):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
+    def test_an_added_leaf_is_reported_only_inside_a_canonical_object(self) -> None:
+        unit = {"repoOwnedKeys": ["sdk.version", "skip"]}
+        canon = '{"sdk": {"version": "10.0.100"}, "Disable": {"Charset": false}, "skip": ["a"]}'
+        base = '"sdk": {"version": "11.0.100"}, "Disable": {"Charset": false}, "skip": ["a"]'
+        cases = [
+            (
+                "an added Disable leaf",
+                '{"sdk": {"version": "11.0.100"}, "Disable": {"Charset": false, "EndOfLine": true}, "skip": ["a"]}',
+                ["Disable.EndOfLine"],
+            ),
+            ("an added top-level key", "{" + base + ', "test": {"runner": "x"}}', []),
+            (
+                "an added leaf under an owned key",
+                '{"sdk": {"version": {"min": 1}}, "Disable": {"Charset": false}, "skip": ["a"]}',
+                [],
+            ),
+        ]
+        for label, down, want in cases:
+            with self.subTest(label):
                 self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
 
     def test_a_repo_owned_verdict_outranks_the_dates(self) -> None:

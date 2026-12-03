@@ -1856,7 +1856,8 @@ def fleet_owned_differences(item, canon_text, down_text):
     """The leaves a unit's copy trails its JSON canonical at: one outside `repoOwnedKeys` held differently or lacked, or an owned array lacking an entry.
 
     An empty list means the copy is current, and None means the two cannot be compared.
-    A value at one of those keys is the repository's own choice, and so is a leaf the copy adds.
+    A value at one of those keys is the repository's own choice, and so is a top-level key the copy adds.
+    A leaf the copy adds inside an object the canonical holds is reported, since it can switch a fleet check off.
     An owned array is the repository's to extend rather than to shrink, so it is named where it lacks a canonical entry.
     So a key the canonical drops goes unreported, and a text either side that is not plain JSON is dated as before.
     """
@@ -1873,8 +1874,9 @@ def fleet_owned_differences(item, canon_text, down_text):
         return json.dumps(value, sort_keys=True)
 
     held = dict(validate.json_leaves(down))
+    held_canon = dict(validate.json_leaves(canon))
     differences = []
-    for k, v in validate.json_leaves(canon):
+    for k, v in held_canon.items():
         mine = held.get(k)
         if k not in owned:
             trails = k not in held or key(mine) != key(v)
@@ -1882,6 +1884,13 @@ def fleet_owned_differences(item, canon_text, down_text):
             have = {key(e) for e in mine} if isinstance(mine, list) else set()
             trails = isinstance(v, list) and any(key(e) not in have for e in v)
         if trails:
+            differences.append(k)
+    objects = set()
+    for k in held_canon:
+        parts = k.split(".")
+        objects.update(".".join(parts[:i]) for i in range(1, len(parts)))
+    for k in held:
+        if k not in held_canon and k.rpartition(".")[0] in objects:
             differences.append(k)
     return differences
 
