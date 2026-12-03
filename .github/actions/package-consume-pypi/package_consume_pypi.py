@@ -67,6 +67,11 @@ def escape_command(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def neutralize(text: str) -> str:
+    """Break a line-leading workflow command in child output, since a caller's build and tests print what they like."""
+    return re.sub(r"(?m)^::", ": :", text)
+
+
 def parse_versions(raw: str) -> list[str]:
     """The declared Python lines, from a JSON array of non-empty strings, or a SystemExit naming why not."""
     try:
@@ -197,7 +202,7 @@ def run(
         check=False,
         timeout=COMMAND_TIMEOUT_SECONDS,
     )
-    print(result.stdout + result.stderr, end="")
+    print(neutralize(result.stdout + result.stderr), end="")
     return result
 
 
@@ -275,7 +280,14 @@ def consume(
     report.add(target, "version", got == version, f"installed {got}, build wrote {version}")
     names = top_level_names(json.loads(metadata["FILES"][0][0]))
     if not names:
-        report.add(target, "import location", False, "the artifact provides no importable name")
+        # A distribution holding only scripts or data is valid, so nothing here can be imported or fail.
+        report.add(
+            target,
+            "import location",
+            True,
+            "the artifact provides no importable name",
+            skipped=True,
+        )
     else:
         imported = run([python, "-I", "-c", IMPORT_PROBE, *names], work, env)
         rows = probe_rows(imported.stdout)

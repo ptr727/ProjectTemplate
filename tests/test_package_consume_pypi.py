@@ -57,6 +57,15 @@ class TopLevelNamesTests(unittest.TestCase):
         self.assertEqual(pcp.top_level_names(["contoso_widget\\core.py"]), ["contoso_widget"])
 
 
+class OutputTests(unittest.TestCase):
+    def test_a_line_leading_workflow_command_in_child_output_is_broken(self) -> None:
+        text = "ok\n::error::forged\n  ::notice::indented\nmid ::x\n::stop-commands::t"
+        out = pcp.neutralize(text)
+        self.assertFalse(any(line.startswith("::") for line in out.splitlines()))
+        self.assertIn("mid ::x", out)
+        self.assertIn(": :error::forged", out)
+
+
 class LocationTests(unittest.TestCase):
     def test_under_a_root_is_inside_and_a_sibling_prefix_is_not(self) -> None:
         roots = ["/venv/lib/site-packages"]
@@ -222,6 +231,17 @@ class ConsumeTests(unittest.TestCase):
                 },
             )
         self.assertEqual(rows["import location"], "fail")
+
+    def test_a_distribution_with_no_importable_name_skips_the_location_row(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            rows = self.drive(
+                Path(name),
+                {
+                    "files": 'VERSION\t1.2.3\nFILES\t["contoso_widget-1.2.3.dist-info/METADATA"]\n',
+                    "import": "",
+                },
+            )
+        self.assertEqual(rows["import location"], "skip")
 
     def test_a_version_mismatch_fails_and_a_missing_tests_folder_skips(self) -> None:
         with tempfile.TemporaryDirectory() as name:

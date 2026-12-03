@@ -126,12 +126,17 @@ def main(argv: Sequence[str] = ()) -> int:
         code, output = consume(bad, root / "work-bad")
         print("Package whose wheel excludes the extra module:")
         print("\n".join(verdicts(output)))
-        # Every line must see the wheel fail, and the sdist, whose build reads the same configuration, fails with it.
+        # Every line must see both artifacts fail, since the sdist's build reads the same configuration as the wheel's.
         joined = "\n".join(verdicts(output))
-        missed = [line for line in LINES if f"FAIL [wheel py{line}] tests:" not in joined]
+        missed = [
+            f"{kind} py{line}"
+            for line in LINES
+            for kind in ("wheel", "sdist")
+            if f"FAIL [{kind} py{line}] tests:" not in joined
+        ]
         if code == 0 or missed:
             print(output)
-            print(f"EXPECTED FAIL on the wheel tests row for {missed or LINES} and it did not.")
+            print(f"EXPECTED FAIL on the tests row for {missed} and it did not.")
             failures += 1
     print("SELF-TEST " + ("FAILED" if failures else "OK"))
     return 1 if failures else 0
