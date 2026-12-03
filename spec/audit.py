@@ -1852,51 +1852,7 @@ def baseline_file_findings(slug, ground, path, item, ref=None):
     return content, contents_text(content), []
 
 
-def fleet_owned_differences(item, canon_text, down_text):
-    """The leaves where a unit's copy differs from its JSON canonical.
-
-    That is a leaf outside `repoOwnedKeys` held differently or lacked, an owned array lacking an entry, or a leaf added inside a canonical object.
-    An empty list means the copy is current, and None means the two cannot be compared.
-    A value at one of those keys is the repository's own choice, and so is a top-level key the copy adds.
-    A leaf the copy adds inside an object the canonical holds is reported, since it can switch a fleet check off.
-    An owned array is the repository's to extend rather than to shrink, so it is named where it lacks a canonical entry.
-    So a top-level key the canonical drops goes unreported, while a leaf it drops from an object it keeps reads as an added leaf.
-    A text either side that is not plain JSON is dated as before.
-    """
-    owned = item.get("repoOwnedKeys")
-    if not owned or canon_text is None:
-        return None
-    try:
-        canon = json.loads(canon_text)
-        down = json.loads(down_text.lstrip("\ufeff"))
-    except ValueError:
-        return None
-
-    def key(value):
-        return json.dumps(value, sort_keys=True)
-
-    held = dict(validate.json_leaves(down))
-    held_canon = dict(validate.json_leaves(canon))
-    differences = []
-    for k, v in held_canon.items():
-        mine = held.get(k)
-        if k not in owned:
-            trails = k not in held or key(mine) != key(v)
-        else:
-            have = {key(e) for e in mine} if isinstance(mine, list) else set()
-            trails = isinstance(v, list) and any(key(e) not in have for e in v)
-        if trails:
-            differences.append(k)
-    objects = set()
-    for k in held_canon:
-        parts = k.split(".")
-        objects.update(".".join(parts[:i]) for i in range(1, len(parts)))
-    for k in held:
-        parts = k.split(".")
-        above = {".".join(parts[:i]) for i in range(1, len(parts))}
-        if k not in held_canon and not above & held_canon.keys() and above & objects:
-            differences.append(k)
-    return differences
+fleet_owned_differences = validate.fleet_owned_differences
 
 
 def intent_trail(slug, ref, path, item, down_text):
