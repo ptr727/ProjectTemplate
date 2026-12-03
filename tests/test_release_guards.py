@@ -2308,6 +2308,17 @@ gh() {
             self.assertNotIn(needle, python_job)
         self.assertIn("    if: ${{ needs.test-matrix.outputs.python-any == 'true' }}\n", python_job)
         self.assertIn("python-any: ${{ steps.python-directories.outputs.any }}", builder)
+        self.assertIn("dotnet-matrix: ${{ steps.build.outputs.dotnet-matrix }}", builder)
+        self.assertIn("dotnet-tests: ${{ steps.build.outputs.dotnet-tests }}", builder)
+        build = yaml_step(builder, "Build unit-test matrix step")
+        self.assertEqual(
+            "${{ steps.dotnet-sdk.outputs.lines }}", yaml_value(build, "env", "DOTNET_LINES")
+        )
+        self.assertEqual(
+            "${{ hashFiles('**/*Tests*.csproj') != '' }}", yaml_value(build, "env", "DOTNET_TESTS")
+        )
+        sdk = yaml_step(builder, "Validate dotnet-versions input step")
+        self.assertEqual("dotnet-sdk", yaml_value(sdk, "id"))
         resolve = yaml_step(builder, "Resolve Python directories step")
         self.assertEqual("$/.github/actions/python-directories", yaml_value(resolve, "uses"))
         self.assertEqual(
