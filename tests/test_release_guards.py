@@ -1957,7 +1957,7 @@ gh() {
         collected no coverage and never reached the missing-report failure either.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
 
         # Every Python step keys on the resolved directories rather than on a root file, or a nested project is skipped.
         self.assertNotIn("hashFiles('pyproject.toml')", job)
@@ -2000,7 +2000,7 @@ gh() {
     def test_validator_pre_test_hook_runs_before_the_dotnet_tests(self) -> None:
         """A caller's system tools reach the runner before the .NET tests, and only where it carries the hook."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
         order = [
             job.index("name: Checkout code step"),
             job.index("name: Run caller pre-test hook step"),
@@ -2019,7 +2019,7 @@ gh() {
     def test_validator_test_matrix_hook_runs_between_install_and_pytest(self) -> None:
         """A dependency-version leg overrides installed versions after the base install and before pytest."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
 
         order = [
             job.index("name: Check caller install-test-deps hook step"),
@@ -2129,12 +2129,10 @@ gh() {
         job = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
 
         # A file needs the whole tree, and it has to be there before the check reads it.
+        # The job also reads the tree for its test projects and Python directories, so the checkout is whole and unconditional.
         checkout = yaml_step(job, "Checkout code step")
-        self.assertIn("        if: ${{ inputs.test-matrix-file != '' || ", checkout)
-        self.assertEqual(
-            "${{ inputs.test-matrix-file == '' && fromJSON('\"/.python-version\\n/global.json\"') || '' }}",
-            yaml_value(checkout, "with", "sparse-checkout"),
-        )
+        self.assertIsNone(yaml_value(checkout, "if"))
+        self.assertIsNone(yaml_value(checkout, "with", "sparse-checkout"))
         self.assertEqual(yaml_value(checkout, "with", "persist-credentials"), "false")
         steps = re.findall(r"(?m)^      - name: (.*)$", job)
         self.assertLess(
@@ -2168,6 +2166,8 @@ gh() {
                     "TEST_MATRIX": "",
                     "TEST_MATRIX_FILE": "",
                     "PYTHON_VERSIONS": '["3.13"]',
+                    "DOTNET_LINES": '["10.0", "9.0"]',
+                    "DOTNET_TESTS": "true",
                     **env,
                 },
             )
@@ -2179,8 +2179,10 @@ gh() {
             self.assertEqual(0, status, log)
             status, log, lines = step(build, LEGS=output.removeprefix("legs=").strip())
             self.assertEqual(0, status, log)
-            matrix, versions = lines.splitlines()
+            matrix, versions, dotnet_matrix, dotnet_tests = lines.splitlines()
             self.assertEqual('versions=["3.13"]', versions)
+            self.assertEqual('dotnet-matrix={"dotnet-version":["10.0","9.0"]}', dotnet_matrix)
+            self.assertEqual("dotnet-tests=true", dotnet_tests)
             return json.loads(matrix.removeprefix("matrix="))
 
         # Each input builds the legs it holds, the inline one differing so a stale resolved file cannot pass for it.
@@ -2223,7 +2225,7 @@ gh() {
         claiming the rest. The fan-out is therefore asserted here rather than left to be read by eye.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
 
         # Empty is the default, so a caller naming nothing runs the line its own .python-version selects.
         declaration = workflow.split("      python-versions:\n", 1)[1].split("\n    secrets:", 1)[0]
@@ -2261,12 +2263,14 @@ gh() {
     def test_validator_dotnet_upload_carries_a_fixed_flag(self) -> None:
         """A path filter cannot tell the .NET upload from a Python leg's upload where their paths overlap.
 
-        The .NET upload therefore carries one fixed flag, the same in every leg, so a caller can name it.
+        The .NET upload therefore carries the fixed dotnet flag in every leg, so a caller can name it, and a per-line flag beside it.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
         upload = yaml_step(job, "Upload coverage to Codecov step")
-        self.assertEqual(yaml_value(upload, "with", "flags"), "dotnet")
+        self.assertEqual(
+            yaml_value(upload, "with", "flags"), "dotnet,dotnet-${{ matrix.dotnet-version }}"
+        )
 
     def test_validator_checks_out_the_triggering_commit(self) -> None:
         """A ref: on any checkout moves the gate off the commit a publisher releases.
@@ -2279,6 +2283,80 @@ gh() {
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         self.assertIn("actions/checkout@", workflow)
         self.assertNotRegex(workflow, r"(?m)(^[ \t-]*|[{,][ \t]*)[\"']?ref[\"']?[ \t]*:")
+
+    def test_validator_runs_each_dotnet_line_and_python_line_as_its_own_leg(self) -> None:
+        """WORKFLOW.md D1.9: a .NET line is a leg of its own, and the Python job carries no .NET step."""
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        python_job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
+        dotnet_job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        builder = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
+
+        # The name carries the line, so a failing framework reads from the check list.
+        self.assertIn("    name: Unit test job (.NET ${{ matrix.dotnet-version }})\n", dotnet_job)
+        self.assertIn("    needs: test-matrix\n", dotnet_job)
+        self.assertIn("      fail-fast: false\n", dotnet_job)
+        self.assertIn(
+            "      matrix: ${{ fromJSON(needs.test-matrix.outputs.dotnet-matrix) }}\n", dotnet_job
+        )
+        self.assertIn(
+            "    if: ${{ needs.test-matrix.outputs.dotnet-tests == 'true' }}\n", dotnet_job
+        )
+        self.assertIn("      contents: read\n", dotnet_job)
+
+        # Each invocation names its framework, and the value reaches the script through env.
+        script = step_script_text(dotnet_job, "Run unit tests step")
+        invocations = [
+            line
+            for line in script.splitlines()
+            if re.match(r"\s*(?:\S.*\s)?dotnet test ", line) and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(2, len(invocations))
+        self.assertEqual(2, script.count('dotnet test --framework "net$DOTNET_VERSION" '))
+        run_step = yaml_step(dotnet_job, "Run unit tests step")
+        self.assertEqual(
+            "${{ matrix.dotnet-version }}", yaml_value(run_step, "env", "DOTNET_VERSION")
+        )
+        self.assertNotIn("matrix.dotnet-version", script)
+        self.assertIn("wrote no non-empty Cobertura report", script)
+
+        # The SDK still installs every listed line, and the upload names the line beside the fixed flag.
+        setup = yaml_step(dotnet_job, "Setup .NET SDK step")
+        self.assertEqual("${{ inputs.dotnet-versions }}", yaml_value(setup, "with", "versions"))
+        self.assertEqual(
+            "dotnet,dotnet-${{ matrix.dotnet-version }}",
+            yaml_value(yaml_step(dotnet_job, "Upload coverage to Codecov step"), "with", "flags"),
+        )
+        self.assertIn("name: Checkout code step", dotnet_job)
+
+        # The Python job holds no .NET step and skips when no Python directory resolves.
+        for needle in (
+            "Setup .NET SDK step",
+            "Resolve .NET workspaces step",
+            "Run unit tests step",
+            "Run caller pre-test hook step",
+            "Tests*.csproj",
+            "dotnet test",
+            "actions/dotnet-sdk",
+        ):
+            self.assertNotIn(needle, python_job)
+        self.assertIn("    if: ${{ needs.test-matrix.outputs.python-any == 'true' }}\n", python_job)
+        self.assertIn("python-any: ${{ steps.python-directories.outputs.any }}", builder)
+        self.assertIn("dotnet-matrix: ${{ steps.build.outputs.dotnet-matrix }}", builder)
+        self.assertIn("dotnet-tests: ${{ steps.build.outputs.dotnet-tests }}", builder)
+        build = yaml_step(builder, "Build unit-test matrix step")
+        self.assertEqual(
+            "${{ steps.dotnet-sdk.outputs.lines }}", yaml_value(build, "env", "DOTNET_LINES")
+        )
+        self.assertEqual(
+            "${{ hashFiles('**/*Tests*.csproj') != '' }}", yaml_value(build, "env", "DOTNET_TESTS")
+        )
+        sdk = yaml_step(builder, "Validate dotnet-versions input step")
+        self.assertEqual("dotnet-sdk", yaml_value(sdk, "id"))
+        resolve = yaml_step(builder, "Resolve Python directories step")
+        self.assertEqual("$/.github/actions/python-directories", yaml_value(resolve, "uses"))
+        self.assertEqual(
+            "${{ inputs.python-directories }}", yaml_value(resolve, "with", "directories")
+        )
 
     @unittest.skipUnless(
         shutil.which("bash") and os.name == "posix",
@@ -2293,7 +2371,7 @@ gh() {
         counted it would therefore pass a run that measured nothing.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
         marker = "      - name: Run unit tests step\n"
         self.assertIn(marker, job)
         script = step_script_text(job, "Run unit tests step")
@@ -2324,6 +2402,7 @@ gh() {
                         **without_git_location(),
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
                         "WORKSPACES": "",
+                        "DOTNET_VERSION": "10.0",
                     },
                     capture_output=True,
                     text=True,
@@ -2355,7 +2434,7 @@ gh() {
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         lint = workflow.split("\n  lint:\n", 1)[1].split("\n  unit-test:\n", 1)[0]
-        unit = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        unit = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
         action = (REPO / ".github/actions/dotnet-workspaces/action.yml").read_text(encoding="utf-8")
         resolver = step_script_text(action, "Resolve .NET workspaces step")
         self.assertNotIn("dotnet_workspaces", workflow)
@@ -2401,12 +2480,12 @@ gh() {
             "a root solution": (
                 ["App.sln", "src/Lib/Lib.csproj", "tests/LibTests/LibTests.csproj"],
                 bare_style,
-                [f"test {flags}"],
+                [f"test --framework net10.0 {flags}"],
             ),
             "a root project": (
                 ["App.csproj", "tests/AppTests/AppTests.csproj"],
                 bare_style,
-                [f"test {flags}"],
+                [f"test --framework net10.0 {flags}"],
             ),
             "solutions below the root": (
                 [
@@ -2416,39 +2495,41 @@ gh() {
                     "src/LibTests/LibTests.csproj",
                 ],
                 named_style("src/App.sln", "tools/Tool.slnx"),
-                [f"test --project src/LibTests/LibTests.csproj {flags}"],
+                [f"test --framework net10.0 --project src/LibTests/LibTests.csproj {flags}"],
             ),
             "projects and no solution": (
                 ["FindInFile/FindInFile.csproj", "FindInFileTests/FindInFileTests.csproj"],
                 named_style(
                     "FindInFile/FindInFile.csproj", "FindInFileTests/FindInFileTests.csproj"
                 ),
-                [f"test --project FindInFileTests/FindInFileTests.csproj {flags}"],
+                [
+                    f"test --framework net10.0 --project FindInFileTests/FindInFileTests.csproj {flags}"
+                ],
             ),
             "a root .sln beside the .slnx dotnet sln migrate writes": (
                 ["App.sln", "App.slnx", "src/Lib/Lib.csproj", "tests/LibTests/LibTests.csproj"],
                 named_style("App.sln", "App.slnx"),
-                [f"test --project tests/LibTests/LibTests.csproj {flags}"],
+                [f"test --framework net10.0 --project tests/LibTests/LibTests.csproj {flags}"],
             ),
             "a root solution beside a root project": (
                 ["App.slnx", "Tool.csproj", "tests/AppTests/AppTests.csproj"],
                 named_style("App.slnx"),
-                [f"test --project tests/AppTests/AppTests.csproj {flags}"],
+                [f"test --framework net10.0 --project tests/AppTests/AppTests.csproj {flags}"],
             ),
             "two root projects": (
                 ["App.csproj", "AppTests.csproj"],
                 named_style("App.csproj", "AppTests.csproj"),
-                [f"test --project AppTests.csproj {flags}"],
+                [f"test --framework net10.0 --project AppTests.csproj {flags}"],
             ),
             "two root projects beside a nested solution": (
                 ["App.csproj", "AppTests.csproj", "sub/Tool.sln", "sub/Tool.csproj"],
                 named_style("App.csproj", "AppTests.csproj", "sub/Tool.csproj"),
-                [f"test --project AppTests.csproj {flags}"],
+                [f"test --framework net10.0 --project AppTests.csproj {flags}"],
             ),
             "two root solutions beside a nested solution": (
                 ["App.sln", "App.slnx", "sub/Tool.sln", "tests/AppTests/AppTests.csproj"],
                 named_style("App.sln", "App.slnx"),
-                [f"test --project tests/AppTests/AppTests.csproj {flags}"],
+                [f"test --framework net10.0 --project tests/AppTests/AppTests.csproj {flags}"],
             ),
         }
         steps = ((style, style_inputs, 1), (tests, test_inputs, 2))
@@ -2503,6 +2584,7 @@ gh() {
                             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
                             "STUB_LOG": str(log),
                             "WORKSPACES": match.group(2).removesuffix("\n"),
+                            "DOTNET_VERSION": "10.0",
                         },
                         capture_output=True,
                         text=True,
@@ -2527,7 +2609,7 @@ gh() {
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
-        unit_test = workflow.split("\n  unit-test:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        unit_test = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
 
         # The guard has to precede the build it guards, and the unit-test job runs only after this job.
         # Matched on the dash rather than on a name: key, or a step leading with uses: would slip in ahead unseen.
@@ -2838,6 +2920,7 @@ class DotnetSdkLineCase(unittest.TestCase):
     ACTION = REPO / ".github/actions/dotnet-sdk/action.yml"
     SELECT = "Select .NET SDK line step"
     last_stdout = ""
+    last_lines: tuple[str, ...] = ()
 
     def select(self, global_json: str | bytes | None, versions: str = "") -> list[str]:
         """The outputs the selection step writes in a workspace holding `global_json`, or none.
@@ -2862,7 +2945,9 @@ class DotnetSdkLineCase(unittest.TestCase):
         code, self.last_stdout, _, outputs = run_selection_step(
             self.ACTION, self.SELECT, "global.json", global_json, {"VERSIONS": versions}
         )
-        return code, outputs
+        # The reported lines are asserted by their own test, so the install outputs read as they did.
+        self.last_lines = tuple(line for line in outputs if line.startswith("lines="))
+        return code, [line for line in outputs if not line.startswith("lines=")]
 
     def test_versions_install_every_line_beside_the_selected_one(self) -> None:
         """A multi-targeted test project runs each framework under its own runtime, so each line installs."""
@@ -2919,8 +3004,8 @@ class DotnetSdkLineCase(unittest.TestCase):
         users = sorted(
             job for job, body in jobs.items() if "uses: $/.github/actions/dotnet-sdk" in body
         )
-        self.assertEqual(users, ["lint", "test-matrix", "unit-test"])
-        for job in ("lint", "unit-test"):
+        self.assertEqual(users, ["lint", "test-matrix", "unit-test-dotnet"])
+        for job in ("lint", "unit-test-dotnet"):
             with self.subTest(job=job):
                 setup = yaml_step(jobs[job], "Setup .NET SDK step")
                 self.assertEqual(
@@ -2929,7 +3014,7 @@ class DotnetSdkLineCase(unittest.TestCase):
                 self.assertIsNone(yaml_value(setup, "with", "install"))
 
     def test_the_entry_job_validates_dotnet_versions_before_any_build(self) -> None:
-        """WORKFLOW.md D2.1: the cross-input check runs once in the job unit-test waits on, installing nothing."""
+        """WORKFLOW.md D2.1: the cross-input check runs once in the job the unit-test jobs wait on, installing nothing."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         jobs = job_texts(workflow)
         entry = jobs["test-matrix"]
@@ -2937,10 +3022,12 @@ class DotnetSdkLineCase(unittest.TestCase):
         self.assertEqual(yaml_value(check, "uses"), "$/.github/actions/dotnet-sdk")
         self.assertEqual(yaml_value(check, "with", "versions"), "${{ inputs.dotnet-versions }}")
         self.assertEqual(yaml_value(check, "with", "install"), "'false'")
+        # The step runs whether or not the input is set, since it also reports the line a caller naming none tests under.
+        self.assertIsNone(yaml_value(check, "if"))
         checkout = yaml_step(entry, "Checkout code step")
-        self.assertIn("inputs.dotnet-versions != ''", yaml_value(checkout, "if") or "")
-        self.assertIn("/global.json", yaml_value(checkout, "with", "sparse-checkout") or "")
+        self.assertIsNone(yaml_value(checkout, "if"))
         self.assertIn("needs: test-matrix", jobs["unit-test"])
+        self.assertIn("needs: test-matrix", jobs["unit-test-dotnet"])
         action = self.ACTION.read_text(encoding="utf-8")
         setup = yaml_step(action, "Setup .NET SDK step")
         self.assertEqual(yaml_value(setup, "if"), "${{ inputs.install != 'false' }}")
@@ -2955,6 +3042,37 @@ class DotnetSdkLineCase(unittest.TestCase):
         self.assertEqual(self.select(runner_only), [fallback])
         self.assertEqual(self.select(None), [fallback])
         self.assertEqual(self.select(json.dumps({"sdk": None})), [fallback])
+
+    def test_the_reported_lines_are_the_versions_else_the_selected_line_else_the_fallback(
+        self,
+    ) -> None:
+        """Each reported line becomes one dotnet test leg, so the selection and the legs cannot disagree."""
+        selects = json.dumps({"sdk": {"version": "11.0.100", "rollForward": "latestFeature"}})
+        runner_only = json.dumps({"test": {"runner": "Microsoft.Testing.Platform"}})
+        fallback = baseline_line()[0]
+        for name, global_json, versions, want in (
+            ("versions", selects, '["11.0", "10.0"]', ["11.0", "10.0"]),
+            (
+                "versions without a selecting file",
+                runner_only,
+                '["11.0", "10.0"]',
+                ["11.0", "10.0"],
+            ),
+            ("the selected line", selects, "", ["11.0"]),
+            ("the fallback", runner_only, "", [f"{fallback}.0"]),
+            ("no file", None, "", [f"{fallback}.0"]),
+        ):
+            with self.subTest(case=name):
+                self.select(global_json, versions)
+                self.assertEqual(self.last_lines, ("lines=" + json.dumps(want),))
+
+    def test_a_selected_version_with_no_line_fails(self) -> None:
+        code, outputs = self.run_select(json.dumps({"sdk": {"version": "latest"}}), "")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(outputs, [])
+        self.assertIn(
+            "::error::The global.json sdk.version must start with an X.Y line", self.last_stdout
+        )
 
     def test_comments_are_read_as_the_dotnet_host_reads_them(self) -> None:
         """The dotnet host accepts comments, so a file holding them still selects its line or the fallback."""
@@ -3239,11 +3357,7 @@ class PythonVersionLineCase(unittest.TestCase):
         jobs = job_texts(validate)
         builder = jobs["test-matrix"]
         checkout = yaml_step(builder, "Checkout code step")
-        self.assertEqual(
-            "${{ inputs.test-matrix-file != '' || inputs.python-versions == '' || inputs.dotnet-versions != '' }}",
-            yaml_value(checkout, "if"),
-        )
-        self.assertIn('"/.python-version\\n', yaml_value(checkout, "with", "sparse-checkout") or "")
+        self.assertIsNone(yaml_value(checkout, "if"))
         resolved = "${{ inputs.python-versions || format('[\"{0}\"]', steps.python-version.outputs.version) }}"
         for job, steps, condition in (
             (

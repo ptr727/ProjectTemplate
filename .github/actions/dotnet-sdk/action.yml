@@ -16,6 +16,11 @@ inputs:
     required: false
     default: 'true'
 
+outputs:
+  lines:
+    description: JSON array of the X.Y lines the caller's tests run under, the versions input where set, else the one line global.json selects, else the fallback line as X.0.
+    value: ${{ steps.sdk-line.outputs.lines }}
+
 runs:
   using: composite
   steps:
@@ -68,6 +73,16 @@ runs:
                 sdk = document.get("sdk")
                 selected = isinstance(sdk, dict) and isinstance(sdk.get("version"), str)
         extra = lines
+        # The lines a caller tests under, one dotnet test leg each, are the entries it names, else the one line global.json selects, else the fallback.
+        reported = lines
+        if not lines and selected:
+            line = re.match(r"[0-9]+\.[0-9]+", sdk["version"])
+            if line is None:
+                print("::error::The global.json sdk.version must start with an X.Y line, such as 10.0.100.")
+                sys.exit(1)
+            reported = [line.group(0)]
+        elif not lines:
+            reported = [fallback.replace(".x", ".0")]
         if selected and lines:
             line = re.match(r"[0-9]+\.[0-9]+", sdk["version"])
             if line is None or lines[0] != line.group(0):
@@ -75,6 +90,7 @@ runs:
                 sys.exit(1)
             extra = lines[1:]
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write("lines=" + json.dumps(reported) + "\n")
             if selected:
                 output.write("global-json-file=global.json\n")
             if extra:

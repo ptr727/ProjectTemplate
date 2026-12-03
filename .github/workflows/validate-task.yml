@@ -28,7 +28,7 @@ on:
         type: string
         default: ''
       dotnet-versions:
-        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in the one unit-test job, whose dotnet test runs each target framework under its own runtime, so it adds no matrix leg. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
+        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
         required: false
         type: string
         default: ''
@@ -70,17 +70,18 @@ jobs:
       matrix: ${{ steps.build.outputs.matrix }}
       legs: ${{ steps.check.outputs.legs }}
       versions: ${{ steps.build.outputs.versions }}
+      dotnet-matrix: ${{ steps.build.outputs.dotnet-matrix }}
+      dotnet-tests: ${{ steps.build.outputs.dotnet-tests }}
+      python-any: ${{ steps.python-directories.outputs.any }}
     steps:
 
+      # The whole tree is read, since the job reports whether a test project and a Python directory exist at all.
       - name: Checkout code step
-        if: ${{ inputs.test-matrix-file != '' || inputs.python-versions == '' || inputs.dotnet-versions != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: ${{ inputs.test-matrix-file == '' && fromJSON('"/.python-version\n/global.json"') || '' }}
-          sparse-checkout-cone-mode: false
 
-      # This job cannot tell whether the caller holds Python, so the lint job, which can, warns of a fallback instead.
+      # The lint job warns of a fallback line, so this job selects it without repeating the warning.
       - name: Select Python version step
         id: python-version
         if: ${{ inputs.python-versions == '' }}
@@ -88,12 +89,20 @@ jobs:
         with:
           warn: 'false'
 
+      # The action validates the input and reports the lines the .NET legs run, installing nothing here.
       - name: Validate dotnet-versions input step
-        if: ${{ inputs.dotnet-versions != '' }}
+        id: dotnet-sdk
         uses: $/.github/actions/dotnet-sdk
         with:
           versions: ${{ inputs.dotnet-versions }}
           install: 'false'
+
+      # The job-level condition of the Python job cannot read the tree, so the resolved answer travels as an output.
+      - name: Resolve Python directories step
+        id: python-directories
+        uses: $/.github/actions/python-directories
+        with:
+          directories: ${{ inputs.python-directories }}
 
       # Either input lands in one file here, so the check below and the build step read the same bytes whichever input the caller set.
       - name: Validate test-matrix input step
@@ -172,6 +181,8 @@ jobs:
         env:
           LEGS: ${{ steps.check.outputs.legs }}
           PYTHON_VERSIONS: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
+          DOTNET_LINES: ${{ steps.dotnet-sdk.outputs.lines }}
+          DOTNET_TESTS: ${{ hashFiles('**/*Tests*.csproj') != '' }}
         run: |
           set -Eeuo pipefail
           if [[ "$LEGS" == "true" ]]; then
@@ -179,8 +190,12 @@ jobs:
           else
             matrix=$(jq -c --argjson versions "$PYTHON_VERSIONS" -n '{"python-version": $versions}')
           fi
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "versions=$(jq -c . <<< "$PYTHON_VERSIONS")" >> "$GITHUB_OUTPUT"
+          {
+            echo "matrix=$matrix"
+            echo "versions=$(jq -c . <<< "$PYTHON_VERSIONS")"
+            echo "dotnet-matrix=$(jq -c -n --argjson lines "$DOTNET_LINES" '{"dotnet-version": $lines}')"
+            echo "dotnet-tests=$DOTNET_TESTS"
+          } >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint sources job
@@ -832,23 +847,16 @@ jobs:
           echo "The branching-and-release-model skill's references/branch-protection-and-promotion.md states the cut."
           exit 1
 
-  # No job-level if: here, since GitHub Actions does not evaluate hashFiles in a job condition, only a step one.
-  # Every step below carries its own guard instead, a tree-detection one on the .NET half and the resolved Python directories on the Python half.
-  # A caller with no *Tests*.csproj and no Python directory runs every guard false.
-  # The job reports success having done nothing, which is the clean skip this job promises.
-  # See D1.6 for a declared Python directory with no tests/.
-  # See D1.2 for the undeclared root.
+  # A job-level if: cannot read the tree, so the Python directories are resolved in the test-matrix job and read here as an output.
+  # A .NET-only caller therefore reports no Python leg at all.
   # The matrix dimension is the interpreter, or the test-matrix leg when either matrix input is set.
   # A caller naming neither runs the single leg this job ran before the input existed.
-  # A python-versions leg names an interpreter whether or not one ran.
-  # So a .NET-only caller reports a Python version its Python steps never used.
-  # A caller naming several also repeats this job's .NET half once per leg.
-  # That spends runner minutes and re-uploads an identical report rather than measuring anything new.
-  # Splitting the two halves into jobs of their own is what that costs.
-  # The first repo to carry both a .NET test project and more than one interpreter owes it.
+  # See D1.6 for a declared Python directory with no tests/.
+  # See D1.2 for the undeclared root.
   unit-test:
     name: Unit test job (${{ matrix.label || format('Python {0}', matrix.python-version) }})
     needs: test-matrix
+    if: ${{ needs.test-matrix.outputs.python-any == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -874,68 +882,6 @@ jobs:
             echo "::error::The test-matrix or test-matrix-file input is set but .github/actions/install-test-deps/action.yml is missing."
             exit 1
           fi
-
-      # A system tool a .NET test shells out to must reach the runner before the tests, which no later hook can do.
-      - name: Run caller pre-test hook step
-        if: hashFiles('**/*Tests*.csproj') != '' && hashFiles('.github/actions/pre-test/action.yml') != ''
-        uses: ./.github/actions/pre-test
-
-      # The caller's global.json selects the SDK line, or the dotnet-sdk action's fallback line where it carries none yet.
-      - name: Setup .NET SDK step
-        if: hashFiles('**/*Tests*.csproj') != ''
-        uses: $/.github/actions/dotnet-sdk
-        with:
-          versions: ${{ inputs.dotnet-versions }}
-
-      - name: Resolve .NET workspaces step
-        id: dotnet
-        if: hashFiles('**/*Tests*.csproj') != ''
-        uses: $/.github/actions/dotnet-workspaces
-        with:
-          projects: ':(glob)**/*Tests*.csproj'
-
-      # --coverage-output stays unset because pinning one filename gives every test project in the solution the same path, and the last to finish overwrites the rest.
-      # The default <guid>.cobertura.xml written instead is a name codecov-cli's finder does not match.
-      # Each report is therefore prefixed rather than renamed, keeping the guid that makes it unique.
-      - name: Run unit tests step
-        if: hashFiles('**/*Tests*.csproj') != ''
-        env:
-          WORKSPACES: ${{ steps.dotnet.outputs.workspaces }}
-        run: |
-          set -Eeuo pipefail
-          rm -rf ./coverage
-          # A solution holding no test project fails dotnet test with no test projects found, so the tests are named one project at a time.
-          if [ -z "$WORKSPACES" ]; then
-            dotnet test --coverage --coverage-output-format cobertura --results-directory ./coverage
-          fi
-          while IFS= read -r workspace; do
-            [ -n "$workspace" ] || continue
-            dotnet test --project "$workspace" --coverage --coverage-output-format cobertura --results-directory ./coverage < /dev/null
-          done <<< "$WORKSPACES"
-          written=0
-          for report in ./coverage/*.cobertura.xml; do
-            [ -e "$report" ] || continue
-            renamed="./coverage/coverage-$(basename "$report")"
-            mv "$report" "$renamed"
-            if [ -s "$renamed" ]; then
-              written=1
-            fi
-          done
-          if [ "$written" -eq 0 ]; then
-            echo "::error::This run wrote no non-empty Cobertura report under ./coverage. Reference Microsoft.Testing.Extensions.CodeCoverage from each test project, per CODESTYLE.md's .NET side."
-            exit 1
-          fi
-
-      # Report-only: fail_ci_if_error is false so a Codecov hiccup or an absent token never fails the gate.
-      - name: Upload coverage to Codecov step
-        if: hashFiles('**/*Tests*.csproj') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          directory: ./coverage
-          flags: dotnet
-          fail_ci_if_error: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Resolve Python directories step
         id: python
@@ -1094,6 +1040,90 @@ jobs:
           files: ${{ steps.python-tests.outputs.files }}
           flags: python-${{ matrix.label || matrix.python-version }}
           fail_ci_if_error: false
+
+  # One leg per .NET line, so a failing target framework names itself rather than hiding in a combined run.
+  # The job-level if: reads the test-matrix job's tree detection, since a job condition cannot call hashFiles.
+  unit-test-dotnet:
+    name: Unit test job (.NET ${{ matrix.dotnet-version }})
+    needs: test-matrix
+    if: ${{ needs.test-matrix.outputs.dotnet-tests == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      # A failing framework must not cancel its siblings, since which of them fail is the whole point of running more than one.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.test-matrix.outputs.dotnet-matrix) }}
+
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A system tool a .NET test shells out to must reach the runner before the tests, which no later hook can do.
+      - name: Run caller pre-test hook step
+        if: hashFiles('**/*Tests*.csproj') != '' && hashFiles('.github/actions/pre-test/action.yml') != ''
+        uses: ./.github/actions/pre-test
+
+      # The caller's global.json selects the SDK line, or the dotnet-sdk action's fallback line where it carries none yet.
+      - name: Setup .NET SDK step
+        if: hashFiles('**/*Tests*.csproj') != ''
+        uses: $/.github/actions/dotnet-sdk
+        with:
+          versions: ${{ inputs.dotnet-versions }}
+
+      - name: Resolve .NET workspaces step
+        id: dotnet
+        if: hashFiles('**/*Tests*.csproj') != ''
+        uses: $/.github/actions/dotnet-workspaces
+        with:
+          projects: ':(glob)**/*Tests*.csproj'
+
+      # --coverage-output stays unset because pinning one filename gives every test project in the solution the same path, and the last to finish overwrites the rest.
+      # The default <guid>.cobertura.xml written instead is a name codecov-cli's finder does not match.
+      # Each report is therefore prefixed rather than renamed, keeping the guid that makes it unique.
+      - name: Run unit tests step
+        if: hashFiles('**/*Tests*.csproj') != ''
+        env:
+          WORKSPACES: ${{ steps.dotnet.outputs.workspaces }}
+          DOTNET_VERSION: ${{ matrix.dotnet-version }}
+        run: |
+          set -Eeuo pipefail
+          rm -rf ./coverage
+          # A solution holding no test project fails dotnet test with no test projects found, so the tests are named one project at a time.
+          if [ -z "$WORKSPACES" ]; then
+            dotnet test --framework "net$DOTNET_VERSION" --coverage --coverage-output-format cobertura --results-directory ./coverage
+          fi
+          while IFS= read -r workspace; do
+            [ -n "$workspace" ] || continue
+            dotnet test --framework "net$DOTNET_VERSION" --project "$workspace" --coverage --coverage-output-format cobertura --results-directory ./coverage < /dev/null
+          done <<< "$WORKSPACES"
+          written=0
+          for report in ./coverage/*.cobertura.xml; do
+            [ -e "$report" ] || continue
+            renamed="./coverage/coverage-$(basename "$report")"
+            mv "$report" "$renamed"
+            if [ -s "$renamed" ]; then
+              written=1
+            fi
+          done
+          if [ "$written" -eq 0 ]; then
+            echo "::error::This run wrote no non-empty Cobertura report under ./coverage. Reference Microsoft.Testing.Extensions.CodeCoverage from each test project, per CODESTYLE.md's .NET side."
+            exit 1
+          fi
+
+      # Report-only: fail_ci_if_error is false so a Codecov hiccup or an absent token never fails the gate.
+      - name: Upload coverage to Codecov step
+        if: hashFiles('**/*Tests*.csproj') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          directory: ./coverage
+          flags: dotnet,dotnet-${{ matrix.dotnet-version }}
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   validate:
     name: Validate repository job
