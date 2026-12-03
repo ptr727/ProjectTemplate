@@ -83,6 +83,11 @@ def escape_command(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def neutralize(text: str) -> str:
+    """Break a workflow command that leads a line, indented or not, since the runner trims leading whitespace before it parses one."""
+    return re.sub(r"(?m)^([ \t]*)::", r"\1: :", text)
+
+
 def normalize_tfm(value: str) -> str:
     """The short folder-style name of a target framework, however a project or nuspec spells it."""
     text = value.strip().lower()
@@ -354,7 +359,7 @@ def run(
         check=False,
         timeout=COMMAND_TIMEOUT_SECONDS,
     )
-    print(result.stdout + result.stderr, end="")
+    print(neutralize(result.stdout + result.stderr), end="")
     return result
 
 
