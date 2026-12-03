@@ -1,0 +1,65 @@
+name: Package consume NuGet
+description: >-
+  Check the NuGet package a build produced by consuming it, once per target framework the project declares, before anything publishes.
+  The phase `plan` reads the declared frameworks and outputs the .NET lines to install, so the caller installs them with the dotnet-sdk action between the two phases.
+  The phase `check` asserts the package's shape (lib folders, nuspec version, dependency groups, symbol package) and then restores, builds, and runs a throwaway consumer per framework against the exact package.
+  A caller's own `.github/actions/package-consume/action.yml` is outside this action.
+  The hub's build task runs that hook once, after the default check, with the JSON `frameworks` array, the `package-id`, the `version`, and the `feed-dir` holding the packages, so the hook loops over the frameworks itself.
+  A caller's own build-nuget hook replaces the whole default build and is outside the check.
+  Nothing is uploaded, so a smoke run runs it unchanged.
+
+inputs:
+  mode:
+    description: "plan reads the declared frameworks and outputs. check runs the shape assertions and the consumers."
+    required: true
+  project-file:
+    description: Path to the .NET project file the package was built from.
+    required: true
+  semver2:
+    description: The package version the build was given, which the nuspec must carry.
+    required: true
+  package-dir:
+    description: Folder holding the built .nupkg and .snupkg, which also serves as the consumer's only local package source.
+    required: true
+
+outputs:
+  sdk-versions:
+    description: JSON array of the X.Y lines to install, the one global.json selects first. Empty where nothing needs a specific line.
+    value: ${{ steps.plan.outputs.sdk-versions }}
+  frameworks:
+    description: JSON array of the declared target frameworks, normalized to their lib folder names.
+    value: ${{ steps.plan.outputs.frameworks }}
+  package-id:
+    description: The package ID read from the built nuspec.
+    value: ${{ steps.plan.outputs.package-id }}
+
+runs:
+  using: composite
+  steps:
+
+    - name: Plan the package consume step
+      id: plan
+      if: ${{ inputs.mode == 'plan' }}
+      shell: bash
+      env:
+        PACKAGE_CONSUME_MODE: plan
+        PROJECT_FILE: ${{ inputs.project-file }}
+        PACKAGE_DIR: ${{ inputs.package-dir }}
+      run: |
+        set -Eeuo pipefail
+        python3 "$GITHUB_ACTION_PATH/package_consume_nuget.py"
+
+    - name: Consume the package step
+      if: ${{ inputs.mode == 'check' }}
+      shell: bash
+      env:
+        PACKAGE_CONSUME_MODE: check
+        PROJECT_FILE: ${{ inputs.project-file }}
+        SEMVER2: ${{ inputs.semver2 }}
+        PACKAGE_DIR: ${{ inputs.package-dir }}
+      run: |
+        set -Eeuo pipefail
+        # The consumers live in the runner's temp folder, outside the checkout, so the caller's global.json and Directory.*.props do not apply.
+        WORK_DIR="$(mktemp -d "$RUNNER_TEMP/package-consume.XXXXXX")"
+        export WORK_DIR
+        python3 "$GITHUB_ACTION_PATH/package_consume_nuget.py"

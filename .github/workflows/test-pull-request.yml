@@ -57,6 +57,33 @@ jobs:
           python -m pip install --requirement tests/requirements.txt
           python -m unittest discover -s tests
 
+  # The hub holds no .NET project, so this builds a constructed multi-targeted library, packs it, and runs the package consume check against it.
+  # A correct package must pass, and one with the net11.0 assembly under lib/net10.0 must fail.
+  # That proves the check can still see the defect it exists for.
+  nuget-consume-test:
+    name: NuGet package consume self-test job
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The hub has no global.json, so both lines install and neither is the one a root file selects.
+      - name: Setup .NET SDK step
+        uses: ./.github/actions/dotnet-sdk
+        with:
+          versions: '["11.0", "10.0"]'
+
+      - name: Run package consume self-test step
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/package_consume_nuget_selftest.py
+
   # GitHub Actions does not support required status checks on conditional jobs, so a single always-run aggregator gates the merge.
   # Its name is the ruleset-bound required status-check context, so rename it and the ruleset context together.
   # Only a pull_request run takes that name.
@@ -64,7 +91,7 @@ jobs:
   check-workflow-status:
     name: ${{ github.event_name == 'pull_request' && 'Check pull request workflow status job' || 'Check workflow status job' }}
     runs-on: ubuntu-latest
-    needs: [ validate, windows-test ]
+    needs: [ validate, windows-test, nuget-consume-test ]
     if: always()
     steps:
       - name: Check workflow results step
@@ -76,5 +103,9 @@ jobs:
           fi
           if [[ "${{ needs.windows-test.result }}" != "success" ]]; then
             echo "Job 'windows-test' did not succeed (${{ needs.windows-test.result }}); refusing to pass."
+            exit 1
+          fi
+          if [[ "${{ needs.nuget-consume-test.result }}" != "success" ]]; then
+            echo "Job 'nuget-consume-test' did not succeed (${{ needs.nuget-consume-test.result }}); refusing to pass."
             exit 1
           fi

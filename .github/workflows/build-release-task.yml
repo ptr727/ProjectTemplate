@@ -252,6 +252,45 @@ jobs:
           assembly-informational-version: ${{ needs.get-version.outputs.AssemblyInformationalVersion }}
           project-file: ${{ inputs.nuget_project }}
 
+      # The package is consumed once per declared target framework before anything publishes, in smoke and publish runs alike.
+      # It uploads nothing, so D1.3 holds.
+      # A caller's own build-nuget hook is outside the check, since the hub cannot know where that hook wrote its package.
+      - name: Plan package consume step
+        id: package-consume-plan
+        if: ${{ hashFiles('.github/actions/build-nuget/action.yml') == '' }}
+        uses: $/.github/actions/package-consume-nuget
+        with:
+          mode: plan
+          project-file: ${{ inputs.nuget_project }}
+          semver2: ${{ needs.get-version.outputs.SemVer2 }}
+          package-dir: ${{ runner.temp }}/publish
+
+      # The first entry is the line global.json selects, which the plan puts first, so the action's own check accepts it.
+      - name: Setup consumer .NET runtimes step
+        if: ${{ hashFiles('.github/actions/build-nuget/action.yml') == '' }}
+        uses: $/.github/actions/dotnet-sdk
+        with:
+          versions: ${{ steps.package-consume-plan.outputs.sdk-versions }}
+
+      - name: Run package consume check step
+        if: ${{ hashFiles('.github/actions/build-nuget/action.yml') == '' }}
+        uses: $/.github/actions/package-consume-nuget
+        with:
+          mode: check
+          project-file: ${{ inputs.nuget_project }}
+          semver2: ${{ needs.get-version.outputs.SemVer2 }}
+          package-dir: ${{ runner.temp }}/publish
+
+      # The caller's own consumer, run once with every declared framework so it loops over them itself.
+      - name: Run caller package-consume hook step
+        if: ${{ hashFiles('.github/actions/build-nuget/action.yml') == '' && hashFiles('.github/actions/package-consume/action.yml') != '' }}
+        uses: ./.github/actions/package-consume
+        with:
+          frameworks: ${{ steps.package-consume-plan.outputs.frameworks }}
+          package-id: ${{ steps.package-consume-plan.outputs.package-id }}
+          version: ${{ needs.get-version.outputs.SemVer2 }}
+          feed-dir: ${{ runner.temp }}/publish
+
   # PyPI publishing happens in the caller stub's own publish-pypi job, since id-token: write is granted only at that one entry point.
   # This job just builds and uploads the artifact for that job to download.
   build-pypi:
