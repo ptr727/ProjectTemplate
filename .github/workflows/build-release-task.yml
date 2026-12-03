@@ -326,8 +326,8 @@ jobs:
           assembly-file-version: ${{ needs.get-version.outputs.AssemblyFileVersion }}
           project-dir: ${{ inputs.pypi_project_dir }}
 
-      # An entry holding no non-whitespace character would otherwise run uv on an interpreter nobody chose.
-      # An unquoted entry is the other half of the same slip, which uv can resolve to a real interpreter rather than refusing.
+      # The consume check refuses a whitespace-only or unquoted entry too, but only after the build has run.
+      # Checking here fails the job before the build, as validate-task.yml does for its own copy of the input.
       - name: Validate python-versions input step
         if: ${{ inputs.python-versions != '' && hashFiles('.github/actions/build-pypi/action.yml') == '' }}
         env:
