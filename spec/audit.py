@@ -1853,7 +1853,7 @@ def baseline_file_findings(slug, ground, path, item, ref=None):
 
 
 def fleet_owned_differences(item, canon_text, down_text):
-    """The leaves outside a unit's `repoOwnedKeys` that its copy holds differently from its JSON canonical, or lacks.
+    """The leaves a unit's copy trails its JSON canonical at: one outside `repoOwnedKeys` held differently or lacked, or an owned array lacking an entry.
 
     An empty list means the copy is current, and None means the two cannot be compared.
     A value at one of those keys is the repository's own choice, and so is a leaf the copy adds.
@@ -1892,7 +1892,7 @@ def intent_trail(slug, ref, path, item, down_text):
     A last-modified comparison, since intent has no content check. A copy content-identical to the
     canonical, or to the hub's own file at `path` where the unit names no `reference`, is current.
     A `repoOwnedKeys` unit's copy is judged by its fleet-owned values instead, whatever the dates read.
-    `differences` names each fleet-owned leaf that copy trails, and is None for a copy judged by date.
+    `differences` names each leaf that copy trails, an owned array lacking an entry included, and is None for a copy judged by date.
     `ref` is the branch or commit its last change is looked up from.
     """
     canonical_rel, anchor = intent_ref(item, path)
