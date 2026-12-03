@@ -61,11 +61,13 @@ Pick by where each artifact *goes*, not by language:
   build-nuget hook uploads a `nuget-build-<branch>` artifact for a separate `publish-nuget` job in
   the caller's own `publish-release.yml`. That job authenticates through `NuGet/login` and therefore
   carries `id-token: write` (plus `actions: write` to delete the artifact it consumed). The hook
-  *also* uploads a `release-asset-*` (.7z) for the GitHub release. PyPI is the same shape: the build-pypi hook only builds and uploads the
-  `pypi-build-<branch>` artifact. The separate `publish-pypi` job in the caller's own
+  *also* uploads a `release-asset-*` (.7z) for the GitHub release.
+  PyPI is the same shape: the hub default leaf uploads the `pypi-build-<branch>` artifact and a
+  `release-asset-<branch>-pypi` carrying the wheel and sdist.
+  The separate `publish-pypi` job in the caller's own
   `publish-release.yml` does the OIDC Trusted-Publishing upload, behind an `environment: pypi`
   gate and with `skip-existing: true`. The `id-token: write` permission is granted only at that
-  one entry point. PyPI contributes **no** `release-asset-*`.
+  one entry point.
 - **Image-registry pushes** (Docker Hub): `build-docker-task.yml`, hub-hosted like
   `build-release-task.yml`, pushes the default branch multi-arch (amd64+arm64) and any other
   branch `amd64`-only, and contributes **no** `release-asset-*`. The image set comes from a docker-prepare hook (the hub default emits the

@@ -4,7 +4,7 @@ name: Build project release task
 # NBGV runs once in get-version and threads the version to every target.
 # The validate-release job gates branch<->version consistency once before any build or publish.
 # The github-release job is verbatim in shape: pattern download, exists gate, target_commitish, consume-then-delete.
-# The expect_release_assets input collapses the fleet's three no-asset release shapes (Docker-only, PyPI-only, source-only) into one flag.
+# The expect_release_assets input collapses the fleet's no-asset release shapes (Docker-only, source-only, a PyPI caller whose own hook uploads no asset) into one flag.
 #
 # Each build target uses a caller hook or the hub default for that target.
 # The one exception is build-release-asset, a file target the hub cannot know, whose caller hook is required.
@@ -63,8 +63,9 @@ on:
         required: false
         type: boolean
         default: false
-      # Set false for a repo that produces no release-asset-* files, such as a Docker-only, PyPI-only, or source-only one.
-      # A NuGet caller keeps the default, since the nuget-build hook uploads a release-asset-<branch>-nuget carrying the package.
+      # Set false for a repo that produces no release-asset-* files, such as a Docker-only or source-only one.
+      # A NuGet or PyPI caller on the hub default leaf keeps the default, since that leaf uploads a release-asset-<branch>-nuget or -pypi carrying the package files.
+      # A PyPI caller whose own build-pypi hook uploads no release-asset-* sets it false.
       # The release is then just the tag + source zip + README + LICENSE.
       # The artifact download is skipped and the unmatched-files guard relaxes.
       expect_release_assets:
@@ -487,7 +488,7 @@ jobs:
       # A skipped needs job still lets this job run, since it only needs a real, non-smoke publish.
       # The release step guards fail_on_unmatched_files: true, so at least one release-asset-* must match.
       # A repo that drops every file-producing target relaxes that guard.
-      # A Docker-only or PyPI-only repo is the case, its release carrying only the source zip + README + LICENSE.
+      # A Docker-only repo is the case, its release carrying only the source zip + README + LICENSE.
       - name: Download release asset artifacts step
         if: ${{ inputs.expect_release_assets }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

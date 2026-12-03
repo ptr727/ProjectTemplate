@@ -6,7 +6,7 @@ inputs:
     description: Logical branch driving the PEP 440 version. develop gives a .dev0 prerelease, else a plain release.
     required: true
   smoke:
-    description: Smoke mode skips the build-artifact upload, since nothing would consume it.
+    description: Smoke mode skips the build-artifact upload and the release-asset upload, since nothing would consume them.
     required: false
     default: 'false'
   semver2:
@@ -133,4 +133,16 @@ runs:
         # It would fail one job later on a download that cannot say why.
         if-no-files-found: error
         # Consumed within the run by the caller stub's publish-pypi job, so minimize artifact storage.
+        retention-days: 1
+
+    # GitHub-release asset, uploaded under the release-asset-<branch>-<target> pattern the github-release job collects.
+    # The wheel and sdist go up unzipped, so the release attaches the files directly, since the job downloads with merge-multiple.
+    - name: Upload release asset step
+      if: ${{ inputs.smoke != 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-asset-${{ inputs.branch }}-pypi
+        path: ${{ inputs.project-dir }}/dist/*
+        if-no-files-found: error
+        # Consumed within the run by the github-release job, so minimize artifact storage.
         retention-days: 1

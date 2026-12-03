@@ -628,6 +628,33 @@ class ReleaseGuardCase(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertFalse(names_a_ref(form))
 
+    def test_default_leaves_upload_a_smoke_gated_release_asset(self) -> None:
+        # A leaf contributing the package to the GitHub release uploads it under the pattern the release job collects.
+        # A typo in the name leaves the release without the files, and a missing gate lets a smoke run upload.
+        for leaf, target in (("nuget", "nuget"), ("pypi", "pypi")):
+            with self.subTest(leaf=leaf):
+                action = (REPO / f".github/actions/{leaf}-build-default/action.yml").read_text(
+                    encoding="utf-8"
+                )
+                match = re.search(
+                    r"(?ms)^    - name: Upload release asset step\n(?P<body>.*?)(?=^    - name: |\Z)",
+                    action,
+                )
+                self.assertIsNotNone(match)
+                assert match is not None
+                body = match.group("body")
+                self.assertIn("if: ${{ inputs.smoke != 'true' }}", body)
+                self.assertRegex(
+                    body,
+                    rf"(?m)^[ \t]*name: release-asset-\$\{{\{{ inputs\.branch \}}\}}-{target}[ \t]*$",
+                )
+                self.assertRegex(body, r"(?m)^[ \t]*retention-days: 1[ \t]*$")
+
+        # The wheel and sdist are attached as they are, so the upload takes the files rather than an archive.
+        pypi = (REPO / ".github/actions/pypi-build-default/action.yml").read_text(encoding="utf-8")
+        self.assertIn("path: ${{ inputs.project-dir }}/dist/*", pypi)
+        self.assertIn("if-no-files-found: error", pypi)
+
     def test_nuget_artifact_name_matches_contracts_and_consumers(self) -> None:
         canonical_name = "nuget-build-"
         legacy_name = "nuget-push" + "-default"
