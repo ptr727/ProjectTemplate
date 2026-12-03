@@ -258,7 +258,7 @@ def consume(
     name: str,
     version: str,
     project: Path,
-    requirements: Sequence[str],
+    requirements: Sequence[str] | None,
     work: Path,
     env: Mapping[str, str],
     report: Report,
@@ -275,8 +275,9 @@ def consume(
     if not report.add(target, "install", installed.returncode == 0, artifact.name):
         return
     # The project is excluded from the groups, so only its dependencies and tools are added to the artifact's.
-    groups = run(["uv", "pip", "install", "--python", python, *requirements], project, env)
-    report.add(target, "test dependencies", groups.returncode == 0, "locked groups, no project")
+    if requirements is not None:
+        groups = run(["uv", "pip", "install", "--python", python, *requirements], project, env)
+        report.add(target, "test dependencies", groups.returncode == 0, "locked groups, no project")
 
     files = run([python, "-I", "-c", FILES_PROBE, name], work, env)
     metadata = probe_rows(files.stdout)
@@ -321,6 +322,15 @@ def consume(
     if not tests.is_dir():
         report.add(target, "tests", True, f"{tests.name} folder is absent", skipped=True)
         return
+    if requirements is None:
+        # A pass would claim the tests ran against dependencies that were never installed.
+        report.add(
+            target,
+            "tests",
+            False,
+            "not run, the locked test dependencies could not be exported",
+        )
+        return
     # The working directory is outside the project, so the source tree is not on sys.path.
     cache = f"cache_dir={work / '.pytest_cache'}"
     outcome = run([python, "-m", "pytest", str(tests), *PYTEST_ARGUMENTS, "-o", cache], work, env)
@@ -335,11 +345,18 @@ def check(project: Path, version: str, lines: Sequence[str], work: Path) -> int:
     env = clean_environment()
     name = project_name(project / "pyproject.toml")
     artifacts = find_artifacts(project / "dist")
+    requirements: list[str] | None
     try:
         requirements = export_requirements(project, work / "requirements.txt", env)
-    except OSError as error:
-        report.add("all", "test dependencies", False, str(error))
-        requirements = []
+    except (OSError, subprocess.TimeoutExpired) as error:
+        # A timed-out export must still reach the per-artifact checks and the summary, and the step still fails.
+        detail = (
+            f"uv export timed out after {COMMAND_TIMEOUT_SECONDS} seconds"
+            if isinstance(error, subprocess.TimeoutExpired)
+            else str(error)
+        )
+        report.add("all", "test dependencies", False, detail)
+        requirements = None
     for line in lines:
         print(f"::group::{escape_command(f'consume py{line}')}")
         try:

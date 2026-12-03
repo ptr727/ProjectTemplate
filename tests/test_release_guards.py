@@ -2310,8 +2310,8 @@ gh() {
             for line in script.splitlines()
             if re.match(r"\s*(?:\S.*\s)?dotnet test ", line) and not line.lstrip().startswith("#")
         ]
-        self.assertEqual(2, len(invocations))
-        self.assertEqual(2, script.count('dotnet test --framework "net$DOTNET_VERSION" '))
+        self.assertEqual(1, len(invocations))
+        self.assertEqual(1, script.count('dotnet test --framework "net$DOTNET_VERSION" '))
         run_step = yaml_step(dotnet_job, "Run unit tests step")
         self.assertEqual(
             "${{ matrix.dotnet-version }}", yaml_value(run_step, "env", "DOTNET_VERSION")
@@ -2359,7 +2359,7 @@ gh() {
         )
 
     @unittest.skipUnless(
-        shutil.which("bash") and os.name == "posix",
+        shutil.which("bash") and shutil.which("git") and shutil.which("jq") and os.name == "posix",
         "the step runs under bash against a stand-in dotnet that only a POSIX host can execute",
     )
     def test_validator_dotnet_leg_fails_when_no_report_was_written(self) -> None:
@@ -2388,10 +2388,15 @@ gh() {
                 bin_dir = Path(scratch) / "bin"
                 bin_dir.mkdir()
                 stand_in = bin_dir / "dotnet"
-                stand_in.write_text(f"#!/usr/bin/env bash\n{writer}\n", encoding="utf-8")
+                stand_in.write_text(
+                    f"#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}{writer}\n", encoding="utf-8"
+                )
                 stand_in.chmod(0o755)
                 work = Path(scratch) / "work"
                 (work / "coverage").mkdir(parents=True)
+                (work / "AppTests.csproj").write_text("net10.0", encoding="utf-8")
+                for command in (["git", "init", "-q"], ["git", "add", "."]):
+                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
                 (work / "coverage/coverage-committed.cobertura.xml").write_text(
                     "<coverage/>", encoding="utf-8"
                 )
@@ -2401,6 +2406,7 @@ gh() {
                     env={
                         **without_git_location(),
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                        "STUB_LOG": os.devnull,
                         "WORKSPACES": "",
                         "DOTNET_VERSION": "10.0",
                     },
@@ -2418,7 +2424,7 @@ gh() {
                     self.assertTrue((work / "coverage/coverage-0f1e2d3c.cobertura.xml").exists())
 
     @unittest.skipUnless(
-        shutil.which("git") and shutil.which("bash") and os.name == "posix",
+        shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
         "the action reads the tracked tree with git, and the steps run under bash against a stand-in dotnet",
     )
     def test_validator_dotnet_steps_run_once_per_workspace(self) -> None:
@@ -2480,12 +2486,12 @@ gh() {
             "a root solution": (
                 ["App.sln", "src/Lib/Lib.csproj", "tests/LibTests/LibTests.csproj"],
                 bare_style,
-                [f"test --framework net10.0 {flags}"],
+                [f"test --framework net10.0 --project tests/LibTests/LibTests.csproj {flags}"],
             ),
             "a root project": (
                 ["App.csproj", "tests/AppTests/AppTests.csproj"],
                 bare_style,
-                [f"test --framework net10.0 {flags}"],
+                [f"test --framework net10.0 --project tests/AppTests/AppTests.csproj {flags}"],
             ),
             "solutions below the root": (
                 [
@@ -2545,7 +2551,7 @@ gh() {
                     output.write_text("", encoding="utf-8")
                     stand_in = bin_dir / "dotnet"
                     stand_in.write_text(
-                        '#!/usr/bin/env bash\necho "$*" >> "$STUB_LOG"\n'
+                        f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
                         'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
                         encoding="utf-8",
                     )
@@ -2594,6 +2600,83 @@ gh() {
                     )
                     self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                     self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+
+    @unittest.skipUnless(
+        shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
+        "the step reads the tracked tree with git and runs under bash against a stand-in dotnet",
+    )
+    def test_validator_dotnet_leg_runs_only_the_projects_declaring_its_line(self) -> None:
+        """WORKFLOW.md D1.9: a project not declaring the leg's line is skipped by name, and no declarer fails the leg.
+
+        The step's whole script is run, with the stand-in answering dotnet msbuild from each
+        project file's content, which stands for its TargetFramework or TargetFrameworks.
+        A filter that matched a prefix, ignored the plural property, or let an empty selection pass
+        would fail here as it would on a runner.
+        """
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        script = step_script_text(job, "Run unit tests step")
+        self.assertIn("-getProperty:TargetFramework -getProperty:TargetFrameworks", script)
+        flags = "--coverage --coverage-output-format cobertura --results-directory ./coverage"
+        projects = {"A/ATests.csproj": "net10.0", "B/BTests.csproj": "net10.0;net11.0"}
+        cases = {
+            "11.0": (0, [f"test --framework net11.0 --project B/BTests.csproj {flags}"]),
+            "10.0": (
+                0,
+                [
+                    f"test --framework net10.0 --project A/ATests.csproj {flags}",
+                    f"test --framework net10.0 --project B/BTests.csproj {flags}",
+                ],
+            ),
+            "9.0": (1, []),
+            "1.0": (1, []),
+        }
+        for line, (status, want) in cases.items():
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as scratch:
+                bin_dir, work, log = (
+                    Path(scratch) / "bin",
+                    Path(scratch) / "work",
+                    Path(scratch) / "log",
+                )
+                bin_dir.mkdir()
+                stand_in = bin_dir / "dotnet"
+                stand_in.write_text(
+                    f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
+                    'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
+                    encoding="utf-8",
+                )
+                stand_in.chmod(0o755)
+                for path, frameworks in projects.items():
+                    (work / path).parent.mkdir(parents=True, exist_ok=True)
+                    (work / path).write_text(frameworks, encoding="utf-8")
+                for command in (["git", "init", "-q"], ["git", "add", "."]):
+                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+                # An empty list is the root-solution case, and a named list is the workspace case.
+                for workspaces in ("", "\n".join(projects)):
+                    log.write_text("", encoding="utf-8")
+                    result = run(
+                        [bash_or_skip(), "-c", script],
+                        cwd=work,
+                        env={
+                            **without_git_location(),
+                            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                            "STUB_LOG": str(log),
+                            "WORKSPACES": workspaces,
+                            "DOTNET_VERSION": line,
+                        },
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=60,
+                        check=False,
+                    )
+                    output = result.stdout + result.stderr
+                    self.assertEqual(status, result.returncode, output)
+                    self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+                    if status:
+                        self.assertIn(f"::error::No test project declares net{line}", output)
+                    if line == "11.0":
+                        self.assertIn("Skipping A/ATests.csproj", output)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
     def test_validator_refuses_a_python_versions_value_fromjson_would_admit(self) -> None:
@@ -2721,6 +2804,14 @@ gh() {
                         [(1, label)],
                         mislabeled_posix_blocks(f"```{label}\n{body}\n```\n"),
                     )
+
+
+# Answers the property read the way dotnet msbuild does, from a project file whose content stands for its frameworks.
+DOTNET_MSBUILD_STAND_IN = (
+    'if [ "$1" = msbuild ]; then fw="$(cat "$2")"; '
+    'printf \'{"Properties":{"TargetFramework":"","TargetFrameworks":"%s"}}\\n\' "${fw:-net10.0}"; '
+    "exit 0; fi\n"
+)
 
 
 def run_step_script(script: str, workspace: Path, env: dict[str, str]) -> tuple[int, str, str, str]:

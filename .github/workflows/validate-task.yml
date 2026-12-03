@@ -28,7 +28,7 @@ on:
         type: string
         default: ''
       dotnet-versions:
-        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
+        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. A leg runs only the test projects declaring netX.Y in their TargetFramework or TargetFrameworks, skips and names the others, and fails where no test project declares its line. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
         required: false
         type: string
         default: ''
@@ -1093,13 +1093,31 @@ jobs:
           set -Eeuo pipefail
           rm -rf ./coverage
           # A solution holding no test project fails dotnet test with no test projects found, so the tests are named one project at a time.
-          if [ -z "$WORKSPACES" ]; then
-            dotnet test --framework "net$DOTNET_VERSION" --coverage --coverage-output-format cobertura --results-directory ./coverage
+          # An empty list means a bare dotnet test resolved the root's one workspace, so its test projects are listed here instead.
+          projects="$WORKSPACES"
+          if [ -z "$projects" ]; then
+            projects="$(git ls-files -- ':(glob)**/*Tests*.csproj')"
           fi
-          while IFS= read -r workspace; do
-            [ -n "$workspace" ] || continue
-            dotnet test --framework "net$DOTNET_VERSION" --project "$workspace" --coverage --coverage-output-format cobertura --results-directory ./coverage < /dev/null
-          done <<< "$WORKSPACES"
+          # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
+          selected=()
+          while IFS= read -r project; do
+            [ -n "$project" ] || continue
+            properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"
+            declared="$(jq -r '.Properties | [.TargetFramework, .TargetFrameworks] | map(select(. != null)) | join(";")' <<< "$properties")"
+            if [[ ";$declared;" == *";net$DOTNET_VERSION;"* ]]; then
+              selected+=("$project")
+            else
+              echo "Skipping $project, which declares [$declared] and not net$DOTNET_VERSION."
+            fi
+          done <<< "$projects"
+          # A declared line must never pass by running nothing.
+          if [ "${#selected[@]}" -eq 0 ]; then
+            echo "::error::No test project declares net$DOTNET_VERSION in its TargetFramework or TargetFrameworks, so the .NET $DOTNET_VERSION leg would run no tests."
+            exit 1
+          fi
+          for project in "${selected[@]}"; do
+            dotnet test --framework "net$DOTNET_VERSION" --project "$project" --coverage --coverage-output-format cobertura --results-directory ./coverage < /dev/null
+          done
           written=0
           for report in ./coverage/*.cobertura.xml; do
             [ -e "$report" ] || continue
