@@ -27,6 +27,11 @@ inputs:
     required: false
     default: "0.11.8"
 
+outputs:
+  version:
+    description: The PEP 440 version written into the build, which the built wheel and sdist carry.
+    value: ${{ steps.pypiver.outputs.version }}
+
 runs:
   using: composite
   steps:

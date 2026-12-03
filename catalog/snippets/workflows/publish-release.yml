@@ -64,6 +64,8 @@ jobs:
       github: true
       enable_docker: false
       enable_pypi: false
+      # A PyPI caller sets python-versions here to the value it passes validate-task.yml.
+      # The built wheel and sdist are then consumed under the lines its tests run under (WORKFLOW.md D1.8).
       enable_dotnet_publish: false
       nuget_project: ./Widget/Widget.csproj
 
