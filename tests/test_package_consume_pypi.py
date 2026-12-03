@@ -165,7 +165,11 @@ class ConsumeTests(unittest.TestCase):
     """consume() with its commands stubbed, so each early return and skip is driven."""
 
     def drive(
-        self, project: Path, probes: dict[str, str], pytest_status: int = 0
+        self,
+        project: Path,
+        probes: dict[str, str],
+        pytest_status: int = 0,
+        requirements: list[str] | None = None,
     ) -> dict[str, str]:
         def fake_run(command: list[str], cwd: Path, env: dict[str, str]) -> mock.Mock:
             self.cwds.append((command, cwd))
@@ -189,7 +193,7 @@ class ConsumeTests(unittest.TestCase):
                 "contoso-widget",
                 "1.2.3",
                 project,
-                [],
+                [] if requirements is None else requirements,
                 project,
                 {},
                 report,
@@ -242,6 +246,35 @@ class ConsumeTests(unittest.TestCase):
     FILES = 'VERSION\t1.2.3\nFILES\t["contoso_widget/__init__.py"]\n'
     GOOD = "ROOTS\t/venv/site\nIMPORT\tcontoso_widget\t/venv/site/contoso_widget/__init__.py\n"
 
+    def test_missing_exported_dependencies_fail_the_tests_row_and_skip_their_install(self) -> None:
+        installs: list[list[str]] = []
+        report = pcp.Report()
+
+        def fake_run(command: list[str], cwd: Path, env: dict[str, str]) -> mock.Mock:
+            installs.append(command)
+            if "-c" in command:
+                key = "files" if "dist.version" in command[command.index("-c") + 1] else "import"
+                return mock.Mock(
+                    returncode=0, stdout={"files": self.FILES, "import": self.GOOD}[key], stderr=""
+                )
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as name:
+            project = Path(name)
+            (project / "tests").mkdir()
+            with mock.patch.object(pcp, "run", fake_run), contextlib.redirect_stdout(io.StringIO()):
+                pcp.consume(
+                    "wheel", Path("w.whl"), "3.13", "contoso-widget", "1.2.3",
+                    project, None, project, {}, report,
+                )  # fmt: skip
+        rows = {r.check: r for r in report.results}
+        self.assertNotIn("test dependencies", rows)
+        self.assertEqual(rows["import location"].ok, True)
+        self.assertFalse(rows["tests"].ok)
+        self.assertIn("could not be exported", rows["tests"].detail)
+        self.assertFalse([c for c in installs if "pytest" in c])
+        self.assertEqual(len([c for c in installs if c[:3] == ["uv", "pip", "install"]]), 1)
+
     def test_a_source_tree_import_fails_the_location_row(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             rows = self.drive(
@@ -286,6 +319,34 @@ class ConsumeTests(unittest.TestCase):
             self.assertEqual(self.drive(project, probes, 5)["tests"], "skip")
             self.assertEqual(self.drive(project, probes, 1)["tests"], "fail")
             self.assertEqual(self.drive(project, probes, 0)["tests"], "pass")
+
+
+class CheckTests(unittest.TestCase):
+    def test_a_timed_out_export_still_runs_the_artifact_checks_and_writes_the_summary(self) -> None:
+        seen: list[object] = []
+
+        def fake_consume(*args: object) -> None:
+            seen.append(args[6])
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "dist").mkdir()
+            summary = root / "summary.md"
+            timeout = subprocess.TimeoutExpired(["uv", "export"], 900)
+            with (
+                mock.patch.object(pcp, "project_name", return_value="contoso-widget"),
+                mock.patch.object(pcp, "find_artifacts", return_value={"wheel": root / "w.whl"}),
+                mock.patch.object(pcp, "export_requirements", side_effect=timeout),
+                mock.patch.object(pcp, "consume", fake_consume),
+                mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                status = pcp.check(root, "1.2.3", ["3.13"], root)
+            text = summary.read_text(encoding="utf-8")
+        self.assertEqual(status, 1)
+        self.assertEqual(seen, [None])
+        self.assertIn("timed out", text)
+        self.assertIn("| all | test dependencies | fail |", text)
 
 
 class ReportTests(unittest.TestCase):

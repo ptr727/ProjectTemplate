@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import io
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -271,6 +272,19 @@ class PackageSelectionTests(unittest.TestCase):
                 pcn.find_package(directory)
             with self.assertRaises(SystemExit):
                 pcn.find_package(directory, "Contoso.Missing")
+
+
+class PropertyTimeoutTests(unittest.TestCase):
+    def test_a_timed_out_property_read_is_a_reported_failure_not_a_traceback(self) -> None:
+        timeout = subprocess.TimeoutExpired(["dotnet", "msbuild"], 900)
+        with (
+            mock.patch.object(pcn.subprocess, "run", side_effect=timeout),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            pcn.project_properties("src/Widget.csproj")
+        self.assertEqual(1, raised.exception.code)
+        self.assertIn("::error::Reading src/Widget.csproj properties timed out", printed.getvalue())
 
 
 class InterruptTests(unittest.TestCase):

@@ -173,21 +173,28 @@ def global_json_line(path: Path) -> str | None:
 def project_properties(project: str) -> dict[str, str]:
     # The leaf packs Release on main and Debug elsewhere, and a property can be conditioned on it.
     configuration = "Release" if os.environ.get("BRANCH") == "main" else "Debug"
-    result = subprocess.run(
-        [
-            "dotnet",
-            "msbuild",
-            project,
-            "-nologo",
-            f"-property:Configuration={configuration}",
-            "-getProperty:" + ",".join(PROPERTIES),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=COMMAND_TIMEOUT_SECONDS,
-    )
+    try:
+        result = subprocess.run(
+            [
+                "dotnet",
+                "msbuild",
+                project,
+                "-nologo",
+                f"-property:Configuration={configuration}",
+                "-getProperty:" + ",".join(PROPERTIES),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        # An uncaught timeout is a bare traceback, so it is reported as the annotated failure it is.
+        print(
+            f"::error::{escape_command(f'Reading {project} properties timed out after {COMMAND_TIMEOUT_SECONDS} seconds.')}"
+        )
+        raise SystemExit(1) from error
     if result.returncode != 0:
         raise SystemExit(f"Reading {project}'s properties failed:\n{result.stdout}{result.stderr}")
     return {k: str(v) for k, v in json.loads(result.stdout)["Properties"].items()}
