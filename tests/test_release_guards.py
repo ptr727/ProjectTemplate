@@ -2272,7 +2272,12 @@ gh() {
 
         # Each invocation names its framework, and the value reaches the script through env.
         script = step_script_text(dotnet_job, "Run unit tests step")
-        self.assertEqual(2, len(re.findall(r"(?m)^\s*(?:\S.*\s)?dotnet test ", script)) - 1)
+        invocations = [
+            line
+            for line in script.splitlines()
+            if re.match(r"\s*(?:\S.*\s)?dotnet test ", line) and not line.lstrip().startswith("#")
+        ]
+        self.assertEqual(2, len(invocations))
         self.assertEqual(2, script.count('dotnet test --framework "net$DOTNET_VERSION" '))
         run_step = yaml_step(dotnet_job, "Run unit tests step")
         self.assertEqual(
