@@ -651,9 +651,12 @@ class ReleaseGuardCase(unittest.TestCase):
                 self.assertRegex(body, r"(?m)^[ \t]*retention-days: 1[ \t]*$")
 
         # The wheel and sdist are attached as they are, so the upload takes the files rather than an archive.
-        pypi = (REPO / ".github/actions/pypi-build-default/action.yml").read_text(encoding="utf-8")
-        self.assertIn("path: ${{ inputs.project-dir }}/dist/*", pypi)
-        self.assertIn("if-no-files-found: error", pypi)
+        pypi = yaml_step(
+            (REPO / ".github/actions/pypi-build-default/action.yml").read_text(encoding="utf-8"),
+            "Upload release asset step",
+        )
+        self.assertEqual("${{ inputs.project-dir }}/dist/*", yaml_value(pypi, "with", "path"))
+        self.assertEqual("error", yaml_value(pypi, "with", "if-no-files-found"))
 
     def test_nuget_artifact_name_matches_contracts_and_consumers(self) -> None:
         canonical_name = "nuget-build-"

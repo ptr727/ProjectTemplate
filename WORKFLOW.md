@@ -67,9 +67,10 @@ A target contributes a file to the GitHub release by uploading a workflow artifa
 flowchart LR
   dotnet[dotnet-publish] -->|release-asset-BRANCH-dotnet-publish| store[(run artifacts)]
   nuget[build-nuget] -->|release-asset-BRANCH-nuget| store
+  pypi[build-pypi] -->|release-asset-BRANCH-pypi| store
   store -->|pattern + merge-multiple| rel["github-release job (D6)"]
   nuget -->|nuget-build-BRANCH| pub["publish-TARGET job in the repo's own publisher"]
-  pypi[build-pypi] -->|pypi-build-BRANCH| pub
+  pypi -->|pypi-build-BRANCH| pub
   pub -->|push| registries[(registries)]
   docker[build-docker] -->|push| registries
 ```
