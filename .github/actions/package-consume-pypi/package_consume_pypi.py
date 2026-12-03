@@ -68,8 +68,8 @@ def escape_command(value: str) -> str:
 
 
 def neutralize(text: str) -> str:
-    """Break a line-leading workflow command in child output, since a caller's build and tests print what they like."""
-    return re.sub(r"(?m)^::", ": :", text)
+    """Break a workflow command that leads a line, indented or not, since the runner trims leading whitespace before it parses one."""
+    return re.sub(r"(?m)^([ \t]*)::", r"\1: :", text)
 
 
 def parse_versions(raw: str) -> list[str]:
