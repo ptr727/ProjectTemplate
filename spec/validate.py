@@ -1371,6 +1371,48 @@ def json_leaves(value, prefix=""):
         yield from json_leaves(child, f"{prefix}.{key}" if prefix else key)
 
 
+def fleet_owned_differences(item, canon_text, down_text):
+    """The leaves where a unit's copy differs from its JSON canonical, or None where the two cannot be compared.
+
+    That is a leaf outside `repoOwnedKeys` held differently or lacked, an owned array lacking an entry,
+    or a leaf added inside a canonical object.
+    That last can switch a fleet check off.
+    A top-level key the copy adds, and a value at an owned key, are the repository's own.
+    A leaf the canonical drops from an object it keeps reads as an added leaf.
+    """
+    owned = item.get("repoOwnedKeys")
+    if not owned or canon_text is None:
+        return None
+    try:
+        canon = dict(json_leaves(json.loads(canon_text)))
+        held = dict(json_leaves(json.loads(down_text.lstrip("\ufeff"))))
+    except ValueError:
+        return None
+
+    def key(value):
+        return json.dumps(value, sort_keys=True)
+
+    def above(k):
+        parts = k.split(".")
+        return {".".join(parts[:i]) for i in range(1, len(parts))}
+
+    differences = []
+    for k, v in canon.items():
+        mine = held.get(k)
+        if k in owned:
+            have = {key(e) for e in mine} if isinstance(mine, list) else set()
+            trails = isinstance(v, list) and any(key(e) not in have for e in v)
+        else:
+            trails = k not in held or key(mine) != key(v)
+        if trails:
+            differences.append(k)
+    objects = set().union(*map(above, canon))
+    differences.extend(
+        k for k in held if k not in canon and above(k) & objects and not above(k) & canon.keys()
+    )
+    return differences
+
+
 def repo_owned_errors(path, fid, ref, owned):
     """What is wrong with a files.json unit's repoOwnedKeys, which only a JSON intent reference can carry."""
     if not (is_str_list(owned) and owned and all(owned)):
