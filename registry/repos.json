@@ -374,13 +374,14 @@
             "lineEndings": "lf",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
-            "requiredSecrets": [],
+            "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "driftNotes": [
                 "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp), per-session Backup/ folders, and FPP controller backups (FPP/) stay local.",
                 "Follows the fleet LF default, since xLights writes its XML files LF, and pins only xlights_effectpresets.json to CRLF, which xLights writes CRLF (ptr727/HolidayLights#10).",
-                "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up."
+                "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up.",
+                "Planned: the python type and pythonDirectories [\".\"] once ptr727/HolidayLights#84 lands its lint-only Python root, tests, and Codecov upload, with the drift note on FPP/ updated then for the controller configuration it tracks. CODECOV_TOKEN is required ahead of that, so the pull request's own coverage upload is already provisioned."
             ]
         },
         {
