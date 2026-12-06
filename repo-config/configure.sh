@@ -1048,7 +1048,7 @@ cmd_apply() {
         exit 1
     fi
     # The project payload is validated here for the same reason.
-    # That is because apply_project runs last of all and an abort inside it would leave every write before it applied.
+    # That is because an abort inside apply_project would leave every write before it applied.
     if ! project_payload_ok; then
         echo "Project payload $project_file did not parse or declares a field outside the contract (a non-empty owner and title holding no tab or line break, and a number written as at most nine plain digits). Aborting before any write." >&2
         exit 1
