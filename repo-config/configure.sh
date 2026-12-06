@@ -706,13 +706,20 @@ actions_policies_problem() {
 # It fails with its own message on a read error, a body without a policies array, or a page short of the whole set.
 # A caller therefore never compares a partial read.
 actions_policies_live() {
-    local live
+    local live dup
     if ! live="$(gh api -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies")"; then
         echo "Failed to read the Actions event policies of $repo. Either the token lacks admin on the repository or the endpoint is unavailable there." >&2
         return 1
     fi
     if ! jq_has -s 'length == 1 and (.[0] | type == "object" and (.policies | type == "array") and .total_count == (.policies | length))' <<<"$live"; then
         echo "The Actions event policies of $repo did not read as one complete JSON object holding a policies array." >&2
+        return 1
+    fi
+    # Two live policies under one declared name would leave the match to list order, so either mode would judge an arbitrary one.
+    # shellcheck disable=SC2016  # $names is a jq --argjson variable, not a shell expansion
+    dup="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '[.policies[].name | select(. as $n | $names | index($n))] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' <<<"$live")"
+    if [ -n "$dup" ]; then
+        echo "The Actions event policies of $repo hold more than one policy named $dup. Delete the extra one by hand, since neither apply nor check can tell which is meant." >&2
         return 1
     fi
     jqr -c '.policies' <<<"$live"
@@ -726,7 +733,6 @@ actions_policies_declared() {
 
 # Print one live policy as a compact JSON object of the compared keys with sorted keys, read by the id the list gave.
 # Only the single read returns the conditions and rules.
-# The live echo orders conditions keys differently from the payload, so the comparison is over sorted parsed JSON.
 actions_policy_view() { # policy-id
     local one
     if ! one="$(gh api -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies/$1")"; then
