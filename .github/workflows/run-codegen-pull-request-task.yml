@@ -61,6 +61,14 @@ jobs:
           echo "::error::Required hook missing: .github/actions/codegen/action.yml"
           exit 1
 
+      # The format step installs the caller's hooks, and the carried pre-commit hook runs the prose gate through uv when the pull request step commits.
+      # The interpreter is the floor the prose gate's script declares.
+      - name: Setup uv step
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          ignore-nothing-to-cache: true
+
       - name: Format code step
         run: |
           set -Eeuo pipefail

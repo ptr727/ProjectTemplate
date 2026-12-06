@@ -134,8 +134,9 @@ the row is checked without a conversion pull request of its own.
       conversion): converted outside this rollout, with only its Design Center `.dc` exports
       pinned CRLF. It is not the "not applicable" case above
 - [x] **HolidayLights** (`operational` since its 2026-10-24 reclassification from `release`,
-      `lineEndings: lf`): converted in ptr727/HolidayLights#10, with `xlights_effectpresets.json`
-      pinned CRLF
+      `lineEndings: lf`): converted in ptr727/HolidayLights#10, which pinned
+      `xlights_effectpresets.json` CRLF. ptr727/HolidayLights@e031f34 dropped that pin once
+      xLights 2026.21 wrote the file LF, so no repo-local CRLF exception remains
 - [x] **Blog** (`release`, `lineEndings: lf`): defaults in place
 
 <!-- Repo -->
