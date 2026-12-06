@@ -819,7 +819,7 @@ apply_labels() { # create-or-update every label labels.json declares, by name
 # The live link list is read first and the mutation runs only when the declared project is absent from it.
 # A second apply is therefore a read rather than a repeated write, and no write is ever fired to discover whether one was needed.
 # The project's node id is resolved by cmd_apply's pre-flight and passed in.
-# That is because resolving it here would abort the run after the four earlier groups had already been written.
+# That is because resolving it here would abort the run after the earlier groups had already been written.
 apply_project() { # project-node-id
     local pid="$1" owner number title live rid out
     owner="$(jqr '.owner' "$project_file")"

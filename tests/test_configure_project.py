@@ -422,7 +422,7 @@ class ApplyLinkCase(unittest.TestCase):
         """A bare substitution would end the run with gh's error and nothing of the script's.
 
         The pre-flight's resolution cannot catch this one, since that is a read and this is the write.
-        A token holding project read alone therefore reaches here with four groups applied.
+        A token holding project read alone therefore reaches here with every earlier group applied.
         """
         result, calls = self.apply([], gh_status=1)
         self.assertNotEqual(result.returncode, 0)
