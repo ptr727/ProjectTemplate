@@ -379,7 +379,7 @@
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "driftNotes": [
-                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls, diffs, and applies (ptr727/HolidayLights#79). The FPP controller exports carry credentials, so they are kept outside the repository.",
+                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls and diffs, with an apply step planned (ptr727/HolidayLights#79). The FPP controller exports carry credentials, so they are kept outside the repository.",
                 "Follows the fleet LF default with no CRLF exception, since xLights 2026.21 writes its layout, controllers, sequences, and effect presets LF on every platform (ptr727/HolidayLights@e031f34 dropped the pin that ptr727/HolidayLights#10 added).",
                 "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up."
             ]
