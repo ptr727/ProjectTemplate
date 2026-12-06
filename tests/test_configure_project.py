@@ -454,7 +454,7 @@ class WiringCase(unittest.TestCase):
     """
 
     def test_apply_preflights_the_project_payload_before_any_write(self) -> None:
-        """A payload outside the contract has to abort before the first of the four earlier writes."""
+        """A payload outside the contract has to abort before any earlier write."""
         with tempfile.TemporaryDirectory() as tmp:
             files = {}
             for name in ("settings", "labels", "develop", "main", "project"):
