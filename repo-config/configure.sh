@@ -703,7 +703,7 @@ actions_policies_problem() {
 # Print the live policies as one compact JSON array of the list endpoint's entries.
 # Those carry the id and name but not the conditions or rules.
 # A write takes its id from this read, and the compared form comes from actions_policy_view.
-# The endpoint pages its list, so every page is read and the pages joined before the total is checked.
+# The endpoint pages its list, so every page is read, the pages' counts are summed against the reported total, and the pages are then joined.
 # It fails with its own message on a read error, a page without a policies array, or pages short of the whole set.
 # A caller therefore never compares a partial read.
 actions_policies_live() {
@@ -716,16 +716,16 @@ actions_policies_live() {
         echo "The Actions event policies of $repo did not read as pages of a policies array that together hold the total count the endpoint reports." >&2
         return 1
     fi
-    live="$(jqr -c '{total_count: .[0].total_count, policies: (map(.policies) | add)}' <<<"$live")"
+    live="$(jqr -c 'map(.policies) | add' <<<"$live")"
     # Two live policies under one declared name would leave the match to list order, so either mode would judge an arbitrary one.
     # This differs from ruleset_id, which warns and uses the first, since a stray same-named policy can restrict events.
     # shellcheck disable=SC2016  # $names is a jq --argjson variable, not a shell expansion
-    dup="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '[.policies[].name | select(. as $n | $names | index($n))] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' <<<"$live")"
+    dup="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '[.[].name | select(. as $n | $names | index($n))] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' <<<"$live")"
     if [ -n "$dup" ]; then
         echo "The Actions event policies of $repo hold more than one policy named $dup. Delete the extra one by hand, since neither apply nor check can tell which is meant." >&2
         return 1
     fi
-    jqr -c '.policies' <<<"$live"
+    printf '%s\n' "$live"
 }
 
 # Print one live policy as a compact JSON object of the compared keys with sorted keys, read by the id the list gave.

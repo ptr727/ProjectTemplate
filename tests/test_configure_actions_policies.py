@@ -197,6 +197,18 @@ class LiveCase(unittest.TestCase):
         self.assertIn("Failed to read the Actions event policies", err)
         self.assertEqual(out, "")
 
+    def test_a_page_without_a_policies_array_is_refused(self) -> None:
+        missing = json.dumps({"total_count": 1})
+        for label, body in (
+            ("alone", missing),
+            ("second", listing([entry(9)], total=1) + "\n" + missing),
+        ):
+            with self.subTest(label):
+                out, err, status = self.read(body)
+                self.assertNotEqual(status, 0)
+                self.assertIn("did not read as pages of a policies array", err)
+                self.assertEqual(out, "")
+
     def test_an_empty_read_is_refused(self) -> None:
         out, err, status = self.read("")
         self.assertNotEqual(status, 0)
