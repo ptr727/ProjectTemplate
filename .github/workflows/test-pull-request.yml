@@ -46,7 +46,7 @@ jobs:
 
       # The repo gate's action reader falls back to uvx, a declared host tool, where PyYAML does not import.
       - name: Setup uv step
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           ignore-nothing-to-cache: true
 
@@ -102,7 +102,7 @@ jobs:
 
       # The uv line the hub's PyPI leaf pins, so the flags the check relies on are proven on the uv a caller runs it under.
       - name: Setup uv step
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.11.8
           ignore-nothing-to-cache: true
