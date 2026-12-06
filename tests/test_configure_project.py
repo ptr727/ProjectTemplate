@@ -422,7 +422,7 @@ class ApplyLinkCase(unittest.TestCase):
         """A bare substitution would end the run with gh's error and nothing of the script's.
 
         The pre-flight's resolution cannot catch this one, since that is a read and this is the write.
-        A token holding project read alone therefore reaches here with four groups applied.
+        A token holding project read alone therefore reaches here with every earlier group applied.
         """
         result, calls = self.apply([], gh_status=1)
         self.assertNotEqual(result.returncode, 0)
@@ -454,7 +454,7 @@ class WiringCase(unittest.TestCase):
     """
 
     def test_apply_preflights_the_project_payload_before_any_write(self) -> None:
-        """A payload outside the contract has to abort before the first of the four earlier writes."""
+        """A payload outside the contract has to abort before any earlier write."""
         with tempfile.TemporaryDirectory() as tmp:
             files = {}
             for name in ("settings", "labels", "develop", "main", "project"):
