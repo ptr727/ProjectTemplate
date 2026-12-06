@@ -825,7 +825,7 @@ A hook, not a fixed path convention, is still the better contract even at two sc
       CODEGEN_APP_PRIVATE_KEY: ${{ secrets.CODEGEN_APP_PRIVATE_KEY }}
 ```
 
-The task is .NET-specific orchestration. It installs the .NET SDK, runs the caller's `codegen` hook, restores the repository's .NET tools, formats with CSharpier, and opens the branch pull requests. The hook carries only the repository's generator invocation, such as `dotnet run --project ...`. It receives no legacy generator-specific secret.
+The task is .NET-specific orchestration. It installs the .NET SDK, runs the caller's `codegen` hook, restores the repository's .NET tools, formats with CSharpier, and opens the branch pull requests. It also installs uv, because the format step installs the caller's hooks. The carried pre-commit hook then runs the prose gate through uv when the pull request step commits. The hook carries only the repository's generator invocation, such as `dotnet run --project ...`. It receives no legacy generator-specific secret.
 
 ## What a Pilot Proves
 
