@@ -712,8 +712,8 @@ actions_policies_live() {
         echo "Failed to read the Actions event policies of $repo. Either the token lacks admin on the repository or the endpoint is unavailable there." >&2
         return 1
     fi
-    if ! jq_has 'length > 0 and all(type == "object" and (.policies | type == "array")) and (map(.total_count) | unique | length == 1) and .[0].total_count == (map(.policies | length) | add)' <<<"$live"; then
-        echo "The Actions event policies of $repo did not read as one complete JSON object holding a policies array." >&2
+    if ! jq_has 'length > 0 and all(type == "object" and (.policies | type == "array")) and .[0].total_count == (map(.policies | length) | add)' <<<"$live"; then
+        echo "The Actions event policies of $repo did not read as pages of a policies array that together hold the total count the endpoint reports." >&2
         return 1
     fi
     live="$(jqr -c '{total_count: .[0].total_count, policies: (map(.policies) | add)}' <<<"$live")"
