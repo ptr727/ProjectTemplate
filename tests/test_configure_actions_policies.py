@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / "repo-config" / "actions-policies.json"
 REPO = "ptr727/Fixture"
 VERSION_HEADER = "-H X-GitHub-Api-Version: 2026-03-10"
-LIST_CALL = f"api {VERSION_HEADER} repos/{REPO}/actions/policies"
 
 PROBLEM = function("payload_problem") + function("actions_policies_problem")
 LIVE = function("actions_policies_live")
@@ -68,6 +67,7 @@ def gh_stub(
     views: dict[int, list[str]] | None = None,
     post_id: str = "99",
     put_status: int = 0,
+    list_status: int = 0,
 ) -> str:
     """A `gh` logging each call and answering from the fixtures, one answer per read in order, the last repeating.
 
@@ -92,7 +92,7 @@ def gh_stub(
         f"    if [ ! -e {base}/view-$policy_id-$count.json ]; then count=$((count - 1)); fi\n"
         f'    echo "$((count + 1))" >{base}/count-$policy_id\n'
         f"    cat {base}/view-$policy_id-$count.json ;;\n"
-        f"  */actions/policies) cat {base}/list.json ;;\n"
+        f"  *--paginate*/actions/policies) cat {base}/list.json; return {list_status} ;;\n"
         "  esac\n"
         "}\n"
     )
@@ -157,11 +157,11 @@ class PayloadContractCase(unittest.TestCase):
 class LiveCase(unittest.TestCase):
     """The list read, which fails loudly rather than letting a caller compare a partial or ambiguous one."""
 
-    def read(self, body: str) -> tuple[str, str, int]:
+    def read(self, body: str, list_status: int = 0) -> tuple[str, str, int]:
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp = Path(tmp_name)
             result = run_bash(
-                f"{prelude(tmp)}{gh_stub(tmp, body)}{LIVE}actions_policies_live\n",
+                f"{prelude(tmp)}{gh_stub(tmp, body, list_status=list_status)}{LIVE}actions_policies_live\n",
                 "jq",
                 "sed",
             )
@@ -175,7 +175,44 @@ class LiveCase(unittest.TestCase):
     def test_a_total_count_short_of_the_list_is_refused(self) -> None:
         out, err, status = self.read(listing([entry(7)], total=2))
         self.assertNotEqual(status, 0)
-        self.assertIn("did not read as one complete JSON object", err)
+        self.assertIn("did not read as pages of a policies array", err)
+        self.assertEqual(out, "")
+
+    def test_every_page_is_joined_into_one_list(self) -> None:
+        pages = listing([entry(7, "Stray")], total=2) + "\n" + listing([entry(9)], total=2)
+        out, err, status = self.read(pages)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out), [entry(7, "Stray"), entry(9)])
+
+    def test_pages_short_of_the_total_are_refused(self) -> None:
+        pages = listing([entry(7, "Stray")], total=3) + "\n" + listing([entry(9)], total=3)
+        out, err, status = self.read(pages)
+        self.assertNotEqual(status, 0)
+        self.assertIn("did not read as pages of a policies array", err)
+        self.assertEqual(out, "")
+
+    def test_a_read_failing_after_one_page_is_refused(self) -> None:
+        out, err, status = self.read(listing([entry(9)], total=2), list_status=1)
+        self.assertNotEqual(status, 0)
+        self.assertIn("Failed to read the Actions event policies", err)
+        self.assertEqual(out, "")
+
+    def test_a_page_without_a_policies_array_is_refused(self) -> None:
+        missing = json.dumps({"total_count": 1})
+        for label, body in (
+            ("alone", missing),
+            ("second", listing([entry(9)], total=1) + "\n" + missing),
+        ):
+            with self.subTest(label):
+                out, err, status = self.read(body)
+                self.assertNotEqual(status, 0)
+                self.assertIn("did not read as pages of a policies array", err)
+                self.assertEqual(out, "")
+
+    def test_an_empty_read_is_refused(self) -> None:
+        out, err, status = self.read("")
+        self.assertNotEqual(status, 0)
+        self.assertIn("did not read as pages of a policies array", err)
         self.assertEqual(out, "")
 
     def test_two_policies_under_one_declared_name_are_refused(self) -> None:
