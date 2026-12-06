@@ -422,7 +422,7 @@ class ApplyLinkCase(unittest.TestCase):
         """A bare substitution would end the run with gh's error and nothing of the script's.
 
         The pre-flight's resolution cannot catch this one, since that is a read and this is the write.
-        A token holding project read alone therefore reaches here with four groups applied.
+        A token holding project read alone therefore reaches here with every earlier group applied.
         """
         result, calls = self.apply([], gh_status=1)
         self.assertNotEqual(result.returncode, 0)
@@ -454,7 +454,7 @@ class WiringCase(unittest.TestCase):
     """
 
     def test_apply_preflights_the_project_payload_before_any_write(self) -> None:
-        """A payload outside the contract has to abort before the first of the four earlier writes."""
+        """A payload outside the contract has to abort before any earlier write."""
         with tempfile.TemporaryDirectory() as tmp:
             files = {}
             for name in ("settings", "labels", "develop", "main", "project"):
@@ -571,6 +571,7 @@ class WiringCase(unittest.TestCase):
                 'apply_project() { echo "the link write ran with $1"; }\n'
                 "workflow_permissions_problem() { :; }\nworkflow_permissions_live() { :; }\n"
                 "workflow_permissions_held() { return 1; }\napply_workflow_permissions() { :; }\n"
+                "actions_policies_problem() { :; }\nactions_policies_live() { :; }\napply_actions_policies() { :; }\n"
                 'gh() { printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
                 'jqr() { printf "1\\n"; }\n'
             )
@@ -620,6 +621,7 @@ class WiringCase(unittest.TestCase):
                 "check_interaction",
                 "check_security",
                 "check_workflow_permissions",
+                "check_actions_policies",
                 "check_labels",
                 "check_environments",
                 "check_agent_policy",

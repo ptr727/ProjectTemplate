@@ -1,0 +1,24 @@
+[
+    {
+        "name": "Allow pull_request_target for the merge-bot",
+        "enforcement": "active",
+        "conditions": {
+            "workflow_path": {
+                "include": [
+                    ".github/workflows/merge-bot-pull-request.yml"
+                ],
+                "exclude": []
+            }
+        },
+        "rules": [
+            {
+                "type": "restrict_action_events",
+                "parameters": {
+                    "allowed_events": [
+                        "pull_request_target"
+                    ]
+                }
+            }
+        ]
+    }
+]
