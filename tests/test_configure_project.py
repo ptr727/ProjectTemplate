@@ -571,6 +571,7 @@ class WiringCase(unittest.TestCase):
                 'apply_project() { echo "the link write ran with $1"; }\n'
                 "workflow_permissions_problem() { :; }\nworkflow_permissions_live() { :; }\n"
                 "workflow_permissions_held() { return 1; }\napply_workflow_permissions() { :; }\n"
+                "actions_policies_problem() { :; }\nactions_policies_live() { :; }\napply_actions_policies() { :; }\n"
                 'gh() { printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
                 'jqr() { printf "1\\n"; }\n'
             )
@@ -620,6 +621,7 @@ class WiringCase(unittest.TestCase):
                 "check_interaction",
                 "check_security",
                 "check_workflow_permissions",
+                "check_actions_policies",
                 "check_labels",
                 "check_environments",
                 "check_agent_policy",
