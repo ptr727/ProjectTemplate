@@ -368,17 +368,18 @@
             "url": "https://github.com/ptr727/HolidayLights",
             "description": "Holiday light show configuration for xLights, FPP, and WLED.",
             "status": "cataloged",
-            "types": ["source-only"],
+            "types": ["source-only", "python"],
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
-            "requiredSecrets": [],
+            "requiredSecrets": ["CODECOV_TOKEN"],
+            "pythonDirectories": ["."],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "driftNotes": [
-                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp), per-session Backup/ folders, and FPP controller backups (FPP/) stay local.",
+                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp), per-session Backup/ folders, and FPP controller backups stay local. FPP/<controller>/ holds the configuration scripts/fpp_provision.py pulls from each controller, with the owner-identifying values and credentials read from the host-scoped ~/.secrets/holidaylights_fpp.json instead.",
                 "Follows the fleet LF default, since xLights writes its XML files LF, and pins only xlights_effectpresets.json to CRLF, which xLights writes CRLF (ptr727/HolidayLights#10).",
                 "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up."
             ]
