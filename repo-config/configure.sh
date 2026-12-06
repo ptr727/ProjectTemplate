@@ -304,6 +304,8 @@ workflow_permissions_file="$script_dir/workflow-permissions.json"
 actions_policies_file="$script_dir/actions-policies.json"
 # The Actions policies endpoints answer only under this API version.
 actions_api_version=2026-03-10
+# The id actions_policy_readback reads, set by apply after each write because read_back_settles calls its function with no arguments.
+policy_readback_id=""
 # A settings read straight after its write can still answer the old value, so a confirming read is retried before it counts as a mismatch.
 # The delay is a variable so a test sets it to 0 rather than sleeping.
 readback_attempts=4
@@ -716,6 +718,7 @@ actions_policies_live() {
         return 1
     fi
     # Two live policies under one declared name would leave the match to list order, so either mode would judge an arbitrary one.
+    # This differs from ruleset_id, which warns and uses the first, since a stray same-named policy can restrict events.
     # shellcheck disable=SC2016  # $names is a jq --argjson variable, not a shell expansion
     dup="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '[.policies[].name | select(. as $n | $names | index($n))] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' <<<"$live")"
     if [ -n "$dup" ]; then
@@ -723,12 +726,6 @@ actions_policies_live() {
         return 1
     fi
     jqr -c '.policies' <<<"$live"
-}
-
-# Print the compared form of the declared policies as a compact JSON array with sorted keys, ordered by name.
-# The live echo orders conditions keys differently from the payload, so the comparison is over sorted parsed JSON.
-actions_policies_declared() {
-    jqr -c -S 'map({name, enforcement, conditions, rules}) | sort_by(.name)' "$actions_policies_file"
 }
 
 # Print one live policy as a compact JSON object of the compared keys with sorted keys, read by the id the list gave.
@@ -742,22 +739,15 @@ actions_policy_view() { # policy-id
     jqr -c -S '{name, enforcement, conditions, rules}' <<<"$one"
 }
 
-# Print the compared form of the declared policies as they read live now, for read_back_settles.
-# A declared policy absent from the list is left out, so it reads back as a mismatch.
-actions_policies_settled() {
-    local live pname id one out="[]"
-    live="$(actions_policies_live)" || return 1
-    while IFS= read -r pname; do
-        # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
-        id="$(jqr --arg n "$pname" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$live")"
-        if [ -n "$id" ]; then
-            one="$(actions_policy_view "$id")" || return 1
-            # shellcheck disable=SC2016  # $o is a jq --argjson variable, not a shell expansion
-            out="$(jqr -c -S --argjson o "$one" '. + [$o]' <<<"$out")"
-        fi
-    done <<<"$(jqr '.[].name' "$actions_policies_file")"
-    jqr -c -S 'sort_by(.name)' <<<"$out"
+# Print the id of the live policy named NAME in the list on the second argument, or nothing when none carries that name.
+# The list read has already refused a duplicate declared name, so the first match is the only one.
+actions_policy_id() { # name live-policies-json
+    # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
+    jqr --arg n "$1" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$2"
 }
+
+# Read back the policy apply just wrote, for read_back_settles.
+actions_policy_readback() { actions_policy_view "$policy_readback_id"; }
 
 # =============================== apply ===============================
 apply_ruleset() { # payload-file - create-or-update the ruleset by name
@@ -922,39 +912,50 @@ apply_workflow_permissions() { # live-defaults-json
 
 # Create or update each policy actions-policies.json declares, matched by name, using the live array cmd_apply's pre-flight read.
 # The id of an update comes from that same read, never from memory.
-# A policy the payload does not declare is never touched, and the write is confirmed by reading the policies back.
+# A create takes its id from the POST response, so confirming it never depends on the list catching up.
+# A policy the payload does not declare is never touched, and each write is confirmed by reading that policy back.
+# A policy that already matches is not written or read back.
 apply_actions_policies() { # live-policies-json
-    local count i body pname id have want settled=""
+    local count i body pname id have want wrote settled=""
     count="$(jqr 'length' "$actions_policies_file")"
     for ((i = 0; i < count; i++)); do
         body="$(jqr -c ".[$i]" "$actions_policies_file")"
         pname="$(jqr '.name' <<<"$body")"
-        # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
-        id="$(jqr --arg n "$pname" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$1")"
+        want="$(jqr -c -S '.' <<<"$body")"
+        id="$(actions_policy_id "$pname" "$1")"
         if [ -z "$id" ]; then
-            if ! gh api --method POST -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies" --input - <<<"$body"; then
+            if ! id="$(gh api --method POST -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies" --input - --jq .id <<<"$body")"; then
                 echo "Failed to create the Actions event policy '$pname' on $repo." >&2
                 exit 1
             fi
-            echo "Created the Actions event policy '$pname'"
+            if [ -z "$id" ] || [ "$id" = null ]; then
+                echo "Creating the Actions event policy '$pname' on $repo returned no id, so the create is unconfirmed. Run $0 check${repo_arg:+ $repo} before anything else, and do not apply again until check shows the policy, since a second apply while the list lags would create it twice." >&2
+                exit 1
+            fi
+            echo "Created the Actions event policy '$pname' ($id)"
+            policy_readback_id="$id"
+            if ! read_back_settles actions_policy_readback "$want"; then
+                echo "Creating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the create is unconfirmed. Run $0 check${repo_arg:+ $repo} first, and do not apply again until check shows the policy, since a second apply while the list lags would create it twice." >&2
+                exit 1
+            fi
             continue
         fi
         have="$(actions_policy_view "$id")" || exit 1
-        if [ "$have" = "$(jqr -c -S '.' <<<"$body")" ]; then
+        if [ "$have" = "$want" ]; then
             echo "Actions event policy '$pname' already matches"
             continue
         fi
-        if ! gh api --method PUT -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies/$id" --input - <<<"$body"; then
+        if ! wrote="$(gh api --method PUT -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies/$id" --input - --jq .id <<<"$body")"; then
             echo "Failed to update the Actions event policy '$pname' ($id) on $repo." >&2
             exit 1
         fi
-        echo "Updated the Actions event policy '$pname' ($id)"
+        echo "Updated the Actions event policy '$pname' ($wrote)"
+        policy_readback_id="$id"
+        if ! read_back_settles actions_policy_readback "$want"; then
+            echo "Updating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the write is unconfirmed. The write may still have landed, so run $0 check${repo_arg:+ $repo} later, and run apply again either way, since the groups after this one did not run." >&2
+            exit 1
+        fi
     done
-    want="$(actions_policies_declared)"
-    if ! read_back_settles actions_policies_settled "$want"; then
-        echo "Setting the Actions event policies of $repo reported success, but they read back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the write is unconfirmed. The write may still have landed, so run $0 check${repo_arg:+ $repo} later, and run apply again either way, since the groups after this one did not run." >&2
-        exit 1
-    fi
 }
 
 # Set every ready secret in every store that needs it, then report what could not be set and fail if anything could not.
@@ -1473,8 +1474,7 @@ check_actions_policies() {
     for ((i = 0; i < count; i++)); do
         pname="$(jqr ".[$i].name" "$actions_policies_file")"
         want="$(jqr -c -S ".[$i] | {name, enforcement, conditions, rules}" "$actions_policies_file")"
-        # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
-        id="$(jqr --arg n "$pname" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$live")"
+        id="$(actions_policy_id "$pname" "$live")"
         if [ -z "$id" ]; then
             fail "Actions event policy '$pname' is missing"
             continue
