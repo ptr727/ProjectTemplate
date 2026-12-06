@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Configure or validate a repository against the committed fleet config in this directory, via the GitHub API.
 #
-#   Apply:  repo-config/configure.sh apply [owner/repo] [release|operational] [--checkout <path>] [--dry-run] [--lower-workflow-token]   # create-or-update settings + workflow token defaults + labels + rulesets + the fleet project link + secrets (writes), and with --checkout the agent policy files
+#   Apply:  repo-config/configure.sh apply [owner/repo] [release|operational] [--checkout <path>] [--dry-run] [--lower-workflow-token]   # create-or-update settings + workflow token defaults + Actions event policies + labels + rulesets + the fleet project link + secrets (writes), and with --checkout the agent policy files
 #   Check:  repo-config/configure.sh check [owner/repo] [release|operational]   # validate an existing repo, non-zero on drift (reads)
 #
 # Both modes need admin on the repo, because the rulesets endpoints require it.
@@ -10,7 +10,7 @@
 # The repo defaults to the current gh repo, and the model to the registry lookup.
 # The model may be passed as the sole positional, as in `configure.sh check operational`.
 #
-# The apply mode writes six groups, in order.
+# The apply mode writes seven groups, in order.
 # It adds the agent policy files when --checkout names a local checkout of the repo.
 # A last group of secrets follows.
 # First settings.json via PATCH, plus has_discussions (public community repos only) and default_branch (main, only when it exists).
@@ -19,6 +19,8 @@
 # Then the Dependabot vulnerability alerts and automated security updates.
 # Then the Actions workflow token defaults from workflow-permissions.json, written only where the live values differ.
 # Lowering a repository's write default is held back unless --lower-workflow-token confirms it, and the run then ends non-zero.
+# Then the Actions event policies from actions-policies.json, create-or-update by name, leaving any policy the payload does not declare alone.
+# They apply to every repo, private or public, so a visibility change never breaks a workflow the policy lets run.
 # Then the fleet label set from labels.json, create-or-update by name, leaving any label the payload does not declare alone.
 # Then the branch rulesets, main.json shared and the model-specific develop ruleset, create-or-update by name.
 # Then the link to the fleet project declared in project.json, written only when the live link list does not already hold it.
@@ -59,6 +61,8 @@
 # Once a verification is recorded, a limit inside 30 days of its expiry is a warning, and a fresh apply renews it.
 # The two Dependabot security features are asserted the same way, since apply enables them and no payload declares them.
 # The workflow token defaults are compared with workflow-permissions.json, and a write default apply held back reads as drift.
+# Each Actions event policy is compared by name on its enforcement, conditions, and rules against actions-policies.json.
+# A live policy the payload does not declare is a warning, since it may restrict events.
 # The agent policy files are checked too, read from the repo's default branch and compared with the render.
 # The project link is checked by resolving the declared project to a node id.
 # The check then asserts that id is among the ones the repository is linked to.
@@ -297,6 +301,9 @@ settings_file="$script_dir/settings.json"
 labels_file="$script_dir/labels.json"
 project_file="$script_dir/project.json"
 workflow_permissions_file="$script_dir/workflow-permissions.json"
+actions_policies_file="$script_dir/actions-policies.json"
+# The Actions policies endpoints answer only under this API version.
+actions_api_version=2026-03-10
 # A settings read straight after its write can still answer the old value, so a confirming read is retried before it counts as a mismatch.
 # The delay is a variable so a test sets it to 0 rather than sleeping.
 readback_attempts=4
@@ -675,6 +682,68 @@ workflow_permissions_live() {
     jqr -c -S '{default_workflow_permissions, can_approve_pull_request_reviews}' <<<"$live"
 }
 
+# ----- Actions event policies (shared by apply and check) -----
+# A repository without a policy of its own gets GitHub's default, which blocks the pull_request_target trigger the merge-bot workflow uses.
+# Each policy is path scoped, so no other workflow regains an event it was denied.
+# Call as `why="$(actions_policies_problem)"`, which prints why actions-policies.json fails its contract, or nothing when it meets it.
+# The contract is an array of policy bodies holding exactly the keys the check compares, with unique names.
+actions_policies_problem() {
+    if [ ! -e "$actions_policies_file" ]; then
+        echo "was not found"
+        return 1
+    fi
+    payload_problem "$actions_policies_file" \
+        'length == 1@@does not hold exactly one JSON document' \
+        '.[0] | type == "array" and length > 0@@is not a non-empty JSON array' \
+        '.[0] | all(type == "object" and (keys == ["conditions", "enforcement", "name", "rules"]))@@holds an element that is not an object with exactly the keys name, enforcement, conditions, and rules' \
+        '.[0] | all((.name | type == "string" and length > 0) and (.enforcement | IN("disabled", "active", "evaluate")))@@holds a policy with an empty name or an enforcement other than disabled, active, or evaluate' \
+        '.[0] | (map(.name) | length) == (map(.name) | unique | length)@@declares two policies with the same name'
+}
+
+# Print the live policies as one compact JSON array of the list endpoint's entries.
+# Those carry the id and name but not the conditions or rules.
+# A write takes its id from this read, and the compared form comes from actions_policy_view.
+# It fails with its own message on a read error, a body without a policies array, or a page short of the whole set.
+# A caller therefore never compares a partial read.
+actions_policies_live() {
+    local live dup
+    if ! live="$(gh api -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies")"; then
+        echo "Failed to read the Actions event policies of $repo. Either the token lacks admin on the repository or the endpoint is unavailable there." >&2
+        return 1
+    fi
+    if ! jq_has -s 'length == 1 and (.[0] | type == "object" and (.policies | type == "array") and .total_count == (.policies | length))' <<<"$live"; then
+        echo "The Actions event policies of $repo did not read as one complete JSON object holding a policies array." >&2
+        return 1
+    fi
+    # Two live policies under one declared name would leave the match to list order, so either mode would judge an arbitrary one.
+    # This differs from ruleset_id, which warns and uses the first, since a stray same-named policy can restrict events.
+    # shellcheck disable=SC2016  # $names is a jq --argjson variable, not a shell expansion
+    dup="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '[.policies[].name | select(. as $n | $names | index($n))] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")' <<<"$live")"
+    if [ -n "$dup" ]; then
+        echo "The Actions event policies of $repo hold more than one policy named $dup. Delete the extra one by hand, since neither apply nor check can tell which is meant." >&2
+        return 1
+    fi
+    jqr -c '.policies' <<<"$live"
+}
+
+# Print one live policy as a compact JSON object of the compared keys with sorted keys, read by the id the list gave.
+# Only the single read returns the conditions and rules.
+actions_policy_view() { # policy-id
+    local one
+    if ! one="$(gh api -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies/$1")"; then
+        echo "Failed to read the Actions event policy $1 of $repo." >&2
+        return 1
+    fi
+    jqr -c -S '{name, enforcement, conditions, rules}' <<<"$one"
+}
+
+# Print the id of the live policy named NAME in the list on the second argument, or nothing when none carries that name.
+# The list read has already refused a duplicate declared name, so the first match is the only one.
+actions_policy_id() { # name live-policies-json
+    # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
+    jqr --arg n "$1" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$2"
+}
+
 # =============================== apply ===============================
 apply_ruleset() { # payload-file - create-or-update the ruleset by name
     local file="$1" rname id live_bypass body
@@ -788,11 +857,11 @@ workflow_permissions_held() { # live-defaults-json
         [ "$(jqr '.default_workflow_permissions' "$workflow_permissions_file")" = read ]
 }
 
-# Test with `read_back_settles READ-FUNCTION WANT`, which sets `settled` to the last value read and succeeds once it equals WANT.
+# Test with `read_back_settles READ-FUNCTION WANT [ARGS...]`, which passes ARGS to the read function, sets `settled` to the last value read and succeeds once it equals WANT.
 # The settings endpoints are eventually consistent, so a write that landed can still read back as the old value for a few seconds.
 # The reads are bounded by readback_attempts, so a value that never converges ends in the caller's unconfirmed report rather than a wait.
 # Any GET-confirmed write shares this rather than carrying its own loop.
-read_back_settles() { # read-function want
+read_back_settles() { # read-function want [args...]
     local attempt=1
     settled=""
     while :; do
@@ -800,8 +869,8 @@ read_back_settles() { # read-function want
         # A retried read's error text is dropped because it blames the token, which the pre-flight read already proved.
         # The last read keeps its text, so a failure that persists is still diagnosed.
         if [ "$attempt" -lt "$readback_attempts" ]; then
-            if ! settled="$("$1" 2>/dev/null)"; then settled=""; fi
-        elif ! settled="$("$1")"; then
+            if ! settled="$("$1" "${@:3}" 2>/dev/null)"; then settled=""; fi
+        elif ! settled="$("$1" "${@:3}")"; then
             settled=""
         fi
         if [ "$settled" = "$2" ]; then return 0; fi
@@ -834,6 +903,48 @@ apply_workflow_permissions() { # live-defaults-json
         exit 1
     fi
     echo "Set the workflow token defaults from $1 to $want"
+}
+
+# Create or update each policy actions-policies.json declares, matched by name, using the live array cmd_apply's pre-flight read.
+# The id of an update comes from that same read, never from memory.
+# A create takes its id from the POST response, so confirming it never depends on the list catching up.
+# A policy the payload does not declare is never touched, and each write is confirmed by reading that policy back.
+# A policy that already matches is not written or read back.
+apply_actions_policies() { # live-policies-json
+    local count i body pname id have want wrote settled=""
+    count="$(jqr 'length' "$actions_policies_file")"
+    for ((i = 0; i < count; i++)); do
+        body="$(jqr -c ".[$i]" "$actions_policies_file")"
+        pname="$(jqr '.name' <<<"$body")"
+        want="$(jqr -c -S '.' <<<"$body")"
+        id="$(actions_policy_id "$pname" "$1")"
+        if [ -z "$id" ]; then
+            if ! id="$(gh api --method POST -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies" --input - --jq .id <<<"$body")"; then
+                echo "Failed to create the Actions event policy '$pname' on $repo." >&2
+                exit 1
+            fi
+            echo "Created the Actions event policy '$pname' ($id)"
+            if ! read_back_settles actions_policy_view "$want" "$id"; then
+                echo "Creating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the create is unconfirmed. Run $0 check${repo_arg:+ $repo} first, and do not apply again until check shows the policy, since a second apply while the list lags would create it twice." >&2
+                exit 1
+            fi
+            continue
+        fi
+        have="$(actions_policy_view "$id")" || exit 1
+        if [ "$have" = "$want" ]; then
+            echo "Actions event policy '$pname' already matches"
+            continue
+        fi
+        if ! wrote="$(gh api --method PUT -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies/$id" --input - --jq .id <<<"$body")"; then
+            echo "Failed to update the Actions event policy '$pname' ($id) on $repo." >&2
+            exit 1
+        fi
+        echo "Updated the Actions event policy '$pname' ($wrote)"
+        if ! read_back_settles actions_policy_view "$want" "$id"; then
+            echo "Updating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the write is unconfirmed. The write may still have landed, so run $0 check${repo_arg:+ $repo} later, and run apply again either way, since the groups after this one did not run." >&2
+            exit 1
+        fi
+    done
 }
 
 # Set every ready secret in every store that needs it, then report what could not be set and fail if anything could not.
@@ -910,7 +1021,7 @@ apply_interaction() { # private
 }
 
 cmd_apply() {
-    local f private disc payload project_id why origin workflow_live workflow_held=false held_status=0
+    local f private disc payload project_id why origin workflow_live policies_live workflow_held=false held_status=0
     # Pre-flight every required payload before any write, so a partial carry aborts before it half-applies.
     for f in "$settings_file" "$labels_file" "$project_file" "$develop_ruleset" "$main_ruleset"; do
         if [ ! -e "$f" ]; then
@@ -976,6 +1087,15 @@ cmd_apply() {
             exit 1
         fi
     fi
+    # The Actions event policies are validated and read here for the same reason.
+    if ! why="$(actions_policies_problem)"; then
+        echo "Actions policies payload $actions_policies_file $why. Aborting before any write." >&2
+        exit 1
+    fi
+    if ! policies_live="$(actions_policies_live)"; then
+        echo "Aborting before any write." >&2
+        exit 1
+    fi
     # The secret plan is computed here too, since the tree and the files it reads can fail after every API write otherwise.
     # A stray exits inside plan_secrets, and a dry run exits below once dry_run_secrets returns, so neither reaches a write.
     if [ "$secrets_registered" = true ]; then
@@ -1033,6 +1153,8 @@ cmd_apply() {
     echo "Enabled Dependabot vulnerability alerts + automated security updates"
     # ----- Actions workflow token defaults -----
     apply_workflow_permissions "$workflow_live"
+    # ----- Actions event policies -----
+    apply_actions_policies "$policies_live"
     # ----- Fleet label set -----
     apply_labels
     # ----- Branch rulesets (main shared, develop selected by workflow model) -----
@@ -1326,6 +1448,43 @@ check_workflow_permissions() {
     fi
 }
 
+# Each declared policy must exist by name and match in the form apply compares, so the two modes agree on what drift is.
+check_actions_policies() {
+    local why live count i pname id got want extra
+    if ! why="$(actions_policies_problem)"; then
+        fail "actions policies payload $actions_policies_file $why"
+        return
+    fi
+    if ! live="$(actions_policies_live)"; then
+        fail "could not read the Actions event policies"
+        return
+    fi
+    count="$(jqr 'length' "$actions_policies_file")"
+    for ((i = 0; i < count; i++)); do
+        pname="$(jqr ".[$i].name" "$actions_policies_file")"
+        want="$(jqr -c -S ".[$i] | {name, enforcement, conditions, rules}" "$actions_policies_file")"
+        id="$(actions_policy_id "$pname" "$live")"
+        if [ -z "$id" ]; then
+            fail "Actions event policy '$pname' is missing"
+            continue
+        fi
+        if ! got="$(actions_policy_view "$id")"; then
+            fail "could not read the Actions event policy '$pname'"
+        elif [ "$got" = "$want" ]; then
+            pass "Actions event policy '$pname' matches"
+        else
+            fail "Actions event policy '$pname' = $want, live $got"
+        fi
+    done
+    # shellcheck disable=SC2016  # $n and $names are jq variables, not shell expansions
+    extra="$(jqr --argjson names "$(jqr -c 'map(.name)' "$actions_policies_file")" '.[] | select(.name as $n | $names | index($n) | not) | .name' <<<"$live")"
+    if [ -n "$extra" ]; then
+        while IFS= read -r pname; do
+            warn "Actions event policy '$pname' is not declared in actions-policies.json and may restrict events"
+        done <<<"$extra"
+    fi
+}
+
 check_labels() {
     local live rows lname color desc got extra why
     if [ ! -e "$labels_file" ]; then
@@ -1552,6 +1711,7 @@ cmd_check() {
     check_interaction
     check_security
     check_workflow_permissions
+    check_actions_policies
     check_labels
     check_project
     check_environments
