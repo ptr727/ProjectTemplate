@@ -703,18 +703,20 @@ actions_policies_problem() {
 # Print the live policies as one compact JSON array of the list endpoint's entries.
 # Those carry the id and name but not the conditions or rules.
 # A write takes its id from this read, and the compared form comes from actions_policy_view.
-# It fails with its own message on a read error, a body without a policies array, or a page short of the whole set.
+# The endpoint pages its list, so every page is read and the pages joined before the total is checked.
+# It fails with its own message on a read error, a page without a policies array, or pages short of the whole set.
 # A caller therefore never compares a partial read.
 actions_policies_live() {
     local live dup
-    if ! live="$(gh api -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies")"; then
+    if ! live="$(gh api --paginate -H "X-GitHub-Api-Version: $actions_api_version" "repos/$repo/actions/policies" | jq -s -c '.')"; then
         echo "Failed to read the Actions event policies of $repo. Either the token lacks admin on the repository or the endpoint is unavailable there." >&2
         return 1
     fi
-    if ! jq_has -s 'length == 1 and (.[0] | type == "object" and (.policies | type == "array") and .total_count == (.policies | length))' <<<"$live"; then
+    if ! jq_has 'length > 0 and all(type == "object" and (.policies | type == "array")) and (map(.total_count) | unique | length == 1) and .[0].total_count == (map(.policies | length) | add)' <<<"$live"; then
         echo "The Actions event policies of $repo did not read as one complete JSON object holding a policies array." >&2
         return 1
     fi
+    live="$(jqr -c '{total_count: .[0].total_count, policies: (map(.policies) | add)}' <<<"$live")"
     # Two live policies under one declared name would leave the match to list order, so either mode would judge an arbitrary one.
     # This differs from ruleset_id, which warns and uses the first, since a stray same-named policy can restrict events.
     # shellcheck disable=SC2016  # $names is a jq --argjson variable, not a shell expansion

@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / "repo-config" / "actions-policies.json"
 REPO = "ptr727/Fixture"
 VERSION_HEADER = "-H X-GitHub-Api-Version: 2026-03-10"
-LIST_CALL = f"api {VERSION_HEADER} repos/{REPO}/actions/policies"
+LIST_CALL = f"api --paginate {VERSION_HEADER} repos/{REPO}/actions/policies"
 
 PROBLEM = function("payload_problem") + function("actions_policies_problem")
 LIVE = function("actions_policies_live")
@@ -174,6 +174,25 @@ class LiveCase(unittest.TestCase):
 
     def test_a_total_count_short_of_the_list_is_refused(self) -> None:
         out, err, status = self.read(listing([entry(7)], total=2))
+        self.assertNotEqual(status, 0)
+        self.assertIn("did not read as one complete JSON object", err)
+        self.assertEqual(out, "")
+
+    def test_every_page_is_joined_into_one_list(self) -> None:
+        pages = listing([entry(7, "Stray")], total=2) + "\n" + listing([entry(9)], total=2)
+        out, err, status = self.read(pages)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out), [entry(7, "Stray"), entry(9)])
+
+    def test_pages_short_of_the_total_are_refused(self) -> None:
+        pages = listing([entry(7, "Stray")], total=3) + "\n" + listing([entry(9)], total=3)
+        out, err, status = self.read(pages)
+        self.assertNotEqual(status, 0)
+        self.assertIn("did not read as one complete JSON object", err)
+        self.assertEqual(out, "")
+
+    def test_an_empty_read_is_refused(self) -> None:
+        out, err, status = self.read("")
         self.assertNotEqual(status, 0)
         self.assertIn("did not read as one complete JSON object", err)
         self.assertEqual(out, "")
