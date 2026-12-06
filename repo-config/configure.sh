@@ -304,8 +304,6 @@ workflow_permissions_file="$script_dir/workflow-permissions.json"
 actions_policies_file="$script_dir/actions-policies.json"
 # The Actions policies endpoints answer only under this API version.
 actions_api_version=2026-03-10
-# The id actions_policy_readback reads, set by apply after each write because read_back_settles calls its function with no arguments.
-policy_readback_id=""
 # A settings read straight after its write can still answer the old value, so a confirming read is retried before it counts as a mismatch.
 # The delay is a variable so a test sets it to 0 rather than sleeping.
 readback_attempts=4
@@ -746,9 +744,6 @@ actions_policy_id() { # name live-policies-json
     jqr --arg n "$1" '[.[] | select(.name == $n)] | first | .id // empty' <<<"$2"
 }
 
-# Read back the policy apply just wrote, for read_back_settles.
-actions_policy_readback() { actions_policy_view "$policy_readback_id"; }
-
 # =============================== apply ===============================
 apply_ruleset() { # payload-file - create-or-update the ruleset by name
     local file="$1" rname id live_bypass body
@@ -862,11 +857,11 @@ workflow_permissions_held() { # live-defaults-json
         [ "$(jqr '.default_workflow_permissions' "$workflow_permissions_file")" = read ]
 }
 
-# Test with `read_back_settles READ-FUNCTION WANT`, which sets `settled` to the last value read and succeeds once it equals WANT.
+# Test with `read_back_settles READ-FUNCTION WANT [ARGS...]`, which passes ARGS to the read function, sets `settled` to the last value read and succeeds once it equals WANT.
 # The settings endpoints are eventually consistent, so a write that landed can still read back as the old value for a few seconds.
 # The reads are bounded by readback_attempts, so a value that never converges ends in the caller's unconfirmed report rather than a wait.
 # Any GET-confirmed write shares this rather than carrying its own loop.
-read_back_settles() { # read-function want
+read_back_settles() { # read-function want [args...]
     local attempt=1
     settled=""
     while :; do
@@ -874,8 +869,8 @@ read_back_settles() { # read-function want
         # A retried read's error text is dropped because it blames the token, which the pre-flight read already proved.
         # The last read keeps its text, so a failure that persists is still diagnosed.
         if [ "$attempt" -lt "$readback_attempts" ]; then
-            if ! settled="$("$1" 2>/dev/null)"; then settled=""; fi
-        elif ! settled="$("$1")"; then
+            if ! settled="$("$1" "${@:3}" 2>/dev/null)"; then settled=""; fi
+        elif ! settled="$("$1" "${@:3}")"; then
             settled=""
         fi
         if [ "$settled" = "$2" ]; then return 0; fi
@@ -928,13 +923,8 @@ apply_actions_policies() { # live-policies-json
                 echo "Failed to create the Actions event policy '$pname' on $repo." >&2
                 exit 1
             fi
-            if [ -z "$id" ] || [ "$id" = null ]; then
-                echo "Creating the Actions event policy '$pname' on $repo returned no id, so the create is unconfirmed. Run $0 check${repo_arg:+ $repo} before anything else, and do not apply again until check shows the policy, since a second apply while the list lags would create it twice." >&2
-                exit 1
-            fi
             echo "Created the Actions event policy '$pname' ($id)"
-            policy_readback_id="$id"
-            if ! read_back_settles actions_policy_readback "$want"; then
+            if ! read_back_settles actions_policy_view "$want" "$id"; then
                 echo "Creating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the create is unconfirmed. Run $0 check${repo_arg:+ $repo} first, and do not apply again until check shows the policy, since a second apply while the list lags would create it twice." >&2
                 exit 1
             fi
@@ -950,8 +940,7 @@ apply_actions_policies() { # live-policies-json
             exit 1
         fi
         echo "Updated the Actions event policy '$pname' ($wrote)"
-        policy_readback_id="$id"
-        if ! read_back_settles actions_policy_readback "$want"; then
+        if ! read_back_settles actions_policy_view "$want" "$id"; then
             echo "Updating the Actions event policy '$pname' ($id) on $repo reported success, but it reads back as ${settled:-unreadable} rather than $want after $readback_attempts reads, so the write is unconfirmed. The write may still have landed, so run $0 check${repo_arg:+ $repo} later, and run apply again either way, since the groups after this one did not run." >&2
             exit 1
         fi

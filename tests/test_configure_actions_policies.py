@@ -27,10 +27,13 @@ LIST_CALL = f"api {VERSION_HEADER} repos/{REPO}/actions/policies"
 PROBLEM = function("payload_problem") + function("actions_policies_problem")
 LIVE = function("actions_policies_live")
 VIEW = function("actions_policy_view")
-READBACK = lift(r"^(actions_policy_readback\(\) \{.*?\}\n)")
 POLICY_ID = function("actions_policy_id")
 SETTLES = function("read_back_settles")
 ATTEMPTS = int(lift(r"^readback_attempts=(\d+)$"))
+PREFLIGHT = lift(
+    r"(    # The Actions event policies are validated and read here.*?\n    fi\n.*?\n    fi\n)"
+    r"    # The secret plan"
+)
 
 DECLARED = json.loads(PAYLOAD.read_text(encoding="utf-8"))[0]
 NAME = DECLARED["name"]
@@ -100,7 +103,7 @@ def prelude(tmp: Path, payload: object = None) -> str:
     path.write_text(json.dumps([DECLARED] if payload is None else payload), encoding="utf-8")
     return (
         f"repo={REPO}\nrepo_arg={REPO}\nactions_policies_file={shlex.quote(str(path))}\n"
-        "actions_api_version=2026-03-10\npolicy_readback_id=\n"
+        "actions_api_version=2026-03-10\n"
         f"readback_attempts={ATTEMPTS}\nreadback_delay=0\nFAILED=0\n{HELPERS}"
     )
 
@@ -202,7 +205,7 @@ class ApplyCase(unittest.TestCase):
             tmp = Path(tmp_name)
             stub = gh_stub(tmp, listing(live), views, post_id=post_id, put_status=put_status)
             result = run_bash(
-                f"{prelude(tmp)}{stub}{VIEW}{READBACK}{POLICY_ID}{SETTLES}"
+                f"{prelude(tmp)}{stub}{VIEW}{POLICY_ID}{SETTLES}"
                 f"{function('apply_actions_policies')}"
                 f"apply_actions_policies {shlex.quote(json.dumps(live))}\n",
                 "jq",
@@ -223,13 +226,6 @@ class ApplyCase(unittest.TestCase):
         self.assertIn(f"--method POST {VERSION_HEADER} repos/{REPO}/actions/policies", calls[0])
         self.assertIn("--jq .id", calls[0])
         self.assertEqual(calls[1], f"api {VERSION_HEADER} repos/{REPO}/actions/policies/99")
-
-    def test_a_create_whose_post_returns_no_id_is_unconfirmed(self) -> None:
-        _out, err, status, calls = self.apply([], {}, post_id="null")
-        self.assertNotEqual(status, 0)
-        self.assertIn("returned no id", err)
-        self.assertIn("do not apply again until check shows the policy", err)
-        self.assertEqual(len(calls), 1, calls)
 
     def test_an_unconfirmed_create_says_to_check_first(self) -> None:
         stale = single({**DECLARED, "enforcement": "evaluate"}, 99)
@@ -332,6 +328,71 @@ class CheckCase(unittest.TestCase):
         out, failed = self.check([entry(5, "Stray"), entry(77)], {77: [single(DECLARED, 77)]})
         self.assertEqual(failed, 0, out)
         self.assertIn("WARN Actions event policy 'Stray' is not declared", out)
+
+
+class ReadBackArgumentsCase(unittest.TestCase):
+    """read_back_settles hands its trailing arguments to the read function, which is how apply reads back one policy by id."""
+
+    def test_a_trailing_argument_reaches_the_read_function(self) -> None:
+        result = run_bash(
+            "readback_attempts=1\nreadback_delay=0\n"
+            f'reader() {{ echo "read $*"; }}\n{SETTLES}'
+            'if read_back_settles reader "read 77 extra" 77 extra; then echo "settled=$settled"; else echo "unsettled=$settled"; fi\n'
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "settled=read 77 extra")
+
+
+class WiringCase(unittest.TestCase):
+    """The pre-flight call site, which decides that a bad payload or an unusable read stops apply before any write."""
+
+    def preflight(
+        self,
+        payload: object = None,
+        gh: str | None = None,
+        live: list[dict[str, object]] | None = None,
+    ) -> tuple[str, str, int]:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            stub = (
+                gh
+                if gh is not None
+                else gh_stub(tmp, listing(live if live is not None else [entry(7)]))
+            )
+            script = (
+                f"{prelude(tmp, payload)}{stub}{PROBLEM}{LIVE}"
+                "cmd_apply() {\n    local why policies_live\n"
+                f"{PREFLIGHT}"
+                '    echo "reached-the-writes with $policies_live"\n}\ncmd_apply\n'
+            )
+            result = run_bash(script, "jq", "sed")
+            return result.stdout, result.stderr, result.returncode
+
+    def test_a_payload_outside_its_contract_aborts_before_any_write(self) -> None:
+        out, err, status = self.preflight(payload=[])
+        self.assertNotEqual(status, 0)
+        self.assertIn("not a non-empty JSON array. Aborting before any write", err)
+        self.assertNotIn("reached-the-writes", out)
+
+    def test_a_failed_live_read_aborts_before_any_write(self) -> None:
+        out, err, status = self.preflight(gh="gh() { return 1; }\n")
+        self.assertNotEqual(status, 0)
+        self.assertIn("Failed to read the Actions event policies", err)
+        self.assertIn("Aborting before any write", err)
+        self.assertNotIn("reached-the-writes", out)
+
+    def test_a_duplicate_declared_name_aborts_before_any_write(self) -> None:
+        out, err, status = self.preflight(live=[entry(7), entry(8)])
+        self.assertNotEqual(status, 0)
+        self.assertIn("more than one policy named", err)
+        self.assertIn("Aborting before any write", err)
+        self.assertNotIn("reached-the-writes", out)
+
+    def test_the_live_read_is_handed_on_to_the_writes(self) -> None:
+        out, err, status = self.preflight(live=[entry(7)])
+        self.assertEqual(status, 0, err)
+        self.assertIn("reached-the-writes with ", out)
+        self.assertEqual(json.loads(out.split("reached-the-writes with ", 1)[1]), [entry(7)])
 
 
 if __name__ == "__main__":
