@@ -136,7 +136,7 @@ the row is checked without a conversion pull request of its own.
 - [x] **HolidayLights** (`operational` since its 2026-10-24 reclassification from `release`,
       `lineEndings: lf`): converted in ptr727/HolidayLights#10, which pinned
       `xlights_effectpresets.json` CRLF. ptr727/HolidayLights@e031f34 dropped that pin once
-      xLights 2026.21 wrote the file LF, so no CRLF exception remains
+      xLights 2026.21 wrote the file LF, so no repo-local CRLF exception remains
 - [x] **Blog** (`release`, `lineEndings: lf`): defaults in place
 
 <!-- Repo -->
