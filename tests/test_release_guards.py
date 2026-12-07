@@ -3029,17 +3029,21 @@ class DotnetSdkLineCase(unittest.TestCase):
     last_stdout = ""
     last_lines: tuple[str, ...] = ()
 
-    def select(self, global_json: str | bytes | None, versions: str = "") -> list[str]:
+    def select(
+        self, global_json: str | bytes | None, versions: str = "", require: str = "false"
+    ) -> list[str]:
         """The outputs the selection step writes in a workspace holding `global_json`, or none.
 
         The step's own stdout, where its workflow commands go, is kept in `last_stdout`.
         """
-        code, outputs = self.run_select(global_json, versions)
+        code, outputs = self.run_select(global_json, versions, require)
         self.assertEqual(code, 0, self.last_stdout)
         return outputs
 
-    def run_select(self, global_json: str | bytes | None, versions: str) -> tuple[int, list[str]]:
-        """The selection step's exit status and outputs, given `versions` as its versions input."""
+    def run_select(
+        self, global_json: str | bytes | None, versions: str, require: str = "false"
+    ) -> tuple[int, list[str]]:
+        """The selection step's exit status and outputs, given its versions and require inputs."""
         bash = bash_or_skip()
         # Asked of bash, since the step finds python3 the way bash does, and a found alias may not run.
         probe = run([bash, "-c", "python3 -c pass"], capture_output=True, check=False, timeout=30)
@@ -3050,7 +3054,11 @@ class DotnetSdkLineCase(unittest.TestCase):
         if isinstance(global_json, str):
             global_json = global_json.encode("utf-8")
         code, self.last_stdout, _, outputs = run_selection_step(
-            self.ACTION, self.SELECT, "global.json", global_json, {"VERSIONS": versions}
+            self.ACTION,
+            self.SELECT,
+            "global.json",
+            global_json,
+            {"VERSIONS": versions, "REQUIRE": require},
         )
         # The reported lines are asserted by their own test, so the install outputs read as they did.
         self.last_lines = tuple(line for line in outputs if line.startswith("lines="))
@@ -3078,6 +3086,42 @@ class DotnetSdkLineCase(unittest.TestCase):
         self.assertEqual(self.select(runner_only, '["11.0", "10.0"]'), expected)
         self.assertEqual(self.select("{not json", '["11.0", "10.0"]'), expected)
         self.assertIn("so this installs every versions entry.", self.last_stdout)
+
+    def test_a_required_selector_that_is_missing_fails(self) -> None:
+        """The lint job passes require, so a caller with a project and no selected line fails rather than builds on the fallback."""
+        runner_only = json.dumps({"test": {"runner": "Microsoft.Testing.Platform"}})
+        for name, content in (
+            ("absent", None),
+            ("unreadable", "{not json"),
+            ("no sdk.version", runner_only),
+        ):
+            for versions in ("", '["11.0", "10.0"]'):
+                with self.subTest(case=name, versions=versions):
+                    code, outputs = self.run_select(content, versions, "true")
+                    self.assertNotEqual(code, 0)
+                    self.assertEqual(outputs, [])
+                    self.assertIn("::error::", self.last_stdout)
+                    self.assertIn("Toolchain Versions", self.last_stdout)
+
+    def test_a_required_selector_that_is_present_passes(self) -> None:
+        selects = json.dumps({"sdk": {"version": "10.0.100"}})
+        self.assertEqual(self.select(selects, "", "true"), ["global-json-file=global.json"])
+        self.assertEqual(self.last_lines, ('lines=["10.0"]',))
+
+    def test_an_unrequired_missing_selector_takes_the_fallback_without_an_error(self) -> None:
+        self.assertEqual(self.select(None), ["dotnet-version=10.x"])
+        self.assertNotIn("::error::", self.last_stdout)
+
+    def test_the_lint_job_requires_the_selector(self) -> None:
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        jobs = job_texts(workflow)
+        setup = yaml_step(jobs["lint"], "Setup .NET SDK step")
+        self.assertEqual(yaml_value(setup, "with", "require"), "'true'")
+        self.assertEqual(yaml_value(setup, "if"), "hashFiles('**/*.csproj') != ''")
+        for job in ("test-matrix", "unit-test-dotnet"):
+            with self.subTest(job=job):
+                body = jobs[job]
+                self.assertNotIn("require: 'true'", body)
 
     def test_a_first_versions_entry_off_the_selected_line_is_refused(self) -> None:
         """The release builds every framework with the SDK global.json selects, so the list cannot lead with another."""
@@ -3409,7 +3453,7 @@ class PythonVersionLineCase(unittest.TestCase):
     last_stdout = ""
     last_stderr = ""
 
-    def select(self, python_version: str | None, warn: str = "true") -> tuple[int, list[str]]:
+    def select(self, python_version: str | None, require: str = "false") -> tuple[int, list[str]]:
         """The exit and outputs of the selection step in a workspace holding `python_version`, or none.
 
         The step's own stdout, where its workflow commands go, is kept in `last_stdout`, and its
@@ -3417,7 +3461,7 @@ class PythonVersionLineCase(unittest.TestCase):
         """
         content = None if python_version is None else python_version.encode("utf-8")
         code, self.last_stdout, self.last_stderr, outputs = run_selection_step(
-            self.ACTION, self.SELECT, ".python-version", content, {"WARN": warn}
+            self.ACTION, self.SELECT, ".python-version", content, {"REQUIRE": require}
         )
         return code, outputs
 
@@ -3433,7 +3477,7 @@ class PythonVersionLineCase(unittest.TestCase):
     def test_the_fallback_is_the_baseline_line(self) -> None:
         code, outputs = self.select(None)
         self.assertEqual((code, outputs), (0, [f"version={self.baseline()}"]), self.last_stderr)
-        self.assertIn("::warning::No root .python-version selects a Python line", self.last_stdout)
+        self.assertEqual("", self.last_stdout)
         self.assertEqual(
             f"{outputs[0].removeprefix('version=')}\n", self.CARRIED.read_text(encoding="utf-8")
         )
@@ -3454,8 +3498,16 @@ class PythonVersionLineCase(unittest.TestCase):
                     "::error::The root .python-version names no X.Y line", self.last_stdout
                 )
 
-    def test_a_caller_that_cannot_tell_is_not_warned(self) -> None:
-        self.assertEqual(self.select(None, warn="false"), (0, [f"version={self.baseline()}"]))
+    def test_a_required_selector_that_is_missing_fails(self) -> None:
+        self.assertEqual(self.select(None, require="true"), (1, []))
+        self.assertIn("::error::No root .python-version selects a Python line", self.last_stdout)
+        self.assertIn("Toolchain Versions", self.last_stdout)
+
+    def test_a_required_selector_that_is_present_passes(self) -> None:
+        self.assertEqual(self.select("3.13\n", "true"), (0, ["selected=3.13", "version=3.13"]))
+
+    def test_a_caller_that_cannot_tell_takes_the_fallback_silently(self) -> None:
+        self.assertEqual(self.select(None, "false"), (0, [f"version={self.baseline()}"]))
         self.assertEqual("", self.last_stdout)
 
     def test_each_python_job_reaches_the_selection(self) -> None:
@@ -3493,10 +3545,9 @@ class PythonVersionLineCase(unittest.TestCase):
                     self.assertEqual(
                         resolved, yaml_value(yaml_step(body, step), "env", "PYTHON_VERSIONS")
                     )
-        self.assertEqual("'false'", yaml_value(yaml_step(builder, self.SELECT), "with", "warn"))
+        self.assertEqual("'false'", yaml_value(yaml_step(builder, self.SELECT), "with", "require"))
         self.assertEqual(
-            "${{ inputs.python-versions == '' }}",
-            yaml_value(yaml_step(jobs["lint"], self.SELECT), "with", "warn"),
+            "'true'", yaml_value(yaml_step(jobs["lint"], self.SELECT), "with", "require")
         )
         self.assertIn("      versions: ${{ steps.build.outputs.versions }}\n", builder)
 
@@ -3513,12 +3564,14 @@ class PythonVersionLineCase(unittest.TestCase):
             "${{ steps.python-version.outputs.selected }}",
             yaml_value(yaml_step(pypi, default), "with", "python-version"),
         )
-        self.assertEqual("'false'", yaml_value(select, "with", "warn"))
+        self.assertEqual("'true'", yaml_value(select, "with", "require"))
         build = (REPO / ".github/actions/pypi-build-default/action.yml").read_text(encoding="utf-8")
         self.assertEqual(
             "${{ inputs.python-version }}",
             yaml_value(yaml_step(build, "Setup uv step"), "with", "python-version"),
         )
+        self.assertEqual("true", yaml_value(build, "inputs", "python-version", "required"))
+        self.assertIsNone(yaml_value(build, "inputs", "python-version", "default"))
 
 
 if __name__ == "__main__":

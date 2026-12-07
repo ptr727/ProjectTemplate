@@ -1378,6 +1378,7 @@ def fleet_owned_differences(item, canon_text, down_text):
     or a leaf added inside a canonical object.
     That last can switch a fleet check off.
     A top-level key the copy adds, and a value at an owned key, are the repository's own.
+    An owned scalar the copy lacks entirely is reported, since the repository then states no value of its own.
     A leaf the canonical drops from an object it keeps reads as an added leaf.
     """
     owned = item.get("repoOwnedKeys")
@@ -1401,7 +1402,7 @@ def fleet_owned_differences(item, canon_text, down_text):
         mine = held.get(k)
         if k in owned:
             have = {key(e) for e in mine} if isinstance(mine, list) else set()
-            trails = isinstance(v, list) and any(key(e) not in have for e in v)
+            trails = any(key(e) not in have for e in v) if isinstance(v, list) else k not in held
         else:
             trails = k not in held or key(mine) != key(v)
         if trails:

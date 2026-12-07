@@ -111,7 +111,7 @@ on:
       # Read by the build-pypi job's package consume check, which installs the built wheel and sdist once per entry.
       # A caller passes validate-task.yml the same value, so the lines its tests run under are the lines the artifact is consumed under (WORKFLOW.md D1.8).
       python-versions:
-        description: JSON array of the Python versions the built wheel and sdist are installed and tested under, one environment per entry and artifact, for example ["3.13", "3.14"]. Pass the same value as validate-task.yml's python-versions. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty consumes under the one line the caller's root .python-version selects, or the hub's fallback line, where it carries none.
+        description: JSON array of the Python versions the built wheel and sdist are installed and tested under, one environment per entry and artifact, for example ["3.13", "3.14"]. Pass the same value as validate-task.yml's python-versions. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty consumes under the one line the caller's root .python-version selects. A caller carrying none fails the job before it builds.
         required: false
         type: string
         default: ''
@@ -351,7 +351,7 @@ jobs:
         if: ${{ hashFiles('.github/actions/build-pypi/action.yml') == '' }}
         uses: $/.github/actions/python-version
         with:
-          warn: 'false'
+          require: 'true'
 
       - name: Run hub build-pypi default step
         id: pypi-build-default
