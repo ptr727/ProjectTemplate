@@ -3570,6 +3570,8 @@ class PythonVersionLineCase(unittest.TestCase):
             "${{ inputs.python-version }}",
             yaml_value(yaml_step(build, "Setup uv step"), "with", "python-version"),
         )
+        self.assertEqual("true", yaml_value(build, "inputs", "python-version", "required"))
+        self.assertIsNone(yaml_value(build, "inputs", "python-version", "default"))
 
 
 if __name__ == "__main__":
