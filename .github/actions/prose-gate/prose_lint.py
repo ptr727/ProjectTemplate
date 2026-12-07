@@ -2719,7 +2719,7 @@ def check_file(
 
 
 # The ASCII whitespace `declared_excludes` trims, and the set the empty-exclusion refusal judges by.
-# One set for both, so the gate never refuses an exclusion it read from the file.
+# So no line kept from the file is one the refusal would reject on the command line.
 ASCII_BLANK = " \t\n\r\v\f"
 
 
