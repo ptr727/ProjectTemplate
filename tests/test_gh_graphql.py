@@ -168,6 +168,90 @@ class OriginSlugCase(unittest.TestCase):
         self.assertIsNone(gh_graphql.origin_slug("widget"))
 
 
+class TransportRetryCase(unittest.TestCase):
+    """A read is run again after a transport failure, and nothing else is ever sent twice."""
+
+    RESET = "stream error: stream ID 1; CANCEL; received from peer"
+
+    def scripted(self, *answers: tuple[int, str, str]):
+        calls: list[list[str]] = []
+        queue = list(answers)
+
+        def run(argv: list[str]) -> tuple[int, str, str]:
+            calls.append(argv)
+            return queue.pop(0)
+
+        return run, calls
+
+    def test_each_transport_marker_is_read_again_until_it_answers(self) -> None:
+        for stderr in (
+            self.RESET,
+            "read: connection reset by peer",
+            "unexpected EOF",
+            "gh: Bad Gateway (HTTP 502)",
+            "HTTP 503: Service Unavailable",
+            "gh: Gateway Timeout (HTTP 504)",
+        ):
+            with self.subTest(stderr=stderr):
+                run, calls = self.scripted((1, "", stderr), (0, "[]", ""))
+                waits: list[float] = []
+                got = gh_graphql.run_read(["gh", "api", "x"], run=run, sleep=waits.append)
+                self.assertEqual(got, (0, "[]", ""))
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(waits, [gh_graphql.TRANSPORT_RETRY_DELAYS[0]])
+
+    def test_a_failure_outlasting_the_delays_returns_the_last_attempt(self) -> None:
+        attempts = len(gh_graphql.TRANSPORT_RETRY_DELAYS) + 1
+        run, calls = self.scripted(*[(1, "", f"{self.RESET} {n}") for n in range(attempts)])
+        waits: list[float] = []
+        got = gh_graphql.run_read(["gh"], run=run, sleep=waits.append)
+        self.assertEqual(got, (1, "", f"{self.RESET} {attempts - 1}"))
+        self.assertEqual(len(calls), attempts)
+        self.assertEqual(tuple(waits), gh_graphql.TRANSPORT_RETRY_DELAYS)
+
+    def test_an_answer_is_never_read_again(self) -> None:
+        for answer in (
+            (1, "", "gh: Not Found (HTTP 404)"),
+            (1, "", "gh: Server Error (HTTP 500)"),
+            (1, "", "HTTP 5020 is not a status"),
+            (1, "", "denied"),
+            (0, "not json", ""),
+            (0, "[]", self.RESET),
+        ):
+            with self.subTest(answer=answer):
+                run, calls = self.scripted(answer)
+                got = gh_graphql.run_read(["gh"], run=run, sleep=self.fail)
+                self.assertEqual((got, len(calls)), (answer, 1))
+
+    def test_a_query_is_read_again_and_a_mutation_is_sent_once(self) -> None:
+        failed = subprocess.CompletedProcess([], 1, "", self.RESET)
+        answered = subprocess.CompletedProcess([], 0, json.dumps({"data": {"a": 1}}), "")
+        for query, sends in (
+            ("query { viewer { login } }", 2),
+            ("  { viewer { login } }", 2),
+            ("query($n:Int!){ x }", 2),
+            ("mutation($id:ID!){ x }", 1),
+            ("queryish { x }", 1),
+        ):
+            with (
+                self.subTest(query=query),
+                unittest.mock.patch("subprocess.run", side_effect=[failed, answered]) as run,
+                unittest.mock.patch.object(gh_graphql.time, "sleep") as sleep,
+            ):
+                try:
+                    gh_graphql.request(query, {})
+                except gh_graphql.GraphQLError:
+                    self.assertEqual(sends, 1)
+                self.assertEqual(run.call_count, sends)
+                self.assertEqual(sleep.call_count, sends - 1)
+
+    def test_an_explicit_runner_is_used_as_given(self) -> None:
+        run, calls = self.scripted((1, "", self.RESET))
+        with self.assertRaises(gh_graphql.GraphQLError):
+            gh_graphql.request("query { x }", {}, run=run)
+        self.assertEqual(len(calls), 1)
+
+
 OTHER_HOST = "ghe.example.invalid"
 
 

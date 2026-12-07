@@ -555,14 +555,14 @@ def write(rendered: dict[str, Any], checkout: Path, repo: str, dry_run: bool = F
 
 
 def gh_rest(
-    path: str, jq: str, run: gh_graphql.Runner = gh_graphql.run_subprocess
+    path: str, jq: str, run: gh_graphql.Runner = gh_graphql.run_read
 ) -> subprocess.CompletedProcess[str]:
     """One REST read through `gh`, returned whole since a 404 is an answer rather than a failure."""
     code, out, err = run(["gh", "api", path, "--jq", jq])
     return subprocess.CompletedProcess(["gh", "api", path], code, out, err)
 
 
-def gh_reader(repo: str, ref: str, run: gh_graphql.Runner = gh_graphql.run_subprocess) -> Reader:
+def gh_reader(repo: str, ref: str, run: gh_graphql.Runner = gh_graphql.run_read) -> Reader:
     """A reader of one file's text through the contents API, None where it is absent."""
     owner, name = repo.split("/", 1)
     read = policy_lib.contents_reader(
