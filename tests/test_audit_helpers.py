@@ -3556,7 +3556,7 @@ class IntentAdvisoryCase(unittest.TestCase):
             (
                 "an added leaf under an owned key",
                 '{"sdk": {"version": {"min": 1}}, "Disable": {"Charset": false}, "skip": ["a"]}',
-                [],
+                ["sdk.version"],
             ),
             (
                 "a nested object added inside a canonical object",

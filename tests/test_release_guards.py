@@ -3564,7 +3564,7 @@ class PythonVersionLineCase(unittest.TestCase):
             "${{ steps.python-version.outputs.selected }}",
             yaml_value(yaml_step(pypi, default), "with", "python-version"),
         )
-        self.assertEqual("'false'", yaml_value(select, "with", "require"))
+        self.assertEqual("'true'", yaml_value(select, "with", "require"))
         build = (REPO / ".github/actions/pypi-build-default/action.yml").read_text(encoding="utf-8")
         self.assertEqual(
             "${{ inputs.python-version }}",

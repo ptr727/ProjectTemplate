@@ -23,7 +23,7 @@ on:
         default: ''
       # Built into the unit-test matrix by the test-matrix job, and read raw by its python-versions check and the lint job's Resolve lint Python version step.
       python-versions:
-        description: JSON array of the Python versions the pytest leg runs under, one leg per entry, for example ["3.13", "3.14"]. With test-matrix or test-matrix-file set, only the first entry is used, as the fallback interpreter. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty runs the one line the caller's root .python-version selects, and the lint job fails a caller carrying none.
+        description: JSON array of the Python versions the pytest leg runs under, one leg per entry, for example ["3.13", "3.14"]. With test-matrix or test-matrix-file set, only the first entry is used, as the fallback interpreter. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty runs the one line the caller's root .python-version selects. Whatever this input holds, the lint job fails a caller with Python directories and no root .python-version.
         required: false
         type: string
         default: ''
