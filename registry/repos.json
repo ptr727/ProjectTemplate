@@ -57,7 +57,7 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
-            "driftNotes": ["No get-version-task, relying on validate-task instead."]
+            "driftNotes": ["No get-version-task, relying on validate-task instead.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.5), and it sets SemVer2 in nugetPackageVersion."]
         },
         {
             "name": "aiopurpleair",
@@ -72,7 +72,7 @@
             "environments": [{ "name": "pypi", "branchPolicy": "custom", "branches": ["develop", "main"] }],
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
-            "driftNotes": ["Enforces a 99%+ coverage threshold, beyond the fleet's report-only codecov default."]
+            "driftNotes": ["Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0, with versionHeightOffset -1), and it still carries a SemVer2 nugetPackageVersion block."]
         },
         {
             "name": "homeassistant-purpleair",
@@ -89,7 +89,8 @@
             "pythonDirectories": ["."],
             "driftNotes": [
                 "ruff/pyright in standalone .ruff.toml + pyrightconfig.json instead of pyproject.toml (canonicalize).",
-                "Enforces a 99%+ coverage threshold, beyond the fleet's report-only codecov default."
+                "Enforces a 99%+ coverage threshold, beyond the fleet's report-only codecov default.",
+                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0, with versionHeightOffset -1), and it still carries a SemVer2 nugetPackageVersion block."
             ]
         },
         {
@@ -130,7 +131,8 @@
                 "Personal Python toolkit (uv/pyproject, src/ + tests/ + analysis/data/docs), private.",
                 "Source-release repo: source-only, no PyPI - a tag plus a source zip on manual dispatch (releaseTrigger dispatch-only).",
                 "PR CI established (test-pull-request.yml -> validate-task.yml: ruff + mypy + pytest/coverage). Python profile: mypy is the CI type checker (pyright editor-only via Pylance), deps via PEP 621 [project.optional-dependencies], static version (no _version.py).",
-                "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml."
+                "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml.",
+                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it still carries a SemVer2 nugetPackageVersion block."
             ]
         },
         {
@@ -172,7 +174,7 @@
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
-            "driftNotes": ["Upstream-version tracker drives the image tag."]
+            "driftNotes": ["Upstream-version tracker drives the image tag.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.9), and it still carries a SemVer2 nugetPackageVersion block."]
         },
         {
             "name": "VSCode-Server-DotNetCore",
@@ -185,7 +187,8 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase"
+            "releaseTrigger": "two-phase",
+            "driftNotes": ["(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it still carries a SemVer2 nugetPackageVersion block."]
         },
         {
             "name": "NxWitness",
@@ -239,7 +242,7 @@
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
             "pythonDirectories": ["."],
-            "driftNotes": ["EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.", "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml."]
+            "driftNotes": ["EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.", "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (2.1), and it still carries a SemVer2 nugetPackageVersion block."]
         },
         {
             "name": "EspDinIoT",
@@ -313,8 +316,8 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }, { "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
-            "driftNotes": ["Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is two-phase (workflow_dispatch + weekly Mon 02:00 schedule)."]
+            "releaseTrigger": "dispatch-only",
+            "driftNotes": ["Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is dispatch-only by the maintainer's 2026-12-06 decision (a workflow_dispatch publish). The weekly Mon 02:00 schedule remains in publish-release.yml on main until that repository removes it.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it ships no NuGet package, so there is no SemVer2 setting to keep."]
         },
         {
             "name": "MediaTools",
@@ -328,7 +331,7 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
-            "driftNotes": ["Rulesets applied from the hub canonical repo-config/, not committed in-repo (no repo-config/ directory), as with NxWitness.", "No WORKFLOW.md sibling doc (pending fleet-wide ratification, ptr727/ProjectTemplate#223). Workflow comments carry the rationale inline."]
+            "driftNotes": ["Rulesets applied from the hub canonical repo-config/, not committed in-repo (no repo-config/ directory), as with NxWitness.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."]
         },
         {
             "name": "AudioCleaner",
@@ -360,7 +363,7 @@
             "pythonDirectories": ["scripts"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "driftNotes": ["Follows the fleet LF default and pins only `*.dc` to CRLF (`.gitattributes` `*.dc text eol=crlf`, `.editorconfig` `[*.dc] end_of_line = crlf`), a repo-local exception for Design Center's own Windows-native XML export format (ptr727/Vantage-Config#28).", "Recreated lean and single-platform: Design Center is freely available, so no installer archives are kept. Split out of HomeAutomation-Config.", "Operational onboarding completed 2026-07-16 (Vantage-Config #9): baseline docs, advisory lint CI, dispatch-only publisher, repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the secret pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json)."]
+            "driftNotes": ["Follows the fleet LF default and pins only `*.dc` to CRLF (`.gitattributes` `*.dc text eol=crlf`, `.editorconfig` `[*.dc] end_of_line = crlf`), a repo-local exception for Design Center's own Windows-native XML export format (ptr727/Vantage-Config#28).", "Recreated lean and single-platform: Design Center is freely available, so no installer archives are kept. Split out of HomeAutomation-Config.", "Operational onboarding completed 2026-07-16 (Vantage-Config #9): baseline docs, advisory lint CI, dispatch-only publisher, repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the secret pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json).", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (2.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."]
         },
         {
             "name": "HolidayLights",
@@ -379,9 +382,10 @@
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "driftNotes": [
-                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls and diffs, with an apply step planned (ptr727/HolidayLights#79). The FPP controller exports carry credentials, so they are kept outside the repository.",
+                "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls, diffs, and applies. The apply step landed in ptr727/HolidayLights#89, part of ptr727/HolidayLights#79, which is open for the rest of the provisioning. The FPP controller exports carry credentials, so they are kept outside the repository.",
                 "Follows the fleet LF default with no repo-local CRLF exception, since xLights 2026.21 writes its layout, controllers, sequences, and effect presets LF on every platform (ptr727/HolidayLights@e031f34 dropped the pin that ptr727/HolidayLights#10 added).",
-                "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up."
+                "A rename to HolidayLights-Config, matching the fleet's *-Config naming for config repos, is planned as a follow-up.",
+                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."
             ]
         },
         {
