@@ -6,7 +6,8 @@ That works from any working directory because Python puts the running script's o
 
 Every child `run_subprocess` starts runs with `GH_HOST` pinned to github.com, per `pinned_env`.
 `run_read` runs a read the same way and runs it again after a transport failure on GitHub's side.
-`request` sends a query through `run_read` and a mutation through `run_subprocess` once.
+Unless its caller hands it a runner, `request` sends a query through `run_read` and a mutation
+through `run_subprocess` once.
 
 A failure raises `GraphQLError` and never exits. Each caller maps it to its own exit contract, since the contracts differ.
 `pr_review.py` and `backlog_metrics.py` report a failed read as exit 1.
@@ -121,7 +122,9 @@ def run_subprocess(argv: list[str]) -> tuple[int, str, str]:
 
 
 TRANSPORT_FAILURE = re.compile(
-    r"stream error|connection reset|forcibly closed|(?-i:\bEOF\b)|HTTP 50[234]\b", re.IGNORECASE
+    r"stream error|GOAWAY|connection reset|connection lost|connection was aborted|forcibly closed"
+    r"|(?-i:\bEOF\b)|HTTP 50[234]\b",
+    re.IGNORECASE,
 )
 TRANSPORT_RETRY_DELAYS = (2.0, 4.0)
 
@@ -129,8 +132,9 @@ TRANSPORT_RETRY_DELAYS = (2.0, 4.0)
 def transport_failed(code: int, stderr: str) -> bool:
     """Whether a `gh` call that exited `code` failed in the transport rather than in its answer.
 
-    The markers are a dropped HTTP/2 stream, a reset or cut connection, and a 502, 503, or 504 from
-    GitHub's edge. Windows words a reset as a connection the remote host forcibly closed. Go
+    The markers are a dropped HTTP/2 stream or a GOAWAY, a reset, lost, or aborted connection, and a
+    502, 503, or 504 from GitHub's edge. Windows words a reset as a connection the remote host
+    forcibly closed. Go
     reports a connection closed under a request as a bare or unexpected `EOF`. That marker matches
     in capitals alone, so a schema error naming a field `eof` stays an answer. Each is usually
     gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an outage lasting
