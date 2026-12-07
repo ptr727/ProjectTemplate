@@ -99,7 +99,7 @@ the hub's fallback line. The hub's validator runs its legs and its lint job on t
 caller's `python-versions` input names others. That input then names this line first, or the lint
 job refuses it. The hub's PyPI build runs on the line too, and lets uv choose where the repository
 carries none. A caller
-carrying no `.python-version` gets the hub's fallback line and a warning. A file naming no `X.Y`
+carrying no `.python-version` fails the validator's lint job, since every repo states its line. A file naming no `X.Y`
 line fails the validator rather than fall back. A directory whose `pyproject.toml` has a `[project]` table sets its `requires-python` floor to
 that line. It leaves ruff `target-version`, mypy `python_version`, and pyright `pythonVersion`
 unset. Then ruff reads its target from `requires-python`, and each checker reads its target from
