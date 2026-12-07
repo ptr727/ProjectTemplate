@@ -137,8 +137,8 @@ def transport_failed(code: int, stderr: str) -> bool:
     forcibly closed. Go reports a connection closed under a request as a bare or unexpected `EOF`.
     That marker matches in capitals alone, so a schema error naming a field `eof` stays an answer.
     Each is usually gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an
-    outage lasting longer still fails. Any other failure is an answer, a 4xx or non-JSON output
-    among them, and reading again would only repeat it.
+    outage lasting longer still fails. Any other failure returns at once, a 4xx or non-JSON output
+    among them. So does a transport failure no marker names, such as a TLS or dial timeout.
     """
     return code != 0 and TRANSPORT_FAILURE.search(stderr) is not None
 
