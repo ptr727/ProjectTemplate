@@ -121,7 +121,7 @@ def run_subprocess(argv: list[str]) -> tuple[int, str, str]:
 
 
 TRANSPORT_FAILURE = re.compile(
-    r"stream error|connection reset|forcibly closed|\bEOF\b|HTTP 50[234]\b", re.IGNORECASE
+    r"stream error|connection reset|forcibly closed|(?-i:\bEOF\b)|HTTP 50[234]\b", re.IGNORECASE
 )
 TRANSPORT_RETRY_DELAYS = (2.0, 4.0)
 
@@ -131,7 +131,8 @@ def transport_failed(code: int, stderr: str) -> bool:
 
     The markers are a dropped HTTP/2 stream, a reset or cut connection, and a 502, 503, or 504 from
     GitHub's edge. Windows words a reset as a connection the remote host forcibly closed. Go
-    reports a connection closed under a request as a bare or unexpected `EOF`. Each is usually
+    reports a connection closed under a request as a bare or unexpected `EOF`. That marker matches
+    in capitals alone, so a schema error naming a field `eof` stays an answer. Each is usually
     gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an outage lasting
     longer still fails. Any other failure is an answer, a 4xx or non-JSON output among them, and
     reading again would only repeat it.

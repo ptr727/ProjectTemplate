@@ -217,6 +217,7 @@ class TransportRetryCase(unittest.TestCase):
             (1, "", "gh: Server Error (HTTP 500)"),
             (1, "", "HTTP 5020 is not a status"),
             (1, "", "denied"),
+            (1, "", "Field 'eof' doesn't exist on type 'Query'"),
             (0, "not json", ""),
             (0, "[]", self.RESET),
         ):
