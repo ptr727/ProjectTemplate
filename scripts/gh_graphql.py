@@ -5,7 +5,7 @@ This is a library module and has no command line. `pr_review.py`, `pr_cleanup.py
 That works from any working directory because Python puts the running script's own directory on `sys.path`.
 
 Every child `run_subprocess` starts runs with `GH_HOST` pinned to github.com, per `pinned_env`.
-`run_read` runs a read the same way and runs it again after a transport failure on GitHub's side.
+`run_read` runs a read the same way and runs it again after a transport failure, whichever end cut it.
 Unless its caller hands it a runner, `request` sends a query through `run_read` and a mutation
 through `run_subprocess` once.
 
@@ -134,12 +134,11 @@ def transport_failed(code: int, stderr: str) -> bool:
 
     The markers are a dropped HTTP/2 stream or a GOAWAY, a reset, lost, or aborted connection, and a
     502, 503, or 504 from GitHub's edge. Windows words a reset as a connection the remote host
-    forcibly closed. Go
-    reports a connection closed under a request as a bare or unexpected `EOF`. That marker matches
-    in capitals alone, so a schema error naming a field `eof` stays an answer. Each is usually
-    gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an outage lasting
-    longer still fails. Any other failure is an answer, a 4xx or non-JSON output among them, and
-    reading again would only repeat it.
+    forcibly closed. Go reports a connection closed under a request as a bare or unexpected `EOF`.
+    That marker matches in capitals alone, so a schema error naming a field `eof` stays an answer.
+    Each is usually gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an
+    outage lasting longer still fails. Any other failure is an answer, a 4xx or non-JSON output
+    among them, and reading again would only repeat it.
     """
     return code != 0 and TRANSPORT_FAILURE.search(stderr) is not None
 
