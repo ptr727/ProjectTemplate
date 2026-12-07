@@ -121,7 +121,7 @@ def run_subprocess(argv: list[str]) -> tuple[int, str, str]:
 
 
 TRANSPORT_FAILURE = re.compile(
-    r"stream error|connection reset|unexpected EOF|HTTP 50[234]\b", re.IGNORECASE
+    r"stream error|connection reset|forcibly closed|unexpected EOF|HTTP 50[234]\b", re.IGNORECASE
 )
 TRANSPORT_RETRY_DELAYS = (2.0, 4.0)
 
@@ -130,7 +130,7 @@ def transport_failed(code: int, stderr: str) -> bool:
     """Whether a `gh` call that exited `code` failed in the transport rather than in its answer.
 
     The markers are a dropped HTTP/2 stream, a reset or cut connection, and a 502, 503, or 504 from
-    GitHub's edge. Each is transient, and the same read minutes later answers. Any other failure is
+    GitHub's edge. Windows words a reset as a connection the remote host forcibly closed. Each is transient, and the same read minutes later answers. Any other failure is
     an answer, a 4xx or non-JSON output among them, and reading again would only repeat it.
     """
     return code != 0 and TRANSPORT_FAILURE.search(stderr) is not None

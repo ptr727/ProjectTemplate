@@ -187,6 +187,7 @@ class TransportRetryCase(unittest.TestCase):
         for stderr in (
             self.RESET,
             "read: connection reset by peer",
+            "wsarecv: An existing connection was forcibly closed by the remote host.",
             "unexpected EOF",
             "gh: Bad Gateway (HTTP 502)",
             "HTTP 503: Service Unavailable",
