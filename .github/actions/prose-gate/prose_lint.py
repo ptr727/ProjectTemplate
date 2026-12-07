@@ -2718,8 +2718,8 @@ def check_file(
     return out + sorted(ordered, key=lambda f: f[0])
 
 
-# The ASCII whitespace the composite action's trim removes, the smallest blank set in play.
-# Judged by it, the gate never refuses an exclusion the action builds and passes.
+# The ASCII whitespace `declared_excludes` trims, and the set the empty-exclusion refusal judges by.
+# One set for both, so the gate never refuses an exclusion it read from the file.
 ASCII_BLANK = " \t\n\r\v\f"
 
 
@@ -2730,7 +2730,7 @@ def refuse(message: str, **fields: Any) -> int:
 
 
 def note(message: str, **fields: Any) -> None:
-    print("note: " + say(message, **fields), file=sys.stderr)
+    print(printable("note: " + say(message, **fields)), file=sys.stderr)
 
 
 def stand_downs(rules: set[str], a: argparse.Namespace, scan_root: Path, in_git: bool) -> None:
@@ -2807,10 +2807,7 @@ def main(argv: list[str] | None = None) -> int:
     stand_downs(rules, a, scan_root, in_git)
     if (declared := declared_excludes(scan_root)) is not None:
         a.exclude = [*a.exclude, *declared]
-        shown = say(
-            "note-excludes", count=len(declared), path=EXCLUDES_FILE, paths=" ".join(declared)
-        )
-        print(printable("note: " + shown), file=sys.stderr)
+        note("note-excludes", count=len(declared), path=EXCLUDES_FILE, paths=" ".join(declared))
 
     files = discover(scan_paths, tuple(a.exclude), scan_root, a.skip_generated)
     keys = {f: repo_key(f, scan_root) for f in files}

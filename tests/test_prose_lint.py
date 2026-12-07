@@ -7598,7 +7598,7 @@ class TestTheGateReadsTheExclusionsItself(ExclusionsRepository):
 
     def run_gate(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(REPO / ".github/actions/prose-gate/prose_lint.py"), *args],
+            [sys.executable, str(PROSE_LINT_SCRIPT), *args],
             cwd=cwd or self.root,
             capture_output=True,
             text=True,
