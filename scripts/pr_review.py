@@ -536,7 +536,7 @@ def gh_graphql(query: str, **variables) -> dict:
             sys.stderr.write(exc.detail)
             raise SystemExit(str(exc)) from exc
 
-    reads = query.lstrip().startswith("query")
+    reads = shared.is_read(query)
     delays = READ_RETRY_DELAYS if reads else ()
     response = backoff(send(), send, lambda r: isinstance(r, shared.NullNodeError), delays=delays)
     if isinstance(response, shared.NullNodeError):

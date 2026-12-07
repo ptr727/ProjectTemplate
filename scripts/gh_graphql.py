@@ -5,6 +5,9 @@ This is a library module and has no command line. `pr_review.py`, `pr_cleanup.py
 That works from any working directory because Python puts the running script's own directory on `sys.path`.
 
 Every child `run_subprocess` starts runs with `GH_HOST` pinned to github.com, per `pinned_env`.
+`run_read` runs a read the same way and runs it again after a failure `transport_failed` names.
+Unless its caller hands it a runner, `request` sends a query through `run_read` and a mutation
+through `run_subprocess` once.
 
 A failure raises `GraphQLError` and never exits. Each caller maps it to its own exit contract, since the contracts differ.
 `pr_review.py` and `backlog_metrics.py` report a failed read as exit 1.
@@ -18,6 +21,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable, Iterator, Sequence
 from typing import NamedTuple
 
@@ -117,6 +121,64 @@ def run_subprocess(argv: list[str]) -> tuple[int, str, str]:
     return r.returncode, r.stdout, r.stderr
 
 
+TRANSPORT_FAILURE = re.compile(
+    r"stream error|GOAWAY|connection reset|connection lost|connection was aborted|forcibly closed"
+    r"|(?-i:\bEOF\b)|HTTP 50[234]\b",
+    re.IGNORECASE,
+)
+TRANSPORT_RETRY_DELAYS = (2.0, 4.0)
+
+
+def transport_failed(code: int, stderr: str) -> bool:
+    """Whether a `gh` call that exited `code` failed in the transport rather than in its answer.
+
+    The markers are a dropped HTTP/2 stream or a GOAWAY, a reset, lost, or aborted connection, and a
+    502, 503, or 504 from GitHub's edge. Windows words a reset as a connection the remote host
+    forcibly closed. Go reports a connection closed under a request as a bare or unexpected `EOF`.
+    That marker matches in capitals alone, so a schema error naming a field `eof` stays an answer.
+    Each is usually gone within seconds, which is what `TRANSPORT_RETRY_DELAYS` waits out, and an
+    outage lasting longer still fails. Any other failure returns at once, a 4xx or non-JSON output
+    among them. So does a transport failure no marker names, such as a TLS or dial timeout.
+    """
+    return code != 0 and TRANSPORT_FAILURE.search(stderr) is not None
+
+
+def run_read(
+    argv: list[str],
+    *,
+    run: Runner | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> tuple[int, str, str]:
+    """Run a read like `run_subprocess`, and run it again after each failure `transport_failed` names.
+
+    It waits `TRANSPORT_RETRY_DELAYS` between attempts and returns the last attempt whatever it
+    was. A failure that outlasts them reaches the caller as it would have on the first try.
+    Only a read goes through here. A mutation whose connection reset may still have landed on the
+    server, and sending it again could write twice.
+
+    `run` and `sleep` default to `run_subprocess` and `time.sleep`, looked up at the call so a
+    test replacing either reaches every read.
+    """
+    attempt = run or run_subprocess
+    wait = sleep or time.sleep
+    result = attempt(argv)
+    for delay in TRANSPORT_RETRY_DELAYS:
+        if not transport_failed(result[0], result[2]):
+            break
+        wait(delay)
+        result = attempt(argv)
+    return result
+
+
+def is_read(query: str) -> bool:
+    """Whether a GraphQL document is a query, named or in its `{ ... }` shorthand.
+
+    Anything else is treated as a write, so a document this cannot read is never sent twice.
+    """
+    head = query.lstrip()
+    return head.startswith("{") or re.match(r"query\b", head) is not None
+
+
 def build_argv(query: str, variables: dict[str, object]) -> list[str]:
     """The `gh api graphql` argv for `query` carrying `variables`.
 
@@ -146,7 +208,7 @@ def request(
     query: str,
     variables: dict[str, object],
     *,
-    run: Runner = run_subprocess,
+    run: Runner | None = None,
     tolerate: Callable[[object], bool] | None = None,
 ) -> Response:
     """Run one GraphQL document and return its `data`, raising rather than reporting a blank.
@@ -160,7 +222,11 @@ def request(
 
     A null item in any `nodes` list raises `NullNodeError`, since every caller would otherwise
     index into it. A caller reading a query may read again before giving up.
+
+    Without a `run`, a query goes through `run_read` and anything else through `run_subprocess`.
     """
+    if run is None:
+        run = run_read if is_read(query) else run_subprocess
     code, stdout, stderr = run(build_argv(query, variables))
     try:
         payload = json.loads(stdout)

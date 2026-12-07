@@ -151,9 +151,7 @@ def key_problem(settings: Settings, text: str) -> str | None:
     return None
 
 
-def own_file(
-    slug: str, settings: Settings, run: gh_graphql.Runner = gh_graphql.run_subprocess
-) -> Result:
+def own_file(slug: str, settings: Settings, run: gh_graphql.Runner = gh_graphql.run_read) -> Result:
     """Whether `slug` carries its own config on its default branch that sets the key."""
     proc = gh_rest(f"repos/{slug}", ".default_branch", run)
     branch = proc.stdout.strip()
@@ -172,7 +170,7 @@ def own_file(
 
 
 def precondition(
-    repo: str, registry_data: Any, run: gh_graphql.Runner = gh_graphql.run_subprocess
+    repo: str, registry_data: Any, run: gh_graphql.Runner = gh_graphql.run_read
 ) -> list[Result]:
     """One result per live registry repository under the settings repository's owner."""
     owner, _, settings = settings_for(repo)
@@ -196,7 +194,7 @@ def write(
     registry_data: Any,
     checkout: Path,
     dry_run: bool = False,
-    run: gh_graphql.Runner = gh_graphql.run_subprocess,
+    run: gh_graphql.Runner = gh_graphql.run_read,
 ) -> list[str]:
     """Put the README and the gated config into `checkout`, returning one status line per file.
 
@@ -225,7 +223,7 @@ def check(
     repo: str,
     registry_data: Any,
     ref: str,
-    run: gh_graphql.Runner = gh_graphql.run_subprocess,
+    run: gh_graphql.Runner = gh_graphql.run_read,
 ) -> list[Result]:
     """What the settings repository holds at `ref` against what `write` would put there."""
     _, name, settings = settings_for(repo)
@@ -316,7 +314,7 @@ def run_command(args: argparse.Namespace, run: gh_graphql.Runner) -> int:
     return 0 if all(result.ok for result in results) else 1
 
 
-def main(argv: list[str] | None = None, run: gh_graphql.Runner = gh_graphql.run_subprocess) -> int:
+def main(argv: list[str] | None = None, run: gh_graphql.Runner = gh_graphql.run_read) -> int:
     """Parse `argv`, run it through `run` for every gh call, and map a refusal or failure to its exit code."""
     args = build_parser().parse_args(argv)
     try:

@@ -72,6 +72,7 @@ from gh_graphql import (
     GraphQLError,
     NullNodeError,
     request,
+    run_read,
     run_subprocess,
     said_absent,
     walk,
@@ -150,10 +151,15 @@ class RepoMetrics:
 
 
 def run_gh(args: Sequence[str]) -> Any:
-    """Run `gh` and return its parsed JSON, raising with the stderr on a failure."""
+    """Run `gh` and return its parsed JSON, raising with the stderr on a failure.
+
+    Every command here is a read, so it goes through `run_read`. A failure `transport_failed` names
+    is read again rather than failing the whole metrics run on one reset. The runner it retries is
+    this module's `run_subprocess`, the one a test replaces.
+    """
     command = ["gh", *args]
     try:
-        code, stdout, stderr = run_subprocess(command)
+        code, stdout, stderr = run_read(command, run=run_subprocess)
     except GraphQLError as error:
         raise GhError(str(error)) from error
     if code != 0:

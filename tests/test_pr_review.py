@@ -9131,13 +9131,18 @@ class TestWorkflowRunErrorTolerance(unittest.TestCase):
                 self.read({"data": {"repository": {}}, "errors": [error]})
 
     def test_a_failed_call_with_no_json_errors_still_aborts(self) -> None:
+        """A 502 is read again on the transport's delays, then aborts as any failed read does."""
         done = subprocess.CompletedProcess([], 1, "", "HTTP 502")
         with (
-            mock.patch.object(pr_review.subprocess, "run", return_value=done),
+            mock.patch.object(pr_review.subprocess, "run", return_value=done) as run,
+            mock.patch.object(pr_review.shared.time, "sleep") as sleep,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit),
         ):
             pr_review.gh_graphql("query{ x }")
+        delays = pr_review.shared.TRANSPORT_RETRY_DELAYS
+        self.assertEqual(run.call_count, len(delays) + 1)
+        self.assertEqual(tuple(c.args[0] for c in sleep.call_args_list), delays)
 
     def test_the_dedupe_falls_back_to_the_app_slug_for_a_null_workflow_run(self) -> None:
         """A null `workflowRun` groups by app slug, so two suites of one app still supersede."""

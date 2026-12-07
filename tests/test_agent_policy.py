@@ -670,6 +670,16 @@ class GhReaderCase(unittest.TestCase):
             self.assertEqual(agent_policy.gh_rest("repos/acme/widget", ".name").stdout, "widget")
         self.assertEqual(run.call_args.kwargs["env"]["GH_HOST"], "github.com")
 
+    def test_a_default_read_is_read_again_after_a_transport_reset(self) -> None:
+        reset = subprocess.CompletedProcess(["gh"], 1, "", "stream error: stream ID 1; CANCEL")
+        answered = subprocess.CompletedProcess(["gh"], 0, "widget", "")
+        with (
+            mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            mock.patch("time.sleep") as sleep,
+        ):
+            self.assertEqual(agent_policy.gh_rest("repos/acme/widget", ".name").stdout, "widget")
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+
     def test_content_absent_and_broken_reads(self) -> None:
         content = base64.encodebytes(b"hello\n").decode()
         ok = self.reader(0, json.dumps(content), "")
