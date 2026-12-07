@@ -19,6 +19,12 @@ rather than silently skipping the gate.
 The unresolved-commit fallback reads the prose gate and its data from `main` twice.
 When the two reads differ, it refuses to run a mixed pair, and a re-run is the remedy.
 
+The prose gate reads the repository's `.github/prose-gate-excludes` itself, as it does in CI.
+So a commit touching an excluded path passes here as it passes there, with no `--exclude` in the hook.
+The hook runs the gate on `main`, while CI runs the copy its workflow pins.
+So a rule added on `main` can fail a commit that CI at the pin accepts.
+That gap is intended, since the hook reads the fleet's current rules and moving the pin closes it.
+
 This snippet is for a repo that already keeps a .NET tool manifest declaring Husky.Net.
 That is because the hook sources `.husky/_/husky.sh`, a file `dotnet husky install` generates after
 `dotnet tool restore` restores that manifest. This snippet ships no manifest, so a host .NET
