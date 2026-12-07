@@ -153,9 +153,9 @@ class RepoMetrics:
 def run_gh(args: Sequence[str]) -> Any:
     """Run `gh` and return its parsed JSON, raising with the stderr on a failure.
 
-    Every command here is a read, so it goes through `run_read`. A transport failure is read again
-    rather than failing the whole metrics run on one reset. The runner it retries is this module's
-    `run_subprocess`, the one a test replaces.
+    Every command here is a read, so it goes through `run_read`. A failure `transport_failed` names
+    is read again rather than failing the whole metrics run on one reset. The runner it retries is
+    this module's `run_subprocess`, the one a test replaces.
     """
     command = ["gh", *args]
     try:

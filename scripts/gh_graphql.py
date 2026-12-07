@@ -5,7 +5,7 @@ This is a library module and has no command line. `pr_review.py`, `pr_cleanup.py
 That works from any working directory because Python puts the running script's own directory on `sys.path`.
 
 Every child `run_subprocess` starts runs with `GH_HOST` pinned to github.com, per `pinned_env`.
-`run_read` runs a read the same way and runs it again after a transport failure, whichever end cut it.
+`run_read` runs a read the same way and runs it again after a failure `transport_failed` names.
 Unless its caller hands it a runner, `request` sends a query through `run_read` and a mutation
 through `run_subprocess` once.
 
@@ -149,7 +149,7 @@ def run_read(
     run: Runner | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> tuple[int, str, str]:
-    """Run a read like `run_subprocess`, and run it again after each transport failure.
+    """Run a read like `run_subprocess`, and run it again after each failure `transport_failed` names.
 
     It waits `TRANSPORT_RETRY_DELAYS` between attempts and returns the last attempt whatever it
     was. A failure that outlasts them reaches the caller as it would have on the first try.
