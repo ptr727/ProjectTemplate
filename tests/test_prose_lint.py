@@ -7509,8 +7509,11 @@ class TestDiffScopeFloor(unittest.TestCase):
         self.assertFalse(prose_lint.asked_about("docs/x.md", ["catalog"]))
 
 
-class TestReusableGateExclusions(unittest.TestCase):
-    """The composite action keeps vendored content out without narrowing the authored scan."""
+class ExclusionsRepository(unittest.TestCase):
+    """A repository declaring one vendored path in `.github/prose-gate-excludes`, for the cases below.
+
+    It holds no case of its own, so the runner collects nothing from it.
+    """
 
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -7544,6 +7547,10 @@ class TestReusableGateExclusions(unittest.TestCase):
             capture_output=True,
         )
 
+
+class TestReusableGateExclusions(ExclusionsRepository):
+    """The composite action keeps vendored content out without narrowing the authored scan."""
+
     def run_action(self) -> subprocess.CompletedProcess[str]:
         return run_prose_gate_action(self.root)
 
@@ -7553,7 +7560,7 @@ class TestReusableGateExclusions(unittest.TestCase):
         )
         result = self.run_action()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("Excluding 1 path(s)", result.stdout)
+        self.assertIn("Excluding 1 path(s)", result.stderr)
 
     def test_an_exclusion_shaped_like_a_command_is_echoed_inert(self) -> None:
         (self.root / ".github" / "prose-gate-excludes").write_bytes(
@@ -7562,14 +7569,14 @@ class TestReusableGateExclusions(unittest.TestCase):
         result = self.run_action()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([], forged_lines(result.stdout + result.stderr))
-        self.assertIn("vendor/x##\\x5berror]forged", result.stdout)
-        self.assertIn("vendor/a\\x0d::error::forged", result.stdout)
+        self.assertIn("vendor/x##\\x5berror]forged", result.stderr)
+        self.assertIn("vendor/a\\x0d::error::forged", result.stderr)
 
     def test_an_empty_contract_is_no_exclusions(self) -> None:
         (self.root / ".github" / "prose-gate-excludes").write_bytes(b"")
         result = self.run_action()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("Excluding 0 path(s)", result.stdout)
+        self.assertIn("Excluding 0 path(s)", result.stderr)
 
     def test_an_ordinary_authored_file_remains_in_scope(self) -> None:
         (self.root / "vendor" / "upstream.md").write_text(
@@ -7580,6 +7587,60 @@ class TestReusableGateExclusions(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("authored.md:1: dupword", result.stdout)
         self.assertNotIn("vendor/upstream.md:1", result.stdout)
+
+
+class TestTheGateReadsTheExclusionsItself(ExclusionsRepository):
+    """A hook calls the gate with no `--exclude`, so the gate itself must honor the declared file.
+
+    Read only by the composite action, a commit touching an excluded path would fail locally on a
+    finding CI deliberately suppresses.
+    """
+
+    def run_gate(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(REPO / ".github/actions/prose-gate/prose_lint.py"), *args],
+            cwd=cwd or self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_a_hook_naming_an_excluded_staged_path_passes(self) -> None:
+        (self.root / "vendor" / "upstream.md").write_text(
+            f"Vendored {DUP} words.\n", encoding="utf-8"
+        )
+        self.git("add", "vendor/upstream.md")
+        result = self.run_gate("--skip-generated", "--diff-commit", "--", "vendor/upstream.md")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Excluding 1 path(s) from .github/prose-gate-excludes", result.stderr)
+
+    def test_the_file_is_read_from_the_repository_not_the_working_directory(self) -> None:
+        (self.root / "vendor" / "upstream.md").write_text(
+            f"Vendored {DUP} words.\n", encoding="utf-8"
+        )
+        result = self.run_gate("--diff", "HEAD", "--", ".", cwd=self.root / "vendor")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Excluding 1 path(s)", result.stderr)
+
+    def test_an_authored_file_beside_an_excluded_one_is_still_read(self) -> None:
+        (self.root / "vendor" / "upstream.md").write_text(
+            f"Vendored {DUP} words.\n", encoding="utf-8"
+        )
+        (self.root / "authored.md").write_text(f"Authored {DUP} words.\n", encoding="utf-8")
+        result = self.run_gate("--diff", "HEAD", "--", "vendor/upstream.md", "authored.md")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("authored.md:1: dupword", result.stdout)
+        self.assertNotIn("vendor/upstream.md:1", result.stdout)
+
+    def test_no_file_means_no_exclusions_and_no_note(self) -> None:
+        (self.root / ".github" / "prose-gate-excludes").unlink()
+        (self.root / "vendor" / "upstream.md").write_text(
+            f"Vendored {DUP} words.\n", encoding="utf-8"
+        )
+        result = self.run_gate("--diff", "HEAD", "--", ".")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("vendor/upstream.md:1: dupword", result.stdout)
+        self.assertNotIn("Excluding", result.stderr)
 
 
 class TestTheScanScopeIsTheScopeReported(unittest.TestCase):
@@ -7994,9 +8055,9 @@ class TestAnEmptyExclusionIsRefused(unittest.TestCase):
     arriving through an argument rather than through a resolution. A scope of zero prints beside an
     exit of zero exactly as a clean tree does.
 
-    It is reachable rather than theoretical. The composite action skips a blank line when it builds
-    the arguments from a repository's exclusions file. A reader reproducing those arguments by hand,
-    which the runbook asks for, has no such step unless it is stated.
+    It is reachable rather than theoretical. The gate skips a blank line when it reads a
+    repository's exclusions file. A caller passing `--exclude` by hand, as one running an older copy
+    of the gate must, has no such step unless it is stated.
     """
 
     def run_gate(self, *args: str) -> subprocess.CompletedProcess[str]:

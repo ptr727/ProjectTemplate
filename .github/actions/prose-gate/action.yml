@@ -97,24 +97,6 @@ runs:
           exit 1
         fi
         echo "Scanning ${#scan[@]} path(s): ${scan[*]}"
-        exclude_args=()
-        excluded_paths=()
-        exclude_file=".github/prose-gate-excludes"
-        if [ -f "$exclude_file" ]; then
-          excluded=""
-          while IFS= read -r excluded || [ -n "$excluded" ]; do
-            excluded="${excluded#"${excluded%%[![:space:]]*}"}"
-            excluded="${excluded%"${excluded##*[![:space:]]}"}"
-            if [[ -z "$excluded" || "$excluded" == \#* ]]; then
-              continue
-            fi
-            excluded_paths+=("$excluded")
-            exclude_args+=(--exclude "$excluded")
-          done < "$exclude_file"
-          inert_excludes="${excluded_paths[*]}"
-          inert_excludes="${inert_excludes//$'\r'/'\x0d'}"
-          echo "Excluding ${#excluded_paths[@]} path(s) from $exclude_file: ${inert_excludes//'##['/'##\x5b'}"
-        fi
         # Naming a repository with no ref, or a ref with no repository, would be worse than naming nothing.
         # That is because the value exists to identify one commit.
         # Defaulted rather than read bare, since `set -u` makes an unset variable fatal and a harness that runs this block outside Actions sets neither.
@@ -138,4 +120,4 @@ runs:
         # Options first, then `--`, so every remaining token is read as a literal path.
         # A path-shaped token beginning with a dash would otherwise parse as an option.
         # In that position, `--list-files` turns the gate into a file listing that exits 0.
-        uv run --no-project --script "$GATE_PATH/prose_lint.py" --diff "$BASE" "${exclude_args[@]}" "${allow_args[@]}" "${provenance_args[@]}" -- "${scan[@]}"
+        uv run --no-project --script "$GATE_PATH/prose_lint.py" --diff "$BASE" "${allow_args[@]}" "${provenance_args[@]}" -- "${scan[@]}"

@@ -40,6 +40,12 @@ rather than silently skipping the gate.
 The unresolved-commit fallback reads the prose gate and its data from `main` twice.
 When the two reads differ, it refuses to run a mixed pair, and a re-run is the remedy.
 
+The prose gate reads the repository's `.github/prose-gate-excludes` itself, as it does in CI.
+So a commit touching an excluded path passes here as it passes there, with no `--exclude` in the hook.
+The hook runs the gate on `main`, while CI runs the copy its workflow pins.
+So a rule added on `main` can fail a commit that CI at the pin accepts.
+That gap is intended, since the hook reads the fleet's current rules and moving the pin closes it.
+
 Install with `uv tool install pre-commit` once per host. Enable it once per clone with `python3 hub_fetch_run.py scripts/enable_hooks.py`, which runs `pre-commit install` in that clone.
 `pre-commit` itself is never added as a project dependency.
 The lint-only profile has no
