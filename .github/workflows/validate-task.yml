@@ -81,6 +81,7 @@ jobs:
         with:
           persist-credentials: false
 
+      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
       - name: Select Python version step
         id: python-version
         if: ${{ inputs.python-versions == '' }}
@@ -355,6 +356,7 @@ jobs:
 
       # Language lint by tree detection: a caller carries a language marker file or it does not.
       # Python is the one exception, gated in the directories the python-directories input declares.
+      # The caller's global.json selects the SDK line, and a caller with a .csproj and no selector fails here.
       - name: Setup .NET SDK step
         if: hashFiles('**/*.csproj') != ''
         uses: $/.github/actions/dotnet-sdk
@@ -1066,6 +1068,7 @@ jobs:
         if: hashFiles('**/*Tests*.csproj') != '' && hashFiles('.github/actions/pre-test/action.yml') != ''
         uses: ./.github/actions/pre-test
 
+      # The lint job fails a caller with no selector, so this step's fallback never decides a passing run.
       - name: Setup .NET SDK step
         if: hashFiles('**/*Tests*.csproj') != ''
         uses: $/.github/actions/dotnet-sdk
