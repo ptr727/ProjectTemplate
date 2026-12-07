@@ -189,6 +189,7 @@ class TransportRetryCase(unittest.TestCase):
             "read: connection reset by peer",
             "wsarecv: An existing connection was forcibly closed by the remote host.",
             "unexpected EOF",
+            'Post "https://api.github.com/graphql": EOF',
             "gh: Bad Gateway (HTTP 502)",
             "HTTP 503: Service Unavailable",
             "gh: Gateway Timeout (HTTP 504)",

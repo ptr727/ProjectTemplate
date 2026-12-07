@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import inspect
 import io
 import json
 import sys
@@ -106,6 +107,21 @@ class TableCase(unittest.TestCase):
         for repo in ("Acme/Widget", "Acme", "/coderabbit"):
             with self.subTest(repo=repo), self.assertRaises(Refusal):
                 central_config.settings_for(repo)
+
+
+class DefaultRunnerCase(unittest.TestCase):
+    def test_every_entry_point_reads_through_the_transport_retry(self) -> None:
+        """Every gh call here is a read, so each default runner is the one that reads again."""
+        for entry in (
+            central_config.own_file,
+            central_config.precondition,
+            central_config.write,
+            central_config.check,
+            central_config.main,
+        ):
+            with self.subTest(entry=entry.__name__):
+                default = inspect.signature(entry).parameters["run"].default
+                self.assertIs(default, central_config.gh_graphql.run_read)
 
 
 class PreconditionCase(unittest.TestCase):
