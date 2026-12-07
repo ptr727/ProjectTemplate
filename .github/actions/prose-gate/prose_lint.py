@@ -2718,8 +2718,8 @@ def check_file(
     return out + sorted(ordered, key=lambda f: f[0])
 
 
-# The ASCII whitespace the composite action's trim removes, the smallest blank set in play.
-# Judged by it, the gate never refuses an exclusion the action builds and passes.
+# The ASCII whitespace `declared_excludes` trims, and the set the empty-exclusion refusal judges by.
+# So no line kept from the file is one the refusal would reject on the command line.
 ASCII_BLANK = " \t\n\r\v\f"
 
 
@@ -2730,7 +2730,7 @@ def refuse(message: str, **fields: Any) -> int:
 
 
 def note(message: str, **fields: Any) -> None:
-    print("note: " + say(message, **fields), file=sys.stderr)
+    print(printable("note: " + say(message, **fields)), file=sys.stderr)
 
 
 def stand_downs(rules: set[str], a: argparse.Namespace, scan_root: Path, in_git: bool) -> None:
@@ -2743,6 +2743,24 @@ def stand_downs(rules: set[str], a: argparse.Namespace, scan_root: Path, in_git:
     if "dead-path" in rules and in_git and shallow_checkout(scan_root):
         rules.discard("dead-path")
         note("note-shallow")
+
+
+EXCLUDES_FILE = ".github/prose-gate-excludes"
+
+
+def declared_excludes(scan_root: Path) -> list[str] | None:
+    """The exclusions the scanned repository declares, or None where it declares none.
+
+    Read here rather than by each caller, so a hook, a task, and CI exclude the same paths.
+    Each line is trimmed, and a blank or `#` line is skipped, since an empty value matches every key.
+    Lines split on a newline alone, so a carriage return inside a line stays part of it.
+    """
+    path = scan_root / EXCLUDES_FILE
+    if not path.is_file():
+        return None
+    text = path.read_bytes().decode("utf-8", "surrogateescape")
+    lines = (line.strip(ASCII_BLANK) for line in text.split("\n"))
+    return [line for line in lines if line and not line.startswith("#")]
 
 
 def argument_parser(data: dict[str, Any]) -> argparse.ArgumentParser:
@@ -2787,6 +2805,9 @@ def main(argv: list[str] | None = None) -> int:
     if "toc" in rules and not TOC_MODULE.is_file():
         return refuse("error-toc-missing", path=TOC_MODULE)
     stand_downs(rules, a, scan_root, in_git)
+    if (declared := declared_excludes(scan_root)) is not None:
+        a.exclude = [*a.exclude, *declared]
+        note("note-excludes", count=len(declared), path=EXCLUDES_FILE, paths=" ".join(declared))
 
     files = discover(scan_paths, tuple(a.exclude), scan_root, a.skip_generated)
     keys = {f: repo_key(f, scan_root) for f in files}
