@@ -3,7 +3,7 @@ description: >-
   Install the .NET SDK line the caller's global.json selects through its sdk.version.
   CI then follows the repository's own line, whether or not it is the fleet default.
   A caller carrying no such global.json fails the step where require is true, which the lint job passes.
-  Where require is false the step installs the fallback line it names, which the hub's tests hold to the global.json baseline's major.
+  Where require is false and versions is empty, the step installs the fallback line it names, which the hub's tests hold to the global.json baseline's major.
   A multi-targeted caller names every line its target frameworks need in versions, so each runtime its tests run under is installed.
 
 inputs:
@@ -12,7 +12,7 @@ inputs:
     required: false
     default: ''
   require:
-    description: Whether a missing, unreadable, or sdk.version-less root global.json fails the step instead of taking the fallback. The lint job passes true where a .csproj exists, since the validate workflow fails a caller carrying no selector. Other jobs leave it false.
+    description: Whether a missing, unreadable, or sdk.version-less root global.json fails the step instead of going on without a selector. The lint job passes true where a .csproj exists, since the validate workflow fails a caller carrying no selector. Other jobs leave it false.
     required: false
     default: 'false'
   install:
