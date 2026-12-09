@@ -89,7 +89,7 @@ A dispatch on `develop` publishes a prerelease image, and the README job is a no
 
 1. **No root `.code-workspace`** (readme-structure).
    The tree carries no `*.code-workspace` file, and `.vscode/` tracks only `tasks.json`.
-   `GOVERNANCE.md:317` ("Editor and Tasks") puts every shared setting and extension recommendation in that file, so none exists anywhere.
+   GOVERNANCE.md "Editor and Tasks" puts every shared setting and extension recommendation in that file, so none exists anywhere.
    AUDIT.md section 4 requires it to carry `catalog/snippets/vscode/base.jsonc`, `python.jsonc`, and `docker.jsonc`.
    Every other audited fleet repository tracks one at its root.
    `spec/audit.py` checks those fragments only inside a workspace file that exists, so the run is silent on this absence.
