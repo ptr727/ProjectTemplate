@@ -12,6 +12,7 @@ The registry's `groundTruthBranch` is `main`, which still holds only the empty r
 Auditing `main` would therefore report the whole baseline as absent rather than measure what the standup delivered.
 So this run reads `develop` through `spec/audit.py --branch develop`, as AUDIT.md section 8 allows for verifying a convergence before it is promoted.
 The registry is unchanged, and a re-audit at `main` is owed after the first promotion.
+Whether a standup report may come from a `develop` run is ptr727/ProjectTemplate#4699.
 
 The mechanical run reports two letter findings and four drift findings:
 
@@ -35,6 +36,8 @@ Settings, rulesets, labels, secrets, and the project link were applied on 2026-1
 `develop` vs `main`: ahead 1, behind 0.
 `main` holds only the root commit, so `develop` carries the whole standup and `main` carries nothing `develop` lacks.
 That is un-promoted work under AUDIT.md section 1, not a drift finding.
+The same holds for `.github/agent-policy.json`, `.coderabbit.yaml`, and `.pr_agent.toml`.
+`configure.sh check` reports them missing because it reads the default branch, while all three are tracked on `develop`.
 
 ## Dimensions
 
@@ -61,13 +64,19 @@ Judged at `develop@cfbeb12`, read from a local checkout whose tree hash equals t
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | 5A below |
 
 **5A.**
-Every workflow is a thin caller onto hub tasks pinned at hub `main` `8a7e9e32` (2.0.1689).
+Every hub task the workflows call is pinned at hub `main` `8a7e9e32` (2.0.1689).
+Two jobs are repository-owned rather than hub tasks.
+The `frontend` job runs the frontend lint, type check, vitest, and Playwright suites (`.github/workflows/test-pull-request.yml:103-143`).
+D5.4: its failure-only upload keeps the Playwright results for one day (`.github/workflows/test-pull-request.yml:139-143`).
+`test-immich-tier2.yml` runs on dispatch and a Monday 04:00 schedule, calls no hub task, and publishes nothing (`.github/workflows/test-immich-tier2.yml:8-12`).
+Its concurrency cancels a superseded run, which is safe for a test-only workflow (`.github/workflows/test-immich-tier2.yml:14-16`).
+It starts with no token permissions and grants them per job (`.github/workflows/test-immich-tier2.yml:18`).
 D1.1: `changes` filters each target's own paths (`.github/workflows/test-pull-request.yml:19-56`).
 D1.3: the pull request smoke build passes `smoke: true` (`.github/workflows/test-pull-request.yml:85`).
 D1.5 and D7.4: the aggregator treats skipped as pass and failure as a block (`.github/workflows/test-pull-request.yml:148-172`).
 D9.2: the aggregator takes the ruleset-bound name on a pull request only (`.github/workflows/test-pull-request.yml:149`).
 Two-phase: the publisher runs on dispatch and a Monday schedule with no push trigger (`.github/workflows/publish-release.yml:12-16`).
-Its concurrency never cancels a pending publish (`.github/workflows/publish-release.yml:20-22`).
+Its concurrency never cancels a running publish (`.github/workflows/publish-release.yml:20-22`).
 D5.1: the publish job grants `actions: write` for the transfer-artifact deletion (`.github/workflows/publish-release.yml:60-63`).
 
 **5B.**
@@ -94,14 +103,12 @@ A dispatch on `develop` publishes a prerelease image, and the README job is a no
 - **CONTRIBUTING.md Table of Contents markers.**
   `CONTRIBUTING.md:1` and `CONTRIBUTING.md:10` lack `<!-- omit from toc -->`, which the run reports at letter.
   The list at `CONTRIBUTING.md:12-17` already matches the headings, so intent holds and this is drift.
-- **Agent policy files read missing from `main`.**
-  `configure.sh check` reports `.github/agent-policy.json`, `.coderabbit.yaml`, and `.pr_agent.toml` missing because it reads the default branch.
-  All three are tracked on `develop` and arrive at the first promotion.
 
 ## Convergence in Flight
 
 ptr727/ImmichPeopleMerge#38 holds every finding above.
-Open issues ptr727/ImmichPeopleMerge#2 to ptr727/ImmichPeopleMerge#37 come from the repository's own pre-merge review.
+Issues ptr727/ImmichPeopleMerge#2 to ptr727/ImmichPeopleMerge#35 come from the repository's own pre-merge review, and #31 among them is already closed.
+ptr727/ImmichPeopleMerge#36 is the standup pull request, and ptr727/ImmichPeopleMerge#37 is the Immich 4.0.0 final follow-up.
 They are code defects rather than conformance findings, apart from ptr727/ImmichPeopleMerge#24, cited under linter-parity.
 
 ## Proposed Registry / Spec Updates
@@ -126,4 +133,4 @@ Hub findings this run surfaced, reported to the dispatching session rather than 
 4. `spec/audit.py --branch develop --issue` stamps its body without the `branch override` marker.
    Its regenerate command also omits `--branch`, so following it reads the empty `main`.
 5. The `driftNotes` pending-marker list lacks "planned" and "yet", so the stale notes above went unflagged.
-6. The generated issue files a repository-owned Table of Contents marker under "Must fix", whose heading reads "A missing carried file, or a broken workflow contract".
+6. The generated issue files a repository-owned Table of Contents marker under "Must fix", whose lead sentence reads "A missing carried file, or a broken workflow contract".
