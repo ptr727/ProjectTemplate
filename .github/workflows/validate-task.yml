@@ -437,7 +437,7 @@ jobs:
             exit 1
           fi
           # The release builds on the selected line, so validate refuses to test a different one first.
-          if [[ -n "${SELECTED:-}" && "$version" != "$SELECTED" ]]; then
+          if [[ "$version" != "$SELECTED" ]]; then
             echo "::error::The first python-versions entry differs from the line the root .python-version selects, which the release builds on."
             exit 1
           fi
