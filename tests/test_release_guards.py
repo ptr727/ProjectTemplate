@@ -3094,6 +3094,8 @@ class DotnetSdkLineCase(unittest.TestCase):
             ("absent", None),
             ("unreadable", "{not json"),
             ("no sdk.version", runner_only),
+            ("a scalar document", "7"),
+            ("an array document", "[1]"),
         ):
             for versions in ("", '["11.0", "10.0"]'):
                 with self.subTest(case=name, versions=versions):

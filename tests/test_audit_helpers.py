@@ -3523,6 +3523,8 @@ class IntentAdvisoryCase(unittest.TestCase):
             ('{"sdk": {"version": "9.0.100", "rollForward": "latestFeature"}}', []),
             ('{"sdk": {"rollForward": "latestFeature"}}', ["sdk.version"]),
             ('{"test": {"runner": "x"}}', ["sdk.version", "sdk.rollForward"]),
+            ('{"sdk": {"version": ["9.0.100"], "rollForward": "latestFeature"}}', ["sdk.version"]),
+            ('{"sdk": {"version": null, "rollForward": "latestFeature"}}', ["sdk.version"]),
         ]
         for down, want in cases:
             with self.subTest(down=down):

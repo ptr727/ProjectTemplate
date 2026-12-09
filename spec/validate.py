@@ -1402,7 +1402,10 @@ def fleet_owned_differences(item, canon_text, down_text):
         mine = held.get(k)
         if k in owned:
             have = {key(e) for e in mine} if isinstance(mine, list) else set()
-            trails = any(key(e) not in have for e in v) if isinstance(v, list) else k not in held
+            if isinstance(v, list):
+                trails = any(key(e) not in have for e in v)
+            else:
+                trails = not isinstance(mine, (str, int, float, bool))
         else:
             trails = k not in held or key(mine) != key(v)
         if trails:
