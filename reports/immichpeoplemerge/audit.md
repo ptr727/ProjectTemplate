@@ -65,9 +65,9 @@ Judged at `develop@cfbeb12`, read from a local checkout whose tree hash equals t
 
 **5A.**
 Every hub task the workflows call is pinned at hub `main` `8a7e9e32` (2.0.1689).
-Two jobs are repository-owned rather than hub tasks.
+Beyond the `changes` filter and the aggregator cited below, two jobs are repository-owned rather than hub tasks.
 The `frontend` job runs the frontend lint, type check, vitest, and Playwright suites (`.github/workflows/test-pull-request.yml:103-143`).
-D5.4: its failure-only upload keeps the Playwright results for one day (`.github/workflows/test-pull-request.yml:139-143`).
+D5.4: its failure-only upload keeps the Playwright results for one day (`.github/workflows/test-pull-request.yml:137-143`).
 `test-immich-tier2.yml` runs on dispatch and a Monday 04:00 schedule, calls no hub task, and publishes nothing (`.github/workflows/test-immich-tier2.yml:8-12`).
 Its concurrency cancels a superseded run, which is safe for a test-only workflow (`.github/workflows/test-immich-tier2.yml:14-16`).
 It starts with no token permissions and grants them per job (`.github/workflows/test-immich-tier2.yml:18`).
@@ -109,7 +109,7 @@ A dispatch on `develop` publishes a prerelease image, and the README job is a no
 ptr727/ImmichPeopleMerge#38 holds every finding above.
 Issues ptr727/ImmichPeopleMerge#2 to ptr727/ImmichPeopleMerge#35 come from the repository's own pre-merge review, and #31 among them is already closed.
 ptr727/ImmichPeopleMerge#36 is the standup pull request, and ptr727/ImmichPeopleMerge#37 is the Immich 4.0.0 final follow-up.
-They are code defects rather than conformance findings, apart from ptr727/ImmichPeopleMerge#24, cited under linter-parity.
+Issues #2 to #35 are code defects rather than conformance findings, apart from ptr727/ImmichPeopleMerge#24, cited under linter-parity.
 
 ## Proposed Registry / Spec Updates
 
@@ -133,4 +133,4 @@ Hub findings this run surfaced, reported to the dispatching session rather than 
 4. `spec/audit.py --branch develop --issue` stamps its body without the `branch override` marker.
    Its regenerate command also omits `--branch`, so following it reads the empty `main`.
 5. The `driftNotes` pending-marker list lacks "planned" and "yet", so the stale notes above went unflagged.
-6. The generated issue files a repository-owned Table of Contents marker under "Must fix", whose lead sentence reads "A missing carried file, or a broken workflow contract".
+6. The generated issue files a Table of Contents marker under "Must fix", whose lead sentence reads "A missing carried file, or a broken workflow contract".
