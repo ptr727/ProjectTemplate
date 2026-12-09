@@ -79,9 +79,7 @@ repo, or agent memory.
 
 A repository still on the old CRLF default converts first. Where `docs/eol-lf-rollout.md`
 "Per-Repo Conversion" says the repository needs the conversion, land it as its own merged pull
-request before step 1, carrying `.editorconfig` and `.gitattributes` itself. A missing toolchain
-selector goes ahead of even that, in a pull request of its own that every other waits on, per
-`RESYNC.md` section 6. Once the conversion merges,
+request before step 1, carrying `.editorconfig` and `.gitattributes` itself. Once it merges,
 re-measure against `develop` and base the branch for the steps below on `develop`. A needed
 conversion waits on a re-level of `develop` where an audit `branch:` finding names paths
 `develop` is behind on. It waits too where a hand comparison shows `main` content `develop` lacks. That comparison
