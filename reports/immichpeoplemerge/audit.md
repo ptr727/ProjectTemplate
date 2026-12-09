@@ -107,9 +107,9 @@ A dispatch on `develop` publishes a prerelease image, and the README job is a no
 ## Convergence in Flight
 
 ptr727/ImmichPeopleMerge#38 holds every finding above.
-Issues ptr727/ImmichPeopleMerge#2 to ptr727/ImmichPeopleMerge#35 come from the repository's own pre-merge review, and #31 among them is already closed.
+Issues ptr727/ImmichPeopleMerge#2 to ptr727/ImmichPeopleMerge#35 come from the repository's own pre-merge review, and ptr727/ImmichPeopleMerge#31 among them is already closed.
 ptr727/ImmichPeopleMerge#36 is the standup pull request, and ptr727/ImmichPeopleMerge#37 is the Immich 4.0.0 final follow-up.
-Issues #2 to #35 are code defects rather than conformance findings, apart from ptr727/ImmichPeopleMerge#24, cited under linter-parity.
+These issues are code defects rather than conformance findings, apart from ptr727/ImmichPeopleMerge#24, cited under linter-parity.
 
 ## Proposed Registry / Spec Updates
 
