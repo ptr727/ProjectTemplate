@@ -152,6 +152,7 @@ SHORT_NAME_PINS = {
     "GoogleTo1Password": "google1password",
     "coderabbit": "coderabbit",
     "pr-agent-settings": "pragent",
+    "ImmichPeopleMerge": "immichpeoplemerge",
 }
 CARRIED_PATH_PINS = frozenset(
     {
