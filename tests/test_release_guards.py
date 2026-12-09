@@ -3094,6 +3094,8 @@ class DotnetSdkLineCase(unittest.TestCase):
             ("absent", None),
             ("unreadable", "{not json"),
             ("no sdk.version", runner_only),
+            ("a scalar document", "7"),
+            ("an array document", "[1]"),
         ):
             for versions in ("", '["11.0", "10.0"]'):
                 with self.subTest(case=name, versions=versions):
@@ -3111,6 +3113,18 @@ class DotnetSdkLineCase(unittest.TestCase):
     def test_an_unrequired_missing_selector_takes_the_fallback_without_an_error(self) -> None:
         self.assertEqual(self.select(None), ["dotnet-version=10.x"])
         self.assertNotIn("::error::", self.last_stdout)
+
+    def test_an_unrequired_non_object_global_json_selects_no_line(self) -> None:
+        """A JSON scalar or array document is no selection, so the fallback or the versions entries apply."""
+        for content in ("7", "[1]"):
+            with self.subTest(content=content):
+                self.assertEqual(self.select(content), ["dotnet-version=10.x"])
+                self.assertNotIn("::error::", self.last_stdout)
+                self.assertEqual(
+                    self.select(content, '["11.0", "10.0"]'),
+                    ["dotnet-version<<DOTNET_VERSIONS", "11.0.x", "10.0.x", "DOTNET_VERSIONS"],
+                )
+                self.assertNotIn("::error::", self.last_stdout)
 
     def test_the_lint_job_requires_the_selector(self) -> None:
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")

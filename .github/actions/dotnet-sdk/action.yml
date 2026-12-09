@@ -80,7 +80,7 @@ runs:
                 print(f"::warning::global.json could not be read ({error}), so this installs {installs}.")
             else:
                 # The host reads a missing or null sdk as no selection, so either takes the fallback rather than failing.
-                sdk = document.get("sdk")
+                sdk = document.get("sdk") if isinstance(document, dict) else None
                 selected = isinstance(sdk, dict) and isinstance(sdk.get("version"), str)
         if required and not selected:
             print(f"::error::No root global.json sdk.version selects a .NET line. {rule}")
