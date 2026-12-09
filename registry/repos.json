@@ -454,9 +454,9 @@
             "releaseTrigger": "two-phase",
             "pythonDirectories": ["."],
             "driftNotes": [
-                "Stood up 2026-12-09 from a local pre-beta repository. A Python 3.14 uv project at the root serving a Vite and React frontend under frontend/, built into a multi-arch Docker image (linux/amd64,linux/arm64) pushed to Docker Hub as ptr727/immichpeoplemerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, and no CI job runs its vitest and Playwright suites yet, which ptr727/ImmichPeopleMerge#1 tracks.",
-                "Release is two-phase: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
-                "version.json sets the deliberate pre-release floor 0.1 while the tool is in beta."
+                "Standing up from a local pre-beta repository, whose content reaches the live repository through the standup pull request. That content is a Python 3.14 uv project at the root serving a Vite and React frontend under frontend/, built into a multi-arch Docker image (linux/amd64,linux/arm64) pushed to Docker Hub as ptr727/immichpeoplemerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, and no CI job runs its vitest and Playwright suites yet, which ptr727/ImmichPeopleMerge#1 tracks.",
+                "Planned: with the standup content, release is two-phase, its publisher running on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
+                "Planned: with the standup content, version.json sets the deliberate pre-release floor 0.1 while the tool is in beta."
             ]
         },
         {
