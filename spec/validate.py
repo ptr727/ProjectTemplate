@@ -147,6 +147,7 @@ SHORT_NAME_PINS = {
     "HolidayLights": "holidaylights",
     "Blog": "blog",
     "Employment": "employment",
+    "ImmichPeopleMerge": "immichpeoplemerge",
     "DiskSpeedTest": "diskspeedtest",
     "GEM-Echo-Server": "gemecho",
     "GoogleTo1Password": "google1password",
