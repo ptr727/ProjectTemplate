@@ -98,7 +98,7 @@ repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repositor
 the fleet default line. The hub's validator runs its legs and its lint job on that line, unless the
 caller's `python-versions` input names others. That input then names this line first, or the lint
 job refuses it. The hub's default PyPI build leaf always runs on the line too, since it requires a selector. A caller
-carrying no `.python-version` fails the validator's lint job, since every repo states its line. A file naming no `X.Y`
+carrying no `.python-version` fails the validator's lint job where the job detects a Python directory, since every repo states its line. A file naming no `X.Y`
 line fails the validator rather than fall back. A directory whose `pyproject.toml` has a `[project]` table sets its `requires-python` floor to
 that line. It leaves ruff `target-version`, mypy `python_version`, and pyright `pythonVersion`
 unset. Then ruff reads its target from `requires-python`, and each checker reads its target from
