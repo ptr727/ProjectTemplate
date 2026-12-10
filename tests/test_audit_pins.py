@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
+import audit_develop
 import audit_pins
 
 HUB = "acme/hub"
@@ -387,7 +388,7 @@ class AuditWiringCase(unittest.TestCase):
         with (
             mock.patch.object(audit, "canonical_blob_sha", return_value="blob-main"),
             mock.patch.object(audit, "git_blob_in_file_history", return_value=False),
-            mock.patch.object(audit, "develop_canonical_blob_sha", return_value="blob-develop"),
+            mock.patch.object(audit_develop, "blob_sha", return_value="blob-develop"),
         ):
             got = audit._tree_file_findings("src/a", "dst/a", entries)
         self.assertEqual([k for k, _ in got], ["ADVISORY"])
@@ -400,7 +401,7 @@ class AuditWiringCase(unittest.TestCase):
                 self.subTest(develop=develop),
                 mock.patch.object(audit, "canonical_blob_sha", return_value="blob-main"),
                 mock.patch.object(audit, "git_blob_in_file_history", return_value=False),
-                mock.patch.object(audit, "develop_canonical_blob_sha", return_value=develop),
+                mock.patch.object(audit_develop, "blob_sha", return_value=develop),
             ):
                 got = audit._tree_file_findings("src/a", "dst/a", entries)
             self.assertEqual([k for k, _ in got], ["DRIFT"])
@@ -409,7 +410,7 @@ class AuditWiringCase(unittest.TestCase):
         with (
             mock.patch.object(audit, "canonical_current_text", return_value="main text\n"),
             mock.patch.object(audit, "git_file_history", return_value=["old text\n"]),
-            mock.patch.object(audit, "develop_canonical_text", return_value="develop text\n"),
+            mock.patch.object(audit_develop, "text", return_value="develop text\n"),
         ):
             got = audit.check_verbatim("f", "develop text\n", "src/f")
             unrelated = audit.check_verbatim("f", "edited text\n", "src/f")
@@ -420,10 +421,35 @@ class AuditWiringCase(unittest.TestCase):
         with (
             mock.patch.object(audit, "canonical_current_text", return_value="main text\n"),
             mock.patch.object(audit, "git_file_history", return_value=[]),
-            mock.patch.object(audit, "develop_canonical_text", return_value=None),
+            mock.patch.object(audit_develop, "text", return_value=None),
         ):
             got = audit.check_verbatim("f", "develop text\n", "src/f")
         self.assertEqual([k for k, _ in got], ["DRIFT"])
+
+    def test_the_develop_reader_parses_modes_and_failures(self) -> None:
+        def reply(code: int, out: str = "") -> mock.Mock:
+            return mock.Mock(returncode=code, stdout=out)
+
+        listings = {
+            "100644 blob abc123\tf": "abc123",
+            "120000 blob abc123\tf": None,
+            "040000 tree abc123\tf": None,
+            "": None,
+        }
+        for listing, expected in listings.items():
+            with self.subTest(listing=listing):
+                audit_develop.blob_sha.cache_clear()
+                with (
+                    mock.patch.object(audit_develop, "rev", return_value="tip"),
+                    mock.patch.object(audit_develop, "_git", return_value=reply(0, listing)),
+                ):
+                    self.assertEqual(audit_develop.blob_sha("root", "f"), expected)
+        audit_develop.rev.cache_clear()
+        with mock.patch.object(audit_develop, "_git", return_value=reply(1)):
+            self.assertIsNone(audit_develop.rev("root"))
+        audit_develop.text.cache_clear()
+        with mock.patch.object(audit_develop, "rev", return_value=None):
+            self.assertIsNone(audit_develop.text("root", "f"))
 
 
 if __name__ == "__main__":

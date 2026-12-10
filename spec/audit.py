@@ -33,6 +33,7 @@ from typing import Any
 
 import audit_contract
 import audit_dependabot
+import audit_develop
 import audit_environments
 import audit_pins
 import validate  # sibling, import-safe (its main is guarded)
@@ -93,18 +94,8 @@ SETTINGS_KEYS = [
 # The bypass_actors field is deliberately absent, since a bypass list is a per-repository decision configure.sh leaves alone.
 RULESET_SUBSET = ["name", "target", "enforcement", "conditions", "rules"]
 # Phrases that assert work is still outstanding, matched against a registry driftNote.
-PENDING_MARKERS = [
-    "pending",
-    "not yet",
-    "owed",
-    "todo",
-    "still",
-    "behind",
-    "missing",
-    "absent",
-    "planned",
-    "yet",
-]
+PENDING_MARKERS = ["pending", "not yet", "owed", "todo", "still", "behind", "missing", "absent"]
+PENDING_MARKERS += ["planned", "yet"]
 
 
 def load(rel):
@@ -1653,81 +1644,6 @@ def _hub_main_rev():
     return sha
 
 
-@functools.cache
-def _hub_develop_rev():
-    """The hub's `origin/develop` tip as a commit SHA, or None where it cannot be fetched or resolved.
-
-    A carry from a repo registered on develop only reads develop, so a copy ahead of `main` is no modification.
-    The tip alone is read, never develop's history, and a failure falls back to the `main`-only verdict.
-    """
-    fetch = subprocess.run(
-        ["git", "fetch", "-q", "origin", "develop"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if fetch.returncode != 0:
-        return None
-    resolved = subprocess.run(
-        ["git", "rev-parse", "FETCH_HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    return (resolved.stdout.strip() or None) if resolved.returncode == 0 else None
-
-
-@functools.cache
-def develop_canonical_blob_sha(path):
-    """The git blob identity of a regular file at the hub's develop tip, or None where it is unreadable or absent."""
-    rev = _hub_develop_rev()
-    if rev is None:
-        return None
-    result = subprocess.run(
-        ["git", "ls-tree", rev, "--", path],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        check=False,
-    )
-    entry = result.stdout.strip() if result.returncode == 0 else ""
-    if not entry:
-        return None
-    mode, _, sha = entry.partition("\t")[0].split()
-    return sha if mode in ("100644", "100755") else None
-
-
-@functools.cache
-def develop_canonical_text(path):
-    """The content of path at the hub's develop tip, or None where it is unreadable or absent."""
-    rev = _hub_develop_rev()
-    if rev is None:
-        return None
-    result = subprocess.run(
-        ["git", "show", f"{rev}:{path}"],
-        cwd=ROOT,
-        capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
-
-
-def develop_advisory(path):
-    """The ADVISORY finding for a carried file that matches the develop canonical ahead of `main`."""
-    return (
-        "ADVISORY",
-        f"{path} matches the hub develop canonical, ahead of main - it clears at the next hub promotion",
-    )
-
-
 def short_rev(rev):
     """The hub's abbreviated SHA for `rev`, or "unknown" where git cannot resolve it."""
     r = subprocess.run(
@@ -2059,11 +1975,11 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
                 f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
             )
         ]
-    develop_text = develop_canonical_text(canonical_rel)
+    develop_text = audit_develop.text(ROOT, canonical_rel)
     if develop_text is not None and extract is not None:
         develop_text = extract(develop_text)
     if develop_text is not None and content_hash(down_text) == content_hash(develop_text):
-        return [develop_advisory(label)]
+        return [audit_develop.advisory(label)]
     return [
         (
             "DRIFT",
@@ -2664,8 +2580,8 @@ def _tree_file_findings(source_path, target_path, entries):
         return [
             ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
         ]
-    if develop_canonical_blob_sha(source_path) == target_sha:
-        return [develop_advisory(target_path)]
+    if audit_develop.blob_sha(ROOT, source_path) == target_sha:
+        return [audit_develop.advisory(target_path)]
     return [
         (
             "DRIFT",
