@@ -23,8 +23,9 @@ CMD_APPLY_TAIL = (
     + "}\n"
 )
 FULL_APPLY_FAILED = "Configuration applied to owner/Example except for the secrets listed above, which were not set.\n"
-# Only the head of cmd_apply is lifted, up to the end of the secrets-only branch, and a closing brace is added.
-# The rest of the function carries escaped quotes that a Windows bash argument does not survive.
+# The head of cmd_apply is lifted up to the end of the secrets-only branch, and a closing brace is added.
+# The tail has its own lift above.
+# A lifted part must carry no escaped quote, which a Windows bash argument does not survive.
 CMD_APPLY_HEAD = (
     lift(r"^(cmd_apply\(\) \{\n[^\n]*\n.*?cmd_secrets_only\n        exit 0\n    fi\n)") + "}\n"
 )
