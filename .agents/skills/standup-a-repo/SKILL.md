@@ -98,19 +98,22 @@ maintainer can supply what section 0A lists.
    repo's type, reusing `catalog/snippets/workflows/` as the reference implementation rather than
    inventing a shape.
 
-8. **Secrets first, then settings and rulesets.** Before the standup pull request opens, run
+8. **Secrets first, then the pull request, then settings and rulesets.** STANDUP.md section 0B
+   step 5 sets this order. First, per STANDUP.md section 4, confirm the remote and the GitHub
+   repository agree, before any `configure.sh` run. Then run
    `repo-config/configure.sh apply "<owner>/<repo>" release --secrets-only` (substitute
-   `operational` for an operational repo) from the hub checkout this step names. It sets only the
+   `operational` for an operational repo) from the hub at `main`. Use the hub at `develop` instead
+   while the repo's registry entry has merged there but not yet reached `main`. It sets only the
    secrets, because the pull request's first CI run needs them (a Docker build's credential step
-   exits 1 without them). The full `apply` below re-applies them idempotently, and stays after the
-   first run so the required check exists before a ruleset binds it. Then, per STANDUP.md section 4, confirm the remote and the GitHub
-   repository agree before running anything else here. Then run
-   `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an
-   operational repo) from the hub at `main`. Use the hub at `develop` instead while the repo's
-   registry entry has merged there but not yet reached `main`. A non-zero exit there means drift
-   was found, not a command failure. Review what it reports. Where the repo is public, the first public-interaction limit follows `STANDUP.md` section 4's pilot-first rule. Then run the same command's `apply` subcommand, never from a hand-built or carried copy. It
+   exits 1 without them). Then open the standup pull request into `develop`. Once its first CI run
+   has reported the required check, run `repo-config/configure.sh check "<owner>/<repo>" release`
+   (substitute `operational` for an operational repo) from the same hub checkout. A non-zero exit
+   there means drift was found, not a command failure. Review what it reports. Where the repo is
+   public, the first public-interaction limit follows `STANDUP.md` section 4's pilot-first rule.
+   Then run the same command's `apply` subcommand, never from a hand-built or carried copy. It
    idempotently reconciles the repo to the full committed configuration regardless of what `check`
-   reported.
+   reported, the secrets included. It waits for that first run so the required check exists
+   before a ruleset binds it. The pull request then merges, squashed, and step 9 follows.
 
 9. **Verify with the audit.** STANDUP.md section 5: run `AUDIT.md` end to end. The repo is stood
    up only when it passes for its type, or a hub-committed `reports/<repo>/audit.md`

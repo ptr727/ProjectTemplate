@@ -13,6 +13,16 @@ from test_configure_archived import lift, run_bash
 
 CHECK_AGENT_POLICY = lift(r"^(check_agent_policy\(\) \{.*?\n\}\n)")
 CMD_SECRETS_ONLY = lift(r"^(cmd_secrets_only\(\) \{.*?\n\}\n)")
+APPLY_SECRETS = lift(r"^(apply_secrets\(\) \{.*?\n\}\n)")
+# The full apply's tail, from its secrets group to the end of cmd_apply, wrapped as a function of its own.
+CMD_APPLY_TAIL = (
+    "apply_tail() {\n"
+    + lift(
+        r"^(    # ----- Secrets, read from the host's ~/\.secrets/ and written last -----\n.*?\n)\}\n"
+    )
+    + "}\n"
+)
+FULL_APPLY_FAILED = "Configuration applied to owner/Example except for the secrets listed above, which were not set.\n"
 # Only the head of cmd_apply is lifted, up to the end of the secrets-only branch, and a closing brace is added.
 # The rest of the function carries escaped quotes that a Windows bash argument does not survive.
 CMD_APPLY_HEAD = (
@@ -68,7 +78,7 @@ HOME=/nonexistent
 load_secret_names() {{ echo load; }}
 plan_secrets() {{ echo "plan $1"; }}
 dry_run_secrets() {{ echo "dry $1"; exit 0; }}
-apply_secrets() {{ echo "apply $1"; }}
+apply_secrets() {{ echo "apply $1"; echo "summary $2"; }}
 {CMD_SECRETS_ONLY}cmd_secrets_only
 """
         result = run_bash(script)
@@ -96,6 +106,19 @@ apply_secrets() {{ echo "apply $1"; }}
         self.assertEqual(code, 1, out)
         self.assertNotIn("apply ", out)
 
+    def test_an_uncataloged_repo_ends_a_dry_run_non_zero_too(self) -> None:
+        code, out = self.run_secrets(registered="false", skip="", dry="true")
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("dry ", out)
+
+    def test_its_messages_are_its_own_rather_than_a_full_apply_s(self) -> None:
+        code, out = self.run_secrets(registered="true", skip="", dry="false")
+        self.assertEqual(code, 0, out)
+        self.assertIn("summary The secrets listed above were not set on owner/Example.", out)
+        self.assertNotIn("Configuration applied", out)
+        self.assertIn("apply owner/Example' where STANDUP.md section 4 places it.", out)
+        self.assertNotIn(" check", out)
+
     def test_the_run_touches_no_other_group(self) -> None:
         body = CMD_SECRETS_ONLY
         for group in (
@@ -120,6 +143,49 @@ apply_secrets() {{ echo "apply $1"; }}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("secrets-only-ran", result.stdout)
         self.assertNotIn("carried-on", result.stdout)
+
+
+class SecretsSummaryCase(unittest.TestCase):
+    """Each mode's failure line is its own, and a full apply's lines stay as they were."""
+
+    def run_tail(self, body: str, missing: str) -> tuple[int, str, str]:
+        script = f"""{STUBS}
+repo_arg=owner/Example
+secret_ready=""
+secret_missing="{missing}"
+secret_refused=""
+report_secret_problems() {{ echo "listed"; }}
+{APPLY_SECRETS}{body}"""
+        result = run_bash(script)
+        return result.returncode, result.stdout, result.stderr
+
+    def test_a_secrets_only_failure_says_only_that_the_secrets_were_not_set(self) -> None:
+        call = 'apply_secrets "$HOME/.secrets" "The secrets listed above were not set on $repo."'
+        self.assertIn(call, CMD_SECRETS_ONLY)
+        code, _, err = self.run_tail(f"HOME=/nonexistent\n{call}\n", "NAME")
+        self.assertEqual(code, 1)
+        self.assertEqual(err, "The secrets listed above were not set on owner/Example.\n")
+
+    def test_a_full_apply_failure_line_is_unchanged(self) -> None:
+        body = (
+            "workflow_held=false\nsecrets_registered=true\nsecret_names_skip=\n"
+            f"HOME=/nonexistent\n{CMD_APPLY_TAIL}apply_tail\n"
+        )
+        code, _, err = self.run_tail(body, "NAME")
+        self.assertEqual(code, 1)
+        self.assertEqual(err, FULL_APPLY_FAILED)
+
+    def test_a_full_apply_success_line_is_unchanged(self) -> None:
+        body = (
+            "workflow_held=false\nsecrets_registered=true\nsecret_names_skip=\n"
+            f"HOME=/nonexistent\n{CMD_APPLY_TAIL}apply_tail\n"
+        )
+        code, out, err = self.run_tail(body, "")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(
+            out,
+            r"Configuration applied to owner/Example\. Run '.*check owner/Example' to validate\.\n$",
+        )
 
 
 if __name__ == "__main__":
