@@ -147,6 +147,7 @@ SHORT_NAME_PINS = {
     "HolidayLights": "holidaylights",
     "Blog": "blog",
     "Employment": "employment",
+    "ImmichPeopleMerge": "immichpeoplemerge",
     "DiskSpeedTest": "diskspeedtest",
     "GEM-Echo-Server": "gemecho",
     "GoogleTo1Password": "google1password",
@@ -1377,7 +1378,9 @@ def fleet_owned_differences(item, canon_text, down_text):
     That is a leaf outside `repoOwnedKeys` held differently or lacked, an owned array lacking an entry,
     or a leaf added inside a canonical object.
     That last can switch a fleet check off.
-    A top-level key the copy adds, and a value at an owned key, are the repository's own.
+    A top-level key the copy adds, and a scalar value at an owned scalar key, are the repository's own.
+    An owned scalar key the copy lacks, or holds as an array, an object, or null, is reported.
+    The repository then states no value of its own.
     A leaf the canonical drops from an object it keeps reads as an added leaf.
     """
     owned = item.get("repoOwnedKeys")
@@ -1401,7 +1404,10 @@ def fleet_owned_differences(item, canon_text, down_text):
         mine = held.get(k)
         if k in owned:
             have = {key(e) for e in mine} if isinstance(mine, list) else set()
-            trails = isinstance(v, list) and any(key(e) not in have for e in v)
+            if isinstance(v, list):
+                trails = any(key(e) not in have for e in v)
+            else:
+                trails = not isinstance(mine, (str, int, float, bool))
         else:
             trails = k not in held or key(mine) != key(v)
         if trails:

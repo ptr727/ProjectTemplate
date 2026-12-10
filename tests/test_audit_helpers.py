@@ -3490,7 +3490,11 @@ class IntentAdvisoryCase(unittest.TestCase):
                 None,
             ),
             ("not JSON", "{", trailing),
-            ("not an object", "[]", rolled),
+            (
+                "not an object",
+                "[]",
+                ("snip/global.json", dates, ["sdk.version", "sdk.rollForward"]),
+            ),
         ]
         for label, down, want in cases:
             with self.subTest(label), self.patched({"snip/global.json": canon}):
@@ -3506,6 +3510,21 @@ class IntentAdvisoryCase(unittest.TestCase):
                 '{"sdk": {"version": "11.0.100", "allowPrerelease": 0, "paths": [1]}}',
                 ["sdk.allowPrerelease", "sdk.paths"],
             ),
+        ]
+        for down, want in cases:
+            with self.subTest(down=down):
+                self.assertEqual(audit.fleet_owned_differences(unit, canon, down), want)
+
+    def test_an_owned_scalar_the_copy_lacks_is_reported(self) -> None:
+        """A global.json with no sdk.version selects no line, so the audit names that leaf."""
+        unit = {"repoOwnedKeys": ["sdk.version"]}
+        canon = '{"sdk": {"version": "10.0.100", "rollForward": "latestFeature"}}'
+        cases = [
+            ('{"sdk": {"version": "9.0.100", "rollForward": "latestFeature"}}', []),
+            ('{"sdk": {"rollForward": "latestFeature"}}', ["sdk.version"]),
+            ('{"test": {"runner": "x"}}', ["sdk.version", "sdk.rollForward"]),
+            ('{"sdk": {"version": ["9.0.100"], "rollForward": "latestFeature"}}', ["sdk.version"]),
+            ('{"sdk": {"version": null, "rollForward": "latestFeature"}}', ["sdk.version"]),
         ]
         for down, want in cases:
             with self.subTest(down=down):
@@ -3539,7 +3558,7 @@ class IntentAdvisoryCase(unittest.TestCase):
             (
                 "an added leaf under an owned key",
                 '{"sdk": {"version": {"min": 1}}, "Disable": {"Charset": false}, "skip": ["a"]}',
-                [],
+                ["sdk.version"],
             ),
             (
                 "a nested object added inside a canonical object",

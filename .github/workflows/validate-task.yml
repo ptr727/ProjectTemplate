@@ -23,12 +23,12 @@ on:
         default: ''
       # Built into the unit-test matrix by the test-matrix job, and read raw by its python-versions check and the lint job's Resolve lint Python version step.
       python-versions:
-        description: JSON array of the Python versions the pytest leg runs under, one leg per entry, for example ["3.13", "3.14"]. With test-matrix or test-matrix-file set, only the first entry is used, as the fallback interpreter. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty runs the one line the caller's root .python-version selects, or the hub's fallback line, with a warning, where it carries none.
+        description: JSON array of the Python versions the pytest leg runs under, one leg per entry, for example ["3.13", "3.14"]. With test-matrix or test-matrix-file set, only the first entry is used, as the fallback interpreter. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty runs the one line the caller's root .python-version selects. Whatever this input holds, the lint job fails a caller with Python directories and no root .python-version.
         required: false
         type: string
         default: ''
       dotnet-versions:
-        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. A leg runs only the tracked *Tests*.csproj projects declaring netX.Y in their TargetFramework or TargetFrameworks, skips and names the others, and fails where no test project declares its line. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, or the hub's fallback line where it carries none.
+        description: JSON array of the X.Y .NET lines a multi-targeted caller's projects build, one per target framework, for example ["11.0", "10.0"]. The first entry is the line the root global.json selects, which builds every target framework, and a first entry differing from it fails the run. Every listed line is installed in each .NET leg, and each entry is its own Unit test job (.NET X.Y) leg running dotnet test --framework netX.Y under that line's runtime. A leg runs only the tracked *Tests*.csproj projects declaring netX.Y in their TargetFramework or TargetFrameworks, skips and names the others, and fails where no test project declares its line. Quote each entry, since an unquoted one is a JSON number rather than a line. Empty installs the one line global.json selects, and the lint job fails a caller carrying none where a .csproj exists.
         required: false
         type: string
         default: ''
@@ -81,13 +81,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The lint job warns of a fallback line, so this job selects it without repeating the warning.
+      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
       - name: Select Python version step
         id: python-version
         if: ${{ inputs.python-versions == '' }}
         uses: $/.github/actions/python-version
         with:
-          warn: 'false'
+          require: 'false'
 
       # The action validates the input and reports the lines the .NET legs run, installing nothing here.
       - name: Validate dotnet-versions input step
@@ -356,12 +356,13 @@ jobs:
 
       # Language lint by tree detection: a caller carries a language marker file or it does not.
       # Python is the one exception, gated in the directories the python-directories input declares.
-      # The caller's global.json selects the SDK line, or the dotnet-sdk action's fallback line where it carries none yet.
+      # The caller's global.json selects the SDK line, and a caller with a .csproj and no selector fails here.
       - name: Setup .NET SDK step
         if: hashFiles('**/*.csproj') != ''
         uses: $/.github/actions/dotnet-sdk
         with:
           versions: ${{ inputs.dotnet-versions }}
+          require: 'true'
 
       - name: Restore dotnet tools step
         if: >-
@@ -419,7 +420,7 @@ jobs:
         if: steps.python.outputs.any == 'true'
         uses: $/.github/actions/python-version
         with:
-          warn: ${{ inputs.python-versions == '' }}
+          require: 'true'
 
       # The job's Python steps run under the first interpreter the caller names or selects, so a uv.lock whose floor is above the default still syncs.
       # Read here rather than through fromJSON, which would fail this job on a malformed input with no cause named.
@@ -1067,7 +1068,7 @@ jobs:
         if: hashFiles('**/*Tests*.csproj') != '' && hashFiles('.github/actions/pre-test/action.yml') != ''
         uses: ./.github/actions/pre-test
 
-      # The caller's global.json selects the SDK line, or the dotnet-sdk action's fallback line where it carries none yet.
+      # The lint job fails a caller with no selector, so this step's fallback never decides a passing run.
       - name: Setup .NET SDK step
         if: hashFiles('**/*Tests*.csproj') != ''
         uses: $/.github/actions/dotnet-sdk

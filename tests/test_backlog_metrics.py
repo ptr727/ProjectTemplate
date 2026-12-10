@@ -433,6 +433,17 @@ class RunGhTests(unittest.TestCase):
         ):
             bm.run_gh(["x"])
 
+    def test_a_transport_reset_is_read_again(self) -> None:
+        reset = (1, "", "stream error: stream ID 1; CANCEL; received from peer")
+        with (
+            unittest.mock.patch.object(
+                bm, "run_subprocess", side_effect=[reset, (0, "[1]", "")]
+            ) as run,
+            unittest.mock.patch("time.sleep") as sleep,
+        ):
+            self.assertEqual(bm.run_gh(["x"]), [1])
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+
     def test_non_json_output_raises(self) -> None:
         with (
             unittest.mock.patch.object(bm, "run_subprocess", return_value=(0, "not json", "")),

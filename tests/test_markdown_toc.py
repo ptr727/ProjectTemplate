@@ -694,6 +694,41 @@ class TestWorkspaceFragments(unittest.TestCase):
             if applies_to != "*":
                 self.assertTrue(set(applies_to) <= set(types["types"]), name)
 
+    def test_a_repo_with_no_root_workspace_gets_the_workspace_letter(self) -> None:
+        run = unittest.mock.Mock(
+            sel={"docs"}, workspace_names=[], tree={"README.md", "src/a.code-workspace"}
+        )
+        got = self.md.workspace_fragment_run_findings(run, None, self.audit.applies, lambda p: "{}")
+        self.assertEqual([("LETTER", self.md.MISSING_WORKSPACE)], got)
+        self.assertTrue(self.md.MISSING_WORKSPACE.startswith("workspace: "))
+
+    def test_the_root_listing_counts_files_and_not_directories(self) -> None:
+        listing = [
+            {"name": "A.code-workspace", "type": "file"},
+            {"name": "B.code-workspace", "type": "dir"},
+            {"name": "C.md", "type": "file"},
+        ]
+        run = unittest.mock.Mock(spec=["slug", "ref"], slug="o/r", ref="main")
+        self.assertEqual(
+            ["A.code-workspace"], self.md.root_workspaces(run, lambda *a, **k: listing)
+        )
+
+    def test_an_unreadable_tree_emits_no_missing_workspace_letter(self) -> None:
+        run = unittest.mock.Mock(sel={"docs"}, workspace_names=[], tree=None)
+        self.assertEqual(
+            [],
+            self.md.workspace_fragment_run_findings(run, None, self.audit.applies, lambda p: "{}"),
+        )
+
+    def test_a_tree_holding_a_root_workspace_emits_no_letter_even_if_the_listing_missed_it(
+        self,
+    ) -> None:
+        run = unittest.mock.Mock(sel={"docs"}, workspace_names=[], tree={"Example.code-workspace"})
+        self.assertEqual(
+            [],
+            self.md.workspace_fragment_run_findings(run, None, self.audit.applies, lambda p: "{}"),
+        )
+
     def test_the_hub_workspace_conforms_for_the_hub_types(self) -> None:
         registry = json.loads((REPO / "registry" / "repos.json").read_text(encoding="utf-8"))
         entry = next(e for e in registry["repos"] if e["name"] == "ProjectTemplate")
