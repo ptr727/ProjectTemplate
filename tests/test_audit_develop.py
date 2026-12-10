@@ -67,7 +67,9 @@ class DevelopCase(unittest.TestCase):
 
     @staticmethod
     def git(cwd: pathlib.Path, *args: str) -> str:
-        done = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+        done = subprocess.run(
+            ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8"
+        )
         return done.stdout.strip()
 
     def write(self, root: pathlib.Path, rel: str, text: str) -> None:
