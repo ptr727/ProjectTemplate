@@ -897,7 +897,7 @@ def gh(path, ok404=False) -> Any:
     The run is scripts/gh_graphql.py's, which pins the host to github.com, where the registry names every repository.
     """
     transport = validate.scripts_module("gh_graphql")
-    code, out, err = transport.run_subprocess(["gh", "api", path])
+    code, out, err = transport.run_read(["gh", "api", path])
     if code != 0:
         status = transport.HTTP_STATUS.search(err)
         if ok404 and status is not None and status.group(1) == "404":

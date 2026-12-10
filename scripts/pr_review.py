@@ -247,6 +247,7 @@ import functools
 import io
 import itertools
 import json
+import operator
 import os
 import re
 import signal
@@ -1366,12 +1367,9 @@ def answer_thread(target: dict, body: str, resolve: bool) -> int:
 
 
 def gh_rest(path: str, jq: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
-    """One REST read, returned whole so the caller can tell an absent object from an unread one.
+    """One GET, returned whole so a 404 is an answer, and read again on a failure `transport_failed` names.
 
-    Unlike `gh_graphql` this does not raise on a non-zero exit, since a 404 is an answer. Every
-    path passed in is a GET. `raw` is for a job log, which `gh` 2.97 and later refuse to print
-    without `--allow-escape-sequences`. The flag is therefore passed only where
-    `gh_takes_escape_flag` says so.
+    `raw` is a job log, which newer `gh` prints only with `--allow-escape-sequences`.
     """
     argv = ["gh", "api", path] + (["--jq", jq] if jq else [])
     if raw and gh_takes_escape_flag():
@@ -1386,9 +1384,13 @@ def gh_takes_escape_flag() -> bool:
 
 
 def _gh_run(argv: list[str], raw: bool) -> subprocess.CompletedProcess:
-    """Run one `gh` read, a log decoded leniently since its bytes are the runner's own."""
-    errors = "replace" if raw else "strict"
-    return _run(argv, 30, "gh could not be run", text=True, encoding="utf-8", errors=errors)
+    """Run one `gh` read, again after a failure `transport_failed` names, a log decoded leniently as the runner's own."""
+    kw = {"text": True, "encoding": "utf-8", "errors": "replace" if raw else "strict"}
+    pick = operator.attrgetter("returncode", "stdout", "stderr")
+    code, out, err = shared.run_read(
+        argv, run=lambda c: pick(_run(c, 30, "gh could not be run", **kw))
+    )
+    return subprocess.CompletedProcess(argv, code, out, err)
 
 
 def answered_absent(proc: subprocess.CompletedProcess) -> bool:
