@@ -856,26 +856,9 @@ def canonical_blob_sha(path):
     Raises OSError where path is absent from that commit or is not a regular file there.
     """
     rev = _hub_main_rev()
-    # Read via git ls-tree, not git rev-parse <rev>:<path>.
-    # The latter resolves a directory to a tree object id just as readily as a file to a blob one.
-    # That silently breaks the regular-file promise above.
-    result = subprocess.run(
-        ["git", "ls-tree", rev, "--", path],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        check=False,
-    )
-    if result.returncode != 0:
-        raise OSError(f"{path} is unreadable from the hub's main at {rev}: {result.stderr.strip()}")
-    entry = result.stdout.strip()
-    if not entry:
-        raise OSError(f"{path} is absent from the hub's main at {rev}")
-    mode, _, sha = entry.partition("\t")[0].split()
-    if mode not in ("100644", "100755"):
-        raise OSError(f"{path} is not a regular file at {rev} (mode {mode})")
+    sha, why = audit_develop.tree_blob(ROOT, rev, path)
+    if sha is None:
+        raise OSError(f"{path} is {why} at the hub's main {rev}")
     return sha
 
 
@@ -1610,27 +1593,7 @@ def _require_full_history(root):
 @functools.cache
 def _hub_main_fetch():
     """`(sha, error)` for the hub's own `main`, fetched fresh from `origin` once per run."""
-    fetch = subprocess.run(
-        ["git", "fetch", "-q", "origin", "main"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if fetch.returncode != 0:
-        return None, f"git fetch origin main failed in {ROOT}: {fetch.stderr.strip()}"
-    resolved = subprocess.run(
-        ["git", "rev-parse", "FETCH_HEAD"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if resolved.returncode != 0 or not resolved.stdout.strip():
-        return None, f"git rev-parse FETCH_HEAD failed in {ROOT}: {resolved.stderr.strip()}"
-    return resolved.stdout.strip(), None
+    return audit_develop.fetch(ROOT, "main")
 
 
 def _hub_main_rev():
@@ -1679,6 +1642,7 @@ def hub_stamp():
     """The run stamp's hub field, `hub_head()`, then `| main <sha>` where `_hub_main_rev()` differs from it.
 
     The canonicals, their history, and the tracked paths come from `main`, and every other read comes from the working tree.
+    A carried copy equal to the hub's develop tip instead is an advisory, so the stamp names no develop commit.
     """
     head = hub_head()
     try:
@@ -1945,11 +1909,22 @@ def intent_findings(entry, ground, trails):
     return out
 
 
+def _develop_matches(canonical_rel, text, extract=None):
+    """True where text, already reduced to its region, equals the develop tip's canonical or that canonical's region."""
+    develop_text = audit_develop.text(ROOT, canonical_rel)
+    if develop_text is not None and extract is not None:
+        develop_text = extract(develop_text)
+    return None not in (text, develop_text) and content_hash(text) == content_hash(develop_text)
+
+
 def check_verbatim(label, down_text, canonical_rel, extract=None):
     """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch."""
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
     canon_text = canonical_current_text(canonical_rel)
     if canon_text is None:
+        mine = down_text if extract is None else extract(down_text)
+        if _develop_matches(canonical_rel, mine, extract):
+            return [audit_develop.advisory(label)]
         return [
             (
                 "DRIFT",
@@ -1975,10 +1950,7 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
                 f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
             )
         ]
-    develop_text = audit_develop.text(ROOT, canonical_rel)
-    if develop_text is not None and extract is not None:
-        develop_text = extract(develop_text)
-    if develop_text is not None and content_hash(down_text) == content_hash(develop_text):
+    if _develop_matches(canonical_rel, down_text, extract):
         return [audit_develop.advisory(label)]
     return [
         (
@@ -2546,16 +2518,25 @@ def check_tree_verbatim(run):
             if path.startswith(target_root + "/")
         }
         for relative in sorted(set(source_files) - set(target_files)):
-            findings.append(("LETTER", f"tree: {target_root}/{relative} is absent on {run.ground}"))
+            shown = f"{target_root}/{relative}"
+            if audit_develop.absent(ROOT, source_files[relative]):
+                findings.append(audit_develop.removed_advisory(shown))
+            else:
+                findings.append(("LETTER", f"tree: {shown} is absent on {run.ground}"))
         for relative in sorted(set(source_files) & set(target_files)):
             findings.extend(
                 _tree_file_findings(source_files[relative], target_files[relative], run.entries)
             )
         if declaration.get("prune"):
             for relative in sorted(set(target_files) - set(source_files)):
-                findings.append(
-                    ("DRIFT", f"tree: {target_root}/{relative} is extra under a pruned target")
-                )
+                blob = run.entries[target_files[relative]]
+                source = f"{declaration['source'].rstrip('/')}/{relative}"
+                if blob and audit_develop.blob_sha(ROOT, source) == blob:
+                    findings.append(audit_develop.added_advisory(target_files[relative]))
+                else:
+                    findings.append(
+                        ("DRIFT", f"tree: {target_root}/{relative} is extra under a pruned target")
+                    )
     return findings
 
 
@@ -2783,11 +2764,12 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
     name = entry["name"]
     types = ", ".join(declared_types(entry)) or "untyped"
     stamp = f"{ground}@{audited_sha[:7]}" if audited_sha else ground
-    owned = [t for k, t in findings if k == "LETTER" and t.startswith("markdown:")]
+    in_place = ("markdown:", "readme:")
+    owned = [t for k, t in findings if k == "LETTER" and t.startswith(in_place)]
     blocking = [
         (k, t)
         for k, t in findings
-        if k in ("DEFECT", "LETTER") and not (k == "LETTER" and t.startswith("markdown:"))
+        if k in ("DEFECT", "LETTER") and not (k == "LETTER" and t.startswith(in_place))
     ]
     drift = [t for k, t in findings if k == "DRIFT"] + owned
     errors = [t for k, t in findings if k == "ERROR"]
@@ -2829,8 +2811,8 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
             "`delete this repo's` is the opposite remedy, so the copy here is deleted once its ledger reason is "
             "read, and the hub's copy is reached instead only where the item says the hub hosts it. Any other "
             "`hub-only:` item is triaged per AUDIT.md before anything is deleted. A genuinely repo-specific "
-            "difference is judged by meaning per AUDIT.md. A `markdown:` item is a repo-owned Markdown or workspace "
-            "letter fixed in place, with nothing to re-vendor."
+            "difference is judged by meaning per AUDIT.md. A `markdown:` or `readme:` item is a repo-owned README, "
+            "Markdown, or workspace letter fixed in place, with nothing to re-vendor."
         )
         w("")
         for t in drift:

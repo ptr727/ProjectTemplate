@@ -371,7 +371,13 @@ class AuditWiringCase(unittest.TestCase):
         self.assertLess(body.index("- **DEFECT** d"), converge)
         self.assertGreater(body.index("- markdown: a heading"), converge)
         self.assertNotIn("**LETTER** markdown:", body)
-        self.assertIn("A `markdown:` item is a repo-owned", body)
+        self.assertIn("A `markdown:` or `readme:` item is a repo-owned", body)
+
+    def test_a_readme_letter_converges_with_the_markdown_ones(self) -> None:
+        found = [("LETTER", "readme: no section"), ("LETTER", "markdown: a heading")]
+        _, body = audit.render_issue({"name": "Widget"}, found, "main", "c0ffee", "now", "hub")
+        self.assertNotIn("## Must fix", body)
+        self.assertGreater(body.index("- readme: no section"), body.index("## Converge"))
 
     def test_pending_markers_include_planned_and_yet(self) -> None:
         for word in ("planned", "yet"):
