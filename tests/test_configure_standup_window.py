@@ -13,7 +13,11 @@ from test_configure_archived import lift, run_bash
 
 CHECK_AGENT_POLICY = lift(r"^(check_agent_policy\(\) \{.*?\n\}\n)")
 CMD_SECRETS_ONLY = lift(r"^(cmd_secrets_only\(\) \{.*?\n\}\n)")
-CMD_APPLY = lift(r"^(cmd_apply\(\) \{.*?\n\}\n)")
+# Only the head of cmd_apply is lifted, up to the end of the secrets-only branch, and a closing brace is added.
+# The rest of the function carries escaped quotes that a Windows bash argument does not survive.
+CMD_APPLY_HEAD = (
+    lift(r"^(cmd_apply\(\) \{\n[^\n]*\n.*?cmd_secrets_only\n        exit 0\n    fi\n)") + "}\n"
+)
 
 STUBS = """
 repo=owner/Example
@@ -110,7 +114,7 @@ apply_secrets() {{ echo "apply $1"; }}
         """The lifted cmd_apply, with no payload variable set, would fail on the first group if it carried on."""
         script = (
             "secrets_only=true\ncmd_secrets_only() { echo secrets-only-ran; }\n"
-            f"{CMD_APPLY}cmd_apply\necho carried-on\n"
+            f"{CMD_APPLY_HEAD}cmd_apply\necho carried-on\n"
         )
         result = run_bash(script)
         self.assertEqual(result.returncode, 0, result.stderr)
