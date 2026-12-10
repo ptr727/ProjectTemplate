@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import unittest
 
-from test_configure_archived import CONFIGURE, lift, run_bash
+from test_configure_archived import lift, run_bash
 
 CHECK_AGENT_POLICY = lift(r"^(check_agent_policy\(\) \{.*?\n\}\n)")
 CMD_SECRETS_ONLY = lift(r"^(cmd_secrets_only\(\) \{.*?\n\}\n)")
+CMD_APPLY = lift(r"^(cmd_apply\(\) \{.*?\n\}\n)")
 
 STUBS = """
 repo=owner/Example
@@ -105,11 +106,16 @@ apply_secrets() {{ echo "apply $1"; }}
         ):
             self.assertNotIn(group, body)
 
-    def test_apply_dispatches_to_it_before_any_other_group(self) -> None:
-        text = CONFIGURE.read_text(encoding="utf-8")
-        body = text.split("cmd_apply() {\n", 1)[1].split("\n}\n", 1)[0]
-        self.assertLess(body.index("cmd_secrets_only"), body.index("Required payload"))
-        self.assertLess(body.index('"$secrets_only" = true'), body.index("cmd_secrets_only"))
+    def test_apply_dispatches_to_it_and_stops_before_any_other_group(self) -> None:
+        """The lifted cmd_apply, with no payload variable set, would fail on the first group if it carried on."""
+        script = (
+            "secrets_only=true\ncmd_secrets_only() { echo secrets-only-ran; }\n"
+            f"{CMD_APPLY}cmd_apply\necho carried-on\n"
+        )
+        result = run_bash(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("secrets-only-ran", result.stdout)
+        self.assertNotIn("carried-on", result.stdout)
 
 
 if __name__ == "__main__":

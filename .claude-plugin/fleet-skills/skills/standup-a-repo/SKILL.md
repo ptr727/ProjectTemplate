@@ -117,8 +117,9 @@ maintainer can supply what section 0A lists.
    plus an issue tracks its residual deltas. `AUDIT.md` section 8 defines `<repo>` there.
    The report lands through a hub pull request of its own into `develop`. That pull request also
    rewrites each `Planned:` `driftNote` in the entry to the present tense, or removes it. The
-   audit flags `planned` and `yet` there as pending work. Before the first promotion, verify with
-   `spec/audit.py --branch develop` and `configure.sh check ... --ref develop`. A carried file
+   audit flags `planned` and `yet` there as pending work. Once the standup pull request has merged
+   into `develop` and before the first promotion, verify with `spec/audit.py --branch develop` and
+   `repo-config/configure.sh check "<owner>/<repo>" release --ref develop`. A carried file
    matching the hub's `develop` but not `main` is an advisory that clears at the next hub promotion.
 
 ## Onboarding a new repo type
