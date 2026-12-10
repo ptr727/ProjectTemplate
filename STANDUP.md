@@ -220,7 +220,7 @@ A caller stub copied from a snippet carries that snippet's minimum known-good hu
 
 ## 4. Apply Settings, Rulesets, and Secrets
 
-**Read the remote and the repository before the first `configure.sh` run**. That run is the secrets-only one in section 0B step 5, so that step runs this read before it. That is because `configure.sh` is the first command reading the repository itself, where section 2 reads only `origin` and its `develop` branch. The commands follow:
+**Read the remote and the repository before the first `configure.sh` run**. In a standup following section 0B step 5, that run is the secrets-only one, so that step runs this read before it. That is because `configure.sh` is the first command reading the repository itself, where section 2 reads only `origin` and its `develop` branch. The commands follow:
 
 ```shell
 git remote get-url origin                                 # expect a URL, not an error
