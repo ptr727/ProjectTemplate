@@ -91,7 +91,7 @@ After the first commit, confirm it took with `git log -1 --format='%G? author=%a
 2. **Create `develop` from `main`**, also carrying nothing, so the two start level.
 3. **Create the first feature branch from `develop`** and run each target-repository step below on it, through section 3.
 4. **Push `main` and `develop` to the new repository before section 2**, as the paragraph after the block says. Section 4 applies its configuration while the standup pull request is still open, in the order step 5 sets, with no branch of its own.
-5. **Once section 3 is done, open a normal pull request into `develop`**, and let it squash like any other change. The steps around it run in this order:
+5. **Once section 3 is done, run these steps in this order.** The standup lands as a normal pull request into `develop`, opened at the third, and squashes like any other change.
    1. Run section 4's read of the remote and the repository, and its comparison of the two.
    2. Run `repo-config/configure.sh apply "<owner>/<repo>" release --secrets-only` (substitute `operational` for an operational repo) from the hub checkout section 4 names. That is `main`, or `develop` while the entry is unpromoted. It sets only the repository's secrets from `~/.secrets/` and writes nothing else. The pull request's first CI run needs them. A Docker build's credential step exits 1 without them.
    3. Open the pull request into `develop`.
