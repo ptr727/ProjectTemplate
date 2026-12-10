@@ -58,7 +58,7 @@ Every name whose file is readable is written on every run to each store that nee
 
 `apply --secrets-only` runs only the secrets group, so it writes no settings, labels, rulesets, project link, or policy files. It reads the registry and the `~/.secrets/` files, and it applies every refusal described here as a full `apply` does. `--dry-run` previews it the same way. A standup runs it before the first pull request opens, because that run's CI needs the secrets. The option is valid only with `apply`, and it is refused together with `--checkout` or `--lower-workflow-token`.
 
-`check --ref <branch>` reads the agent policy files from that branch instead of the repository's default branch. It is valid only with `check`. Secret names still come from the registry's ground branch, and the settings, rulesets, and secret stores are not branch-scoped.
+`check --ref "<branch>"` reads the agent policy files from that branch instead of the repository's default branch. It is valid only with `check`. Secret names still come from the registry's ground branch, and the settings, rulesets, and secret stores are not branch-scoped.
 
 `apply --dry-run` runs the whole pre-flight and prints, per store, each name with its scope and file, then the missing and refused lists. It writes nothing and prints no value. Only the secrets group has a dry run, so the other groups are not previewed.
 

@@ -1717,7 +1717,7 @@ check_environments() {
     note "deployment environments not declared by the registry: ${extra:-none} (reported, not asserted)"
 }
 
-check_agent_policy() { # the repo's default branch must carry the files the registry renders
+check_agent_policy() { # the branch read, the default branch or the --ref branch, must carry the files the registry renders
     local branch
     if ! command -v uv >/dev/null 2>&1; then
         fail "uv not found, so the agent policy files were not checked ($agent_policy runs under uv)"
