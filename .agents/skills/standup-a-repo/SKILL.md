@@ -109,7 +109,7 @@ maintainer can supply what section 0A lists.
    run to report the required check. Then run `repo-config/configure.sh apply "<owner>/<repo>" release`
    (substitute `operational` for an operational repo) from the same hub checkout. Never run it
    from a hand-built or carried copy. It idempotently reconciles the repo to the full committed
-   configuration, the secrets included. It waits for that first run so the required check exists
+   configuration, the secrets included. It runs after that first run so the required check exists
    before a ruleset binds it. Where the repo is public, the first public-interaction limit follows
    `STANDUP.md` section 4's pilot-first rule. Then run the same command's `check` subcommand. A
    non-zero exit there means drift was found, not a command failure. Review what it reports. It
