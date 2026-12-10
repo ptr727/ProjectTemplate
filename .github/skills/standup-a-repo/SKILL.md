@@ -105,15 +105,17 @@ maintainer can supply what section 0A lists.
    `operational` for an operational repo) from the hub at `main`. Use the hub at `develop` instead
    while the repo's registry entry has merged there but not yet reached `main`. It sets only the
    secrets, because the pull request's first CI run needs them (a Docker build's credential step
-   exits 1 without them). Then open the standup pull request into `develop`. Once its first CI run
-   has reported the required check, run `repo-config/configure.sh check "<owner>/<repo>" release`
-   (substitute `operational` for an operational repo) from the same hub checkout. A non-zero exit
-   there means drift was found, not a command failure. Review what it reports. Where the repo is
-   public, the first public-interaction limit follows `STANDUP.md` section 4's pilot-first rule.
-   Then run the same command's `apply` subcommand, never from a hand-built or carried copy. It
-   idempotently reconciles the repo to the full committed configuration regardless of what `check`
-   reported, the secrets included. It waits for that first run so the required check exists
-   before a ruleset binds it. The pull request then merges, squashed, and step 9 follows.
+   exits 1 without them). Then open the standup pull request into `develop`. Wait for its first CI
+   run to report the required check. Then run `repo-config/configure.sh apply "<owner>/<repo>" release`
+   (substitute `operational` for an operational repo) from the same hub checkout. Never run it
+   from a hand-built or carried copy. It idempotently reconciles the repo to the full committed
+   configuration, the secrets included. It waits for that first run so the required check exists
+   before a ruleset binds it. Where the repo is public, the first public-interaction limit follows
+   `STANDUP.md` section 4's pilot-first rule. Then run the same command's `check` subcommand. A
+   non-zero exit there means drift was found, not a command failure. Review what it reports. It
+   reads the agent policy files from `main`. That branch holds only the empty root commit until the
+   first promotion, so it reports them as missing here. Step 9's `check --ref develop` is the one that
+   must pass. The pull request then merges, squashed, and step 9 follows.
 
 9. **Verify with the audit.** STANDUP.md section 5: run `AUDIT.md` end to end. The repo is stood
    up only when it passes for its type, or a hub-committed `reports/<repo>/audit.md`

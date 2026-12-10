@@ -1785,7 +1785,7 @@ cmd_check() {
 
 # Run only the secrets group of cmd_apply, with the same registry gate, plan, refusals, and dry run, and write nothing else.
 # It plans before the first write exactly as cmd_apply does, and apply_secrets ends the run non-zero when a name is missing or refused.
-# An entry that is not cataloged ends a dry run and a real run alike non-zero, since either is a run that sets nothing.
+# An excluded or backlog entry ends a dry run and a real run alike non-zero, since either is a run that sets nothing.
 cmd_secrets_only() {
     if [ "$secrets_registered" != true ]; then
         echo "Secrets are provisioned only for a cataloged registry entry, and $secrets_skip_reason, so there is nothing to set." >&2
@@ -1807,7 +1807,7 @@ cmd_secrets_only() {
     fi
     echo "Applying the secrets only to $repo (model: $model)"
     apply_secrets "$HOME/.secrets" "The secrets listed above were not set on $repo."
-    # A check fails until the full apply has run, so the line names that apply rather than check.
+    # In a standup a check fails at this point, so the line names the full apply rather than check.
     echo "Secrets applied to $repo, and no other group ran. Run the full '$0 apply${repo_arg:+ $repo}' where STANDUP.md section 4 places it."
 }
 
