@@ -3,7 +3,7 @@ description: >-
   Select the Python line the caller's root .python-version names as X.Y.
   CI then follows the repository's own line, whether or not it is the fleet default.
   A caller carrying no such file fails the step where require is true, which the lint job and the default build-pypi leaf pass.
-  So a PyPI build with no root .python-version fails at this step.
+  So the default build-pypi leaf fails a PyPI build with no root .python-version at this step.
   Where require is false the step selects the fallback line it names, which the hub's tests hold to the Python devcontainer snippet's line.
   A file naming no X.Y line fails the step, rather than run CI on a line the file does not name.
 
