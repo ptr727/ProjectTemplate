@@ -245,7 +245,7 @@ READ_SUBCOMMANDS = frozenset({"view", "list", "status"})
 
 
 def is_read(argv: list[str]) -> bool:
-    """Whether `argv` is a read, which is the only kind `run_gh` runs again after a transport failure.
+    """Whether `argv` is a read, the only kind `run_gh` runs again after a failure `transport_failed` names.
 
     A read is a `view`, `list`, or `status` subcommand, or a GraphQL query sent through `gh api`.
     Anything else is a write or unknown, so it runs once. A write whose connection reset may
@@ -260,7 +260,7 @@ def is_read(argv: list[str]) -> bool:
 def run_gh(argv: list[str]) -> str:
     """Run one `gh` command and return its stdout, raising rather than reporting a blank.
 
-    A read, per `is_read`, goes through `graphql.run_read` and is read again after a transport failure.
+    A read, per `is_read`, goes through `graphql.run_read` and is read again after a failure `transport_failed` names.
 
     The run is `graphql.run_subprocess`, which decodes UTF-8 whatever the platform's locale is and
     pins the host to github.com, where every repository a handoff names lives.

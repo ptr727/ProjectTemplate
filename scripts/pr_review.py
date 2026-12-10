@@ -1367,7 +1367,7 @@ def answer_thread(target: dict, body: str, resolve: bool) -> int:
 
 
 def gh_rest(path: str, jq: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
-    """One GET, returned whole so a 404 is an answer, and read again on a transport failure.
+    """One GET, returned whole so a 404 is an answer, and read again on a failure `transport_failed` names.
 
     `raw` is a job log, which newer `gh` prints only with `--allow-escape-sequences`.
     """

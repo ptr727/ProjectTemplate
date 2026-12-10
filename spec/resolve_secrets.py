@@ -178,7 +178,7 @@ def read_tree(slug: str, branch: str) -> ListedTree:
 def gh_run(command: list[str], slug: str) -> str:
     """The stdout of a read-only gh call on github.com, raising with the repo named on any failure.
 
-    The read helper is the one scripts/gh_graphql.py gives the other scripts reading through gh. It pins the host and reads again after a transport failure.
+    The read helper is the one scripts/gh_graphql.py gives the other scripts reading through gh. It pins the host and reads again after a failure `transport_failed` names.
     Its refusal to run gh at all, such as no gh on PATH, becomes the same loud failure as a failed read.
     """
     module = gh_graphql_module()
