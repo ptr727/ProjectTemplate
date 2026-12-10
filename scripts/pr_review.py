@@ -1384,7 +1384,7 @@ def gh_takes_escape_flag() -> bool:
 
 
 def _gh_run(argv: list[str], raw: bool) -> subprocess.CompletedProcess:
-    """Run one `gh` read, again after a transport failure, a log decoded leniently as the runner's own."""
+    """Run one `gh` read, again after a failure `transport_failed` names, a log decoded leniently as the runner's own."""
     kw = {"text": True, "encoding": "utf-8", "errors": "replace" if raw else "strict"}
     pick = operator.attrgetter("returncode", "stdout", "stderr")
     code, out, err = shared.run_read(
