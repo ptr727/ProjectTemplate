@@ -225,7 +225,7 @@ def assert_no_value_leaked(case: unittest.TestCase, fix: Fixture, *outputs: str)
     case.assertNotIn("sentinel-", haystack)
 
 
-APPLY = 'plan_secrets "$dir"\napply_secrets "$dir"\n'
+APPLY = 'plan_secrets "$dir"\napply_secrets "$dir" "summary-line"\n'
 
 
 @POSIX_ONLY
@@ -287,6 +287,7 @@ class ApplyCase(unittest.TestCase):
             fix.fill_all(skip=("github_docker_hub_access_token",))
             result = fix.run(APPLY)
             self.assertEqual(result.returncode, 1)
+            self.assertIn("summary-line", result.stderr)
             self.assertIn("Secrets with no file, so not set:", result.stdout)
             self.assertIn(
                 "DOCKER_HUB_ACCESS_TOKEN (fleet, stores: actions dependabot)", result.stdout
