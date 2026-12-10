@@ -2,10 +2,10 @@
 
 - **Audited branch:** main (`079ea89`), the merge of the `develop` promotion ptr727/ImmichPeopleMerge#68 (`develop` at `3731355`)
 - **Types:** python, docker (from registry), release workflow model, two-phase release trigger
-- **Verdict:** operational. No defect, mechanized or hand-judged. One letter miss whose intent holds and three drift findings remain, each with its fix named below
+- **Verdict:** operational. No defect, mechanized or hand-judged. The README letter miss, whose intent holds, and the stale carried skill and pins remain on `main`, each with its fix named below
 - **Date:** 2026-12-09
 - **Run stamp:** `audit run 2026-12-10T05:19:04Z | hub e037b390 | main 7e939141`
-- **Tracking issue:** ptr727/ImmichPeopleMerge#38, closed, for the first run's findings. The README findings below are fixed by ptr727/ImmichPeopleMerge#69
+- **Tracking issue:** ptr727/ImmichPeopleMerge#38, closed, for the first run's findings. The README findings below are fixed on `develop` by ptr727/ImmichPeopleMerge#69, merged as `16b9b42`, and clear on `main` at the next promotion
 
 Second full run, the re-audit at `main` the first report owed after the first promotion.
 That first run read `develop` at `cfbeb12` through `spec/audit.py --branch develop`, because `main` then held only the root commit.
@@ -37,8 +37,9 @@ The host gate passed against a checkout of the target, and its note named the ta
 ## Develop Drift
 
 `develop` vs `main`: ahead 0, behind 4.
-The four commits `main` holds beyond `develop` are promotion merge commits, and the two trees are identical.
-That is the benign shape of a merge-commit promotion, not a drift finding.
+Two of the four commits `main` holds beyond `develop` are promotion merge commits, ptr727/ImmichPeopleMerge#43 and ptr727/ImmichPeopleMerge#68.
+The other two are a Dependabot bump that targeted `main` directly, ptr727/ImmichPeopleMerge#64, and its merge.
+The two trees are identical, so `main` carries no content `develop` lacks, and this is not a drift finding.
 
 ## Dimensions
 
@@ -53,7 +54,7 @@ Judged at `main@079ea89`, read from a fresh clone of that commit.
 | dotnet-publish | N/A | N/A | N/A | No .NET publish |
 | hugo | N/A | N/A | N/A | No site |
 | docker | pass | pass | operational | `docker.cache.registry`: the build reaches the hub `build-release-task.yml` (`.github/workflows/publish-release.yml:55-59`), whose Docker task caches to `buildcache-<branch>`. `docker.hub.readme`: `Docker/README.md` is published by `publish-docker-readme-task.yml` (`.github/workflows/publish-release.yml:83-89`), and release 0.1.12's run published it. `docker.always.repush`: the hub task re-pushes on every publish |
-| branch-model | pass | pass | operational | `configure.sh check` matched both rulesets, every general setting, the Actions token defaults, and the event policy. The required context is the aggregator's pull request name at `.github/workflows/test-pull-request.yml:148` |
+| branch-model | pass | pass | operational | `configure.sh check` matched both rulesets, every general setting, the Actions token defaults, and the event policy. The required context is the aggregator's pull request name at `.github/workflows/test-pull-request.yml:149` |
 | carried-scope | pass | pass | operational | No `hub-only` finding in the run |
 | repo-setup | pass | pass | operational | `configure.sh check` reported no secret, label, or project-link mismatch. The live description equals the README tagline at `README.md:3`. The three agent policy files the first run read as missing from the default branch are on `main` now, and the check passes them. `.github/dependabot.yml:16-93` dual-targets `github-actions`, `uv`, `npm`, and `docker`. The repository is public, so the self-hosted runner check is N/A |
 | runtime-secrets | pass | pass | operational | No tracked secrets directory. `Docker/compose.yml:59-61` names `./.secrets/immich_api_key` and `./.secrets/immich_database_url`, dotted and extensionless. `.gitignore:39-41` keeps any `.secrets/` content untracked except examples and the README |
@@ -74,7 +75,7 @@ Its concurrency cancels a superseded run, which is safe for a test-only workflow
 It starts with no token permissions and grants them per job (`.github/workflows/test-immich-tier2.yml:18`).
 D1.1: `changes` filters each target's own paths (`.github/workflows/test-pull-request.yml:19-56`).
 D1.3: the pull request smoke build passes `smoke: true` (`.github/workflows/test-pull-request.yml:85`).
-D1.5 and D7.4: the aggregator treats skipped as pass and failure as a block (`.github/workflows/test-pull-request.yml:148`).
+D1.5 and D7.4: the aggregator treats skipped as pass and failure as a block (`.github/workflows/test-pull-request.yml:157-172`).
 Two-phase: the publisher runs on dispatch and a Monday 02:00 schedule with no push trigger (`.github/workflows/publish-release.yml:12-16`).
 Its concurrency never cancels a running publish (`.github/workflows/publish-release.yml:22`).
 D5.1: the publish job grants `actions: write` for the transfer-artifact deletion (`.github/workflows/publish-release.yml:63`).
@@ -94,9 +95,9 @@ The first run's one defect, the missing root `.code-workspace`, is fixed on `mai
 ## Drift Findings
 
 - **README Table of Contents and reference groups** (readme-structure, at letter).
-  ptr727/ImmichPeopleMerge#67 added numbered Setup subsections, and the Table of Contents at `README.md:45` does not list them.
+  ptr727/ImmichPeopleMerge#67 added the Setup section with seven subsections, and the Table of Contents at `README.md:45` lists none of them.
   The same pull request defined the in-page reference `[setup]: #setup` inside the `Repo` group, which holds only paths inside the repository.
-  ptr727/ImmichPeopleMerge#69 regenerates the Table of Contents and moves the anchor to a `Sections` group, into `develop`.
+  ptr727/ImmichPeopleMerge#69 regenerates the Table of Contents and moves the anchor to a `Sections` group, and it merged into `develop` as `16b9b42`.
   Both clear on `main` at the next promotion.
 - **Carried `standup-a-repo` skill and hub pins one release behind** (verbatim-tree, pins).
   `.github/skills/standup-a-repo/SKILL.md` matches a past hub revision, and every hub task pin is 2.0.1689 against 2.0.1701.
