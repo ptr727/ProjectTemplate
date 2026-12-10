@@ -1183,6 +1183,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
     workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
     owned_roots.append((target / workspace["workspace"]).resolve())
+    owned_roots.extend((target / name).resolve() for name in workspace.get("existing", []))
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")

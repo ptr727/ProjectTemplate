@@ -1286,6 +1286,25 @@ class CarryWorkspaceTests(unittest.TestCase):
         self.assertIn('"rootWorkspace"', out.getvalue())
         self.assertEqual([], list(target.iterdir()))
 
+    def test_an_existing_workspace_file_is_an_owned_root(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        hub = root / "hub"
+        (hub / "registry").mkdir(parents=True)
+        (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
+        (hub / "spec").mkdir()
+        (hub / "spec" / "files.json").write_text(json.dumps({"trees": []}), encoding="utf-8")
+        target = root / "repo"
+        target.mkdir()
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        with (
+            mock.patch.object(carry, "verify_hub", return_value="0" * 40),
+            mock.patch.object(carry, "resolve_repo", return_value={"name": "Demo", "types": []}),
+            mock.patch.object(carry, "verify_target") as verify,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(0, carry.run("check", "Demo", target, hub))
+        self.assertIn((target / "Other.code-workspace").resolve(), verify.call_args.args[2])
+
     def test_a_file_that_appears_after_the_plan_is_not_overwritten(self) -> None:
         root = self.target()
         plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, set())
