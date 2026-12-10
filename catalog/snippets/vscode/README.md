@@ -28,3 +28,5 @@ The standard set holds only extensions that work without a separately installed 
 ## Composing a Workspace
 
 A repo's `<Repo>.code-workspace` is a single-folder workspace (`"folders": [{ "path": "." }]`). It merges `base.jsonc` with the per-type fragments for the languages and targets it ships. The merged `extensions.recommendations` is the standard set plus each type's additions, and the merged `settings` are the shared editor defaults plus each type's formatter block. This repo's own `ProjectTemplate.code-workspace` carries `base.jsonc` plus `python.jsonc`'s extensions and formatter block, for its Python scripts tree.
+
+`scripts/carry.py` creates a repo's `<Repo>.code-workspace` once from these fragments, using the same fragment table and selectors the audit checks against. It does so only where the repo has no root `*.code-workspace` file. An existing workspace is never merged into or replaced, and the audit then holds it to the fragments.

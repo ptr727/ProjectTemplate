@@ -168,11 +168,28 @@ def workspace_fragment_findings(
     return out
 
 
+MISSING_WORKSPACE = (
+    "workspace: no root .code-workspace file, so the shared editor settings "
+    "and extension recommendations have no home (GOVERNANCE.md Editor and Tasks)"
+)
+
+
+def root_workspace_in_tree(tree):
+    """True if the read file tree holds a `*.code-workspace` file at the root.
+
+    The contents listing can fail quietly, so a missing file is reported only where the tree agrees.
+    """
+    return any("/" not in path and path.endswith(".code-workspace") for path in tree)
+
+
 def workspace_fragment_run_findings(run, gh, applies, read_fragment):
     """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
     findings = []
     unreadable = []
-    for ws_name in root_workspaces(run, gh):
+    workspaces = root_workspaces(run, gh)
+    if not workspaces and run.tree is not None and not root_workspace_in_tree(run.tree):
+        findings.append(("LETTER", MISSING_WORKSPACE))
+    for ws_name in workspaces:
         ws_text = run.read_text(ws_name)
         if ws_text is None:
             findings.append(

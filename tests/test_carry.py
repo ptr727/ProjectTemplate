@@ -8,12 +8,13 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from host_capability import requires_symlink
@@ -22,6 +23,7 @@ from import_probe import import_delta
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
+import audit_markdown
 import carry
 
 
@@ -57,6 +59,7 @@ class CarryInventoryTests(unittest.TestCase):
             (hub / "registry").mkdir()
             (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
             (hub / "spec").mkdir()
+            shutil.copytree(carry.ROOT / "catalog/snippets/vscode", hub / "catalog/snippets/vscode")
             tree = {
                 "source": "src",
                 "target": "dst",
@@ -73,11 +76,14 @@ class CarryInventoryTests(unittest.TestCase):
             (target / "dst" / "own.txt").write_text("mine", encoding="utf-8")
             with (
                 mock.patch.object(carry, "verify_hub", return_value="0" * 40),
-                mock.patch.object(carry, "resolve_repo", return_value={"types": ["docs"]}),
+                mock.patch.object(
+                    carry, "resolve_repo", return_value={"name": "Demo", "types": ["docs"]}
+                ),
                 mock.patch.object(carry, "verify_target"),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 self.assertEqual(carry.run("apply", "Demo", target, hub), 0)
+            self.assertTrue((target / "Demo.code-workspace").is_file())
             self.assertEqual((target / "dst" / "carried.txt").read_text(encoding="utf-8"), "hub")
             self.assertEqual((target / "dst" / "own.txt").read_text(encoding="utf-8"), "mine")
 
@@ -1177,6 +1183,70 @@ class CarrySectionTests(unittest.TestCase):
             for name in names:
                 with self.subTest(path=path, section=name):
                     self.assertIsNotNone(carry.section_span(lines, name))
+
+
+class CarryWorkspaceTests(unittest.TestCase):
+    """The root workspace file a carry creates once and then leaves to the repository."""
+
+    SELECTIONS: ClassVar[dict[str, set[str]]] = {
+        "csharp": {"csharp", "release"},
+        "python": {"python", "release"},
+        "docker": {"docker", "release"},
+        "untyped": {"release"},
+        "mixed": {"csharp", "python", "docker", "release"},
+    }
+
+    def target(self) -> pathlib.Path:
+        return pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def carry_into(self, root: pathlib.Path, selectors: set[str], mode: str = "apply") -> bool:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return carry.carry_workspace(mode, carry.ROOT, root, {"name": "ExampleRepo"}, selectors)
+
+    def test_apply_creates_a_conforming_file_for_each_selection(self) -> None:
+        for label, selectors in self.SELECTIONS.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                root = pathlib.Path(raw)
+                self.assertFalse(self.carry_into(root, selectors))
+                data = (root / "ExampleRepo.code-workspace").read_bytes()
+                self.assertNotIn(b"\r", data)
+                self.assertTrue(data.endswith(b"}\n"))
+                text = data.decode("utf-8")
+                document = json.loads(text)
+                self.assertEqual([{"path": "."}], document["folders"])
+                self.assertEqual(
+                    [],
+                    audit_markdown.workspace_fragment_findings(text, selectors, audit.applies),
+                )
+
+    def test_a_typed_selection_adds_its_fragment_and_an_untyped_one_does_not(self) -> None:
+        python = json.loads(carry.workspace_text(carry.ROOT, self.SELECTIONS["python"]))
+        plain = json.loads(carry.workspace_text(carry.ROOT, self.SELECTIONS["untyped"]))
+        self.assertIn("ms-python.python", python["extensions"]["recommendations"])
+        self.assertNotIn("ms-python.python", plain["extensions"]["recommendations"])
+        self.assertIn("[python]", python["settings"])
+        self.assertNotIn("[python]", plain["settings"])
+
+    def test_check_reports_a_missing_file_without_writing_it(self) -> None:
+        root = self.target()
+        self.assertFalse(self.carry_into(root, set(), "check"))
+        self.assertEqual([], list(root.iterdir()))
+
+    def test_an_existing_workspace_is_left_byte_identical(self) -> None:
+        for mode in ("apply", "check"):
+            with self.subTest(mode):
+                root = self.target()
+                existing = root / "Other.code-workspace"
+                original = b'{ "settings": {} }\r\n'
+                existing.write_bytes(original)
+                self.assertTrue(self.carry_into(root, self.SELECTIONS["mixed"], mode))
+                self.assertEqual(original, existing.read_bytes())
+                self.assertEqual(["Other.code-workspace"], [p.name for p in root.iterdir()])
+
+    def test_an_unsafe_entry_name_is_refused(self) -> None:
+        for name in ("../x", "a/b", "", None):
+            with self.subTest(name=name), self.assertRaises(carry.CarryError):
+                carry.plan_workspace(carry.ROOT, self.target(), {"name": name}, set())
 
 
 class CarryStatusTests(unittest.TestCase):
