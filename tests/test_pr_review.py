@@ -1563,6 +1563,38 @@ class TestHostPin(unittest.TestCase):
         self.assertEqual(hosts, ["github.com", "github.com"])
 
 
+class TestRestReadRetry(unittest.TestCase):
+    """A REST read is read again after a transport reset, and a write through `_gh_run` is not."""
+
+    RESET = "stream error: stream ID 1; CANCEL"
+
+    def runner(self) -> mock.MagicMock:
+        return mock.MagicMock(
+            side_effect=[
+                subprocess.CompletedProcess(["gh"], 1, "", self.RESET),
+                subprocess.CompletedProcess(["gh"], 0, "clean", ""),
+            ]
+        )
+
+    def test_a_rest_read_is_read_again_after_a_reset(self) -> None:
+        run = self.runner()
+        with mock.patch.object(pr_review, "_run", run), mock.patch("time.sleep") as sleep:
+            proc = pr_review.gh_rest("repos/acme/widget", ".name")
+        self.assertEqual((proc.returncode, proc.stdout), (0, "clean"))
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+
+    def test_a_mutation_is_not_sent_again_after_a_reset(self) -> None:
+        run = mock.MagicMock(return_value=(1, "", self.RESET))
+        with (
+            mock.patch.object(pr_review.shared, "run_subprocess", run),
+            mock.patch("time.sleep") as sleep,
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            pr_review.gh_graphql("mutation { noop }")
+        self.assertEqual((run.call_count, sleep.call_count), (1, 0))
+
+
 class TestRawLogRead(unittest.TestCase):
     """A job log read keeps working on a `gh` older than the escape-sequence flag."""
 

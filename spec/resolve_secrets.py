@@ -178,12 +178,12 @@ def read_tree(slug: str, branch: str) -> ListedTree:
 def gh_run(command: list[str], slug: str) -> str:
     """The stdout of a read-only gh call on github.com, raising with the repo named on any failure.
 
-    The subprocess helper is the one scripts/gh_graphql.py gives the other scripts reading through gh, and it pins the host.
+    The read helper is the one scripts/gh_graphql.py gives the other scripts reading through gh. It pins the host and reads again after a transport failure.
     Its refusal to run gh at all, such as no gh on PATH, becomes the same loud failure as a failed read.
     """
     module = gh_graphql_module()
     try:
-        code, out, err = module.run_subprocess(command)
+        code, out, err = module.run_read(command)
     except module.GraphQLError as e:
         raise ResolveError(f"{slug}: {e}") from e
     if code != 0:

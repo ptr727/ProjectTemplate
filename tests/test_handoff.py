@@ -2075,6 +2075,37 @@ class GhBoundaryCase(unittest.TestCase):
         self.assertIn("50 more character(s) not shown", err.getvalue())
         self.assertTrue(err.getvalue().endswith("\n"))
 
+    def test_a_read_is_read_again_after_a_transport_reset_and_a_write_is_not(self) -> None:
+        reset = self.completed(1, "", "stream error: stream ID 1; CANCEL")
+        answered = self.completed(0, "[]", "")
+        with (
+            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch("time.sleep") as sleep,
+        ):
+            self.assertEqual(handoff.run_gh(["label", "list"]), "[]")
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+        with (
+            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch("time.sleep") as sleep,
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(handoff.Execution),
+        ):
+            handoff.run_gh(["issue", "comment", "1", "--body-file", "x"])
+        self.assertEqual((run.call_count, sleep.call_count), (1, 0))
+
+    def test_the_issue_list_runner_reads_again_after_a_transport_reset(self) -> None:
+        reset = self.completed(1, "", "connection reset by peer")
+        answered = self.completed(0, "{}", "")
+        with (
+            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch("time.sleep"),
+        ):
+            self.assertEqual(
+                handoff.gh_runner(["gh", "api", "graphql", "-f", "query=query { viewer }"]),
+                (0, "{}", ""),
+            )
+        self.assertEqual(run.call_count, 2)
+
     def test_gh_missing_from_the_path_is_an_execution_failure(self) -> None:
         with (
             unittest.mock.patch("subprocess.run", side_effect=OSError("no gh")),

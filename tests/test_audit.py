@@ -30,6 +30,22 @@ CODECOV = {
 }
 
 
+class GhReadRetryCase(unittest.TestCase):
+    """`gh()` is a GET, so a transport reset reads it again."""
+
+    def test_a_reset_read_is_read_again(self) -> None:
+        transport = audit.validate.scripts_module("gh_graphql")
+        run = mock.MagicMock(
+            side_effect=[(1, "", "connection reset by peer"), (0, '{"login": "owner"}', "")]
+        )
+        with (
+            mock.patch.object(transport, "run_subprocess", run),
+            mock.patch("time.sleep") as sleep,
+        ):
+            self.assertEqual(audit.gh("user"), {"login": "owner"})
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+
+
 class FakeGh:
     """The REST reads audit_repo makes, answered for a repository carrying exactly `tree`.
 
