@@ -942,6 +942,7 @@ def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bo
     """Report the planned root workspace file, and create it under `apply`. True where the target needed none.
 
     The create is exclusive, so a file that appeared since the plan is left alone.
+    Windows reports a directory in the way as a permission error, so that is read the same as an existing name.
     """
     record = {key: value for key, value in plan.items() if key != "text"}
     print(json.dumps({"rootWorkspace": record}, sort_keys=True))
@@ -951,10 +952,13 @@ def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bo
         try:
             with (target / plan["workspace"]).open("xb") as handle:
                 handle.write(plan["text"].encode("utf-8"))
-        except FileExistsError:
-            if not (target / plan["workspace"]).is_file():
+        except (FileExistsError, PermissionError):
+            path = target / plan["workspace"]
+            if path.is_file():
+                return True
+            if path.exists():
                 raise CarryError(f"{plan['workspace']} exists and is not a regular file") from None
-            return True
+            raise
         print(f"created {plan['workspace']}")
     return False
 
