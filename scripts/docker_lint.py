@@ -31,6 +31,8 @@ PIN_MANIFEST = "scripts/docker-lint-pins/Dockerfile"
 PIN_LINE = re.compile(r"FROM (\S+:[^\s@/]+@sha256:[0-9a-f]{64}) AS ([a-z][a-z0-9-]*)")
 PULL_ATTEMPTS = 3
 PULL_BACKOFF = 15
+# A private alias lets tests patch only the retry delay, not the shared time module.
+_sleep = time.sleep
 GIT_LOCATION_VARS = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
@@ -696,7 +698,7 @@ def pull_image(
             annotate("warning", f"docker pull of {image} failed on attempt {attempt}.")
             delay = PULL_BACKOFF * attempt
             print(f"RETRY pull {name} in {delay}s", flush=True)
-            time.sleep(delay)
+            _sleep(delay)
         except CommandFailed:
             annotate("error", f"docker pull of {image} timed out or could not start.")
             raise
