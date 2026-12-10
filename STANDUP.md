@@ -96,8 +96,8 @@ After the first commit, confirm it took with `git log -1 --format='%G? author=%a
    2. Run `repo-config/configure.sh apply "<owner>/<repo>" release --secrets-only` (substitute `operational` for an operational repo) from the hub checkout section 4 names. That is `main`, or `develop` while the entry is unpromoted. It sets only the repository's secrets from `~/.secrets/` and writes nothing else. The pull request's first CI run needs them. A Docker build's credential step exits 1 without them.
    3. Open the pull request into `develop`.
    4. Run the rest of section 4, its full `apply` and `check` included, once the pull request's first CI run has reported the required check. The required check binds by name and turns green only once a run has reported it. The full `apply` re-applies the secrets idempotently. The `check` reads the agent policy files from `main`, which holds only the empty root commit until the first promotion. So it reports them as missing here, and section 5's `check --ref develop` is the one that must pass.
-   5. Merge the pull request, squashed.
-   6. Run section 5's audit.
+   5. Drive the pull request to green and stop. The maintainer merges it, squashed.
+   6. Once it has merged, run section 5's audit.
 
 Steps 1 through 3 are the block below, run before the repository exists on GitHub, except in the guarded session described after it. It carries the procedure's only `git init`. So section 0 is read as its `--global` checks running ahead of this block and its two repository-scoped checks sitting inside it. Section 0 is not read as an init of its own to run first.
 
