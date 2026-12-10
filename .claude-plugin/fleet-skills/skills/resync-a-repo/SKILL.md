@@ -99,8 +99,10 @@ section 3 describes.
    The reason is that it may be an improvement the hub should adopt instead of a mistake to erase.
    A carried copy matching the hub's `develop` tip but not `main` is an advisory rather than drift,
    so a resync does not re-vendor it. Take the advisory list from `spec/audit.py --branch develop`
-   first. After each apply and before its commit, restore each advisory path, per `RESYNC.md`
-   section 3 step 3.
+   before step 1, since step 1's section re-vendor can overwrite one too. After each apply and
+   before its commit, restore each advisory path, and for a section advisory only its `##` region.
+   Where `develop` removed the advisory path, delete the file the apply created instead.
+   `RESYNC.md` section 3 step 3 keeps the full rule.
 4. **Interface workflows.** Honor the named contract rather than copying bytes. `AUDIT.md`
    section 0 lists the checks that contract covers.
 5. **Settings, rulesets, and secrets.** Set the first public-interaction limit by hand on one `collaborators` pilot repository, since `apply` sets none until a committed record says a pilot verified one. Verify there that Copilot, CodeRabbit, Qodo, and Dependabot still work under it. Then commit that record, `repo-config/interaction-verification.json`, through a hub pull request carrying the evidence.
