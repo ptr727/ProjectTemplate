@@ -3,7 +3,7 @@
 - **Audited branch:** main (`079ea89`), the merge of the `develop` promotion ptr727/ImmichPeopleMerge#68 (`develop` at `3731355`)
 - **Types:** python, docker (from registry), release workflow model, two-phase release trigger
 - **Verdict:** operational. No defect, mechanized or hand-judged. The README letter miss, whose intent holds, and the stale carried skill and pins remain on `main`, each with its fix named below
-- **Date:** 2026-12-09
+- **Date:** 2026-12-10
 - **Run stamp:** `audit run 2026-12-10T05:19:04Z | hub e037b390 | main 7e939141`
 - **Tracking issue:** ptr727/ImmichPeopleMerge#38, closed, for the first run's findings. The README findings below are fixed on `develop` by ptr727/ImmichPeopleMerge#69, merged as `16b9b42`, and clear on `main` at the next promotion
 
