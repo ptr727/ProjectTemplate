@@ -2,7 +2,8 @@
 # Configure or validate a repository against the committed fleet config in this directory, via the GitHub API.
 #
 #   Apply:  repo-config/configure.sh apply [owner/repo] [release|operational] [--checkout <path>] [--dry-run] [--lower-workflow-token]   # create-or-update settings + workflow token defaults + Actions event policies + labels + rulesets + the fleet project link + secrets (writes), and with --checkout the agent policy files
-#   Check:  repo-config/configure.sh check [owner/repo] [release|operational]   # validate an existing repo, non-zero on drift (reads)
+#   Secrets: repo-config/configure.sh apply [owner/repo] [release|operational] --secrets-only [--dry-run]   # run only the secrets group of apply (writes secrets, nothing else)
+#   Check:  repo-config/configure.sh check [owner/repo] [release|operational] [--ref <branch>]   # validate an existing repo, non-zero on drift (reads)
 #
 # Both modes need admin on the repo, because the rulesets endpoints require it.
 # Both modes also need project access on the token, because the fleet project link is read and written through GraphQL.
@@ -33,6 +34,9 @@
 # Deriving the policy needs only Python, while writing the files and checking them run under uv.
 # The checkout is planned before the first API write, so a checkout that refuses stops the run with nothing applied.
 # Without --checkout apply writes no policy files and says so.
+# The --secrets-only option runs the secrets group alone, with the same registry read, refusals, ~/.secrets/ source, stores, and --dry-run, and writes nothing else.
+# A standup runs it before the first pull request's CI run, ahead of the full apply that needs that run's check.
+# It is refused with --checkout and with --lower-workflow-token, since each belongs to a group it does not run.
 # The secrets group runs last, after the agent policy files, and sets each secret name the repo owes from the host's ~/.secrets/ directory.
 # The names come from spec/resolve_secrets.py, which uses the resolver spec/audit.py uses and reads the tree of the registry's ground branch.
 # Each name is scoped in spec/secrets.json, and a fleet name is read from github_<name> while a repository name is read from github_<repo>_<name>.
@@ -83,6 +87,9 @@
 # A name the repo owes must be present, a forbidden name must be absent, and a name nothing claims is reported and never asserted.
 # Environment-scoped secrets are neither written nor checked here, since they depend on the environment provisioning that has not landed.
 # A secret's value is never readable via the API, so a present name says nothing about whether its value is right.
+# The agent policy files are read from the repo's default branch, and --ref names another branch to read them from instead.
+# A repo whose main holds only the empty root commit is checked this way against develop until its first promotion.
+# The settings, rulesets, and secrets are not branch-scoped, and the secret names come from the registry's ground branch, so --ref leaves them alone.
 set -Eeuo pipefail
 
 # ----- Command + target + model -----
@@ -93,6 +100,8 @@ Usage: repo-config/configure.sh apply|check [owner/repo] [release|operational]
        repo-config/configure.sh apply [owner/repo] [release|operational] --checkout <path>
        repo-config/configure.sh apply [owner/repo] [release|operational] --dry-run
        repo-config/configure.sh apply [owner/repo] [release|operational] --lower-workflow-token
+       repo-config/configure.sh apply [owner/repo] [release|operational] --secrets-only [--dry-run]
+       repo-config/configure.sh check [owner/repo] [release|operational] --ref <branch>
        repo-config/configure.sh --help
 
   apply   create or update the fleet configuration on the repo (writes)
@@ -102,6 +111,8 @@ Usage: repo-config/configure.sh apply|check [owner/repo] [release|operational]
   --dry-run           with apply only, run the pre-flight and print the secrets that would be set, writing nothing
   --lower-workflow-token
                       with apply only, lower a write default workflow token to read, once no job relies on the implicit write
+  --secrets-only      with apply only, run just the secrets group and write nothing else, so not with --checkout or --lower-workflow-token
+  --ref <branch>      with check only, read the agent policy files from this branch instead of the default branch
 
 The repo defaults to the current gh repo, and the model to the registry lookup.
 USAGE
@@ -127,6 +138,9 @@ checkout=""
 checkout_given=false
 dry_run=false
 lower_workflow_token=false
+secrets_only=false
+ref=""
+ref_given=false
 positional=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -155,6 +169,23 @@ while [ "$#" -gt 0 ]; do
         lower_workflow_token=true
         shift
         ;;
+    --secrets-only)
+        secrets_only=true
+        shift
+        ;;
+    --ref)
+        if [ "$#" -lt 2 ] || [[ "$2" == -* ]]; then
+            refuse "Option '--ref' needs a branch"
+        fi
+        ref="$2"
+        ref_given=true
+        shift 2
+        ;;
+    --ref=*)
+        ref="${1#--ref=}"
+        ref_given=true
+        shift
+        ;;
     -*) refuse "Unknown option '$1'" ;;
     *)
         positional+=("$1")
@@ -181,6 +212,25 @@ if [ "$dry_run" = true ] && [ "$cmd" != apply ]; then
 fi
 if [ "$lower_workflow_token" = true ] && [ "$cmd" != apply ]; then
     refuse "Option '--lower-workflow-token' is valid only with apply"
+fi
+if [ "$secrets_only" = true ]; then
+    if [ "$cmd" != apply ]; then
+        refuse "Option '--secrets-only' is valid only with apply"
+    fi
+    if [ "$checkout_given" = true ]; then
+        refuse "Option '--secrets-only' cannot be combined with '--checkout', since it writes no policy files"
+    fi
+    if [ "$lower_workflow_token" = true ]; then
+        refuse "Option '--secrets-only' cannot be combined with '--lower-workflow-token', since it writes no workflow token defaults"
+    fi
+fi
+if [ "$ref_given" = true ]; then
+    if [ "$cmd" != check ]; then
+        refuse "Option '--ref' is valid only with check"
+    fi
+    if [ -z "$ref" ]; then
+        refuse "Option '--ref' needs a branch"
+    fi
 fi
 if [ "$#" -gt 2 ]; then
     refuse "Too many arguments (expected at most a repo and a model)"
@@ -1024,6 +1074,11 @@ apply_interaction() { # private
 
 cmd_apply() {
     local f private disc payload project_id why origin workflow_live policies_live workflow_held=false held_status=0
+    # The secrets-only run shares the prologue above, then takes none of the groups below.
+    if [ "$secrets_only" = true ]; then
+        cmd_secrets_only
+        exit 0
+    fi
     # Pre-flight every required payload before any write, so a partial carry aborts before it half-applies.
     for f in "$settings_file" "$labels_file" "$project_file" "$develop_ruleset" "$main_ruleset"; do
         if [ ! -e "$f" ]; then
@@ -1662,13 +1717,15 @@ check_environments() {
     note "deployment environments not declared by the registry: ${extra:-none} (reported, not asserted)"
 }
 
-check_agent_policy() { # the repo's default branch must carry the files the registry renders
+check_agent_policy() { # the branch read, the default branch or the --ref branch, must carry the files the registry renders
     local branch
     if ! command -v uv >/dev/null 2>&1; then
         fail "uv not found, so the agent policy files were not checked ($agent_policy runs under uv)"
         return
     fi
-    if ! branch="$(gh api "repos/$repo" --jq '.default_branch')"; then
+    if [ "$ref_given" = true ]; then
+        branch="$ref"
+    elif ! branch="$(gh api "repos/$repo" --jq '.default_branch')"; then
         fail "could not read the default branch of $repo, so the agent policy files were not checked"
         return
     fi
@@ -1724,6 +1781,35 @@ cmd_check() {
         exit 1
     fi
     echo "Configuration matches on $repo."
+}
+
+# Run only the secrets group of cmd_apply, with the same registry gate, plan, refusals, and dry run, and write nothing else.
+# It plans before the first write exactly as cmd_apply does, and apply_secrets ends the run non-zero when a name is missing or refused.
+cmd_secrets_only() {
+    if [ "$secrets_registered" != true ]; then
+        echo "Secrets are provisioned only for a cataloged registry entry, and $secrets_skip_reason, so there is nothing to set."
+        if [ "$dry_run" = true ]; then
+            exit 0
+        fi
+        exit 1
+    fi
+    if ! load_secret_names; then
+        echo "Aborting before any write." >&2
+        exit 1
+    fi
+    if [ -n "$secret_names_skip" ]; then
+        echo "No secret was set, since $secret_names_skip. Run it again once the branch exists." >&2
+        exit 1
+    fi
+    plan_secrets "${HOME:?}/.secrets"
+    if [ "$dry_run" = true ]; then
+        # The function exits with the status the secrets alone predict, so it runs in a subshell like the full apply's dry run.
+        (dry_run_secrets "$HOME/.secrets") || exit
+        exit 0
+    fi
+    echo "Applying the secrets only to $repo (model: $model)"
+    apply_secrets "$HOME/.secrets"
+    echo "Secrets applied to $repo. Run '$0 check${repo_arg:+ $repo}' to validate."
 }
 
 case "$cmd" in

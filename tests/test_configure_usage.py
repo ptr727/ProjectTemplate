@@ -95,6 +95,19 @@ class UsageCase(unittest.TestCase):
             ("check", "owner/name", "--lower-workflow-token"): (
                 "Option '--lower-workflow-token' is valid only with apply"
             ),
+            ("check", "owner/name", "--secrets-only"): (
+                "Option '--secrets-only' is valid only with apply"
+            ),
+            ("apply", "owner/name", "--secrets-only", "--checkout", "somewhere"): (
+                "Option '--secrets-only' cannot be combined with '--checkout'"
+            ),
+            ("apply", "owner/name", "--secrets-only", "--lower-workflow-token"): (
+                "Option '--secrets-only' cannot be combined with '--lower-workflow-token'"
+            ),
+            ("apply", "owner/name", "--ref", "develop"): "Option '--ref' is valid only with check",
+            ("apply", "owner/name", "--ref=develop"): "Option '--ref' is valid only with check",
+            ("check", "owner/name", "--ref"): "Option '--ref' needs a branch",
+            ("check", "owner/name", "--ref="): "Option '--ref' needs a branch",
         }
         for args, message in cases.items():
             with self.subTest(args=args):
@@ -109,6 +122,7 @@ class UsageCase(unittest.TestCase):
         for args in (
             ["check", "owner/a.b_c-d", "release"],
             ["check", "operational"],
+            ["check", "owner/name", "release", "--ref", "develop"],
         ):
             with self.subTest(args=args):
                 result, calls = self.run_configure(*args)
