@@ -97,6 +97,10 @@ section 3 describes.
 3. **Verbatim re-vendors** for every verbatim finding, the four instruction files only once step 1's
    probe cleared them. A finding classified modified rather than stale gets its diff read before being overwritten.
    The reason is that it may be an improvement the hub should adopt instead of a mistake to erase.
+   A carried copy matching the hub's `develop` tip but not `main` is an advisory rather than drift,
+   so a resync does not re-vendor it. Take the advisory list from `spec/audit.py --branch develop`
+   first. After each apply and before its commit, restore each advisory path, per `RESYNC.md`
+   section 3 step 3.
 4. **Interface workflows.** Honor the named contract rather than copying bytes. `AUDIT.md`
    section 0 lists the checks that contract covers.
 5. **Settings, rulesets, and secrets.** Set the first public-interaction limit by hand on one `collaborators` pilot repository, since `apply` sets none until a committed record says a pilot verified one. Verify there that Copilot, CodeRabbit, Qodo, and Dependabot still work under it. Then commit that record, `repo-config/interaction-verification.json`, through a hub pull request carrying the evidence.
