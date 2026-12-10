@@ -963,9 +963,9 @@ def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bo
     return False
 
 
-def has_root_workspace(target: pathlib.Path) -> bool:
-    """True if the target root holds a `*.code-workspace` file, which the repository then owns whole."""
-    return any(path.is_file() for path in target.glob("*.code-workspace"))
+def root_workspaces(target: pathlib.Path) -> list[str]:
+    """The names of the `*.code-workspace` files at the target root, which the repository then owns whole."""
+    return sorted(path.name for path in target.glob("*.code-workspace") if path.is_file())
 
 
 def plan_workspace(
@@ -979,8 +979,9 @@ def plan_workspace(
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name):
         raise CarryError("the registry entry has no name safe to use as a workspace file name")
     file = f"{name}.code-workspace"
-    if has_root_workspace(target):
-        return {"workspace": file, "missing": False}
+    existing = root_workspaces(target)
+    if existing:
+        return {"workspace": file, "existing": existing, "missing": False}
     return {
         "workspace": file,
         "missing": True,
@@ -1182,6 +1183,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
     workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
     owned_roots.append((target / workspace["workspace"]).resolve())
+    owned_roots.extend((target / name).resolve() for name in workspace.get("existing", []))
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")

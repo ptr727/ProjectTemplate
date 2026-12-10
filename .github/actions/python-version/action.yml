@@ -2,13 +2,14 @@ name: Python version
 description: >-
   Select the Python line the caller's root .python-version names as X.Y.
   CI then follows the repository's own line, whether or not it is the fleet default.
-  A caller carrying no such file fails the step where require is true, which the lint job passes.
+  A caller carrying no such file fails the step where require is true, which the lint job and the default build-pypi leaf pass.
+  So the default build-pypi leaf fails a PyPI build with no root .python-version at this step.
   Where require is false the step selects the fallback line it names, which the hub's tests hold to the Python devcontainer snippet's line.
   A file naming no X.Y line fails the step, rather than run CI on a line the file does not name.
 
 inputs:
   require:
-    description: Whether a missing root .python-version fails the step. The lint job passes true, since the validate workflow fails a caller whose Python directories carry no selector. A job that cannot tell whether the caller holds Python passes false and takes the fallback silently.
+    description: Whether a missing root .python-version fails the step. The lint job and the default build-pypi leaf pass true. The validate workflow fails a caller whose Python directories carry no selector, and a PyPI build needs the selected line. A job that cannot tell whether the caller holds Python passes false and takes the fallback silently.
     required: false
     default: 'false'
 

@@ -457,6 +457,13 @@ class CarryManifestTests(unittest.TestCase):
                 carry.verify_target(worktree, {"url": str(remote)}, [owned])
             (worktree / "unrelated.txt").unlink()
 
+            workspace = worktree / "Demo.code-workspace"
+            workspace.write_text("{}\n", encoding="utf-8")
+            carry.verify_target(worktree, {"url": str(remote)}, [owned, workspace.resolve()])
+            with self.assertRaisesRegex(carry.CarryError, "unrelated changes"):
+                carry.verify_target(worktree, {"url": str(remote)}, [owned])
+            workspace.unlink()
+
             owned.mkdir()
             subprocess.run(["git", "-C", worktree, "mv", "seed.txt", "owned/seed.txt"], check=True)
             with self.assertRaisesRegex(carry.CarryError, "unrelated changes"):
@@ -1244,6 +1251,60 @@ class CarryWorkspaceTests(unittest.TestCase):
                 self.assertEqual(original, existing.read_bytes())
                 self.assertEqual(["Other.code-workspace"], [p.name for p in root.iterdir()])
 
+    def test_the_record_names_the_workspace_files_found(self) -> None:
+        root = self.target()
+        (root / "Other.code-workspace").write_bytes(b"{}")
+        (root / "Second.code-workspace").write_bytes(b"{}")
+        plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, set())
+        self.assertEqual(["Other.code-workspace", "Second.code-workspace"], plan["existing"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            carry.carry_workspace("check", root, plan)
+        record = json.loads(out.getvalue())["rootWorkspace"]
+        self.assertEqual(["Other.code-workspace", "Second.code-workspace"], record["existing"])
+        self.assertFalse(record["missing"])
+
+    def test_check_exits_one_naming_the_missing_workspace_when_only_it_is_missing(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        hub = root / "hub"
+        (hub / "registry").mkdir(parents=True)
+        (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
+        (hub / "spec").mkdir()
+        (hub / "spec" / "files.json").write_text(json.dumps({"trees": []}), encoding="utf-8")
+        shutil.copytree(carry.ROOT / "catalog/snippets/vscode", hub / "catalog/snippets/vscode")
+        target = root / "repo"
+        target.mkdir()
+        out = io.StringIO()
+        with (
+            mock.patch.object(carry, "verify_hub", return_value="0" * 40),
+            mock.patch.object(carry, "resolve_repo", return_value={"name": "Demo", "types": []}),
+            mock.patch.object(carry, "verify_target"),
+            contextlib.redirect_stdout(out),
+        ):
+            code = carry.run("check", "Demo", target, hub)
+        self.assertEqual(1, code)
+        self.assertIn('"rootWorkspace"', out.getvalue())
+        self.assertEqual([], list(target.iterdir()))
+
+    def test_an_existing_workspace_file_is_an_owned_root(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        hub = root / "hub"
+        (hub / "registry").mkdir(parents=True)
+        (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
+        (hub / "spec").mkdir()
+        (hub / "spec" / "files.json").write_text(json.dumps({"trees": []}), encoding="utf-8")
+        target = root / "repo"
+        target.mkdir()
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        with (
+            mock.patch.object(carry, "verify_hub", return_value="0" * 40),
+            mock.patch.object(carry, "resolve_repo", return_value={"name": "Demo", "types": []}),
+            mock.patch.object(carry, "verify_target") as verify,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(0, carry.run("check", "Demo", target, hub))
+        self.assertIn((target / "Other.code-workspace").resolve(), verify.call_args.args[2])
+
     def test_a_file_that_appears_after_the_plan_is_not_overwritten(self) -> None:
         root = self.target()
         plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, set())
@@ -1262,7 +1323,7 @@ class CarryWorkspaceTests(unittest.TestCase):
     def test_a_directory_with_the_name_is_not_a_workspace_file(self) -> None:
         root = self.target()
         (root / "Dir.code-workspace").mkdir()
-        self.assertFalse(carry.has_root_workspace(root))
+        self.assertEqual([], carry.root_workspaces(root))
 
     def test_run_refuses_an_unsafe_name_before_it_writes_any_tree(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

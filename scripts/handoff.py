@@ -241,8 +241,26 @@ class Execution(Exception):
     """The command did not run to an answer, reported at exit 2."""
 
 
+READ_SUBCOMMANDS = frozenset({"view", "list", "status"})
+
+
+def is_read(argv: list[str]) -> bool:
+    """Whether `argv` is a read, the only kind `run_gh` runs again after a failure `transport_failed` names.
+
+    A read is a `view`, `list`, or `status` subcommand, or a GraphQL query sent through `gh api`.
+    Anything else is a write or unknown, so it runs once. A write whose connection reset may
+    already have landed, and sending it again could write twice.
+    """
+    if len(argv) > 1 and argv[0] != "api":
+        return argv[1] in READ_SUBCOMMANDS
+    queries = [a.removeprefix("query=") for a in argv if a.startswith("query=")]
+    return argv[:2] == ["api", "graphql"] and bool(queries) and all(map(graphql.is_read, queries))
+
+
 def run_gh(argv: list[str]) -> str:
     """Run one `gh` command and return its stdout, raising rather than reporting a blank.
+
+    A read, per `is_read`, goes through `graphql.run_read` and is read again after a failure `transport_failed` names.
 
     The run is `graphql.run_subprocess`, which decodes UTF-8 whatever the platform's locale is and
     pins the host to github.com, where every repository a handoff names lives.
@@ -251,7 +269,8 @@ def run_gh(argv: list[str]) -> str:
     "Repository Boundaries and Write Safety". A `gh` failure raises, and the caller reports it.
     """
     try:
-        code, out, err = graphql.run_subprocess(["gh", *argv])
+        run = graphql.run_read if is_read(argv) else graphql.run_subprocess
+        code, out, err = run(["gh", *argv])
     except graphql.GraphQLError as exc:
         raise Execution(str(exc)) from exc
     if code != 0:

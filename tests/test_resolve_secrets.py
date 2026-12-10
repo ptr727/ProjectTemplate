@@ -320,6 +320,22 @@ class HostPinCase(unittest.TestCase):
         self.assertEqual(hosts, ["github.com"] * len(secret_names.STORES))
 
 
+class GhReadRetryCase(unittest.TestCase):
+    """`gh_run` is a read-only call, so a transport reset reads it again."""
+
+    def test_a_reset_read_is_read_again(self) -> None:
+        module = resolve_secrets.gh_graphql_module()
+        run = unittest.mock.MagicMock(
+            side_effect=[(1, "", "HTTP 502: Bad Gateway"), (0, "abc123", "")]
+        )
+        with (
+            unittest.mock.patch.object(module, "run_subprocess", run),
+            unittest.mock.patch("time.sleep") as sleep,
+        ):
+            self.assertEqual(resolve_secrets.gh_run(["gh", "api", "x"], "o/r"), "abc123")
+        self.assertEqual((run.call_count, sleep.call_count), (2, 1))
+
+
 class FakeGh:
     """Stands in for scripts/gh_graphql.run_subprocess, recording each argv and answering from what it was given.
 

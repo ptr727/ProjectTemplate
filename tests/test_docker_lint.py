@@ -96,7 +96,7 @@ class DockerLintCase(unittest.TestCase):
         # A separate temp dir, not self.root's own parent, which is the shared system temp root.
         self.outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.sleeps: list[float] = []
-        self.enterContext(mock.patch.object(docker_lint.time, "sleep", self.sleeps.append))
+        self.enterContext(mock.patch.object(docker_lint, "_sleep", self.sleeps.append))
 
     def track(self, name: str, body: str = "content\n") -> None:
         path = self.root / name
