@@ -58,7 +58,9 @@ def root_workspaces(run, gh):
         run.workspace_names = sorted(
             it["name"]
             for it in listing
-            if isinstance(it, dict) and it.get("name", "").endswith(".code-workspace")
+            if isinstance(it, dict)
+            and it.get("type") == "file"
+            and it.get("name", "").endswith(".code-workspace")
         )
     return run.workspace_names
 

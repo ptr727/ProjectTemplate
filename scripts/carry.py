@@ -952,6 +952,8 @@ def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bo
             with (target / plan["workspace"]).open("xb") as handle:
                 handle.write(plan["text"].encode("utf-8"))
         except FileExistsError:
+            if not (target / plan["workspace"]).is_file():
+                raise CarryError(f"{plan['workspace']} exists and is not a regular file") from None
             return True
         print(f"created {plan['workspace']}")
     return False

@@ -702,6 +702,17 @@ class TestWorkspaceFragments(unittest.TestCase):
         self.assertEqual([("LETTER", self.md.MISSING_WORKSPACE)], got)
         self.assertTrue(self.md.MISSING_WORKSPACE.startswith("workspace: "))
 
+    def test_the_root_listing_counts_files_and_not_directories(self) -> None:
+        listing = [
+            {"name": "A.code-workspace", "type": "file"},
+            {"name": "B.code-workspace", "type": "dir"},
+            {"name": "C.md", "type": "file"},
+        ]
+        run = unittest.mock.Mock(spec=["slug", "ref"], slug="o/r", ref="main")
+        self.assertEqual(
+            ["A.code-workspace"], self.md.root_workspaces(run, lambda *a, **k: listing)
+        )
+
     def test_an_unreadable_tree_emits_no_missing_workspace_letter(self) -> None:
         run = unittest.mock.Mock(sel={"docs"}, workspace_names=[], tree=None)
         self.assertEqual(

@@ -1252,6 +1252,13 @@ class CarryWorkspaceTests(unittest.TestCase):
             self.assertTrue(carry.carry_workspace("apply", root, plan))
         self.assertEqual(b"mine", (root / "ExampleRepo.code-workspace").read_bytes())
 
+    def test_a_directory_in_the_way_of_the_new_file_is_refused(self) -> None:
+        root = self.target()
+        plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, set())
+        (root / "ExampleRepo.code-workspace").mkdir()
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(carry.CarryError):
+            carry.carry_workspace("apply", root, plan)
+
     def test_a_directory_with_the_name_is_not_a_workspace_file(self) -> None:
         root = self.target()
         (root / "Dir.code-workspace").mkdir()
