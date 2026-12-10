@@ -69,7 +69,7 @@ class SecretsOnlyCase(unittest.TestCase):
     def run_secrets(self, *, registered: str, skip: str, dry: str) -> tuple[int, str]:
         script = f"""{STUBS}
 secrets_registered={registered}
-secrets_skip_reason="no entry"
+secrets_skip_reason="owner/Example has the registry status 'excluded'"
 secret_names_skip="{skip}"
 dry_run={dry}
 repo_arg=owner/Example
@@ -101,12 +101,12 @@ apply_secrets() {{ echo "apply $1"; echo "summary $2"; }}
         self.assertEqual(code, 1, out)
         self.assertNotIn("apply ", out)
 
-    def test_an_unregistered_repo_sets_nothing_and_ends_non_zero(self) -> None:
+    def test_an_excluded_entry_sets_nothing_and_ends_non_zero(self) -> None:
         code, out = self.run_secrets(registered="false", skip="", dry="false")
         self.assertEqual(code, 1, out)
         self.assertNotIn("apply ", out)
 
-    def test_an_uncataloged_repo_ends_a_dry_run_non_zero_too(self) -> None:
+    def test_an_excluded_entry_ends_a_dry_run_non_zero_too(self) -> None:
         code, out = self.run_secrets(registered="false", skip="", dry="true")
         self.assertEqual(code, 1, out)
         self.assertNotIn("dry ", out)

@@ -1785,7 +1785,7 @@ cmd_check() {
 
 # Run only the secrets group of cmd_apply, with the same registry gate, plan, refusals, and dry run, and write nothing else.
 # It plans before the first write exactly as cmd_apply does, and apply_secrets ends the run non-zero when a name is missing or refused.
-# An excluded or backlog entry ends a dry run and a real run alike non-zero, since either is a run that sets nothing.
+# An excluded or backlog entry names a repo the secrets group does not cover, so a dry run ends non-zero as the real run does.
 cmd_secrets_only() {
     if [ "$secrets_registered" != true ]; then
         echo "Secrets are provisioned only for a cataloged registry entry, and $secrets_skip_reason, so there is nothing to set." >&2
