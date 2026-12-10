@@ -34,7 +34,8 @@
 # Deriving the policy needs only Python, while writing the files and checking them run under uv.
 # The checkout is planned before the first API write, so a checkout that refuses stops the run with nothing applied.
 # Without --checkout apply writes no policy files and says so.
-# The --secrets-only option runs the secrets group alone, with the same registry read, refusals, ~/.secrets/ source, stores, and --dry-run, and writes nothing else.
+# The --secrets-only option runs the secrets group alone, from the same ~/.secrets/ source into the same stores, and writes nothing else.
+# Unlike a full apply, it exits 1 on an excluded or backlog registry entry, and its --dry-run predicts that exit.
 # A standup runs it before the first pull request's CI run, ahead of the full apply that needs that run's check.
 # It is refused with --checkout and with --lower-workflow-token, since each belongs to a group it does not run.
 # The secrets group runs last, after the agent policy files, and sets each secret name the repo owes from the host's ~/.secrets/ directory.
