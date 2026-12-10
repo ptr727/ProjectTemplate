@@ -895,6 +895,99 @@ def selector_set(entry: dict[str, Any], defaults: dict[str, Any]) -> set[str]:
     return selectors
 
 
+def audit_markdown_module() -> Any:
+    """`spec/audit_markdown.py`, imported on first use, since it owns the workspace fragment table and parser the audit checks against.
+
+    Lazily for the same reason `fidelity_text_module` is.
+    """
+    fidelity_text_module()
+    import audit_markdown
+
+    return audit_markdown
+
+
+def merge_settings(into: dict[str, Any], add: dict[str, Any]) -> None:
+    """Fold `add` into `into`, nested objects merged key by key and any other value replaced."""
+    for key, value in add.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            merge_settings(into[key], value)
+        else:
+            into[key] = json.loads(json.dumps(value))
+
+
+def workspace_text(hub: pathlib.Path, selectors: set[str]) -> str:
+    """The new workspace file: the base fragment plus each per-type fragment the audit applies to these selectors.
+
+    It reads the audit's own fragment table and parser, so the audit finds nothing missing in what this writes.
+    """
+    audit = audit_markdown_module()
+    settings: dict[str, Any] = {}
+    recommendations: list[str] = []
+    for name, applies_to in audit.WORKSPACE_FRAGMENTS:
+        if not applicable(applies_to, selectors):
+            continue
+        fragment = (hub / "catalog/snippets/vscode" / name).read_text(encoding="utf-8")
+        want_settings, want_recommendations = audit.fragment_requirements(fragment)
+        merge_settings(settings, want_settings)
+        recommendations.extend(r for r in want_recommendations if r not in recommendations)
+    document = {
+        "folders": [{"path": "."}],
+        "settings": settings,
+        "extensions": {"recommendations": recommendations},
+    }
+    return json.dumps(document, indent=4, ensure_ascii=False) + "\n"
+
+
+def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bool:
+    """Report the planned root workspace file, and create it under `apply`. True where the target needed none.
+
+    The create is exclusive, so a file that appeared since the plan is left alone.
+    Windows reports a directory in the way as a permission error, so that is read the same as an existing name.
+    """
+    record = {key: value for key, value in plan.items() if key != "text"}
+    print(json.dumps({"rootWorkspace": record}, sort_keys=True))
+    if not plan["missing"]:
+        return True
+    if mode == "apply":
+        try:
+            with (target / plan["workspace"]).open("xb") as handle:
+                handle.write(plan["text"].encode("utf-8"))
+        except (FileExistsError, PermissionError):
+            path = target / plan["workspace"]
+            if path.is_file():
+                return True
+            if path.exists():
+                raise CarryError(f"{plan['workspace']} exists and is not a regular file") from None
+            raise
+        print(f"created {plan['workspace']}")
+    return False
+
+
+def has_root_workspace(target: pathlib.Path) -> bool:
+    """True if the target root holds a `*.code-workspace` file, which the repository then owns whole."""
+    return any(path.is_file() for path in target.glob("*.code-workspace"))
+
+
+def plan_workspace(
+    hub: pathlib.Path, target: pathlib.Path, entry: dict[str, Any], selectors: set[str]
+) -> dict[str, Any]:
+    """Whether the target needs a new root workspace file, and what it would hold.
+
+    An existing root workspace is never read, merged into, or replaced.
+    """
+    name = entry.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise CarryError("the registry entry has no name safe to use as a workspace file name")
+    file = f"{name}.code-workspace"
+    if has_root_workspace(target):
+        return {"workspace": file, "missing": False}
+    return {
+        "workspace": file,
+        "missing": True,
+        "text": workspace_text(hub, selectors),
+    }
+
+
 def decode_text(path: pathlib.Path, rel: str) -> str:
     """A carried file's text, refusing rather than guessing at bytes that are not UTF-8."""
     try:
@@ -1086,7 +1179,9 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
         if applicable(declaration.get("appliesTo", "*"), selectors)
     ]
     refuse_hub_tree_target(name, declarations)
+    workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
+    owned_roots.append((target / workspace["workspace"]).resolve())
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")
@@ -1152,6 +1247,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
                 or final["missingRoot"]
             ):
                 raise CarryError(f"post-apply comparison failed for {declaration['target']}")
+    clean = carry_workspace(mode, target, workspace) and clean
     return 0 if mode == "apply" or clean else 1
 
 
