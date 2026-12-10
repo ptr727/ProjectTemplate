@@ -33,6 +33,7 @@ from typing import Any
 
 import audit_contract
 import audit_dependabot
+import audit_develop
 import audit_environments
 import audit_pins
 import validate  # sibling, import-safe (its main is guarded)
@@ -94,6 +95,7 @@ SETTINGS_KEYS = [
 RULESET_SUBSET = ["name", "target", "enforcement", "conditions", "rules"]
 # Phrases that assert work is still outstanding, matched against a registry driftNote.
 PENDING_MARKERS = ["pending", "not yet", "owed", "todo", "still", "behind", "missing", "absent"]
+PENDING_MARKERS += ["planned", "yet"]
 
 
 def load(rel):
@@ -1973,6 +1975,11 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
                 f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
             )
         ]
+    develop_text = audit_develop.text(ROOT, canonical_rel)
+    if develop_text is not None and extract is not None:
+        develop_text = extract(develop_text)
+    if develop_text is not None and content_hash(down_text) == content_hash(develop_text):
+        return [audit_develop.advisory(label)]
     return [
         (
             "DRIFT",
@@ -2573,6 +2580,8 @@ def _tree_file_findings(source_path, target_path, entries):
         return [
             ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
         ]
+    if audit_develop.blob_sha(ROOT, source_path) == target_sha:
+        return [audit_develop.advisory(target_path)]
     return [
         (
             "DRIFT",
@@ -2766,7 +2775,7 @@ def _selftest_cases():
 MANUAL_HEADING = "## Manual findings"
 
 
-def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
+def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=None):
     """A ready-to-file convergence issue (title, body) generated from one repo's audit findings.
 
     The body ends at the fixed MANUAL_HEADING, the one section written by hand, per AUDIT.md section 8.
@@ -2774,8 +2783,13 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
     name = entry["name"]
     types = ", ".join(declared_types(entry)) or "untyped"
     stamp = f"{ground}@{audited_sha[:7]}" if audited_sha else ground
-    blocking = [(k, t) for k, t in findings if k in ("DEFECT", "LETTER")]
-    drift = [t for k, t in findings if k == "DRIFT"]
+    owned = [t for k, t in findings if k == "LETTER" and t.startswith("markdown:")]
+    blocking = [
+        (k, t)
+        for k, t in findings
+        if k in ("DEFECT", "LETTER") and not (k == "LETTER" and t.startswith("markdown:"))
+    ]
+    drift = [t for k, t in findings if k == "DRIFT"] + owned
     errors = [t for k, t in findings if k == "ERROR"]
     advisory = [t for k, t in findings if k == "ADVISORY"]
     count = len(findings) - len(advisory)
@@ -2784,10 +2798,12 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
     out = []
     w = out.append
     # No H1, since GitHub renders the issue title as the heading.
+    override = f" | branch override {branch}" if branch else ""
+    flag = f"--branch {branch} " if branch else ""
     w(
-        f"Generated from the hub audit of `{name}` ({types}). Run stamp `audit run {run_utc} | hub {hub_sha}`, "
+        f"Generated from the hub audit of `{name}` ({types}). Run stamp `audit run {run_utc} | hub {hub_sha}{override}`, "
         f"against `@ {stamp}` (the format AUDIT.md section 8 says a derived artifact quotes). To regenerate, run "
-        f"`uv run --no-project --script spec/audit.py --issue {name}` and replace only the text above `{MANUAL_HEADING}`, keeping that section as written. Findings are a point-in-time snapshot - re-run the audit before acting. "
+        f"`uv run --no-project --script spec/audit.py {flag}--issue {name}` and replace only the text above `{MANUAL_HEADING}`, keeping that section as written. Findings are a point-in-time snapshot - re-run the audit before acting. "
         f"This lists what the audit mechanically detects. No check belonging to a project type in `spec/project-types.json` is run "
         f"here, and the cross-cutting dimensions are covered only in part, so the full letter and intent verdict lives in AUDIT.md section 4."
     )
@@ -2813,7 +2829,8 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
             "`delete this repo's` is the opposite remedy, so the copy here is deleted once its ledger reason is "
             "read, and the hub's copy is reached instead only where the item says the hub hosts it. Any other "
             "`hub-only:` item is triaged per AUDIT.md before anything is deleted. A genuinely repo-specific "
-            "difference is judged by meaning per AUDIT.md."
+            "difference is judged by meaning per AUDIT.md. A `markdown:` item is a repo-owned Markdown or workspace "
+            "letter fixed in place, with nothing to re-vendor."
         )
         w("")
         for t in drift:
@@ -2912,6 +2929,7 @@ def main(argv=None):
             audited_sha,
             run_utc,
             hub_sha,
+            a.branch,
         )
         print(title)
         print(
