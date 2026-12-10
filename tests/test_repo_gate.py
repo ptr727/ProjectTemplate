@@ -1365,7 +1365,7 @@ class TestCompositeActions(TreeCase):
         bad = subprocess.CompletedProcess([], 1, "", "no route")
         with (
             mock.patch.object(repo_gate.subprocess, "run", side_effect=[ok, bad, bad, bad, bad]),
-            mock.patch("time.sleep"),
+            mock.patch.object(hub_pin()[0], "_sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertIn("(exit 1): no route", repo_gate.docker_unreachable(*hub_pin()) or "")
@@ -1391,7 +1391,7 @@ class TestCompositeActions(TreeCase):
             mock.patch.object(
                 repo_gate.subprocess, "run", side_effect=[ok, missing, bad, ok]
             ) as run,
-            mock.patch("time.sleep", sleeps.append),
+            mock.patch.object(hub_pin()[0], "_sleep", sleeps.append),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertIsNone(repo_gate.docker_unreachable(*hub_pin()))
@@ -1402,7 +1402,7 @@ class TestCompositeActions(TreeCase):
         bad_every_time = [ok, missing] + [bad] * docker_lint.PULL_ATTEMPTS
         with (
             mock.patch.object(repo_gate.subprocess, "run", side_effect=bad_every_time) as run,
-            mock.patch("time.sleep"),
+            mock.patch.object(hub_pin()[0], "_sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             reason = repo_gate.docker_unreachable(*hub_pin()) or ""
