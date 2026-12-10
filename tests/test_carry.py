@@ -1201,7 +1201,8 @@ class CarryWorkspaceTests(unittest.TestCase):
 
     def carry_into(self, root: pathlib.Path, selectors: set[str], mode: str = "apply") -> bool:
         with contextlib.redirect_stdout(io.StringIO()):
-            return carry.carry_workspace(mode, carry.ROOT, root, {"name": "ExampleRepo"}, selectors)
+            plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, selectors)
+            return carry.carry_workspace(mode, root, plan)
 
     def test_apply_creates_a_conforming_file_for_each_selection(self) -> None:
         for label, selectors in self.SELECTIONS.items():
@@ -1242,6 +1243,47 @@ class CarryWorkspaceTests(unittest.TestCase):
                 self.assertTrue(self.carry_into(root, self.SELECTIONS["mixed"], mode))
                 self.assertEqual(original, existing.read_bytes())
                 self.assertEqual(["Other.code-workspace"], [p.name for p in root.iterdir()])
+
+    def test_a_file_that_appears_after_the_plan_is_not_overwritten(self) -> None:
+        root = self.target()
+        plan = carry.plan_workspace(carry.ROOT, root, {"name": "ExampleRepo"}, set())
+        (root / "ExampleRepo.code-workspace").write_bytes(b"mine")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(carry.carry_workspace("apply", root, plan))
+        self.assertEqual(b"mine", (root / "ExampleRepo.code-workspace").read_bytes())
+
+    def test_a_directory_with_the_name_is_not_a_workspace_file(self) -> None:
+        root = self.target()
+        (root / "Dir.code-workspace").mkdir()
+        self.assertFalse(carry.has_root_workspace(root))
+
+    def test_run_refuses_an_unsafe_name_before_it_writes_any_tree(self) -> None:
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        hub = root / "hub"
+        (hub / "src").mkdir(parents=True)
+        (hub / "src" / "carried.txt").write_text("hub", encoding="utf-8")
+        (hub / "registry").mkdir()
+        (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
+        (hub / "spec").mkdir()
+        tree = {
+            "source": "src",
+            "target": "dst",
+            "fidelity": "verbatim-tree",
+            "appliesTo": "*",
+            "include": ["**/*"],
+        }
+        (hub / "spec" / "files.json").write_text(json.dumps({"trees": [tree]}), encoding="utf-8")
+        target = root / "repo"
+        target.mkdir()
+        with (
+            mock.patch.object(carry, "verify_hub", return_value="0" * 40),
+            mock.patch.object(carry, "resolve_repo", return_value={"name": "a/b", "types": []}),
+            mock.patch.object(carry, "verify_target"),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(carry.CarryError),
+        ):
+            carry.run("apply", "Demo", target, hub)
+        self.assertEqual([], list(target.iterdir()))
 
     def test_an_unsafe_entry_name_is_refused(self) -> None:
         for name in ("../x", "a/b", "", None):

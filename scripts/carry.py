@@ -938,28 +938,28 @@ def workspace_text(hub: pathlib.Path, selectors: set[str]) -> str:
     return json.dumps(document, indent=4, ensure_ascii=False) + "\n"
 
 
-def carry_workspace(
-    mode: str,
-    hub: pathlib.Path,
-    target: pathlib.Path,
-    entry: dict[str, Any],
-    selectors: set[str],
-) -> bool:
-    """Report the root workspace file, and create it under `apply`. True where the target needed none."""
-    plan = plan_workspace(hub, target, entry, selectors)
-    text = plan.pop("text", None)
-    print(json.dumps({"rootWorkspace": plan}, sort_keys=True))
-    if text is None:
+def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bool:
+    """Report the planned root workspace file, and create it under `apply`. True where the target needed none.
+
+    The create is exclusive, so a file that appeared since the plan is left alone.
+    """
+    record = {key: value for key, value in plan.items() if key != "text"}
+    print(json.dumps({"rootWorkspace": record}, sort_keys=True))
+    if not plan["missing"]:
         return True
     if mode == "apply":
-        (target / plan["workspace"]).write_bytes(text.encode("utf-8"))
+        try:
+            with (target / plan["workspace"]).open("xb") as handle:
+                handle.write(plan["text"].encode("utf-8"))
+        except FileExistsError:
+            return True
         print(f"created {plan['workspace']}")
     return False
 
 
 def has_root_workspace(target: pathlib.Path) -> bool:
     """True if the target root holds a `*.code-workspace` file, which the repository then owns whole."""
-    return any(target.glob("*.code-workspace"))
+    return any(path.is_file() for path in target.glob("*.code-workspace"))
 
 
 def plan_workspace(
@@ -1173,9 +1173,9 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
         if applicable(declaration.get("appliesTo", "*"), selectors)
     ]
     refuse_hub_tree_target(name, declarations)
+    workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
-    if isinstance(entry.get("name"), str):
-        owned_roots.append((target / f"{entry['name']}.code-workspace").resolve())
+    owned_roots.append((target / workspace["workspace"]).resolve())
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")
@@ -1241,7 +1241,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
                 or final["missingRoot"]
             ):
                 raise CarryError(f"post-apply comparison failed for {declaration['target']}")
-    clean = carry_workspace(mode, hub, target, entry, selectors) and clean
+    clean = carry_workspace(mode, target, workspace) and clean
     return 0 if mode == "apply" or clean else 1
 
 
