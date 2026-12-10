@@ -2093,6 +2093,21 @@ class GhBoundaryCase(unittest.TestCase):
             handoff.run_gh(["issue", "comment", "1", "--body-file", "x"])
         self.assertEqual((run.call_count, sleep.call_count), (1, 0))
 
+    def test_only_a_read_is_classed_as_one(self) -> None:
+        for argv, read in (
+            (["issue", "view", "1"], True),
+            (["label", "list"], True),
+            (["api", "graphql", "-f", "query=query { viewer }"], True),
+            (["api", "graphql", "-f", "query=mutation { noop }"], False),
+            (["api", "graphql", "--input", "body.json"], False),
+            (["issue", "create"], False),
+            (["issue", "comment", "1"], False),
+            (["issue", "close", "1"], False),
+            (["label", "create", "x"], False),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(handoff.is_read(argv), read)
+
     def test_the_issue_list_runner_reads_again_after_a_transport_reset(self) -> None:
         reset = self.completed(1, "", "connection reset by peer")
         answered = self.completed(0, "{}", "")

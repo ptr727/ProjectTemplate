@@ -253,9 +253,8 @@ def is_read(argv: list[str]) -> bool:
     """
     if len(argv) > 1 and argv[0] != "api":
         return argv[1] in READ_SUBCOMMANDS
-    return argv[:2] == ["api", "graphql"] and all(
-        graphql.is_read(a.removeprefix("query=")) for a in argv if a.startswith("query=")
-    )
+    queries = [a.removeprefix("query=") for a in argv if a.startswith("query=")]
+    return argv[:2] == ["api", "graphql"] and bool(queries) and all(map(graphql.is_read, queries))
 
 
 def run_gh(argv: list[str]) -> str:

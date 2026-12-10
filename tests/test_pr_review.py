@@ -1564,7 +1564,7 @@ class TestHostPin(unittest.TestCase):
 
 
 class TestRestReadRetry(unittest.TestCase):
-    """A REST read is read again after a transport reset, and a write through `_gh_run` is not."""
+    """A REST read is read again after a transport reset, and a GraphQL mutation is not."""
 
     RESET = "stream error: stream ID 1; CANCEL"
 
