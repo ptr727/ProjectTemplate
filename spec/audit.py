@@ -93,7 +93,18 @@ SETTINGS_KEYS = [
 # The bypass_actors field is deliberately absent, since a bypass list is a per-repository decision configure.sh leaves alone.
 RULESET_SUBSET = ["name", "target", "enforcement", "conditions", "rules"]
 # Phrases that assert work is still outstanding, matched against a registry driftNote.
-PENDING_MARKERS = ["pending", "not yet", "owed", "todo", "still", "behind", "missing", "absent"]
+PENDING_MARKERS = [
+    "pending",
+    "not yet",
+    "owed",
+    "todo",
+    "still",
+    "behind",
+    "missing",
+    "absent",
+    "planned",
+    "yet",
+]
 
 
 def load(rel):
@@ -1642,6 +1653,81 @@ def _hub_main_rev():
     return sha
 
 
+@functools.cache
+def _hub_develop_rev():
+    """The hub's `origin/develop` tip as a commit SHA, or None where it cannot be fetched or resolved.
+
+    A carry from a repo registered on develop only reads develop, so a copy ahead of `main` is no modification.
+    The tip alone is read, never develop's history, and a failure falls back to the `main`-only verdict.
+    """
+    fetch = subprocess.run(
+        ["git", "fetch", "-q", "origin", "develop"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if fetch.returncode != 0:
+        return None
+    resolved = subprocess.run(
+        ["git", "rev-parse", "FETCH_HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return (resolved.stdout.strip() or None) if resolved.returncode == 0 else None
+
+
+@functools.cache
+def develop_canonical_blob_sha(path):
+    """The git blob identity of a regular file at the hub's develop tip, or None where it is unreadable or absent."""
+    rev = _hub_develop_rev()
+    if rev is None:
+        return None
+    result = subprocess.run(
+        ["git", "ls-tree", rev, "--", path],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
+    )
+    entry = result.stdout.strip() if result.returncode == 0 else ""
+    if not entry:
+        return None
+    mode, _, sha = entry.partition("\t")[0].split()
+    return sha if mode in ("100644", "100755") else None
+
+
+@functools.cache
+def develop_canonical_text(path):
+    """The content of path at the hub's develop tip, or None where it is unreadable or absent."""
+    rev = _hub_develop_rev()
+    if rev is None:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{rev}:{path}"],
+        cwd=ROOT,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def develop_advisory(path):
+    """The ADVISORY finding for a carried file that matches the develop canonical ahead of `main`."""
+    return (
+        "ADVISORY",
+        f"{path} matches the hub develop canonical, ahead of main - it clears at the next hub promotion",
+    )
+
+
 def short_rev(rev):
     """The hub's abbreviated SHA for `rev`, or "unknown" where git cannot resolve it."""
     r = subprocess.run(
@@ -1973,6 +2059,11 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
                 f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
             )
         ]
+    develop_text = develop_canonical_text(canonical_rel)
+    if develop_text is not None and extract is not None:
+        develop_text = extract(develop_text)
+    if develop_text is not None and content_hash(down_text) == content_hash(develop_text):
+        return [develop_advisory(label)]
     return [
         (
             "DRIFT",
@@ -2573,6 +2664,8 @@ def _tree_file_findings(source_path, target_path, entries):
         return [
             ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
         ]
+    if develop_canonical_blob_sha(source_path) == target_sha:
+        return [develop_advisory(target_path)]
     return [
         (
             "DRIFT",
@@ -2766,7 +2859,7 @@ def _selftest_cases():
 MANUAL_HEADING = "## Manual findings"
 
 
-def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
+def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=None):
     """A ready-to-file convergence issue (title, body) generated from one repo's audit findings.
 
     The body ends at the fixed MANUAL_HEADING, the one section written by hand, per AUDIT.md section 8.
@@ -2774,8 +2867,13 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
     name = entry["name"]
     types = ", ".join(declared_types(entry)) or "untyped"
     stamp = f"{ground}@{audited_sha[:7]}" if audited_sha else ground
-    blocking = [(k, t) for k, t in findings if k in ("DEFECT", "LETTER")]
-    drift = [t for k, t in findings if k == "DRIFT"]
+    owned = [t for k, t in findings if k == "LETTER" and t.startswith("markdown:")]
+    blocking = [
+        (k, t)
+        for k, t in findings
+        if k in ("DEFECT", "LETTER") and not (k == "LETTER" and t.startswith("markdown:"))
+    ]
+    drift = [t for k, t in findings if k == "DRIFT"] + owned
     errors = [t for k, t in findings if k == "ERROR"]
     advisory = [t for k, t in findings if k == "ADVISORY"]
     count = len(findings) - len(advisory)
@@ -2784,10 +2882,12 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
     out = []
     w = out.append
     # No H1, since GitHub renders the issue title as the heading.
+    override = f" | branch override {branch}" if branch else ""
+    flag = f"--branch {branch} " if branch else ""
     w(
-        f"Generated from the hub audit of `{name}` ({types}). Run stamp `audit run {run_utc} | hub {hub_sha}`, "
+        f"Generated from the hub audit of `{name}` ({types}). Run stamp `audit run {run_utc} | hub {hub_sha}{override}`, "
         f"against `@ {stamp}` (the format AUDIT.md section 8 says a derived artifact quotes). To regenerate, run "
-        f"`uv run --no-project --script spec/audit.py --issue {name}` and replace only the text above `{MANUAL_HEADING}`, keeping that section as written. Findings are a point-in-time snapshot - re-run the audit before acting. "
+        f"`uv run --no-project --script spec/audit.py {flag}--issue {name}` and replace only the text above `{MANUAL_HEADING}`, keeping that section as written. Findings are a point-in-time snapshot - re-run the audit before acting. "
         f"This lists what the audit mechanically detects. No check belonging to a project type in `spec/project-types.json` is run "
         f"here, and the cross-cutting dimensions are covered only in part, so the full letter and intent verdict lives in AUDIT.md section 4."
     )
@@ -2813,7 +2913,8 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha):
             "`delete this repo's` is the opposite remedy, so the copy here is deleted once its ledger reason is "
             "read, and the hub's copy is reached instead only where the item says the hub hosts it. Any other "
             "`hub-only:` item is triaged per AUDIT.md before anything is deleted. A genuinely repo-specific "
-            "difference is judged by meaning per AUDIT.md."
+            "difference is judged by meaning per AUDIT.md. A `markdown:` item is a repo-owned Markdown or workspace "
+            "letter fixed in place, with nothing to re-vendor."
         )
         w("")
         for t in drift:
@@ -2912,6 +3013,7 @@ def main(argv=None):
             audited_sha,
             run_utc,
             hub_sha,
+            a.branch,
         )
         print(title)
         print(

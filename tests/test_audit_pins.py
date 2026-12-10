@@ -348,6 +348,83 @@ class AuditWiringCase(unittest.TestCase):
         self.assertIn("(0 detected findings)", title)
         self.assertIn("The deterministic checks are clean", body)
 
+    def test_a_branch_override_is_stamped_and_regenerated(self) -> None:
+        _, plain = audit.render_issue({"name": "Widget"}, [], "main", "c0ffee", "now", "hub")
+        _, branched = audit.render_issue(
+            {"name": "Widget"}, [], "main", "c0ffee", "now", "hub", branch="feature/x"
+        )
+        self.assertNotIn("branch override", plain)
+        self.assertIn("--script spec/audit.py --issue Widget`", plain)
+        self.assertIn("audit run now | hub hub | branch override feature/x`", branched)
+        self.assertIn("--script spec/audit.py --branch feature/x --issue Widget`", branched)
+
+    def test_a_markdown_letter_converges_while_others_stay_must_fix(self) -> None:
+        found = [
+            ("LETTER", "markdown: a heading"),
+            ("LETTER", "workspace: absent"),
+            ("DEFECT", "d"),
+        ]
+        _, body = audit.render_issue({"name": "Widget"}, found, "main", "c0ffee", "now", "hub")
+        converge = body.index("## Converge")
+        self.assertLess(body.index("workspace: absent"), converge)
+        self.assertLess(body.index("- **DEFECT** d"), converge)
+        self.assertGreater(body.index("- markdown: a heading"), converge)
+        self.assertNotIn("**LETTER** markdown:", body)
+        self.assertIn("A `markdown:` item is a repo-owned", body)
+
+    def test_pending_markers_include_planned_and_yet(self) -> None:
+        for word in ("planned", "yet"):
+            with self.subTest(word=word):
+                self.assertIn(word, audit.PENDING_MARKERS)
+        entry = {"name": "Widget", "driftNotes": ["Rollout is planned."]}
+        run = audit.Run(entry, {"types": {"types": {}}}, "o/r", "main", {}, None, None)
+        got = audit.check_registry_driftnotes(run)
+        self.assertEqual(len(got), 1)
+        self.assertIn("but the audit is clean", got[0][1])
+
+    def test_a_tree_file_matching_develop_is_an_advisory(self) -> None:
+        entries = {"dst/a": "blob-develop"}
+        with (
+            mock.patch.object(audit, "canonical_blob_sha", return_value="blob-main"),
+            mock.patch.object(audit, "git_blob_in_file_history", return_value=False),
+            mock.patch.object(audit, "develop_canonical_blob_sha", return_value="blob-develop"),
+        ):
+            got = audit._tree_file_findings("src/a", "dst/a", entries)
+        self.assertEqual([k for k, _ in got], ["ADVISORY"])
+        self.assertIn("matches the hub develop canonical, ahead of main", got[0][1])
+
+    def test_a_tree_file_unknown_to_develop_keeps_the_drift(self) -> None:
+        entries = {"dst/a": "blob-other"}
+        for develop in (None, "blob-develop"):
+            with (
+                self.subTest(develop=develop),
+                mock.patch.object(audit, "canonical_blob_sha", return_value="blob-main"),
+                mock.patch.object(audit, "git_blob_in_file_history", return_value=False),
+                mock.patch.object(audit, "develop_canonical_blob_sha", return_value=develop),
+            ):
+                got = audit._tree_file_findings("src/a", "dst/a", entries)
+            self.assertEqual([k for k, _ in got], ["DRIFT"])
+
+    def test_a_verbatim_file_matching_develop_is_an_advisory(self) -> None:
+        with (
+            mock.patch.object(audit, "canonical_current_text", return_value="main text\n"),
+            mock.patch.object(audit, "git_file_history", return_value=["old text\n"]),
+            mock.patch.object(audit, "develop_canonical_text", return_value="develop text\n"),
+        ):
+            got = audit.check_verbatim("f", "develop text\n", "src/f")
+            unrelated = audit.check_verbatim("f", "edited text\n", "src/f")
+        self.assertEqual([k for k, _ in got], ["ADVISORY"])
+        self.assertEqual([k for k, _ in unrelated], ["DRIFT"])
+
+    def test_a_verbatim_file_with_no_develop_copy_keeps_the_drift(self) -> None:
+        with (
+            mock.patch.object(audit, "canonical_current_text", return_value="main text\n"),
+            mock.patch.object(audit, "git_file_history", return_value=[]),
+            mock.patch.object(audit, "develop_canonical_text", return_value=None),
+        ):
+            got = audit.check_verbatim("f", "develop text\n", "src/f")
+        self.assertEqual([k for k, _ in got], ["DRIFT"])
+
 
 if __name__ == "__main__":
     unittest.main()
