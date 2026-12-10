@@ -1676,20 +1676,10 @@ def _git_revisions(rel_path, rev=None):
     out = []
     for line in r.stdout.splitlines():
         date, sha = line.split(" ", 1)
-        t = subprocess.run(
-            ["git", "ls-tree", sha, "--", rel_path],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            check=False,
-        )
-        if t.returncode != 0:
-            raise RuntimeError(f"git ls-tree failed for {sha}:{rel_path}: {t.stderr.strip()}")
-        entry = t.stdout.strip()
-        mode = entry.split(None, 1)[0] if entry else None
-        if mode not in ("100644", "100755"):
+        blob, why = audit_develop.tree_blob(ROOT, sha, rel_path)
+        if blob is None and why.startswith("unreadable"):
+            raise RuntimeError(f"git ls-tree failed for {sha}:{rel_path}: {why}")
+        if blob is None:
             out.append((date, sha, None))
             continue
         # Decode as UTF-8 with replacement to match the downstream and canonical reads.
@@ -2531,7 +2521,8 @@ def check_tree_verbatim(run):
             for relative in sorted(set(target_files) - set(source_files)):
                 blob = run.entries[target_files[relative]]
                 source = f"{declaration['source'].rstrip('/')}/{relative}"
-                if blob and audit_develop.blob_sha(ROOT, source) == blob:
+                included = tree_path_included(relative, declaration["include"])
+                if included and blob and audit_develop.blob_sha(ROOT, source) == blob:
                     findings.append(audit_develop.added_advisory(target_files[relative]))
                 else:
                     findings.append(

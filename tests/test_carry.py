@@ -1304,7 +1304,7 @@ class CarryWorkspaceTests(unittest.TestCase):
     def test_a_directory_with_the_name_is_not_a_workspace_file(self) -> None:
         root = self.target()
         (root / "Dir.code-workspace").mkdir()
-        self.assertFalse(carry.has_root_workspace(root))
+        self.assertEqual([], carry.root_workspaces(root))
 
     def test_run_refuses_an_unsafe_name_before_it_writes_any_tree(self) -> None:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

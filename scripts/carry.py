@@ -968,11 +968,6 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
     return sorted(path.name for path in target.glob("*.code-workspace") if path.is_file())
 
 
-def has_root_workspace(target: pathlib.Path) -> bool:
-    """True if the target root holds a `*.code-workspace` file."""
-    return bool(root_workspaces(target))
-
-
 def plan_workspace(
     hub: pathlib.Path, target: pathlib.Path, entry: dict[str, Any], selectors: set[str]
 ) -> dict[str, Any]:

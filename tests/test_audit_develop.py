@@ -175,8 +175,8 @@ class VerbatimCase(DevelopCase):
 
 
 class TreeCase(DevelopCase):
-    def findings(self, entries: dict[str, str]):
-        declaration = {"source": "src", "target": "dst", "include": ["**/*"], "prune": True}
+    def findings(self, entries: dict[str, str], include: tuple[str, ...] = ("**/*",)):
+        declaration = {"source": "src", "target": "dst", "include": list(include), "prune": True}
         run = SimpleNamespace(
             entries=entries,
             spec={"files": {"trees": [declaration]}},
@@ -219,6 +219,11 @@ class TreeCase(DevelopCase):
             ],
             got,
         )
+
+    def test_a_target_file_outside_the_include_is_not_an_added_advisory(self) -> None:
+        added = self.blob("origin/develop", "src/new.txt")
+        got = self.findings({"dst/new.txt": added}, include=("kept.txt", "gone.txt"))
+        self.assertIn(("DRIFT", "tree: dst/new.txt is extra under a pruned target"), got)
 
     def test_a_failed_develop_read_keeps_the_letter(self) -> None:
         with mock.patch.object(audit_develop, "rev", return_value=None):
