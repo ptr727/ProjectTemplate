@@ -459,7 +459,7 @@ class InterruptTests(unittest.TestCase):
     def test_a_dead_stderr_pipe_still_ends_the_helper_by_the_signal(self) -> None:
         """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
 
-        Unsuppressed, that write raises out of the handler and the helper exits 1, not by the signal.
+        Unsuppressed, that write raises out of the handler, and the helper exits 120, not by the signal.
         """
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig.name):
