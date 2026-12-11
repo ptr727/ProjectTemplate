@@ -14,7 +14,7 @@ FORMER_SNIPPET = "catalog/snippets/hub-fetch-run.py"
 def helper_findings(run, check_verbatim):
     """A root copy is check_verbatim's, with the snippet's revisions under its former path counting as past ones.
 
-    The snippet's history starts at its rename, which changed its text, so a pre-rename copy renamed by hand matches none of it.
+    The snippet's history starts at its rename, which changed its text, so a pre-rename copy renamed by hand is stale only through them.
     """
     if run.tree is None or HELPER not in run.tree:
         return []
