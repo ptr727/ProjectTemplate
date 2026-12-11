@@ -9,7 +9,8 @@ The packages its PEP 723 block declares therefore resolve, beside the data files
 The script gets this process's whole environment, `GH_TOKEN` and `GITHUB_TOKEN` included, by design.
 It is hub-authored, and it and the packages it declares run as the same user as this process.
 That user can already read the stored `gh` credential, so stripping the tokens would protect nothing.
-Scrubbing them would also break a fetched script that calls GitHub, as `repo_gate.py`'s `sha-pin` check does through `gh`.
+A fetched script can call GitHub, as `repo_gate.py`'s `sha-pin` check does through `gh`.
+On a host that authenticates by token alone, a scrubbed environment would leave such a script no credential.
 Usage: hub_fetch_run.py <hub-relative-path> [script-args...]
 Example: hub_fetch_run.py .github/actions/prose-gate/prose_lint.py --diff-commit -- <paths>
 On SIGINT or SIGTERM it stops its direct child, the `uv run` that runs the script. It then removes the fetched tree and re-raises the signal.
