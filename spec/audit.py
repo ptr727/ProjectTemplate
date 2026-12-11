@@ -1927,9 +1927,9 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
         canon_text = None if main_text is None else extract(main_text)
         history = [extract(t) for t in history]
     if canon_text is None:
-        if down_text is not None and content_hash(down_text) in history_keys(history):
-            return _stale_verbatim(label)
         if _develop_matches(canonical_rel, down_text, extract):
+            if content_hash(down_text) in history_keys(history):
+                return _stale_verbatim(label)
             return [audit_develop.advisory(label)]
         if main_text is None:
             return [
@@ -2528,10 +2528,11 @@ def check_tree_verbatim(run):
                 blob = run.entries[target_files[relative]]
                 source = f"{declaration['source'].rstrip('/')}/{relative}"
                 included = tree_path_included(relative, declaration["include"])
-                if included and blob and git_blob_in_file_history(source, blob):
-                    findings.append(_stale_tree_file(target_files[relative]))
-                elif included and blob and audit_develop.blob_sha(ROOT, source) == blob:
-                    findings.append(audit_develop.added_advisory(target_files[relative]))
+                if included and blob and audit_develop.blob_sha(ROOT, source) == blob:
+                    if git_blob_in_file_history(source, blob):
+                        findings.append(_stale_tree_file(target_files[relative]))
+                    else:
+                        findings.append(audit_develop.added_advisory(target_files[relative]))
                 else:
                     findings.append(
                         ("DRIFT", f"tree: {target_root}/{relative} is extra under a pruned target")
