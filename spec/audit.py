@@ -1926,12 +1926,15 @@ def _modified_verbatim(label):
     ]
 
 
-def check_verbatim(label, down_text, canonical_rel, extract=None):
-    """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch."""
+def check_verbatim(label, down_text, canonical_rel, extract=None, former_rels=()):
+    """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch.
+
+    Each of `former_rels` is a path the canonical had before a rename, whose revisions count as past ones too.
+    """
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
     main_text = canonical_current_text(canonical_rel)
     canon_text = main_text
-    history = git_file_history(canonical_rel)
+    history = [text for rel in (canonical_rel, *former_rels) for text in git_file_history(rel)]
     if extract is not None:
         down_text = extract(down_text)
         canon_text = None if main_text is None else extract(main_text)
@@ -2615,9 +2618,7 @@ def check_hubonly_carried(run):
 
 def check_verbatim_hook_helper(run):
     """A tracked root hook helper matches its catalog snippet, per audit_hooks.helper_findings."""
-    return audit_hooks.helper_findings(
-        run, check_verbatim, matches_hub_history, _stale_verbatim, _modified_verbatim
-    )
+    return audit_hooks.helper_findings(run, check_verbatim)
 
 
 def check_history_mirror(run):
