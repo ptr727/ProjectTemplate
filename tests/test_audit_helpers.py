@@ -6816,6 +6816,7 @@ class CarriedHookCase(unittest.TestCase):
                 1,
             ),
             ("pre-commit, no prose-gate hook", {".pre-commit-config.yaml": PRE_COMMIT_NO_GATE}, 0),
+            ("pre-commit, a null repos list", {".pre-commit-config.yaml": "repos:\n"}, 0),
             ("no hook config", {"README.md": "# Widget\n"}, 0),
         ]
         for label, files, drifts in cases:

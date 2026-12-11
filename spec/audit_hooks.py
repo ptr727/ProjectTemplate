@@ -68,7 +68,7 @@ def prose_gate_arguments(path, text):
     calls = []
     if path.endswith(".yaml"):
         doc = yaml.safe_load(text)
-        repos = doc.get("repos", []) if isinstance(doc, dict) else []
+        repos = (doc.get("repos") or []) if isinstance(doc, dict) else []
         hooks = [h for r in repos if isinstance(r, dict) for h in r.get("hooks") or []]
         for hook in hooks:
             entry = hook.get("entry") if isinstance(hook, dict) else None
