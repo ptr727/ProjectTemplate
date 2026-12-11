@@ -6,6 +6,7 @@ spec/audit.py passes in its verbatim comparison and history reads, since importi
 
 import re
 
+import audit_develop
 import yaml
 
 HELPER = "hub_fetch_run.py"
@@ -17,6 +18,7 @@ HOOK_SNIPPETS = {
     ".pre-commit-config.yaml": "catalog/snippets/pre-commit/.pre-commit-config.yaml",
 }
 PROSE_GATE_CALL = re.compile(r"prose_lint\.py(?=\s|$)")
+SHELL_OPERATOR = re.compile(r"\d*[<>]|[|&;]")
 
 
 def helper_findings(run, check_verbatim, matches_hub_history, stale_verbatim):
@@ -25,10 +27,15 @@ def helper_findings(run, check_verbatim, matches_hub_history, stale_verbatim):
         return []
     findings = []
     if FORMER in run.tree:
+        remedy = f"re-vendor {SNIPPET} as {HELPER} and rename every call to it"
+        if HELPER in run.tree:
+            remedy = (
+                f"delete it, since {HELPER} is tracked beside it, and move every call to {HELPER}"
+            )
         findings.append(
             (
                 "DRIFT",
-                f"verbatim: {FORMER} is the hook helper's former name, so it is stale - re-vendor {SNIPPET} as {HELPER} and rename every call to it",
+                f"verbatim: {FORMER} is the hook helper's former name, so it is stale - {remedy}",
             )
         )
     if HELPER not in run.tree:
@@ -43,8 +50,13 @@ def helper_findings(run, check_verbatim, matches_hub_history, stale_verbatim):
 
 
 def _through_terminator(tokens):
-    """The tokens up to and including the first `--`, or all of them where none is `--`."""
-    return tokens[: tokens.index("--") + 1] if "--" in tokens else tokens
+    """The tokens up to and including the first `--`, stopping short of a shell operator that ends the command first."""
+    for i, token in enumerate(tokens):
+        if token == "--":
+            return tokens[: i + 1]
+        if SHELL_OPERATOR.match(token):
+            return tokens[:i]
+    return tokens
 
 
 def prose_gate_arguments(path, text):
@@ -70,8 +82,11 @@ def prose_gate_arguments(path, text):
     return [_through_terminator(tokens) for tokens in calls]
 
 
-def prose_gate_findings(run, canonical_text):
-    """Each prose-gate call in a carried hook config passes the arguments its snippet's one call passes."""
+def prose_gate_findings(run, canonical_text, develop_text):
+    """Each prose-gate call in a carried hook config passes the arguments its snippet's one call passes.
+
+    A call passing the arguments of the snippet at the hub's develop tip instead is an advisory.
+    """
     if run.tree is None:
         return []
     findings = []
@@ -103,12 +118,21 @@ def prose_gate_findings(run, canonical_text):
             )
             continue
         expected = " ".join(want[0])
-        findings += [
-            (
-                "DRIFT",
-                f"hooks: {path} passes the prose gate `{' '.join(got)}` rather than the `{expected}` of {snippet} - move the call to the snippet's form",
+        for got in calls:
+            if got == want[0]:
+                continue
+            develop = develop_text(snippet)
+            if develop is not None and got in prose_gate_arguments(snippet, develop):
+                findings.append(
+                    audit_develop.advisory(
+                        path, "passes the hub develop snippet's prose-gate arguments"
+                    )
+                )
+                continue
+            findings.append(
+                (
+                    "DRIFT",
+                    f"hooks: {path} passes the prose gate `{' '.join(got)}` rather than the `{expected}` of {snippet} - move the call to the snippet's form",
+                )
             )
-            for got in calls
-            if got != want[0]
-        ]
     return findings

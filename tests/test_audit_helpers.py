@@ -6766,6 +6766,11 @@ class CarriedHookCase(unittest.TestCase):
                 ["modified fixed content"],
             ),
             ("the former name", {"hub-fetch-run.py": HELPER_NOW}, ["former name, so it is stale"]),
+            (
+                "the former name beside a current helper",
+                {"hub-fetch-run.py": HELPER_PAST, "hub_fetch_run.py": HELPER_NOW},
+                ["delete it, since hub_fetch_run.py is tracked beside it"],
+            ),
             ("absent", {"README.md": "# Widget\n"}, []),
             ("outside the root", {"tools/hub_fetch_run.py": HELPER_PAST}, []),
         ]
@@ -6822,6 +6827,18 @@ class CarriedHookCase(unittest.TestCase):
                     self.assertIn(
                         "`--diff HEAD --` rather than the `--skip-generated --diff-commit --`", text
                     )
+
+    def test_a_call_ended_by_a_shell_operator_quotes_only_its_arguments(self) -> None:
+        hook = 'run_py "$hub_fetch_run" .github/actions/prose-gate/prose_lint.py . --diff HEAD || exit 1\n'
+        findings = audit.check_hooks_prose_gate(self.carrier({".husky/pre-commit": hook}))
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn("passes the prose gate `. --diff HEAD` rather than", findings[0][1])
+
+    def test_a_call_taking_the_develop_snippet_arguments_is_an_advisory(self) -> None:
+        self.develop = HUSKY_GATE.replace("--diff-commit --", "--diff-commit --strict --")
+        hook = HUSKY_GATE.replace("--diff-commit --", "--diff-commit --strict --")
+        findings = audit.check_hooks_prose_gate(self.carrier({".husky/pre-commit": hook}))
+        self.assertEqual([verdict for verdict, _ in findings], ["ADVISORY"])
 
     def test_the_hub_snippets_agree_on_the_prose_gate_arguments(self) -> None:
         for path, snippet in audit.audit_hooks.HOOK_SNIPPETS.items():

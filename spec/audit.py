@@ -2616,7 +2616,9 @@ def check_verbatim_hook_helper(run):
 
 def check_hooks_prose_gate(run):
     """A carried hook config's prose-gate call passes its snippet's arguments, per audit_hooks.prose_gate_findings."""
-    return audit_hooks.prose_gate_findings(run, canonical_current_text)
+    return audit_hooks.prose_gate_findings(
+        run, canonical_current_text, lambda rel: audit_develop.text(ROOT, rel)
+    )
 
 
 def check_history_mirror(run):
