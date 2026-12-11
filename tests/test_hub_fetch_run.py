@@ -379,8 +379,17 @@ class InterruptTests(unittest.TestCase):
     """
 
     def interrupt(
-        self, sigs: tuple[signal.Signals, ...], group: bool, trap: str = "", sleep: int = TIMEOUT
+        self,
+        sigs: tuple[signal.Signals, ...],
+        group: bool,
+        trap: str = "",
+        sleep: int = TIMEOUT,
+        dead_stderr: bool = False,
     ) -> tuple[int, str, list[str]]:
+        """Signal the helper mid-run, returning its status, its stderr, and what it left behind.
+
+        With `dead_stderr`, its stderr is a pipe whose reader is already gone, so every write fails.
+        """
         outside = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         ready, stubs, scratch = outside / "started", outside / "bin", outside / "tmp"
         stubs.mkdir()
@@ -397,15 +406,23 @@ class InterruptTests(unittest.TestCase):
             PATH=f"{stubs}{os.pathsep}{env.get('PATH', '')}",
         )
         cmd = [sys.executable, str(launcher), str(SNIPPET), SHA, PROSE_PATH, "."]
-        helper = subprocess.Popen(
-            cmd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            start_new_session=True,
-        )
+        stderr_target: int = subprocess.PIPE
+        if dead_stderr:
+            reader, stderr_target = os.pipe()
+            os.close(reader)
+        try:
+            helper = subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=stderr_target,
+                text=True,
+                encoding="utf-8",
+                start_new_session=True,
+            )
+        finally:
+            if dead_stderr:
+                os.close(stderr_target)
         try:
             wait_until_started(helper, ready)
             self.assertNotEqual([], list(scratch.iterdir()), "the helper holds no fetched tree")
@@ -415,7 +432,7 @@ class InterruptTests(unittest.TestCase):
             assert_group_ended(helper.pid)
         finally:
             end_group(helper)
-        return helper.returncode, stderr, [p.name for p in scratch.iterdir()]
+        return helper.returncode, stderr or "", [p.name for p in scratch.iterdir()]
 
     def test_a_signal_mid_run_stops_the_script_and_removes_the_tree(self) -> None:
         """A SIGTERM straight after a SIGINT is the one `uv run` forwards, and the SIGINT decides."""
@@ -438,6 +455,109 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("hub_fetch_run: interrupted by SIGTERM.", stderr)
         self.assertEqual([], left)
+
+    def test_a_dead_stderr_pipe_still_ends_the_helper_by_the_signal(self) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler and the helper exits 1, not by the signal.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                status, _, left = self.interrupt((sig,), True, dead_stderr=True)
+                self.assertEqual(-sig, status)
+                self.assertEqual([], left)
+
+
+class Exited(Exception):
+    """Stands in for `os._exit`, which would end the test process."""
+
+
+class Stream:
+    """A stream logging each write and flush to a shared log, failing those named in `broken`."""
+
+    def __init__(self, name: str, log: list[str], broken: tuple[str, ...] = ()) -> None:
+        self.name, self.log, self.broken = name, log, broken
+
+    def act(self, action: str) -> None:
+        self.log.append(f"{self.name}.{action}")
+        if action in self.broken:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    def write(self, text: str) -> int:
+        self.act("write")
+        return len(text)
+
+    def flush(self) -> None:
+        self.act("flush")
+
+
+class InterruptExitTests(unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        hub.received.clear()
+        self.addCleanup(hub.received.clear)
+
+    def interrupted(self, stdout: tuple[str, ...], stderr: tuple[str, ...]) -> list[str]:
+        """Run main as interrupted, with the named actions failing on each stream."""
+        log: list[str] = []
+        with (
+            mock.patch.object(hub, "main", side_effect=KeyboardInterrupt),
+            mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+            mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+        ):
+            self.assertIs(signal.SIGINT, hub.run([]))
+        return log
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for name, (stdout, stderr) in cases.items():
+            with self.subTest(name):
+                log = self.interrupted(stdout, stderr)
+                self.assertEqual(order, list(dict.fromkeys(log)))
+
+    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
+        """Call reraise where the signal does not end this process, returning what it called.
+
+        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
+        """
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(signal, "signal") as handler,
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
+            self.assertRaises(Exited),
+        ):
+            hub.reraise(signum)
+        leave.assert_called_once()
+        return kill, handler, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                kill, handler, status = self.leave("linux", sig)
+                handler.assert_called_once_with(sig, signal.SIG_DFL)
+                kill.assert_called_once_with(os.getpid(), sig)
+                self.assertEqual(128 + sig, status)
+
+    def test_windows_leaves_through_os_exit_with_130(self) -> None:
+        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
+        kill, handler, status = self.leave("win32", signal.SIGINT)
+        kill.assert_not_called()
+        handler.assert_not_called()
+        self.assertEqual(130, status)
 
 
 STOPPED_CHILD = """
