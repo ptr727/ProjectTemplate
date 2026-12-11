@@ -6303,7 +6303,7 @@ class RegistryCase(unittest.TestCase):
     def test_only_these_checks_skip_the_hub(self) -> None:
         skipped = {c["id"] for c in audit.registered_checks() if not c["hub"]}
         want = {"sections.undeclared", "carried.template-ref", "tree.verbatim", "hubonly.carried"}
-        want |= {"files.intent", "verbatim.hook-helper", "hooks.prose-gate"}
+        want |= {"files.intent", "verbatim.hook-helper"}
         self.assertEqual(skipped, want)
 
     def test_file_checks_read_their_own_baseline_slots(self) -> None:
@@ -6679,33 +6679,6 @@ class StalePullRequestCheckCase(unittest.TestCase):
         self.assertEqual(reads, [(path + "m1", True), (path + "d1", True)])
 
 
-HUSKY_GATE = (
-    'xargs -0 sh -c \'[ "$#" -eq 0 ] || exec uv run --no-project python "$fetch" '
-    ".github/actions/prose-gate/prose_lint.py \\\n"
-    '        --skip-generated --diff-commit -- "$@"\' sh "$hub_fetch_run" <"$staged" || exit 1\n'
-)
-HUSKY_DIFF_HEAD = 'run_py "$hub_fetch_run" .github/actions/prose-gate/prose_lint.py --diff HEAD -- "$@" || exit 1\n'
-HUSKY_NO_GATE = (
-    "# prose_lint.py is not called here.\n"
-    'run_py "$hub_fetch_run" .github/actions/repo-gate/repo_gate.py --check eol || exit 1\n'
-)
-PRE_COMMIT = (
-    "repos:\n"
-    "  - repo: local\n"
-    "    hooks:\n"
-    "      - id: prose-gate\n"
-    "        entry: uv run --no-project python hub_fetch_run.py "
-    ".github/actions/prose-gate/prose_lint.py {}\n"
-    "        language: system\n"
-)
-PRE_COMMIT_NO_GATE = (
-    "repos:\n"
-    "  - repo: local\n"
-    "    hooks:\n"
-    "      - id: eol-gate\n"
-    "        entry: uv run --no-project python hub_fetch_run.py "
-    ".github/actions/repo-gate/repo_gate.py --check eol\n"
-)
 HELPER_NOW = "print('helper, current revision')\n"
 HELPER_PAST = "print('helper, past main revision')\n"
 HELPER_FORMER_PAST = "print('helper, revision under the former snippet path')\n"
@@ -6713,19 +6686,17 @@ HELPER_DEVELOP = "print('helper, develop tip')\n"
 
 
 class CarriedHookCase(unittest.TestCase):
-    """The carried hook helper's freshness and each hook config's prose-gate arguments, over constructed hub history."""
+    """The carried hook helper's freshness, over constructed hub history."""
 
     def setUp(self) -> None:
         dated = [("2026-02-01T00:00:00+00:00", "b" * 40), ("2026-01-01T00:00:00+00:00", "a" * 40)]
-        history = {
+        self.history = {
             audit.audit_hooks.SNIPPET: [(*dated[0], HELPER_NOW), (*dated[1], HELPER_PAST)],
             audit.audit_hooks.FORMER_SNIPPET: [(*dated[0], None), (*dated[1], HELPER_FORMER_PAST)],
-            "catalog/snippets/husky/pre-commit": [(*dated[0], HUSKY_GATE)],
-            "catalog/snippets/pre-commit/.pre-commit-config.yaml": [
-                (*dated[0], PRE_COMMIT.format("--skip-generated --diff-commit --"))
-            ],
         }
-        revisions = mock.patch.object(audit, "_git_revisions", lambda rel, rev=None: history[rel])
+        revisions = mock.patch.object(
+            audit, "_git_revisions", lambda rel, rev=None: self.history[rel]
+        )
         revisions.start()
         self.addCleanup(revisions.stop)
         self.develop: str | None = None
@@ -6765,12 +6736,6 @@ class CarriedHookCase(unittest.TestCase):
                 {"hub_fetch_run.py": "print('edited here')\n"},
                 ["modified fixed content"],
             ),
-            ("the former name", {"hub-fetch-run.py": HELPER_NOW}, ["former name, so it is stale"]),
-            (
-                "the former name beside a current helper",
-                {"hub-fetch-run.py": HELPER_PAST, "hub_fetch_run.py": HELPER_NOW},
-                ["delete it, since hub_fetch_run.py is tracked beside it"],
-            ),
             ("absent", {"README.md": "# Widget\n"}, []),
             ("outside the root", {"tools/hub_fetch_run.py": HELPER_PAST}, []),
         ]
@@ -6781,6 +6746,49 @@ class CarriedHookCase(unittest.TestCase):
                 for (verdict, text), want in zip(findings, wants, strict=True):
                     self.assertEqual(verdict, "DRIFT")
                     self.assertIn(want, text)
+
+    def test_a_former_name_copy_is_left_to_the_file_naming_check(self) -> None:
+        cases = [
+            ("alone", {"hub-fetch-run.py": HELPER_FORMER_PAST}, []),
+            (
+                "beside a current helper",
+                {"hub-fetch-run.py": HELPER_PAST, "hub_fetch_run.py": HELPER_NOW},
+                [],
+            ),
+            (
+                "beside a modified helper",
+                {"hub-fetch-run.py": HELPER_NOW, "hub_fetch_run.py": "print('edited here')\n"},
+                ["hub_fetch_run.py differs from the canonical"],
+            ),
+        ]
+        for label, files, wants in cases:
+            with self.subTest(label):
+                findings = audit.check_verbatim_hook_helper(self.carrier(files))
+                self.assertEqual([text for _, text in findings if "hub-fetch-run.py" in text], [])
+                self.assertEqual(len(findings), len(wants), findings)
+                for (_, text), want in zip(findings, wants, strict=True):
+                    self.assertIn(want, text)
+        naming = audit.file_naming_findings(
+            {"name": "Widget"}, {"hub-fetch-run.py": "100644"}, {}.get
+        )
+        self.assertEqual(len(naming), 1, naming)
+        self.assertTrue(naming[0][1].endswith(": hub-fetch-run.py"), naming)
+
+    def test_an_unreadable_snippet_is_a_spec_error_whatever_the_copy_matches(self) -> None:
+        self.history[audit.audit_hooks.SNIPPET] = []
+        for label, text in [
+            ("edited", "print('edited here')\n"),
+            ("pre-rename", HELPER_FORMER_PAST),
+        ]:
+            with self.subTest(label):
+                findings = audit.check_verbatim_hook_helper(
+                    self.carrier({"hub_fetch_run.py": text})
+                )
+                self.assertEqual(len(findings), 1, findings)
+                self.assertEqual(findings[0][0], "DRIFT")
+                self.assertIn(
+                    f"canonical {audit.audit_hooks.SNIPPET} is unreadable", findings[0][1]
+                )
 
     def test_a_hook_helper_equal_to_the_develop_tip_is_an_advisory(self) -> None:
         self.develop = HELPER_DEVELOP
@@ -6793,60 +6801,11 @@ class CarriedHookCase(unittest.TestCase):
         unread = self.carrier({})
         unread.__dict__["entries"] = None
         self.assertEqual(audit.check_verbatim_hook_helper(unread), [])
-        self.assertEqual(audit.check_hooks_prose_gate(unread), [])
         run = self.carrier({})
         run.__dict__["entries"] = {"hub_fetch_run.py": "0" * 40}
         findings = audit.check_verbatim_hook_helper(run)
         self.assertEqual(len(findings), 1)
         self.assertIn("could not read hub_fetch_run.py", findings[0][1])
-
-    def test_a_hook_prose_gate_call_takes_its_snippet_arguments(self) -> None:
-        cases = [
-            ("husky, the snippet's form", {".husky/pre-commit": HUSKY_GATE}, 0),
-            ("husky, --diff HEAD", {".husky/pre-commit": HUSKY_DIFF_HEAD}, 1),
-            ("husky, no prose-gate call", {".husky/pre-commit": HUSKY_NO_GATE}, 0),
-            (
-                "pre-commit, the snippet's form",
-                {".pre-commit-config.yaml": PRE_COMMIT.format("--skip-generated --diff-commit --")},
-                0,
-            ),
-            (
-                "pre-commit, --diff HEAD",
-                {".pre-commit-config.yaml": PRE_COMMIT.format("--diff HEAD --")},
-                1,
-            ),
-            ("pre-commit, no prose-gate hook", {".pre-commit-config.yaml": PRE_COMMIT_NO_GATE}, 0),
-            ("pre-commit, a null repos list", {".pre-commit-config.yaml": "repos:\n"}, 0),
-            ("no hook config", {"README.md": "# Widget\n"}, 0),
-        ]
-        for label, files, drifts in cases:
-            with self.subTest(label):
-                findings = audit.check_hooks_prose_gate(self.carrier(files))
-                self.assertEqual(len(findings), drifts, findings)
-                for verdict, text in findings:
-                    self.assertEqual(verdict, "DRIFT")
-                    self.assertIn(
-                        "`--diff HEAD --` rather than the `--skip-generated --diff-commit --`", text
-                    )
-
-    def test_a_call_ended_by_a_shell_operator_quotes_only_its_arguments(self) -> None:
-        hook = 'run_py "$hub_fetch_run" .github/actions/prose-gate/prose_lint.py . --diff HEAD || exit 1\n'
-        findings = audit.check_hooks_prose_gate(self.carrier({".husky/pre-commit": hook}))
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn("passes the prose gate `. --diff HEAD` rather than", findings[0][1])
-
-    def test_a_call_taking_the_develop_snippet_arguments_is_an_advisory(self) -> None:
-        self.develop = HUSKY_GATE.replace("--diff-commit --", "--diff-commit --strict --")
-        hook = HUSKY_GATE.replace("--diff-commit --", "--diff-commit --strict --")
-        findings = audit.check_hooks_prose_gate(self.carrier({".husky/pre-commit": hook}))
-        self.assertEqual([verdict for verdict, _ in findings], ["ADVISORY"])
-
-    def test_the_hub_snippets_agree_on_the_prose_gate_arguments(self) -> None:
-        for path, snippet in audit.audit_hooks.HOOK_SNIPPETS.items():
-            with self.subTest(path):
-                text = (REPO_ROOT / snippet).read_text(encoding="utf-8")
-                got = audit.audit_hooks.prose_gate_arguments(snippet, text)
-                self.assertEqual(got, [["--skip-generated", "--diff-commit", "--"]])
 
 
 if __name__ == "__main__":

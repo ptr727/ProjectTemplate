@@ -1917,6 +1917,15 @@ def _stale_verbatim(label):
     ]
 
 
+def _modified_verbatim(label):
+    return [
+        (
+            "DRIFT",
+            f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it",
+        )
+    ]
+
+
 def check_verbatim(label, down_text, canonical_rel, extract=None):
     """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch."""
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
@@ -1949,12 +1958,7 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
         return _stale_verbatim(label)
     if _develop_matches(canonical_rel, down_text, extract):
         return [audit_develop.advisory(label)]
-    return [
-        (
-            "DRIFT",
-            f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it",
-        )
-    ]
+    return _modified_verbatim(label)
 
 
 def classify_branch_drift(base, main, develop):
@@ -2611,13 +2615,8 @@ def check_hubonly_carried(run):
 
 def check_verbatim_hook_helper(run):
     """A tracked root hook helper matches its catalog snippet, per audit_hooks.helper_findings."""
-    return audit_hooks.helper_findings(run, check_verbatim, matches_hub_history, _stale_verbatim)
-
-
-def check_hooks_prose_gate(run):
-    """A carried hook config's prose-gate call passes its snippet's arguments, per audit_hooks.prose_gate_findings."""
-    return audit_hooks.prose_gate_findings(
-        run, canonical_current_text, lambda rel: audit_develop.text(ROOT, rel)
+    return audit_hooks.helper_findings(
+        run, check_verbatim, matches_hub_history, _stale_verbatim, _modified_verbatim
     )
 
 
