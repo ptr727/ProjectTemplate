@@ -1365,6 +1365,41 @@ class CarryWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: Other\.code-workspace"):
             self.check(hub, target)
 
+    def test_a_both_added_conflict_on_a_workspace_file_is_an_unrelated_change(self) -> None:
+        hub, target, git = self.git_target()
+        workspace = target / "Other.code-workspace"
+        git("checkout", "-q", "-b", "theirs")
+        workspace.write_text('{"folders": []}', encoding="utf-8")
+        git("add", workspace.name)
+        git("commit", "-q", "-m", "Theirs")
+        git("checkout", "-q", "-")
+        workspace.write_text("{}", encoding="utf-8")
+        git("add", workspace.name)
+        git("commit", "-q", "-m", "Ours")
+        merge = subprocess.run(
+            ["git", "-C", str(target), "merge", "-q", "theirs"], capture_output=True, check=False
+        )
+        self.assertNotEqual(0, merge.returncode)
+        self.assertIn(("AA", workspace.name), carry.git_status_records(target))
+        with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: Other\.code-workspace$"):
+            self.check(hub, target)
+
+    def test_an_intent_to_add_workspace_file_is_an_owned_root(self) -> None:
+        hub, target, git = self.git_target()
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        git("add", "--intent-to-add", "Other.code-workspace")
+        self.assertIn((" A", "Other.code-workspace"), carry.git_status_records(target))
+        self.assertEqual(0, self.check(hub, target))
+
+    def test_a_branch_with_no_commit_owns_its_workspace_file(self) -> None:
+        target = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        git_repository(target)
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        plan = carry.plan_workspace(carry.ROOT, target, {"name": "Demo"}, set())
+        self.assertEqual(
+            [(target / "Other.code-workspace").resolve()], carry.owned_workspaces(target, plan)
+        )
+
     @requires_symlink
     def test_a_symlinked_workspace_name_does_not_own_its_target(self) -> None:
         hub, target, _ = self.git_target()

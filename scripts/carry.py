@@ -968,25 +968,57 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
     return sorted(path.name for path in target.glob("*.code-workspace") if path.is_file())
 
 
+def head_root_names(root: pathlib.Path) -> set[str]:
+    """The names of the entries HEAD's root tree holds, none where the branch has no commit yet.
+
+    It runs git directly rather than through `git`, whose output is stripped and so would alter a name ending in whitespace.
+    `rev-parse --verify --quiet` exits 1 with no output only where HEAD names no commit, which inside a repository means an unborn branch.
+    """
+    head = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if head.returncode == 1 and not head.stdout and not head.stderr:
+        return set()
+    if head.returncode != 0:
+        raise CarryError(os.fsdecode(head.stderr).strip() or "git rev-parse HEAD failed")
+    listing = subprocess.run(
+        ["git", "ls-tree", "-z", "--name-only", "--full-tree", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if listing.returncode != 0:
+        raise CarryError(os.fsdecode(listing.stderr).strip() or "git ls-tree HEAD failed")
+    return {os.fsdecode(name) for name in listing.stdout.split(b"\0") if name}
+
+
+UNMERGED_STATUSES = frozenset({"DD", "AU", "UD", "UA", "DU", "AA", "UU"})
+
+
 def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib.Path]:
     """The root workspace files whose uncommitted state `verify_target` lets stand as the carry's own.
 
-    That is an existing one no commit holds yet, untracked or newly staged, the states a carry-created file passes through.
+    That is an existing one HEAD does not hold, untracked, newly staged, or marked intent-to-add.
+    A carry-created file passes through those states until it is committed.
+    Ownership is read from HEAD's tree rather than from the status index column, since that column reads `A` for a both-added conflict HEAD already holds.
     One HEAD holds is the repository's, so an edit to it stays an unrelated change.
     That includes a staged deletion, which `git rm --cached` reports beside the file's untracked record.
+    A path a merge left unmerged is never owned, since its content is a conflict rather than a carry's file.
     A symlink is never owned, since its resolved target can be any file in the tree.
     A missing one is not owned either, since a file not yet created has no change to exempt.
     So a directory or symlink already holding that name, which the plan reads as missing, exempts nothing.
     """
     if plan["missing"]:
         return []
-    records = git_status_records(target)
-    committed = {path for status, path in records if status[0] not in "?A"}
-    uncommitted = {path for status, path in records if status[0] in "?A"} - committed
+    unmerged = {path for status, path in git_status_records(target) if status in UNMERGED_STATUSES}
+    committed = head_root_names(target)
     return [
         (target / name).resolve()
         for name in plan["existing"]
-        if name in uncommitted and not (target / name).is_symlink()
+        if name not in committed and name not in unmerged and not (target / name).is_symlink()
     ]
 
 
