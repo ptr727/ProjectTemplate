@@ -1289,13 +1289,14 @@ class CarryWorkspaceTests(unittest.TestCase):
     URL = "https://example.invalid/owner/Demo"
 
     def git_target(self) -> tuple[pathlib.Path, pathlib.Path, Callable[..., None]]:
-        """A hub declaring no tree, and a git target holding one committed `notes.txt`."""
+        """A hub declaring no tree, with the workspace snippets, and a git target holding one committed `notes.txt`."""
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         hub = root / "hub"
         (hub / "registry").mkdir(parents=True)
         (hub / "registry" / "repos.json").write_text("{}", encoding="utf-8")
         (hub / "spec").mkdir()
         (hub / "spec" / "files.json").write_text(json.dumps({"trees": []}), encoding="utf-8")
+        shutil.copytree(carry.ROOT / "catalog/snippets/vscode", hub / "catalog/snippets/vscode")
         target = root / "repo"
         target.mkdir()
 
@@ -1352,6 +1353,19 @@ class CarryWorkspaceTests(unittest.TestCase):
         (target / "notes.txt").write_text("edited\n", encoding="utf-8")
         self.assertEqual(["Other.code-workspace"], carry.root_workspaces(target))
         with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: .*\bnotes\.txt$"):
+            self.check(hub, target)
+
+    @requires_symlink
+    def test_a_directory_link_with_the_new_workspace_name_owns_nothing(self) -> None:
+        hub, target, git = self.git_target()
+        (target / "src").mkdir()
+        (target / "src" / "code.txt").write_text("code\n", encoding="utf-8")
+        git("add", "src/code.txt")
+        git("commit", "-q", "-m", "Source")
+        (target / "Demo.code-workspace").symlink_to("src", target_is_directory=True)
+        (target / "src" / "code.txt").write_text("edited\n", encoding="utf-8")
+        self.assertEqual([], carry.root_workspaces(target))
+        with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: .*\bsrc/code\.txt"):
             self.check(hub, target)
 
     def test_a_file_that_appears_after_the_plan_is_not_overwritten(self) -> None:

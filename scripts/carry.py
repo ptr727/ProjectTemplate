@@ -971,12 +971,14 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
 def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib.Path]:
     """The root workspace files whose uncommitted state `verify_target` lets stand as the carry's own.
 
-    That is the file the carry is about to create, and an existing one git reports untracked. Untracked is the state the carry left its new file in.
+    That is an existing one git reports untracked, the state the carry left its new file in.
     A tracked one is the repository's, so an edit to it stays an unrelated change.
     A symlink is never owned, since its resolved target can be any file in the tree.
+    A missing one is not owned either, since a file not yet created has no change to exempt.
+    So a directory or symlink already holding that name, which the plan reads as missing, exempts nothing.
     """
     if plan["missing"]:
-        return [(target / plan["workspace"]).resolve()]
+        return []
     untracked = {path for status, path in git_status_records(target) if status == "??"}
     return [
         (target / name).resolve()
