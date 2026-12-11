@@ -8,7 +8,8 @@ The script runs as `uv run --no-project --script`.
 The packages its PEP 723 block declares therefore resolve, beside the data files it reads, which are fetched from the same ref.
 The script gets this process's whole environment, `GH_TOKEN` and `GITHUB_TOKEN` included, by design.
 It is hub-authored, and it and the packages it declares run as the same user as this process.
-That user can already read the stored `gh` credential, so stripping the tokens would protect nothing.
+That user can already read the stored `gh` credential, or the tokens in this process's own environment.
+So stripping the tokens from the script's environment would protect nothing.
 A fetched script can call GitHub, as `repo_gate.py`'s `sha-pin` check does through `gh`.
 On a host that authenticates by token alone, a scrubbed environment would leave such a script no credential.
 Usage: hub_fetch_run.py <hub-relative-path> [script-args...]
