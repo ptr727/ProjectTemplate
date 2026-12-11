@@ -968,6 +968,28 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
     return sorted(path.name for path in target.glob("*.code-workspace") if path.is_file())
 
 
+def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib.Path]:
+    """The root workspace files whose uncommitted state `verify_target` lets stand as the carry's own.
+
+    That is an existing one no commit holds yet, untracked or newly staged, the states a carry-created file passes through.
+    One HEAD holds is the repository's, so an edit to it stays an unrelated change.
+    That includes a staged deletion, which `git rm --cached` reports beside the file's untracked record.
+    A symlink is never owned, since its resolved target can be any file in the tree.
+    A missing one is not owned either, since a file not yet created has no change to exempt.
+    So a directory or symlink already holding that name, which the plan reads as missing, exempts nothing.
+    """
+    if plan["missing"]:
+        return []
+    records = git_status_records(target)
+    committed = {path for status, path in records if status[0] not in "?A"}
+    uncommitted = {path for status, path in records if status[0] in "?A"} - committed
+    return [
+        (target / name).resolve()
+        for name in plan["existing"]
+        if name in uncommitted and not (target / name).is_symlink()
+    ]
+
+
 def plan_workspace(
     hub: pathlib.Path, target: pathlib.Path, entry: dict[str, Any], selectors: set[str]
 ) -> dict[str, Any]:
@@ -1182,8 +1204,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
     refuse_hub_tree_target(name, declarations)
     workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
-    owned_roots.append((target / workspace["workspace"]).resolve())
-    owned_roots.extend((target / name).resolve() for name in workspace.get("existing", []))
+    owned_roots.extend(owned_workspaces(target, workspace))
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")
