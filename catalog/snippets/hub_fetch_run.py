@@ -137,7 +137,7 @@ def stop(child: subprocess.Popen[bytes]) -> None:
     That launcher-only bound is chosen, per CODESTYLE.md's rule for stopping a child.
     On POSIX, a script this runs is hub content held to the fleet signal rule, so SIGTERM starts its exit.
     On Windows, `terminate()` ends `uv run` alone, so the script runs on unless a Ctrl-C reached it too.
-    One still cleaning up when the kill lands keeps running unattended after the fetched tree is removed.
+    On POSIX, one still cleaning up when the kill lands keeps running unattended after the fetched tree is removed.
     A process group of the child's own would leave it outside the group a terminal's Ctrl-C reaches.
     On Windows, `os.killpg` is POSIX-only, so a group kill there would need a different mechanism.
     """
