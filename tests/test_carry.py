@@ -1286,7 +1286,10 @@ class CarryWorkspaceTests(unittest.TestCase):
         self.assertIn('"rootWorkspace"', out.getvalue())
         self.assertEqual([], list(target.iterdir()))
 
-    def test_an_existing_workspace_file_is_an_owned_root(self) -> None:
+    URL = "https://example.invalid/owner/Demo"
+
+    def git_target(self) -> tuple[pathlib.Path, pathlib.Path, Callable[..., None]]:
+        """A hub declaring no tree, and a git target holding one committed `notes.txt`."""
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         hub = root / "hub"
         (hub / "registry").mkdir(parents=True)
@@ -1295,15 +1298,61 @@ class CarryWorkspaceTests(unittest.TestCase):
         (hub / "spec" / "files.json").write_text(json.dumps({"trees": []}), encoding="utf-8")
         target = root / "repo"
         target.mkdir()
-        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-C", str(target), *args], check=True, capture_output=True)
+
+        git("init", "-q")
+        git("config", "commit.gpgsign", "false")
+        git("config", "user.name", "Example")
+        git("config", "user.email", "example@example.invalid")
+        (target / "notes.txt").write_text("notes\n", encoding="utf-8")
+        git("add", "notes.txt")
+        git("commit", "-q", "-m", "Example")
+        return hub, target, git
+
+    def check(self, hub: pathlib.Path, target: pathlib.Path) -> int:
+        """Run `check` through the real unrelated-changes refusal, the identity and ancestry checks before it stubbed."""
+        answers = {
+            ("rev-parse", "--show-toplevel"): str(target),
+            ("config", "--get", "remote.origin.url"): self.URL,
+            ("branch", "--show-current"): "feature/example",
+            ("worktree", "list", "--porcelain"): f"worktree {target}",
+        }
+        entry = {"name": "Demo", "types": [], "url": self.URL}
         with (
             mock.patch.object(carry, "verify_hub", return_value="0" * 40),
-            mock.patch.object(carry, "resolve_repo", return_value={"name": "Demo", "types": []}),
-            mock.patch.object(carry, "verify_target") as verify,
+            mock.patch.object(carry, "resolve_repo", return_value=entry),
+            mock.patch.object(carry, "git", side_effect=lambda _root, *args: answers.get(args, "")),
+            mock.patch.object(carry, "git_is_ancestor", return_value=True),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(0, carry.run("check", "Demo", target, hub))
-        self.assertIn((target / "Other.code-workspace").resolve(), verify.call_args.args[2])
+            return carry.run("check", "Demo", target, hub)
+
+    def test_an_untracked_existing_workspace_file_is_an_owned_root(self) -> None:
+        hub, target, _ = self.git_target()
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        self.assertEqual(0, self.check(hub, target))
+
+    def test_an_edit_to_a_tracked_workspace_file_is_an_unrelated_change(self) -> None:
+        hub, target, git = self.git_target()
+        workspace = target / "Other.code-workspace"
+        workspace.write_text("{}", encoding="utf-8")
+        git("add", workspace.name)
+        git("commit", "-q", "-m", "Workspace")
+        self.assertEqual(0, self.check(hub, target))
+        workspace.write_text('{"folders": []}', encoding="utf-8")
+        with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: Other\.code-workspace$"):
+            self.check(hub, target)
+
+    @requires_symlink
+    def test_a_symlinked_workspace_name_does_not_own_its_target(self) -> None:
+        hub, target, _ = self.git_target()
+        (target / "Other.code-workspace").symlink_to("notes.txt")
+        (target / "notes.txt").write_text("edited\n", encoding="utf-8")
+        self.assertEqual(["Other.code-workspace"], carry.root_workspaces(target))
+        with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: .*\bnotes\.txt$"):
+            self.check(hub, target)
 
     def test_a_file_that_appears_after_the_plan_is_not_overwritten(self) -> None:
         root = self.target()

@@ -968,6 +968,23 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
     return sorted(path.name for path in target.glob("*.code-workspace") if path.is_file())
 
 
+def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib.Path]:
+    """The root workspace files whose uncommitted state `verify_target` lets stand as the carry's own.
+
+    That is the file the carry is about to create, and an existing one git reports untracked. Untracked is the state the carry left its new file in.
+    A tracked one is the repository's, so an edit to it stays an unrelated change.
+    A symlink is never owned, since its resolved target can be any file in the tree.
+    """
+    if plan["missing"]:
+        return [(target / plan["workspace"]).resolve()]
+    untracked = {path for status, path in git_status_records(target) if status == "??"}
+    return [
+        (target / name).resolve()
+        for name in plan["existing"]
+        if name in untracked and not (target / name).is_symlink()
+    ]
+
+
 def plan_workspace(
     hub: pathlib.Path, target: pathlib.Path, entry: dict[str, Any], selectors: set[str]
 ) -> dict[str, Any]:
@@ -1182,8 +1199,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
     refuse_hub_tree_target(name, declarations)
     workspace = plan_workspace(hub, target, entry, selectors)
     owned_roots = [relative_root(target, item["target"]) for item in declarations]
-    owned_roots.append((target / workspace["workspace"]).resolve())
-    owned_roots.extend((target / name).resolve() for name in workspace.get("existing", []))
+    owned_roots.extend(owned_workspaces(target, workspace))
     verify_target(target, entry, owned_roots)
     print(f"hubCommit: {hub_commit}")
     print(f"repository: {name}")
