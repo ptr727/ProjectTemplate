@@ -973,13 +973,16 @@ def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib
 
     That is an existing one no commit holds yet, untracked or newly staged, the states a carry-created file passes through.
     One HEAD holds is the repository's, so an edit to it stays an unrelated change.
+    That includes a staged deletion, which `git rm --cached` reports beside the file's untracked record.
     A symlink is never owned, since its resolved target can be any file in the tree.
     A missing one is not owned either, since a file not yet created has no change to exempt.
     So a directory or symlink already holding that name, which the plan reads as missing, exempts nothing.
     """
     if plan["missing"]:
         return []
-    uncommitted = {path for status, path in git_status_records(target) if status[0] in "?A"}
+    records = git_status_records(target)
+    committed = {path for status, path in records if status[0] not in "?A"}
+    uncommitted = {path for status, path in records if status[0] in "?A"} - committed
     return [
         (target / name).resolve()
         for name in plan["existing"]

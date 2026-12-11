@@ -1356,6 +1356,15 @@ class CarryWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: Other\.code-workspace$"):
             self.check(hub, target)
 
+    def test_untracking_a_committed_workspace_file_is_an_unrelated_change(self) -> None:
+        hub, target, git = self.git_target()
+        (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        git("add", "Other.code-workspace")
+        git("commit", "-q", "-m", "Workspace")
+        git("rm", "-q", "--cached", "Other.code-workspace")
+        with self.assertRaisesRegex(carry.CarryError, r"unrelated changes: Other\.code-workspace"):
+            self.check(hub, target)
+
     @requires_symlink
     def test_a_symlinked_workspace_name_does_not_own_its_target(self) -> None:
         hub, target, _ = self.git_target()
