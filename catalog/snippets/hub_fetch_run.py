@@ -137,8 +137,8 @@ def stop(child: subprocess.Popen[bytes]) -> None:
     That launcher-only bound is chosen, per CODESTYLE.md's rule for stopping a child.
     A script this runs is hub content held to the fleet signal rule, so SIGTERM starts its exit.
     One still cleaning up when the kill lands keeps running unattended after the fetched tree is removed.
-    A process group of the child's own would take it out of the terminal's Ctrl-C.
-    Signaling that group would also need `os.killpg`, which Windows lacks.
+    A process group of the child's own would leave it outside the group a terminal's Ctrl-C reaches.
+    On Windows, force-killing such a group needs a job object, since `os.killpg` is POSIX-only.
     """
     child.terminate()
     try:
