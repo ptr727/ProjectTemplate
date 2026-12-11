@@ -15,7 +15,7 @@ CEILINGS = {
     "audit_dependabot.py": 200,
     "audit_environments.py": 200,
     "audit_develop.py": 100,
-    "audit_hooks.py": 200,
+    "audit_hooks.py": 50,
 }
 
 
