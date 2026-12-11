@@ -1925,6 +1925,8 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
     if extract is not None:
         down_region, canon_region = extract(down_text), extract(canon_text)
         if canon_region is None:
+            if _develop_matches(canonical_rel, down_region, extract):
+                return [audit_develop.advisory(label)]
             return [("DRIFT", f"verbatim: {label} region absent in the canonical (spec error?)")]
         if down_region is None:
             return [("DRIFT", f"verbatim: {label} region absent downstream, cannot compare")]

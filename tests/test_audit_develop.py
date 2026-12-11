@@ -86,9 +86,19 @@ class DevelopCase(unittest.TestCase):
 
 class FetchCase(DevelopCase):
     def test_the_fetch_reads_the_named_ref_not_fetch_head(self) -> None:
-        sha, error = audit_develop.fetch(self.checkout, "develop")
+        real_git = audit_develop._git
+        interleaved = []
+
+        def fetch_main_after_each_fetch(root, *args):
+            done = real_git(root, *args)
+            if args[0] == "fetch":
+                interleaved.append(real_git(root, "fetch", "-q", "origin", "main").returncode)
+            return done
+
+        with mock.patch.object(audit_develop, "_git", side_effect=fetch_main_after_each_fetch):
+            sha, error = audit_develop.fetch(self.checkout, "develop")
         self.assertIsNone(error)
-        self.git(self.checkout, "fetch", "-q", "origin", "main")
+        self.assertEqual([0], interleaved)
         self.assertEqual(self.git(self.checkout, "rev-parse", "origin/develop"), sha)
         self.assertNotEqual(self.git(self.checkout, "rev-parse", "FETCH_HEAD"), sha)
         main, error = audit_develop.fetch(self.checkout, "main")
@@ -138,6 +148,24 @@ class VerbatimCase(DevelopCase):
         got = self.verbatim(down, CLEAN_DOC, [], extract=region)
         self.assertEqual(["ADVISORY"], [k for k, _ in got])
         self.assertIn("ahead of main", got[0][1])
+
+    def test_a_region_absent_on_main_that_develop_added_is_an_advisory(self) -> None:
+        down = "mine\n---\ndevelop region\n---\nother\n"
+        got = self.verbatim(down, "head\nno region\n", [], extract=region)
+        self.assertEqual(["ADVISORY"], [k for k, _ in got])
+        self.assertIn("ahead of main", got[0][1])
+
+    def test_a_region_absent_on_main_and_not_matched_on_develop_stays_drift(self) -> None:
+        for down, rel in (
+            ("mine\n---\ndevelop region\n---\nother\n", "src/new.txt"),
+            ("mine\n---\ndevelop region\n---\nother\n", "nowhere.md"),
+            ("mine\n---\nother region\n---\nother\n", "doc.md"),
+            ("no region downstream\n", "doc.md"),
+        ):
+            with self.subTest(down=down, rel=rel):
+                got = self.verbatim(down, "head\nno region\n", [], rel=rel, extract=region)
+                self.assertEqual(["DRIFT"], [k for k, _ in got])
+                self.assertIn("region absent in the canonical", got[0][1])
 
     def test_a_copy_matching_a_past_main_revision_and_the_develop_tip_stays_stale(self) -> None:
         develop = audit_develop.text(self.checkout, "doc.md")
