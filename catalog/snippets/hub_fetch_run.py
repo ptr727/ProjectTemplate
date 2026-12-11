@@ -6,6 +6,12 @@ CI (this repo's own, and the hub's) is the backstop for a change that lands brok
 A fetch failure fails the caller loudly rather than silently skipping the gate it guards.
 The script runs as `uv run --no-project --script`.
 The packages its PEP 723 block declares therefore resolve, beside the data files it reads, which are fetched from the same ref.
+The script gets this process's whole environment, `GH_TOKEN` and `GITHUB_TOKEN` included, by design.
+It is hub-authored, and it and the packages it declares run as the same user as this process.
+That user can already read the stored `gh` credential, or the tokens in this process's own environment.
+So stripping the tokens from the script's environment would protect nothing.
+A fetched script can call GitHub, as `repo_gate.py`'s `sha-pin` check does through `gh`.
+On a host that authenticates by token alone, a scrubbed environment would leave such a script no credential.
 Usage: hub_fetch_run.py <hub-relative-path> [script-args...]
 Example: hub_fetch_run.py .github/actions/prose-gate/prose_lint.py --diff-commit -- <paths>
 On SIGINT or SIGTERM it stops its direct child, the `uv run` that runs the script. It then removes the fetched tree and re-raises the signal.
