@@ -167,6 +167,15 @@ class VerbatimCase(DevelopCase):
                 self.assertEqual(["DRIFT"], [k for k, _ in got])
                 self.assertIn("region absent in the canonical", got[0][1])
 
+    def test_a_region_absent_on_main_matching_a_past_main_revision_and_develop_stays_stale(
+        self,
+    ) -> None:
+        down = "mine\n---\ndevelop region\n---\nother\n"
+        past = "head\n---\ndevelop region\n---\ntail\n"
+        got = self.verbatim(down, "head\nno region\n", [past], extract=region)
+        self.assertEqual(["DRIFT"], [k for k, _ in got])
+        self.assertIn("past hub revision", got[0][1])
+
     def test_a_copy_matching_a_past_main_revision_and_the_develop_tip_stays_stale(self) -> None:
         develop = audit_develop.text(self.checkout, "doc.md")
         got = self.verbatim(develop, CLEAN_DOC, [develop])
@@ -184,6 +193,16 @@ class VerbatimCase(DevelopCase):
             with self.subTest(extract=extract):
                 got = self.verbatim(added, None, [], rel="added-only.md", extract=extract)
                 self.assertEqual(["ADVISORY"], [k for k, _ in got])
+
+    def test_a_canonical_unreadable_on_main_matching_a_past_main_revision_stays_stale(
+        self,
+    ) -> None:
+        added = audit_develop.text(self.checkout, "added-only.md")
+        for extract in (None, region):
+            with self.subTest(extract=extract):
+                got = self.verbatim(added, None, [added], rel="added-only.md", extract=extract)
+                self.assertEqual(["DRIFT"], [k for k, _ in got])
+                self.assertIn("past hub revision", got[0][1])
 
     def test_a_canonical_unreadable_everywhere_or_unequal_keeps_the_drift(self) -> None:
         for down, rel in (
