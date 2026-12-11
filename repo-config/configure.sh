@@ -1784,7 +1784,8 @@ cmd_check() {
     echo "Configuration matches on $repo."
 }
 
-# Run only the secrets group of cmd_apply, with the same registry gate, plan, refusals, and dry run, and write nothing else.
+# Run only the secrets group of cmd_apply and write nothing else.
+# Unlike cmd_apply, it exits 1 on an excluded or backlog entry, and a dry run predicts that exit.
 # It plans before the first write exactly as cmd_apply does, and apply_secrets ends the run non-zero when a name is missing or refused.
 # An excluded or backlog entry names a repo the secrets group does not cover, so a dry run ends non-zero as the real run does.
 cmd_secrets_only() {
