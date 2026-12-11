@@ -86,9 +86,19 @@ class DevelopCase(unittest.TestCase):
 
 class FetchCase(DevelopCase):
     def test_the_fetch_reads_the_named_ref_not_fetch_head(self) -> None:
-        sha, error = audit_develop.fetch(self.checkout, "develop")
+        real_git = audit_develop._git
+        interleaved = []
+
+        def fetch_main_after_each_fetch(root, *args):
+            done = real_git(root, *args)
+            if args[0] == "fetch":
+                interleaved.append(real_git(root, "fetch", "-q", "origin", "main").returncode)
+            return done
+
+        with mock.patch.object(audit_develop, "_git", side_effect=fetch_main_after_each_fetch):
+            sha, error = audit_develop.fetch(self.checkout, "develop")
         self.assertIsNone(error)
-        self.git(self.checkout, "fetch", "-q", "origin", "main")
+        self.assertEqual([0], interleaved)
         self.assertEqual(self.git(self.checkout, "rev-parse", "origin/develop"), sha)
         self.assertNotEqual(self.git(self.checkout, "rev-parse", "FETCH_HEAD"), sha)
         main, error = audit_develop.fetch(self.checkout, "main")
@@ -139,6 +149,33 @@ class VerbatimCase(DevelopCase):
         self.assertEqual(["ADVISORY"], [k for k, _ in got])
         self.assertIn("ahead of main", got[0][1])
 
+    def test_a_region_absent_on_main_that_develop_added_is_an_advisory(self) -> None:
+        down = "mine\n---\ndevelop region\n---\nother\n"
+        got = self.verbatim(down, "head\nno region\n", [], extract=region)
+        self.assertEqual(["ADVISORY"], [k for k, _ in got])
+        self.assertIn("ahead of main", got[0][1])
+
+    def test_a_region_absent_on_main_and_not_matched_on_develop_stays_drift(self) -> None:
+        for down, rel in (
+            ("mine\n---\ndevelop region\n---\nother\n", "src/new.txt"),
+            ("mine\n---\ndevelop region\n---\nother\n", "nowhere.md"),
+            ("mine\n---\nother region\n---\nother\n", "doc.md"),
+            ("no region downstream\n", "doc.md"),
+        ):
+            with self.subTest(down=down, rel=rel):
+                got = self.verbatim(down, "head\nno region\n", [], rel=rel, extract=region)
+                self.assertEqual(["DRIFT"], [k for k, _ in got])
+                self.assertIn("region absent in the canonical", got[0][1])
+
+    def test_a_region_absent_on_main_matching_a_past_main_revision_and_develop_stays_stale(
+        self,
+    ) -> None:
+        down = "mine\n---\ndevelop region\n---\nother\n"
+        past = "head\n---\ndevelop region\n---\ntail\n"
+        got = self.verbatim(down, "head\nno region\n", [past], extract=region)
+        self.assertEqual(["DRIFT"], [k for k, _ in got])
+        self.assertIn("past hub revision", got[0][1])
+
     def test_a_copy_matching_a_past_main_revision_and_the_develop_tip_stays_stale(self) -> None:
         develop = audit_develop.text(self.checkout, "doc.md")
         got = self.verbatim(develop, CLEAN_DOC, [develop])
@@ -156,6 +193,35 @@ class VerbatimCase(DevelopCase):
             with self.subTest(extract=extract):
                 got = self.verbatim(added, None, [], rel="added-only.md", extract=extract)
                 self.assertEqual(["ADVISORY"], [k for k, _ in got])
+
+    def test_a_canonical_unreadable_on_main_matching_a_past_main_revision_stays_stale(
+        self,
+    ) -> None:
+        added = audit_develop.text(self.checkout, "added-only.md")
+        for extract in (None, region):
+            with self.subTest(extract=extract):
+                got = self.verbatim(added, None, [added], rel="added-only.md", extract=extract)
+                self.assertEqual(["DRIFT"], [k for k, _ in got])
+                self.assertIn("past hub revision", got[0][1])
+
+    def test_a_copy_absent_on_main_matching_only_a_past_main_revision_keeps_its_drift(
+        self,
+    ) -> None:
+        for down, main, rel, extract, want in (
+            ("other\n", None, "added-only.md", None, "unreadable from the hub"),
+            (
+                "a\n---\nold\n---\nb\n",
+                "no region\n",
+                "doc.md",
+                region,
+                "region absent in the canonical",
+            ),
+        ):
+            with self.subTest(rel=rel):
+                past = down if extract is None else "x\n---\nold\n---\ny\n"
+                got = self.verbatim(down, main, [past], rel=rel, extract=extract)
+                self.assertEqual(["DRIFT"], [k for k, _ in got])
+                self.assertIn(want, got[0][1])
 
     def test_a_canonical_unreadable_everywhere_or_unequal_keeps_the_drift(self) -> None:
         for down, rel in (
@@ -177,7 +243,12 @@ class VerbatimCase(DevelopCase):
 
 
 class TreeCase(DevelopCase):
-    def findings(self, entries: dict[str, str], include: tuple[str, ...] = ("**/*",)):
+    def findings(
+        self,
+        entries: dict[str, str],
+        include: tuple[str, ...] = ("**/*",),
+        in_main_history: tuple[str, str] | None = None,
+    ):
         declaration = {"source": "src", "target": "dst", "include": list(include), "prune": True}
         run = SimpleNamespace(
             entries=entries,
@@ -190,6 +261,11 @@ class TreeCase(DevelopCase):
             mock.patch.object(audit, "hub_paths_below", return_value=source),
             mock.patch.object(audit, "applies", return_value=True),
             mock.patch.object(audit, "canonical_blob_sha", return_value="main-blob"),
+            mock.patch.object(
+                audit,
+                "git_blob_in_file_history",
+                side_effect=lambda rel, blob, rev=None: (rel, blob) == in_main_history,
+            ),
         ):
             return audit.check_tree_verbatim(run)
 
@@ -209,6 +285,21 @@ class TreeCase(DevelopCase):
             ],
             got,
         )
+
+    def test_an_extra_matching_a_past_main_revision_and_develop_stays_stale(self) -> None:
+        added = self.blob("origin/develop", "src/new.txt")
+        entries = {"dst/kept.txt": "main-blob", "dst/new.txt": added}
+        got = self.findings(entries, in_main_history=("src/new.txt", added))
+        self.assertIn(
+            ("DRIFT", "tree: dst/new.txt matches a past hub revision, not the current canonical"),
+            got,
+        )
+        self.assertNotIn("dst/new.txt was added", " ".join(text for _, text in got))
+
+    def test_an_extra_matching_only_a_past_main_revision_stays_extra(self) -> None:
+        entries = {"dst/kept.txt": "main-blob", "dst/old.txt": "old-blob"}
+        got = self.findings(entries, in_main_history=("src/old.txt", "old-blob"))
+        self.assertIn(("DRIFT", "tree: dst/old.txt is extra under a pruned target"), got)
 
     def test_other_extras_and_unconfirmed_absences_keep_their_findings(self) -> None:
         got = self.findings({"dst/new.txt": "other-blob", "dst/stray.txt": "stray-blob"})
