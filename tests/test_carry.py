@@ -27,6 +27,19 @@ import audit_markdown
 import carry
 
 
+def git_repository(root: pathlib.Path) -> Callable[..., None]:
+    """Initialize a repository at `root` that commits unsigned as a constructed identity, and return a git runner for it."""
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "commit.gpgsign", "false")
+    git("config", "user.name", "Example")
+    git("config", "user.email", "example@example.invalid")
+    return git
+
+
 class CarryInventoryTests(unittest.TestCase):
     def test_compare_reports_missing_modified_extra_and_directories(self) -> None:
         source = carry.Inventory(
@@ -1299,14 +1312,7 @@ class CarryWorkspaceTests(unittest.TestCase):
         shutil.copytree(carry.ROOT / "catalog/snippets/vscode", hub / "catalog/snippets/vscode")
         target = root / "repo"
         target.mkdir()
-
-        def git(*args: str) -> None:
-            subprocess.run(["git", "-C", str(target), *args], check=True, capture_output=True)
-
-        git("init", "-q")
-        git("config", "commit.gpgsign", "false")
-        git("config", "user.name", "Example")
-        git("config", "user.email", "example@example.invalid")
+        git = git_repository(target)
         (target / "notes.txt").write_text("notes\n", encoding="utf-8")
         git("add", "notes.txt")
         git("commit", "-q", "-m", "Example")
@@ -1330,9 +1336,13 @@ class CarryWorkspaceTests(unittest.TestCase):
         ):
             return carry.run("check", "Demo", target, hub)
 
-    def test_an_untracked_existing_workspace_file_is_an_owned_root(self) -> None:
-        hub, target, _ = self.git_target()
+    def test_an_uncommitted_existing_workspace_file_is_an_owned_root(self) -> None:
+        hub, target, git = self.git_target()
         (target / "Other.code-workspace").write_text("{}", encoding="utf-8")
+        self.assertEqual(0, self.check(hub, target))
+        git("add", "Other.code-workspace")
+        self.assertEqual(0, self.check(hub, target))
+        (target / "Other.code-workspace").write_text('{"folders": []}', encoding="utf-8")
         self.assertEqual(0, self.check(hub, target))
 
     def test_an_edit_to_a_tracked_workspace_file_is_an_unrelated_change(self) -> None:
@@ -1427,14 +1437,7 @@ class CarryStatusTests(unittest.TestCase):
 
     def repository(self) -> pathlib.Path:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-
-        def git(*args: str) -> None:
-            subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
-
-        git("init", "-q")
-        git("config", "commit.gpgsign", "false")
-        git("config", "user.name", "Example")
-        git("config", "user.email", "example@example.invalid")
+        git = git_repository(root)
         (root / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
         (root / "moved.txt").write_text("moved\n", encoding="utf-8")
         (root / "edited.txt").write_text("edited\n", encoding="utf-8")
