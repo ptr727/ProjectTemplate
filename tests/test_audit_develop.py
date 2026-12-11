@@ -257,6 +257,20 @@ class TreeCase(DevelopCase):
             got,
         )
 
+    def test_an_extra_matching_a_past_main_revision_and_develop_stays_stale(self) -> None:
+        added = self.blob("origin/develop", "src/new.txt")
+
+        def in_history(rel: str, blob: str, rev: str | None = None) -> bool:
+            return (rel, blob) == ("src/new.txt", added)
+
+        with mock.patch.object(audit, "git_blob_in_file_history", side_effect=in_history):
+            got = self.findings({"dst/kept.txt": "main-blob", "dst/new.txt": added})
+        self.assertIn(
+            ("DRIFT", "tree: dst/new.txt matches a past hub revision, not the current canonical"),
+            got,
+        )
+        self.assertNotIn("dst/new.txt was added", " ".join(text for _, text in got))
+
     def test_other_extras_and_unconfirmed_absences_keep_their_findings(self) -> None:
         got = self.findings({"dst/new.txt": "other-blob", "dst/stray.txt": "stray-blob"})
         self.assertEqual(

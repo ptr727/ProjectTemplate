@@ -2528,13 +2528,19 @@ def check_tree_verbatim(run):
                 blob = run.entries[target_files[relative]]
                 source = f"{declaration['source'].rstrip('/')}/{relative}"
                 included = tree_path_included(relative, declaration["include"])
-                if included and blob and audit_develop.blob_sha(ROOT, source) == blob:
+                if included and blob and git_blob_in_file_history(source, blob):
+                    findings.append(_stale_tree_file(target_files[relative]))
+                elif included and blob and audit_develop.blob_sha(ROOT, source) == blob:
                     findings.append(audit_develop.added_advisory(target_files[relative]))
                 else:
                     findings.append(
                         ("DRIFT", f"tree: {target_root}/{relative} is extra under a pruned target")
                     )
     return findings
+
+
+def _stale_tree_file(target_path):
+    return ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
 
 
 def _tree_file_findings(source_path, target_path, entries):
@@ -2555,9 +2561,7 @@ def _tree_file_findings(source_path, target_path, entries):
             )
         ]
     if git_blob_in_file_history(source_path, target_sha):
-        return [
-            ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
-        ]
+        return [_stale_tree_file(target_path)]
     if audit_develop.blob_sha(ROOT, source_path) == target_sha:
         return [audit_develop.advisory(target_path)]
     return [
