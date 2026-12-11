@@ -134,6 +134,11 @@ def stop(child: subprocess.Popen[bytes]) -> None:
     The handler passes over a second Ctrl-C.
     So a child ignoring SIGTERM would otherwise hold this process and its fetched tree forever.
     The kill reaches `child` alone, which is `uv run` rather than the script it started.
+    That launcher-only bound is chosen, per CODESTYLE.md's rule for stopping a child.
+    Every script this runs is a hub gate that ends on SIGTERM, so only a stuck `uv run` is killed.
+    A gate ends by its own handler or by the signal's default action.
+    A process group of the child's own would take it out of the terminal's Ctrl-C.
+    Windows has no process group to signal either.
     """
     child.terminate()
     try:
