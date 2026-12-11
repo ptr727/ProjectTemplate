@@ -971,7 +971,6 @@ def root_workspaces(target: pathlib.Path) -> list[str]:
 def head_root_names(root: pathlib.Path) -> set[str]:
     """The names of the entries HEAD's root tree holds, none where the branch has no commit yet.
 
-    It runs git directly rather than through `git`, whose output is stripped and so would alter a name ending in whitespace.
     `rev-parse --verify --quiet` exits 1 with no output only where HEAD names no commit, which inside a repository means an unborn branch.
     """
     head = subprocess.run(
