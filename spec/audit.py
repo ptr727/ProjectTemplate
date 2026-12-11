@@ -1907,41 +1907,45 @@ def _develop_matches(canonical_rel, text, extract=None):
     return None not in (text, develop_text) and content_hash(text) == content_hash(develop_text)
 
 
+def _stale_verbatim(label):
+    return [
+        (
+            "DRIFT",
+            f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
+        )
+    ]
+
+
 def check_verbatim(label, down_text, canonical_rel, extract=None):
     """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch."""
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
-    canon_text = canonical_current_text(canonical_rel)
-    if canon_text is None:
-        mine = down_text if extract is None else extract(down_text)
-        if _develop_matches(canonical_rel, mine, extract):
-            return [audit_develop.advisory(label)]
-        return [
-            (
-                "DRIFT",
-                f"verbatim: {label} canonical {canonical_rel} is unreadable from the hub (spec error?)",
-            )
-        ]
+    main_text = canonical_current_text(canonical_rel)
+    canon_text = main_text
     history = git_file_history(canonical_rel)
     if extract is not None:
-        down_region, canon_region = extract(down_text), extract(canon_text)
-        if canon_region is None:
-            if _develop_matches(canonical_rel, down_region, extract):
-                return [audit_develop.advisory(label)]
-            return [("DRIFT", f"verbatim: {label} region absent in the canonical (spec error?)")]
-        if down_region is None:
-            return [("DRIFT", f"verbatim: {label} region absent downstream, cannot compare")]
-        down_text, canon_text = down_region, canon_region
+        down_text = extract(down_text)
+        canon_text = None if main_text is None else extract(main_text)
         history = [extract(t) for t in history]
+    if canon_text is None:
+        if _develop_matches(canonical_rel, down_text, extract):
+            if content_hash(down_text) in history_keys(history):
+                return _stale_verbatim(label)
+            return [audit_develop.advisory(label)]
+        if main_text is None:
+            return [
+                (
+                    "DRIFT",
+                    f"verbatim: {label} canonical {canonical_rel} is unreadable from the hub (spec error?)",
+                )
+            ]
+        return [("DRIFT", f"verbatim: {label} region absent in the canonical (spec error?)")]
+    if down_text is None:
+        return [("DRIFT", f"verbatim: {label} region absent downstream, cannot compare")]
     verdict = classify_verbatim(down_text, canon_text, history)
     if verdict is None:
         return []
     if verdict == "stale":
-        return [
-            (
-                "DRIFT",
-                f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
-            )
-        ]
+        return _stale_verbatim(label)
     if _develop_matches(canonical_rel, down_text, extract):
         return [audit_develop.advisory(label)]
     return [
@@ -2525,12 +2529,19 @@ def check_tree_verbatim(run):
                 source = f"{declaration['source'].rstrip('/')}/{relative}"
                 included = tree_path_included(relative, declaration["include"])
                 if included and blob and audit_develop.blob_sha(ROOT, source) == blob:
-                    findings.append(audit_develop.added_advisory(target_files[relative]))
+                    if git_blob_in_file_history(source, blob):
+                        findings.append(_stale_tree_file(target_files[relative]))
+                    else:
+                        findings.append(audit_develop.added_advisory(target_files[relative]))
                 else:
                     findings.append(
                         ("DRIFT", f"tree: {target_root}/{relative} is extra under a pruned target")
                     )
     return findings
+
+
+def _stale_tree_file(target_path):
+    return ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
 
 
 def _tree_file_findings(source_path, target_path, entries):
@@ -2551,9 +2562,7 @@ def _tree_file_findings(source_path, target_path, entries):
             )
         ]
     if git_blob_in_file_history(source_path, target_sha):
-        return [
-            ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
-        ]
+        return [_stale_tree_file(target_path)]
     if audit_develop.blob_sha(ROOT, source_path) == target_sha:
         return [audit_develop.advisory(target_path)]
     return [
