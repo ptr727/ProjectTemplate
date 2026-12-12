@@ -76,7 +76,7 @@ entries installs leave behind, and no other action edits Path.
 
 Actions, name one, default -Packages:
   -s, -Status       Report the host, what is upgradable, and the WSL platform
-  -p, -Packages     Upgrade every winget package that has an upgrade
+  -p, -Packages     Upgrade each winget package that has an upgrade, one at a time
   -w, -Wsl          Update the WSL platform only
   -a, -All          Upgrade the packages, then update the WSL platform
   -c, -CleanPath    Remove dead, duplicate and empty Path entries
@@ -89,6 +89,15 @@ Options:
 A WSL platform update stops the WSL service, and Docker Desktop holds it open, so this refuses to
 start one while Docker is running. Quit Docker from its tray icon first, since pausing it is not
 enough. Updating WSL also restarts every distribution, so anything running inside one is stopped.
+
+A portable package with a process running from its install is held back rather than tried, since
+winget cannot replace a file in use. Each holder is named with its process id and its parent, with
+the Stop-Process and winget commands to run afterwards. Nothing is stopped for you. A package whose
+installed version reads Unknown is listed apart with its own command and not upgraded, because
+winget cannot tell an upgrade from a reinstall and a failed reinstall can lose the package. The run
+ends with a summary of what was upgraded, held back, left alone and failed, with each failure's code
+in hex. Two codes carry a hint, 0x80073D28 (rerun that package elevated) and 0x80190193 (the
+upstream refused the download, so retry later).
 
 Some packages report a version winget cannot move, because the application updates itself and the
 version it was installed at is the one recorded. Those are listed apart and left alone, and the
@@ -164,11 +173,13 @@ function confirm {
 # --- winget ---
 
 # What winget would upgrade, split into the packages it will move and the ones it will not.
-# The two halves are counted here rather than read off winget's own closing count.
-# That count sums both and so reports a number that matches neither list.
+# The ones it will not are of two kinds, the self-updating packages that require explicit targeting and the packages whose installed version reads Unknown.
+# The groups are counted here rather than read off winget's own closing count.
+# That count sums them and so reports a number that matches no list.
+# --include-unknown stays, because without it the Unknown rows would not be listed at all.
 # Each row is parsed by header offset, since a package name carries spaces and splitting on them moves the version into the name.
 function Get-Upgradable {
-    $result = @{ Ready = @(); Explicit = @() }
+    $result = @{ Ready = @(); Unknown = @(); Explicit = @() }
     $text = (& winget upgrade --include-unknown --disable-interactivity 2>&1 | Out-String -Width 500)
     if ($LASTEXITCODE -ne 0) { return $result }
 
@@ -177,7 +188,9 @@ function Get-Upgradable {
     $ready = if ($index -ge 0) { $text.Substring(0, $index) } else { $text }
     $explicit = if ($index -ge 0) { $text.Substring($index) } else { '' }
 
-    $result.Ready = Read-UpgradeTable -Text $ready
+    $rows = Read-UpgradeTable -Text $ready
+    $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' })
+    $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' })
     $result.Explicit = Read-UpgradeTable -Text $explicit
     return $result
 }
@@ -206,6 +219,65 @@ function Read-UpgradeTable {
         }
     }
     return , $rows
+}
+
+# The running processes that have an executable path, read in one place so a test can stand in for the host.
+function Get-RunningProcess {
+    return , @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path })
+}
+
+# The name of the process that started this one, or unknown where it has exited.
+# A parent that started after its child is a process id reused since, so it is not the parent.
+function Get-ParentProcessName {
+    param([Parameter(Mandatory)][int]$ProcessId)
+    $child = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if (-not $child) { return 'unknown' }
+    $parent = Get-Process -Id $child.ParentProcessId -ErrorAction SilentlyContinue
+    if (-not $parent -or $parent.StartTime -gt $child.CreationDate) { return 'unknown' }
+    return $parent.ProcessName
+}
+
+# The running processes whose executable sits inside one portable package's install, which is what stops winget replacing it.
+# Only the two portable roots are read, because a portable package is unzipped into a directory of its own.
+# An installer-based package handles files in use itself, so a process under its install holds back nothing here.
+# The id is matched with the underscore that begins the source suffix.
+# So a package whose id begins with another's is not mistaken for it.
+function Get-PortableHolder {
+    param([Parameter(Mandatory)][string]$Id)
+    $prefixes = @()
+    $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+    $programs = [Environment]::GetEnvironmentVariable('ProgramFiles')
+    if ($local) { $prefixes += "$local\Microsoft\WinGet\Packages\${Id}_" }
+    if ($programs) { $prefixes += "$programs\WinGet\Packages\${Id}_" }
+    $holders = @()
+    $running = Get-RunningProcess
+    foreach ($process in $running) {
+        $path = [string]$process.Path
+        foreach ($prefix in $prefixes) {
+            if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $holders += [pscustomobject]@{ Name = $process.ProcessName; Id = $process.Id; Parent = Get-ParentProcessName -ProcessId $process.Id }
+                break
+            }
+        }
+    }
+    return , @($holders)
+}
+
+# The hex form of a winget code, which is the form winget documents its codes under, since the signed decimal matches nothing a search finds.
+function Format-ExitCode {
+    param([Parameter(Mandatory)][int]$Code)
+    return '0x{0:X8}' -f $Code
+}
+
+# What a failure's code says to do, for the two codes whose cause and remedy are known.
+# Every other code gets no explanation, because a guessed one sends the reader after the wrong thing.
+function Get-UpgradeHint {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code)
+    switch (Format-ExitCode -Code $Code) {
+        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact" }
+        '0x80190193' { return 'the upstream refused the download, so retry later' }
+    }
+    return $null
 }
 
 # --- WSL ---
@@ -612,6 +684,9 @@ function Show-Status {
 
     $upgradable = Get-Upgradable
     log "Upgradable: $($upgradable.Ready.Count) package(s)"
+    if ($upgradable.Unknown.Count -gt 0) {
+        log "Unknown version: $($upgradable.Unknown.Count) package(s), which an upgrade leaves alone"
+    }
     if ($upgradable.Explicit.Count -gt 0) {
         log "Self-updating: $($upgradable.Explicit.Count) package(s), which winget does not move"
     }
@@ -652,17 +727,73 @@ function Show-Status {
     }
 }
 
+# The reason a package whose installed version reads Unknown is never upgraded here.
+$UNKNOWN_REASON = 'winget cannot tell an upgrade from a reinstall for these, and a manifest that uninstalls the previous version first turns a failed reinstall into a package lost.'
+
+# The packages named as held back, left alone, or failed, so one reading shows what an upgrade did and did not do.
+function Show-UpgradeSummary {
+    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed)
+    step 'Summary'
+    $verb = if ($script:DRY_RUN) { 'Would upgrade' } else { 'Upgraded' }
+    info "${verb}: $($Upgraded.Count)$(if ($Upgraded.Count -gt 0) { '  ' + ($Upgraded -join ', ') })"
+    info "Held back (in use): $($Held.Count)$(if ($Held.Count -gt 0) { '  ' + (($Held | ForEach-Object { $_.Id }) -join ', ') })"
+    info "Left alone (unknown version or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
+    info "Failed: $($Failed.Count)"
+    foreach ($row in $Failed) {
+        info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)"
+        $hint = Get-UpgradeHint -Id $row.Id -Code $row.Code
+        if ($hint) { info "    $hint" }
+    }
+}
+
 function Invoke-PackageUpgrade {
     $upgradable = Get-Upgradable
-    if ($upgradable.Ready.Count -eq 0) {
+
+    # A portable package is held back before it is tried, because winget fails on it every run while a process runs from its directory.
+    # Nothing is stopped here, since a process is the operator's to end.
+    $ready = @()
+    $held = @()
+    foreach ($row in $upgradable.Ready) {
+        $holders = Get-PortableHolder -Id $row.Id
+        if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Holders = $holders } } else { $ready += $row }
+    }
+
+    $upgraded = @()
+    $failed = @()
+    if ($ready.Count -eq 0) {
         step 'Upgrading winget packages'
         info 'Nothing to upgrade'
     } else {
-        step "Upgrading $($upgradable.Ready.Count) winget package(s)"
-        foreach ($row in $upgradable.Ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
-        $code = run -Command 'winget' -Arguments 'upgrade', '--all', '--include-unknown', '--disable-interactivity',
-        '--accept-source-agreements', '--accept-package-agreements', '--silent'
-        if ($code -ne 0) { warn "winget exited $code, so one or more packages did not upgrade" }
+        step "Upgrading $($ready.Count) winget package(s)"
+        foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
+        # One call per package rather than --all, so each result is its own and a failure names the package it belongs to.
+        foreach ($row in $ready) {
+            $code = run -Command 'winget' -Arguments 'upgrade', '--id', $row.Id, '--exact', '--disable-interactivity',
+            '--accept-source-agreements', '--accept-package-agreements', '--silent'
+            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
+        }
+    }
+
+    if ($held.Count -gt 0) {
+        step "Held back, $($held.Count) portable package(s) running from their install"
+        info 'Windows will not let winget replace a file a running process holds, so each of these would fail.'
+        foreach ($package in $held) {
+            info $package.Id
+            foreach ($holder in $package.Holders) { info "  $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
+            info "  Stop them, then upgrade:"
+            info "    Stop-Process -Id $($package.Holders.Id -join ', ')"
+            info "    winget upgrade --id $($package.Id) --exact"
+        }
+    }
+
+    # Named with the command rather than upgraded, because a reinstall that fails part way leaves the host without the package.
+    if ($upgradable.Unknown.Count -gt 0) {
+        step "Not upgraded, $($upgradable.Unknown.Count) package(s) whose installed version is unknown"
+        info $script:UNKNOWN_REASON
+        foreach ($row in $upgradable.Unknown) {
+            info "$($row.Id)  source carries $($row.Available)"
+            info "  winget upgrade --id $($row.Id) --exact"
+        }
     }
 
     # Named rather than silently skipped, because a package winget leaves alone reads as one it upgraded.
@@ -670,6 +801,10 @@ function Invoke-PackageUpgrade {
         step "Left alone, $($upgradable.Explicit.Count) package(s) that update themselves"
         foreach ($row in $upgradable.Explicit) { info $row.Id }
     }
+
+    $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) | ForEach-Object { $_.Id })
+    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed
+    if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
 
 function Invoke-WslUpdate {
