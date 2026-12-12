@@ -779,8 +779,10 @@ function Invoke-PackageUpgrade {
     $upgraded = @()
     $failed = @()
     if ($ready.Count -eq 0) {
-        step 'Upgrading winget packages'
-        info 'Nothing to upgrade'
+        if ($held.Count -eq 0) {
+            step 'Upgrading winget packages'
+            info 'Nothing to upgrade'
+        }
     } else {
         step "Upgrading $($ready.Count) winget package(s)"
         foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
