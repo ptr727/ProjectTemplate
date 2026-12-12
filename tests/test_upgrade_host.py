@@ -97,7 +97,7 @@ $global:LASTEXITCODE = 0
 if ($wanted -notcontains 'Get-Upgradable') {
     function Get-Upgradable {
         if ($script:case.upgradable) { return $script:case.upgradable }
-        @{ Ready = @(); Unknown = @(); Explicit = @() }
+        @{ Ready = @(); Unknown = @(); Explicit = @(); Truncated = @() }
     }
 }
 if ($wanted -notcontains 'Get-PortableHolder') {
@@ -499,10 +499,12 @@ def row(package: str, version: str, available: str) -> dict[str, str]:
 
 
 def upgradable(
-    ready: list[dict[str, str]], unknown: list[dict[str, str]] | None = None
+    ready: list[dict[str, str]],
+    unknown: list[dict[str, str]] | None = None,
+    truncated: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """The `Get-Upgradable` result a package upgrade test feeds the loop."""
-    return {"Ready": ready, "Unknown": unknown or [], "Explicit": []}
+    return {"Ready": ready, "Unknown": unknown or [], "Explicit": [], "Truncated": truncated or []}
 
 
 def table(rows: list[tuple[str, str, str, str]]) -> str:
@@ -673,7 +675,9 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(result["commands"], [])
         self.assertIn("winget upgrade --id Vendor.Mystery --exact --include-unknown", text)
         self.assertIn("uninstalls the previous version first", text)
-        self.assertIn("Left alone (unknown version or self-updating): 1  Vendor.Mystery", text)
+        self.assertIn(
+            "Left alone (unknown version, shortened id or self-updating): 1  Vendor.Mystery", text
+        )
 
     def test_the_loop_runs_one_command_per_id_and_summarizes_each_outcome_in_hex(self) -> None:
         result = drive(
@@ -707,6 +711,70 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(text.count("rerun it elevated"), 1)
         self.assertEqual(text.count("retry later"), 1)
         self.assertIn("WARNING: 3 package(s) did not upgrade", text)
+
+    def test_an_id_winget_shortened_is_set_apart_and_never_used_as_an_exact_id(self) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Long Tool", "Vendor.LongPortableTo\u2026", "1.0", "1.1"),
+            ]
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual([r["Id"] for r in found["Ready"]], ["Vendor.ToolOne"])
+        self.assertEqual(len(found["Truncated"]), 1)
+        self.assertTrue(found["Truncated"][0]["Id"].startswith("Vendor.LongPortableTo"))
+
+    def test_a_shortened_id_is_set_apart_in_every_table_and_in_its_mangled_form(self) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Mystery", "Vendor.MysteryTool\u2026", "Unknown", "2.0"),
+                ("Mangled", "Vendor.MangledTool\u0393\u00c7\u00aa", "1.0", "1.1"),
+            ]
+        )
+        explicit = table([("Self One", "Vendor.SelfOneTool\u2026", "1.0", "1.1")])
+        text += "\nThe following packages require explicit targeting for upgrade:\n" + explicit
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual([r["Id"] for r in found["Ready"]], ["Vendor.ToolOne"])
+        self.assertEqual(found["Unknown"], [])
+        self.assertEqual(found["Explicit"], [])
+        self.assertEqual(len(found["Truncated"]), 3)
+
+    def test_two_packages_shortened_to_the_same_text_are_both_counted(self) -> None:
+        text = table(
+            [
+                ("Tool A", "Vendor.LongToolNameX\u2026", "1.0", "1.1"),
+                ("Tool B", "Vendor.LongToolNameX\u2026", "2.0", "2.1"),
+            ]
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual(len(found["Truncated"]), 2)
+
+    def test_status_counts_shortened_ids(self) -> None:
+        status = drive(
+            "Show-Status",
+            upgradable=upgradable([], truncated=[row("Vendor.LongPortableTo", "1.0", "1.1")]),
+        )
+        self.assertIn("Shortened id: 1 package(s)", "\n".join(status["lines"]))
+
+    def test_shortened_ids_are_named_not_upgraded_and_counted_as_left_alone(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([], truncated=[row("Vendor.LongPortableTo", "1.0", "1.1")]),
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(result["commands"], [])
+        self.assertIn("whose id winget shortened", text)
+        self.assertIn(
+            "Left alone (unknown version, shortened id or self-updating): 1  Vendor.LongPortableTo",
+            text,
+        )
 
     def test_an_id_listed_twice_is_one_package_and_a_ready_row_outranks_an_unknown_one(
         self,
