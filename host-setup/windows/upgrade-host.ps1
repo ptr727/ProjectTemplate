@@ -91,7 +91,8 @@ start one while Docker is running. Quit Docker from its tray icon first, since p
 enough. Updating WSL also restarts every distribution, so anything running inside one is stopped.
 
 A portable package with a process running from its install is held back rather than tried, since
-winget cannot replace a file in use. Each holder is named with its process id and its parent, with
+winget cannot replace a file in use. A process that an unelevated run cannot read the path of, such
+as an elevated one, is not seen. Each holder is named with its process id and its parent, with
 the Stop-Process and winget commands to run afterwards. Nothing is stopped for you. A package whose
 installed version reads Unknown is listed apart with its own command and not upgraded, because
 winget cannot tell an upgrade from a reinstall and a failed reinstall can lose the package. The run
@@ -193,7 +194,8 @@ function Get-Upgradable {
     $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)
     $readyIds = @($result.Ready | ForEach-Object { $_.Id })
     $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
-    $result.Explicit = Read-UpgradeTable -Text $explicit
+    $explicitRows = Read-UpgradeTable -Text $explicit
+    $result.Explicit = @($explicitRows | Where-Object { $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     return $result
 }
 
@@ -224,15 +226,14 @@ function Read-UpgradeTable {
 }
 
 # The running processes that have an executable path, read in one place so a test can stand in for the host.
-# The path comes from the process table rather than from the process object, which an unelevated run cannot read for an elevated process.
+# An unelevated run cannot read the path of an elevated process, and no other call can, so such a holder is not seen.
 function Get-RunningProcess {
-    $table = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath }
-    return , @($table | ForEach-Object { [pscustomobject]@{ ProcessName = [IO.Path]::GetFileNameWithoutExtension($_.Name); Id = [int]$_.ProcessId; Path = $_.ExecutablePath } })
+    return , @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path })
 }
 
 # The name of the process that started this one, or unknown where it has exited.
 # A parent that started after its child is a process id reused since, so it is not the parent.
-# Both start times come from the process table, since the process object hides them from an unelevated run.
+# Both start times come from the process table, since the process object hides some from an unelevated run.
 function Get-ParentProcessName {
     param([Parameter(Mandatory)][int]$ProcessId)
     $child = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue

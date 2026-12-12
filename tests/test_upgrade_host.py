@@ -667,11 +667,20 @@ class TestPackageUpgrade(unittest.TestCase):
                 ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
             ]
         )
+        explicit = table(
+            [
+                ("Self One", "Vendor.SelfOne", "1.0", "1.1"),
+                ("Self One", "Vendor.SelfOne", "1.0", "1.1"),
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+            ]
+        )
+        text += "\nThe following packages require explicit targeting for upgrade:\n" + explicit
         found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
             "found"
         ]
         self.assertEqual(len(found["Ready"]), 1)
         self.assertEqual([r["Id"] for r in found["Unknown"]], ["Vendor.ToolTwo"])
+        self.assertEqual([r["Id"] for r in found["Explicit"]], ["Vendor.SelfOne"])
 
     def test_a_dry_run_prints_each_per_id_command(self) -> None:
         result = drive(
