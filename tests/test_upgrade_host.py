@@ -127,6 +127,11 @@ function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
 if ($wanted -notcontains 'Get-DeveloperMode') {
     function Get-DeveloperMode { return $script:case.developerMode }
 }
+function Get-InstallerType {
+    param([string]$Id, [string]$Version)
+    if ($script:case.types.ContainsKey($Id)) { return $script:case.types[$Id] }
+    return 'portable'
+}
 if ($wanted -notcontains 'Get-InstalledVersion') {
     function Get-InstalledVersion {
         param([string]$Id)
@@ -218,6 +223,7 @@ def drive(
         "developerMode": options.get("developer_mode", True),
         "versions": options.get("versions", {}),
         "folders": options.get("folders", {}),
+        "types": options.get("types", {}),
         "links": options.get("links", {}),
         "linksAfter": options.get("links_after", {}),
     }
@@ -954,6 +960,7 @@ class TestPackageRelink(unittest.TestCase):
             self.ONE: "present",
             f"{self.TWO}\\bin": "present",
             self.THREE: "present",
+            self.TWO: "present",
             "C:\\Tools": "present",
             f"{PACKAGES}\\NotWinget": "present",
         }
@@ -1015,7 +1022,7 @@ class TestPackageRelink(unittest.TestCase):
                 result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": shown})
                 self.assertEqual(result["commands"], [])
                 self.assertIn(
-                    "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
+                    "Left alone (installed version or installer type could not be read): Vendor.One, Vendor.Two, Vendor.Three",
                     "\n".join(result["lines"]),
                 )
 
@@ -1116,7 +1123,8 @@ class TestPackageRelink(unittest.TestCase):
                 f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
                 "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
                 "-and @('Get-FolderFile','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
-                f"[ordered]@{{ files = @(Get-FolderFile -Path '{folder}'); targets = @(Get-LinkTargetList -Links '{links}') }} | ConvertTo-Json"
+                f"$f = Get-FolderFile -Path '{folder}'; $t = Get-LinkTargetList -Links '{links}';"
+                "[ordered]@{ files = $f; targets = $t } | ConvertTo-Json"
             )
             result = subprocess.run(
                 ["pwsh", "-NoProfile", "-Command", script],

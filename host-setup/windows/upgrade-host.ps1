@@ -579,7 +579,7 @@ function Get-FolderFile {
 
 # Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
 # A directory with no program in it proves nothing and is not judged redundant.
-# A directory holding a .dll or a script is kept.
+# A directory holding a .dll or a command that is not an .exe is kept, since the default PATHEXT and PowerShell scripts are commands too.
 # A tool that loads DLLs from its own folder may still need it on Path.
 # A directory that could not be read is kept, since a state that could not be read is never reported as an absence.
 function Test-LinkedPackageEntry {
@@ -590,7 +590,7 @@ function Test-LinkedPackageEntry {
         $files = Get-FolderFile -Path $folder
         if ($null -eq $files) { return $false }
         # A command winget does not link, such as a script, would stop resolving once the folder left Path.
-        if (@($files | Where-Object { $_ -match '\.(dll|cmd|bat|com|ps1)$' }).Count -gt 0) { return $false }
+        if (@($files | Where-Object { $_ -match '\.(dll|com|bat|cmd|vbs|vbe|js|jse|wsf|wsh|msc|ps1)$' }).Count -gt 0) { return $false }
         $programs = @($files | Where-Object { $_ -like '*.exe' })
         if ($programs.Count -eq 0) { return $false }
         # A link is named by its command alias, which need not be the program's own name, so a link is matched by where it leads.
@@ -984,9 +984,21 @@ function Get-RelinkCandidate {
         if ($name -cnotmatch '^(?<id>.+)_Microsoft\.Winget\.Source_[0-9a-z]+$') { continue }
         $id = $Matches['id']
         if ($found.Contains($id)) { continue }
+        # A Path entry whose package folder is gone is a dead entry, which -CleanPath removes, and not a package to reinstall.
+        if ((Get-DirectoryState -Path ($prefix + $name)) -ne 'present') { continue }
         $found[$id] = @{ Id = $id; Folder = $name; Linked = (Test-PackageLinked -Root ($prefix + $name)) }
     }
     return , @($found.Values)
+}
+
+# The installer type winget would pick for a fresh install of one version, or nothing where it printed none.
+# That is the type a reinstall under --force gets, since --force hides the installed copy.
+function Get-InstallerType {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Version)
+    $text = (& winget show --id $Id --exact --source winget --version $Version --disable-interactivity 2>&1 | Out-String -Width 500)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if ($text -match '(?m)^\s*Installer Type:\s*(\S+)') { return $Matches[1].ToLowerInvariant() }
+    return $null
 }
 
 # The version winget lists for an installed id in the user scope, or nothing where it lists none.
@@ -1038,6 +1050,10 @@ function Invoke-PackageRelink {
         $version = Get-InstalledVersion -Id $candidate.Id
         # A version cell that is a range or Unknown names no version, so it is not passed to --version.
         if (-not $version -or $version -notmatch '^\d') { $unread += $candidate.Id; continue }
+        # --force hides the installed copy, so winget picks an installer as for a fresh install.
+        # A manifest that also offers another installer type could then put a second, non-portable copy beside this one.
+        $type = Get-InstallerType -Id $candidate.Id -Version $version
+        if ($type -notin @('portable', 'zip')) { $unread += "$($candidate.Id) (installer type $(if ($type) { $type } else { 'unknown' }))"; continue }
         # The scope is named because every candidate is a user copy, and a winget setting preferring machine scope would otherwise install a second one.
         $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
         if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
@@ -1054,7 +1070,7 @@ function Invoke-PackageRelink {
         info '    Stop them and run this again.'
     }
     if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design): $($unlinked -join ', ')" }
-    if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
+    if ($unread.Count -gt 0) { info "Left alone (installed version or installer type could not be read): $($unread -join ', ')" }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }
     if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove the Path entries these no longer need.' }
