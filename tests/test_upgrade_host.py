@@ -519,6 +519,7 @@ class TestPackageUpgrade(unittest.TestCase):
     ENVIRONMENT: ClassVar[dict[str, str]] = {
         "LOCALAPPDATA": "C:\\Users\\someone\\AppData\\Local",
         "ProgramFiles": "C:\\Program Files",
+        "ProgramFiles(x86)": "C:\\Program Files (x86)",
     }
 
     def test_unknown_rows_are_split_from_the_ready_set(self) -> None:
@@ -556,6 +557,11 @@ class TestPackageUpgrade(unittest.TestCase):
                 "Path": "C:\\Program Files\\WinGet\\Packages\\Vendor.Tool_abc\\y.exe",
             },
             {
+                "ProcessName": "x86",
+                "Id": 13,
+                "Path": "C:\\Program Files (x86)\\WinGet\\Packages\\Vendor.Tool_abc\\w.exe",
+            },
+            {
                 "ProcessName": "other",
                 "Id": 20,
                 "Path": f"{local}\\Microsoft\\WinGet\\Packages\\Vendor.ToolExtra_abc\\z.exe",
@@ -573,11 +579,16 @@ class TestPackageUpgrade(unittest.TestCase):
             holder_id="Vendor.Tool",
             environment=self.ENVIRONMENT,
             processes=processes,
-            parents={"10": "host", "11": "unknown", "12": "shell"},
+            parents={"10": "host", "11": "unknown", "12": "shell", "13": "shell"},
         )["found"]
         self.assertEqual(
             [(h["Name"], h["Id"], h["Parent"]) for h in found],
-            [("tool", 10, "host"), ("lower", 11, "unknown"), ("system", 12, "shell")],
+            [
+                ("tool", 10, "host"),
+                ("lower", 11, "unknown"),
+                ("system", 12, "shell"),
+                ("x86", 13, "shell"),
+            ],
         )
 
     def test_a_package_with_a_holder_is_held_back_and_never_attempted(self) -> None:
@@ -643,6 +654,25 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(text.count("rerun it elevated"), 1)
         self.assertEqual(text.count("retry later"), 1)
         self.assertIn("WARNING: 3 package(s) did not upgrade", text)
+
+    def test_an_id_listed_twice_is_handled_once(self) -> None:
+        holders = [{"Name": "tool", "Id": 10, "Parent": "host"}]
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [
+                    row("Vendor.Good", "1.0", "1.1"),
+                    row("vendor.good", "1.0", "1.1"),
+                    row("Vendor.Tool", "1.0", "1.1"),
+                    row("Vendor.Tool", "1.0", "1.1"),
+                ]
+            ),
+            holders={"Vendor.Tool": holders},
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("Upgrading 1 winget package(s)", text)
+        self.assertIn("Held back, 1 portable package(s)", text)
 
     def test_a_dry_run_prints_each_per_id_command(self) -> None:
         result = drive(

@@ -756,7 +756,8 @@ function Invoke-PackageUpgrade {
     # Nothing is stopped here, since a process is the operator's to end.
     $ready = @()
     $held = @()
-    foreach ($row in $upgradable.Ready) {
+    # An id listed twice, as a package installed in two scopes is, is handled once, since a second call names the same package.
+    foreach ($row in @($upgradable.Ready | Sort-Object { $_.Id } -Unique)) {
         $holders = Get-PortableHolder -Id $row.Id
         if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Holders = $holders } } else { $ready += $row }
     }
@@ -770,8 +771,7 @@ function Invoke-PackageUpgrade {
         step "Upgrading $($ready.Count) winget package(s)"
         foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
         # One call per package rather than --all, so each result is its own and a failure names the package it belongs to.
-        # An id listed twice, as a package installed in two scopes is, is tried once, since the second call names the same package.
-        foreach ($row in @($ready | Sort-Object { $_.Id } -Unique)) {
+        foreach ($row in $ready) {
             $code = run -Command 'winget' -Arguments 'upgrade', '--id', $row.Id, '--exact', '--disable-interactivity',
             '--accept-source-agreements', '--accept-package-agreements', '--silent'
             if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
