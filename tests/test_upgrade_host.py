@@ -655,24 +655,23 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(text.count("retry later"), 1)
         self.assertIn("WARNING: 3 package(s) did not upgrade", text)
 
-    def test_an_id_listed_twice_is_handled_once(self) -> None:
-        holders = [{"Name": "tool", "Id": 10, "Parent": "host"}]
-        result = drive(
-            "Invoke-PackageUpgrade",
-            upgradable=upgradable(
-                [
-                    row("Vendor.Good", "1.0", "1.1"),
-                    row("vendor.good", "1.0", "1.1"),
-                    row("Vendor.Tool", "1.0", "1.1"),
-                    row("Vendor.Tool", "1.0", "1.1"),
-                ]
-            ),
-            holders={"Vendor.Tool": holders},
+    def test_an_id_listed_twice_is_one_package_and_a_ready_row_outranks_an_unknown_one(
+        self,
+    ) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Tool One", "vendor.toolone", "1.0", "1.1"),
+                ("Tool One", "Vendor.ToolOne", "Unknown", "1.1"),
+                ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+                ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+            ]
         )
-        text = "\n".join(result["lines"])
-        self.assertEqual(len(result["commands"]), 1)
-        self.assertIn("Upgrading 1 winget package(s)", text)
-        self.assertIn("Held back, 1 portable package(s)", text)
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual(len(found["Ready"]), 1)
+        self.assertEqual([r["Id"] for r in found["Unknown"]], ["Vendor.ToolTwo"])
 
     def test_a_dry_run_prints_each_per_id_command(self) -> None:
         result = drive(

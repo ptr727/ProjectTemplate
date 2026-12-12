@@ -189,8 +189,10 @@ function Get-Upgradable {
     $explicit = if ($index -ge 0) { $text.Substring($index) } else { '' }
 
     $rows = Read-UpgradeTable -Text $ready
-    $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' })
-    $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' })
+    # An id listed twice, as a package installed in two scopes is, is one package here, and a ready row outranks an unknown one.
+    $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)
+    $readyIds = @($result.Ready | ForEach-Object { $_.Id })
+    $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     $result.Explicit = Read-UpgradeTable -Text $explicit
     return $result
 }
@@ -222,19 +224,22 @@ function Read-UpgradeTable {
 }
 
 # The running processes that have an executable path, read in one place so a test can stand in for the host.
+# The path comes from the process table rather than from the process object, which an unelevated run cannot read for an elevated process.
 function Get-RunningProcess {
-    return , @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path })
+    $table = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath }
+    return , @($table | ForEach-Object { [pscustomobject]@{ ProcessName = [IO.Path]::GetFileNameWithoutExtension($_.Name); Id = [int]$_.ProcessId; Path = $_.ExecutablePath } })
 }
 
 # The name of the process that started this one, or unknown where it has exited.
 # A parent that started after its child is a process id reused since, so it is not the parent.
+# Both start times come from the process table, since the process object hides them from an unelevated run.
 function Get-ParentProcessName {
     param([Parameter(Mandatory)][int]$ProcessId)
     $child = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
     if (-not $child) { return 'unknown' }
-    $parent = Get-Process -Id $child.ParentProcessId -ErrorAction SilentlyContinue
-    if (-not $parent -or $parent.StartTime -gt $child.CreationDate) { return 'unknown' }
-    return $parent.ProcessName
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($child.ParentProcessId)" -ErrorAction SilentlyContinue
+    if (-not $parent -or $parent.CreationDate -gt $child.CreationDate) { return 'unknown' }
+    return [IO.Path]::GetFileNameWithoutExtension($parent.Name)
 }
 
 # The running processes whose executable sits inside one portable package's install, which is what stops winget replacing it.
@@ -756,8 +761,7 @@ function Invoke-PackageUpgrade {
     # Nothing is stopped here, since a process is the operator's to end.
     $ready = @()
     $held = @()
-    # An id listed twice, as a package installed in two scopes is, is handled once, since a second call names the same package.
-    foreach ($row in @($upgradable.Ready | Sort-Object { $_.Id } -Unique)) {
+    foreach ($row in $upgradable.Ready) {
         $holders = Get-PortableHolder -Id $row.Id
         if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Holders = $holders } } else { $ready += $row }
     }
