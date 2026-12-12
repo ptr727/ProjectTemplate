@@ -782,7 +782,7 @@ function Invoke-PackageUpgrade {
     $held = @()
     foreach ($row in $upgradable.Ready) {
         $holders = Get-PortableHolder -Id $row.Id
-        if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Holders = $holders } } else { $ready += $row }
+        if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Source = $row.Source; Holders = $holders } } else { $ready += $row }
     }
 
     $upgraded = @()
@@ -812,7 +812,7 @@ function Invoke-PackageUpgrade {
             foreach ($holder in $package.Holders) { info "  $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
             info "  Stop them, then upgrade:"
             info "    Stop-Process -Id $($package.Holders.Id -join ', ')"
-            info "    winget upgrade --id $($package.Id) --exact"
+            info "    winget upgrade --id $($package.Id) --exact$(if ($package.Source) { " --source $($package.Source)" })"
         }
     }
 

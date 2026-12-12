@@ -627,7 +627,10 @@ class TestPackageUpgrade(unittest.TestCase):
         result = drive(
             "Invoke-PackageUpgrade",
             upgradable=upgradable(
-                [row("Vendor.Tool", "1.0", "1.1"), row("Vendor.Other", "2.0", "2.1")]
+                [
+                    {**row("Vendor.Tool", "1.0", "1.1"), "Source": "msstore"},
+                    row("Vendor.Other", "2.0", "2.1"),
+                ]
             ),
             holders={"Vendor.Tool": holders},
         )
@@ -636,7 +639,7 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("--id Vendor.Other --exact", result["commands"][0])
         self.assertIn("tool (process 10), started by host", text)
         self.assertIn("Stop-Process -Id 10, 11", text)
-        self.assertIn("winget upgrade --id Vendor.Tool --exact", text)
+        self.assertIn("winget upgrade --id Vendor.Tool --exact --source msstore", text)
         self.assertIn("Held back (in use): 1  Vendor.Tool", text)
 
     def test_all_ready_packages_held_back_does_not_say_nothing_to_upgrade(self) -> None:
@@ -700,7 +703,12 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertNotIn("--source", no_source)
 
     def test_a_row_with_no_source_cell_is_read_without_a_source(self) -> None:
-        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")]).replace("winget", "")
+        text = "\n".join(
+            line.rstrip()
+            for line in table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")])
+            .replace("winget", "")
+            .splitlines()
+        )
         found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
             "found"
         ]
