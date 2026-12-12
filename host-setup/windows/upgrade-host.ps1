@@ -176,7 +176,7 @@ function confirm {
 # What winget would upgrade, split into the packages it will move and the ones it will not.
 # The ones it will not are of three kinds.
 # They are the self-updating packages that require explicit targeting, the packages whose installed version reads Unknown, and the packages whose id winget shortened.
-# A shortened id is any id with a character outside printable ASCII, since a console code page can turn the ellipsis into several characters.
+# A shortened id is any id ending in characters outside printable ASCII, since a console code page can turn the ellipsis into several characters.
 # The groups are counted here rather than read off winget's own closing count.
 # That count sums them and so reports a number that matches no list.
 # --include-unknown stays, because without it the Unknown rows would not be listed at all.
@@ -193,12 +193,12 @@ function Get-Upgradable {
 
     $allRows = Read-UpgradeTable -Text $ready
     $allExplicitRows = Read-UpgradeTable -Text $explicit
-    $result.Truncated = @($allRows + $allExplicitRows | Where-Object { $_.Id -cmatch '[^\x21-\x7E]' } | Sort-Object { $_.Id })
-    $rows = @($allRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]' })
+    $result.Truncated = @($allRows + $allExplicitRows | Where-Object { $_.Id -cmatch '[^\x21-\x7E]+$' } | Sort-Object { $_.Id })
+    $rows = @($allRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]+$' })
     # An id listed twice, as a package installed in two scopes is, is one package here, and a ready row outranks an unknown one.
     $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)
     $readyIds = @($result.Ready | ForEach-Object { $_.Id })
-    $explicitRows = @($allExplicitRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]' })
+    $explicitRows = @($allExplicitRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]+$' })
     $result.Explicit = @($explicitRows | Where-Object { $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     $explicitIds = @($result.Explicit | ForEach-Object { $_.Id })
     $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id -and $explicitIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
