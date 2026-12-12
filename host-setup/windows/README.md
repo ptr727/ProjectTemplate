@@ -68,6 +68,23 @@ Some applications update themselves and never rewrite the version recorded at in
 
 These are listed apart, left alone, and printed with **no command beside them**. Offering one invites a full reinstall over a working, already current copy in pursuit of a number that will not move. `MSYS2` is the worked example. It upgrades through `pacman` from inside the msys shell, and the version `winget` shows is the installer's rather than the one it runs. `install-tools.ps1` reports such a tool as `self-updating` rather than `outdated` for the same reason.
 
+## Upgrading PowerShell
+
+`upgrade-host.ps1` runs inside the PowerShell 7 it would upgrade, and Windows will not replace files a running process holds. So it never upgrades `Microsoft.PowerShell` in process. It hands the package to a helper, a Windows PowerShell 5.1 script started with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` in a window of its own.
+
+The helper text is carried inside `upgrade-host.ps1` and written to the temp directory at launch. The reason is that the script is distributed alone, so a second file would be one that could be missing. The helper deletes its copy when it ends. A run under `-DryRun` prints the plan and starts nothing.
+
+The helper waits up to 15 minutes for the PowerShell 7 windows to close. Close every one of them, the one that started it included. What it does next depends on where the running PowerShell is installed.
+
+- **An MSI install**, which hosts set up earlier have, since winget's package is MSIX-only from 7.7.1. The helper first runs `winget install --id Microsoft.PowerShell --exact --source winget`. The MSIX installs outside Program Files, so the two coexist. It then checks that the MSIX `pwsh` starts and reports a version. Only then does it wait for the MSI's `pwsh` processes to exit and remove the MSI by its product code through `winget uninstall --product-code`. A failure at any step leaves the MSI installed. That is the ordering that avoids losing the host's PowerShell, as the uninstall-first pattern does.
+- **An MSIX install** waits for its `pwsh` processes to exit, then runs `winget upgrade --id Microsoft.PowerShell --exact --source winget`.
+
+A PowerShell that is neither, such as a zip extract, is left alone and said so.
+
+The helper writes its outcome to `%LOCALAPPDATA%\upgrade-host\powershell-helper.json`. The next `upgrade-host.ps1` run, and `-Status`, report it. After a move the helper lists Windows Terminal and VS Code settings files that still name `Program Files\PowerShell\7`. It only lists them and changes nothing.
+
+A row winget lists as upgradable whose exact-id upgrade returns `0x8A150014` gets a hint. Winget cannot target the installed copy by id, usually because the new version uses a different install technology. Run `winget show --id "<Id>"` to check.
+
 ## The Path Length Warning
 
 `install-tools.ps1` and `upgrade-host.ps1` warn when the machine and user `Path` together expand past 3700 characters. `install-tools.ps1` checks in its report and after an apply. `upgrade-host.ps1` checks in `-Status` and after an upgrade. Neither upgrade nor install edits `Path`. `upgrade-host.ps1 -CleanPath` is the one action that does, and it removes only the entries "Cleaning Path" below names. Which live entry to drop beyond those stays the operator's call.

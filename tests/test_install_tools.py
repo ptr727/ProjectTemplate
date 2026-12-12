@@ -2474,6 +2474,8 @@ function Invoke-ToolApply { param([string]$ToolName) $script:GROWN = $true }
 function Invoke-PackageUpgrade { $script:GROWN = $true }
 function Invoke-PackageRelink { }
 function Get-RelinkCandidate { , @() }
+function Get-PowerShellInstallKind { 'msix' }
+function Show-HelperOutcome { }
 function Enable-DeveloperMode { }
 function Add-DeveloperModeNote { }
 function Get-DeveloperMode { $true }

@@ -44,6 +44,8 @@ FUNCTIONS = (
     "Test-PackageLinked",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
+    "Start-PowerShellHelper",
+    "Show-HelperOutcome",
 )
 
 HARNESS = r"""
@@ -154,6 +156,18 @@ function Get-LinkTargetList {
     if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
     return , $targets
 }
+$HELPERS = [Collections.Generic.List[string]]::new()
+function Get-PowerShellInstallKind { return $script:case.psKind }
+function Get-MsiProductCode { return $script:case.productCode }
+function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
+function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
+function Start-HelperProcess {
+    param([string[]]$Arguments)
+    if ($script:case.helperFails) { throw 'no powershell.exe' }
+    $script:HELPERS.Add(($Arguments -join ' '))
+}
+function Read-HelperOutcome { return $script:case.helperOutcome }
+$HELPER_WAIT_SECONDS = 900
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -187,6 +201,7 @@ try {
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
     found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates') { $found } else { $null }
     commands   = $COMMANDS
+    helpers    = $HELPERS
 } | ConvertTo-Json -Depth 6
 """
 
@@ -232,6 +247,10 @@ def drive(
         "links": options.get("links", {}),
         "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
+        "psKind": options.get("ps_kind", "msix"),
+        "productCode": options.get("product_code"),
+        "helperFails": options.get("helper_fails", False),
+        "helperOutcome": options.get("helper_outcome"),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -1245,6 +1264,317 @@ class TestPackageRelink(unittest.TestCase):
         text = "\n".join(self.drive("Show-Status", developer_mode=False)["lines"])
         self.assertIn("Dev Mode  : off", text)
         self.assertIn("once Developer Mode is on", text)
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPowerShellHandoff(unittest.TestCase):
+    """PowerShell is handed to a helper and never upgraded in process."""
+
+    CODE = "{11111111-2222-3333-4444-555555555555}"
+
+    def run_upgrade(self, **options: Any) -> dict[str, Any]:
+        rows = [row("Vendor.Tool", "1.0", "1.1"), row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        return drive("Invoke-PackageUpgrade", upgradable=upgradable(rows), **options)
+
+    def test_powershell_is_never_upgraded_in_process(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE)
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Tool", result["commands"][0])
+        self.assertNotIn("Microsoft.PowerShell", "\n".join(result["commands"]))
+
+    def test_an_msi_install_launches_the_helper_in_msi_mode_with_its_product_code(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE)
+        self.assertEqual(len(result["helpers"]), 1)
+        line = result["helpers"][0]
+        self.assertTrue(line.startswith("-NoProfile -ExecutionPolicy Bypass -File "))
+        self.assertIn('-File "C:\\temp\\upgrade-host-pwsh-test.ps1"', line)
+        self.assertIn("-Mode MsiToMsix", line)
+        self.assertIn(f'-ProductCode "{self.CODE}"', line)
+        self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
+        self.assertIn("-WaitSeconds 900", line)
+        text = "\n".join(result["lines"])
+        self.assertIn("Handed to the PowerShell helper: Microsoft.PowerShell", text)
+        self.assertIn("Upgraded: 1  Vendor.Tool", text)
+
+    def test_an_msix_install_launches_the_helper_in_msix_mode_without_a_product_code(self) -> None:
+        line = self.run_upgrade(ps_kind="msix")["helpers"][0]
+        self.assertIn("-Mode MsixToMsix", line)
+        self.assertNotIn("-ProductCode", line)
+
+    def test_a_dry_run_prints_the_plan_and_launches_nothing(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE, dry_run=True)
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "[dry run] powershell.exe -NoProfile -ExecutionPolicy Bypass -File <helper>", text
+        )
+        self.assertIn(
+            "installs the MSIX, checks that it starts, and only then removes the MSI", text
+        )
+        self.assertIn("Would hand to the PowerShell helper: Microsoft.PowerShell", text)
+
+    def test_a_missing_product_code_is_said_before_the_helper_runs(self) -> None:
+        text = "\n".join(self.run_upgrade(ps_kind="msi", product_code=None)["lines"])
+        self.assertIn("The MSI product code was not found, so the MSI would be kept.", text)
+
+    def test_another_install_kind_is_left_alone(self) -> None:
+        result = self.run_upgrade(ps_kind="other")
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("was not installed by winget as an MSI or an MSIX", text)
+        self.assertIn(
+            "Left alone (unknown version, shortened id or self-updating): 1  Microsoft.PowerShell",
+            text,
+        )
+
+    def test_a_helper_that_cannot_start_is_a_warning_and_a_left_alone_row(self) -> None:
+        result = self.run_upgrade(ps_kind="msix", helper_fails=True)
+        text = "\n".join(result["lines"])
+        self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
+        self.assertNotIn("Handed to the PowerShell helper", text)
+        self.assertIn("1  Microsoft.PowerShell", text)
+
+    def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([row("Microsoft.PowerShell", "7.6.1", "7.7.1")]),
+        )
+        self.assertNotIn("Nothing to upgrade", "\n".join(result["lines"]))
+
+    def test_the_different_install_technology_code_gets_its_hint(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([row("Vendor.Tool", "1.0", "1.1")]),
+            exit_codes={"Vendor.Tool": -1978335212},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("winget exited 0x8A150014", text)
+        self.assertIn(
+            "uses a different install technology, so check: winget show --id Vendor.Tool", text
+        )
+
+    def test_the_last_helper_outcome_is_reported_with_the_settings_it_found(self) -> None:
+        outcome = {
+            "started": "2026-01-02T03:04:05",
+            "finished": "2026-01-02T03:09:05",
+            "outcome": "moved",
+            "detail": "PowerShell moved from the MSI to the MSIX build 7.7.1",
+            "settings": ["C:\\Users\\someone\\settings.json"],
+        }
+        text = "\n".join(drive("Show-HelperOutcome", helper_outcome=outcome)["lines"])
+        self.assertIn("Last PowerShell helper run, started 2026-01-02T03:04:05", text)
+        self.assertIn("moved: PowerShell moved from the MSI to the MSIX build 7.7.1", text)
+        self.assertIn("C:\\Users\\someone\\settings.json", text)
+
+    def test_a_helper_that_never_finished_is_reported_as_unfinished(self) -> None:
+        outcome: dict[str, Any] = {
+            "started": "2026-01-02T03:04:05",
+            "finished": None,
+            "outcome": "running",
+            "detail": "",
+            "settings": [],
+        }
+        text = "\n".join(drive("Show-HelperOutcome", helper_outcome=outcome)["lines"])
+        self.assertIn("It did not finish", text)
+
+    def test_no_helper_log_prints_nothing(self) -> None:
+        self.assertEqual(drive("Show-HelperOutcome")["lines"], [])
+
+
+HELPER_HARNESS = r"""
+param([string]$Helper, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+. $Helper -NoPause
+$CALLS = New-Object System.Collections.ArrayList
+$PROBES = New-Object System.Collections.ArrayList
+function Invoke-Winget {
+    param([string[]]$Arguments)
+    [void]$script:CALLS.Add(($Arguments -join ' '))
+    $property = $script:case.codes.PSObject.Properties[$Arguments[0]]
+    if ($property) { return [int]$property.Value }
+    return 0
+}
+function Get-MsixPackage { if ($script:case.noPackage) { return $null }; return [pscustomobject]@{ Version = '7.7.1' } }
+function Get-MsixPowerShellVersion { return [string]$script:case.msixVersion }
+function Get-PwshProcess {
+    param([string]$Scope)
+    [void]$script:PROBES.Add($Scope)
+    if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
+}
+function Start-Sleep { param($Seconds) }
+function Find-StaleSetting { @($script:case.stale) }
+$script:Mode = $case.mode
+$script:LogPath = $case.logPath
+$script:ProductCode = $case.productCode
+$script:WaitSeconds = 0
+Invoke-HelperMain
+$state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); state = $state } | ConvertTo-Json -Depth 6
+"""
+
+MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
+
+
+def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
+    """Load the helper text out of upgrade-host.ps1 and run one mode of it against stubs."""
+    case = {
+        "mode": mode,
+        "productCode": options.get("product_code", MSI_CODE),
+        "codes": options.get("codes", {}),
+        "noPackage": options.get("no_package", False),
+        "msixVersion": options.get("msix_version", "7.7.1"),
+        "stuck": options.get("stuck", []),
+        "stale": options.get("stale", []),
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
+        extract = Path(directory, "extract.ps1")
+        extract.write_text(
+            "param([string]$Script, [string]$Out)\n"
+            "$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)\n"
+            "$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-HelperScriptText' }, $true)\n"
+            ". ([scriptblock]::Create($f.Extent.Text))\n"
+            "Get-HelperScriptText | Set-Content -LiteralPath $Out -Encoding Ascii\n",
+            encoding="utf-8",
+        )
+        helper = Path(directory, "helper.ps1")
+        subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-File",
+                str(extract),
+                "-Script",
+                str(UPGRADER),
+                "-Out",
+                str(helper),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+        harness = Path(directory, "harness.ps1")
+        harness.write_text(HELPER_HARNESS, encoding="utf-8")
+        data = Path(directory, "case.json")
+        data.write_text(json.dumps(case), encoding="utf-8")
+        result = subprocess.run(
+            [
+                shell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(harness),
+                "-Helper",
+                str(helper),
+                "-Cases",
+                str(data),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=120,
+        )
+    if result.returncode != 0:
+        raise AssertionError(f"helper harness failed ({result.returncode}): {result.stderr}")
+    start = result.stdout.index("{")
+    output: dict[str, Any] = json.loads(result.stdout[start:])
+    return output
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to run the helper against stubs")
+class TestPowerShellHelper(unittest.TestCase):
+    """What the helper runs, in what order, and what it leaves in place when a step fails."""
+
+    def verbs(self, result: dict[str, Any]) -> list[str]:
+        return [call.split()[0] for call in result["calls"]]
+
+    def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertIn("--id Microsoft.PowerShell --exact --source winget", result["calls"][0])
+        self.assertIn(f"--product-code {MSI_CODE}", result["calls"][1])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["state"]["version"], "7.7.1")
+        self.assertTrue(result["state"]["finished"])
+        self.assertEqual(result["probes"], ["msi"])
+
+    def test_a_failed_msix_install_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", codes={"install": -1978335212})
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("0x8A150014", result["state"]["detail"])
+        self.assertEqual(result["probes"], [])
+
+    def test_an_msix_that_does_not_start_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", msix_version="")
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("did not start", result["state"]["detail"])
+
+    def test_an_install_that_registered_no_package_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", no_package=True)
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_msi_processes_still_running_keep_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", stuck=["msi"])
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("still running", result["state"]["detail"])
+
+    def test_a_failed_msi_removal_is_reported_and_the_msix_stays(self) -> None:
+        result = run_helper(
+            "pwsh", "MsiToMsix", codes={"uninstall": 1603}, stale=["C:\\x\\settings.json"]
+        )
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("the MSI is still installed", result["state"]["detail"])
+        self.assertEqual(result["state"]["settings"], [])
+
+    def test_an_unknown_product_code_installs_the_msix_and_keeps_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", product_code="")
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("product code was not found", result["state"]["detail"])
+
+    def test_a_move_lists_the_settings_that_still_name_the_msi_path(self) -> None:
+        stale = ["C:\\Users\\someone\\Code\\User\\settings.json"]
+        result = run_helper("pwsh", "MsiToMsix", stale=stale)
+        self.assertEqual(result["state"]["settings"], stale)
+
+    def test_an_msix_host_waits_for_its_processes_then_upgrades(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix")
+        self.assertEqual(self.verbs(result), ["upgrade"])
+        self.assertEqual(result["probes"], ["msix"])
+        self.assertEqual(result["state"]["outcome"], "upgraded")
+
+    def test_an_msix_host_with_processes_still_running_changes_nothing(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", stuck=["msix"])
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_a_failed_msix_upgrade_is_reported_with_its_code(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", codes={"upgrade": 1})
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("0x00000001", result["state"]["detail"])
+
+    def test_an_unknown_mode_changes_nothing(self) -> None:
+        result = run_helper("pwsh", "Other")
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
+    )
+    def test_the_helper_loads_and_runs_under_windows_powershell(self) -> None:
+        result = run_helper("powershell.exe", "MsiToMsix")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
 
 
 if __name__ == "__main__":
