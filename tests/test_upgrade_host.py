@@ -1164,8 +1164,13 @@ class TestPackageRelink(unittest.TestCase):
 
     def test_an_unreadable_links_directory_reinstalls_nothing_and_removes_nothing(self) -> None:
         found = self.drive("candidates", links_unreadable=True)["found"]
-        self.assertTrue(all(c["Linked"] for c in found))
-        plan = self.drive("plan", folders={self.ONE: ["one.exe"]}, links_unreadable=True)["plan"]
+        self.assertTrue(all(c["Linked"] is None for c in found))
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_unreadable=True,
+        )["plan"]
         self.assertEqual(removed(plan, "User"), [])
 
     def test_a_folder_holding_a_script_is_kept(self) -> None:

@@ -115,7 +115,7 @@ report names where each is actually upgraded from.
 
 -CleanPath removes an entry whose directory does not exist, an entry repeating an earlier one, an
 empty entry, and a WinGet\Packages entry made redundant by a re-link, where every .exe in the folder
-has a shortcut in WinGet\Links. An entry whose folder holds a .dll is kept, since a tool may load it
+has a shortcut in WinGet\Links. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
 from there. An entry whose drive or share does not answer is kept, since its state could not be
 read. Run unelevated, it cleans the user Path and lists the machine findings, which an elevated run
 such as the same command under gsudo removes. Run elevated, it cleans both. Either way it prints
@@ -822,7 +822,10 @@ function Show-Status {
 
     $developerMode = Get-DeveloperMode
     log "Dev Mode  : $(if ($null -eq $developerMode) { 'could not be read' } elseif ($developerMode) { 'on' } else { 'off, so winget puts a portable package on Path as a folder rather than linking it' })"
-    $relink = @((Get-RelinkCandidate) | Where-Object { -not $_.Linked })
+    $candidates = @((Get-RelinkCandidate) | ForEach-Object { $_ })
+    $relink = @($candidates | Where-Object { $_.Linked -eq $false })
+    $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
+    if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
     log "Re-link   : $($relink.Count) portable package(s) on Path as a folder$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages re-links once Developer Mode is on' } elseif ($relink.Count -gt 0) { ', which -Packages re-links' })"
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
@@ -982,13 +985,14 @@ function Get-LinkTargetList {
 # Whether winget has linked anything from one package's folder.
 # Any link counts, since a command is linked by its alias and a package may hold programs it declares no command for.
 # So a package is never reinstalled again for lack of a link that winget does not make.
+# The answer is null where the Links directory could not be read, and a caller never reads that as unlinked.
 function Test-PackageLinked {
     param([Parameter(Mandatory)][string]$Root)
     foreach ($location in (Get-PackageLocation)) {
         if (-not $Root.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         $targets = Get-LinkTargetList -Links $location.Links
-        # A Links directory that could not be read is treated as linked, so nothing is reinstalled on a guess.
-        if ($null -eq $targets) { return $true }
+        # A Links directory that could not be read answers null, which is neither linked nor unlinked.
+        if ($null -eq $targets) { return $null }
         foreach ($target in $targets) {
             if ($target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
@@ -1061,7 +1065,10 @@ function Get-InstalledVersion {
 # A package with a process running from it is held back on the same rule as an upgrade.
 # A package whose installed version cannot be read is left alone, since the command would then name no version.
 function Invoke-PackageRelink {
-    $candidates = @((Get-RelinkCandidate) | Where-Object { -not $_.Linked })
+    $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
+    $unreadable = @($all | Where-Object { $null -eq $_.Linked })
+    if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
+    $candidates = @($all | Where-Object { $_.Linked -eq $false })
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
@@ -1073,6 +1080,7 @@ function Invoke-PackageRelink {
     $unread = @()
     $failed = @()
     $unlinked = @()
+    $unverified = @()
     $wrongType = @()
     $locations = Get-PackageLocation
     $prefix = "$($locations[0].Packages)\"
@@ -1090,7 +1098,11 @@ function Invoke-PackageRelink {
         $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
         if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
         # A success that left no link is reported apart, since winget can still fall back to the folder on Path.
-        if (-not $script:DRY_RUN -and -not (Test-PackageLinked -Root "$($prefix)$($candidate.Folder)")) { $unlinked += $candidate.Id; continue }
+        if (-not $script:DRY_RUN) {
+            $linked = Test-PackageLinked -Root "$($prefix)$($candidate.Folder)"
+            if ($null -eq $linked) { $unverified += $candidate.Id; continue }
+            if (-not $linked) { $unlinked += $candidate.Id; continue }
+        }
         $relinked += $candidate.Id
     }
     $verb = if ($script:DRY_RUN) { 'Would re-link' } else { 'Re-linked' }
@@ -1102,6 +1114,7 @@ function Invoke-PackageRelink {
         info '    Stop them and run this again.'
     }
     if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design): $($unlinked -join ', ')" }
+    if ($unverified.Count -gt 0) { info "Reinstalled, but the WinGet\Links directory could not be read to confirm a link: $($unverified -join ', ')" }
     if ($wrongType.Count -gt 0) { info "Left alone (installer type is not portable or zip, or could not be read): $($wrongType -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
     info "Failed: $($failed.Count)"
