@@ -591,6 +591,28 @@ class TestPackageUpgrade(unittest.TestCase):
             ],
         )
 
+    def test_a_process_started_through_a_links_shim_is_a_holder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory)
+            package = local / "Microsoft" / "WinGet" / "Packages" / "Vendor.Tool_abc"
+            links = local / "Microsoft" / "WinGet" / "Links"
+            package.mkdir(parents=True)
+            links.mkdir(parents=True)
+            (package / "tool.exe").write_text("x", encoding="utf-8")
+            try:
+                (links / "tool.exe").symlink_to(package / "tool.exe")
+            except OSError:
+                self.skipTest("this host cannot create a symbolic link")
+            found = drive(
+                "holder",
+                real=["Get-PortableHolder"],
+                holder_id="Vendor.Tool",
+                environment={"LOCALAPPDATA": str(local)},
+                processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
+                parents={"30": "shell"},
+            )["found"]
+        self.assertEqual([(h["Name"], h["Id"]) for h in found], [("tool", 30)])
+
     def test_a_package_with_a_holder_is_held_back_and_never_attempted(self) -> None:
         holders = [
             {"Name": "tool", "Id": 10, "Parent": "host"},

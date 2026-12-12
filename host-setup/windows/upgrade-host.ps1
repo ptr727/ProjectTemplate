@@ -193,9 +193,10 @@ function Get-Upgradable {
     # An id listed twice, as a package installed in two scopes is, is one package here, and a ready row outranks an unknown one.
     $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)
     $readyIds = @($result.Ready | ForEach-Object { $_.Id })
-    $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     $explicitRows = Read-UpgradeTable -Text $explicit
     $result.Explicit = @($explicitRows | Where-Object { $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
+    $explicitIds = @($result.Explicit | ForEach-Object { $_.Id })
+    $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id -and $explicitIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     return $result
 }
 
@@ -262,6 +263,13 @@ function Get-PortableHolder {
     $running = Get-RunningProcess
     foreach ($process in $running) {
         $path = [string]$process.Path
+        # A portable command started through its shim in a Links directory reports the shim as its path.
+# So the shim is followed to the executable it names.
+        if ($path -match '\\WinGet\\Links\\') {
+            $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+            $target = if ($item -and $item.LinkTarget) { $item.ResolveLinkTarget($true) }
+            if ($target) { $path = $target.FullName }
+        }
         foreach ($prefix in $prefixes) {
             if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
                 $holders += [pscustomobject]@{ Name = $process.ProcessName; Id = $process.Id; Parent = Get-ParentProcessName -ProcessId $process.Id }
