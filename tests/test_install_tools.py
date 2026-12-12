@@ -2658,7 +2658,7 @@ class TestWindowsDeveloperMode(unittest.TestCase):
     def test_a_dry_run_prints_the_command_and_raises_no_prompt(self) -> None:
         lines = self.drive([False], dryRun=True)
         self.assertNotIn("PROMPT", lines)
-        self.assertIn("[dry run] Start-Process reg.exe -Verb RunAs", "\n".join(lines))
+        self.assertIn("[dry run] reg.exe runas", "\n".join(lines))
         self.assertIn("AllowDevelopmentWithoutDevLicense", "\n".join(lines))
 
     def test_a_run_nobody_can_answer_reports_rather_than_prompting_or_failing(self) -> None:
@@ -2673,6 +2673,25 @@ class TestWindowsDeveloperMode(unittest.TestCase):
     def test_a_failed_write_is_reported_with_its_own_code(self) -> None:
         lines = self.drive([False, False], exitCode=5)
         self.assertIn("the write failed with code 5", "\n".join(lines))
+
+    @unittest.skipUnless(os.name == "nt", "starts a Windows process")
+    def test_a_child_that_cannot_start_returns_its_own_win32_code(self) -> None:
+        script = (
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{WINDOWS_INSTALLER}', [ref]$null, [ref]$null);"
+            "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-DeveloperModeWrite' }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+            "$DEVELOPER_MODE_KEY = 'HKLM\\SOFTWARE\\Example'; $DEVELOPER_MODE_VALUE = 'Example';"
+            "Start-DeveloperModeWrite -FilePath 'no-such-tool-4772.exe'"
+        )
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "2")
 
     def test_an_elevated_run_nobody_can_answer_still_writes(self) -> None:
         lines = self.drive([False, True], canPrompt=False, elevated=True)

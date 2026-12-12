@@ -577,16 +577,6 @@ function Get-FolderFile {
     }
 }
 
-# Whether a shortcut in a Links directory leads to the program of that name in the folder.
-# A file that is not a link is not winget's shortcut, and a link to another folder's program does not stand in for this one.
-function Test-LinkShortcut {
-    param([Parameter(Mandatory)][string]$Links, [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Name)
-    $item = Get-Item -LiteralPath "$Links\$Name" -Force -ErrorAction SilentlyContinue
-    if (-not $item -or -not $item.PSObject.Properties['LinkTarget'] -or -not $item.LinkTarget) { return $false }
-    $target = [string]($item.LinkTarget | Select-Object -First 1)
-    return ($target -ieq "$Folder\$Name")
-}
-
 # Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
 # A directory with no program in it proves nothing and is not judged redundant.
 # A directory holding a .dll or a script is kept.
@@ -603,8 +593,10 @@ function Test-LinkedPackageEntry {
         if (@($files | Where-Object { $_ -match '\.(dll|cmd|bat|com|ps1)$' }).Count -gt 0) { return $false }
         $programs = @($files | Where-Object { $_ -like '*.exe' })
         if ($programs.Count -eq 0) { return $false }
+        # A link is named by its command alias, which need not be the program's own name, so a link is matched by where it leads.
+        $targets = Get-LinkTargetList -Links $location.Links
         foreach ($program in $programs) {
-            if (-not (Test-LinkShortcut -Links $location.Links -Folder $folder -Name $program)) { return $false }
+            if (@($targets | Where-Object { $_ -ieq "$folder\$program" }).Count -eq 0) { return $false }
         }
         return $true
     }
@@ -997,11 +989,12 @@ function Get-RelinkCandidate {
     return , @($found.Values)
 }
 
-# The version winget lists for an installed id, or nothing where it lists none.
+# The version winget lists for an installed id in the user scope, or nothing where it lists none.
+# The scope is named because a package installed in both scopes lists twice, and the machine copy's version is not the one to reinstall.
 # Parsed by header offset on the same rule as the upgrade table.
 function Get-InstalledVersion {
     param([Parameter(Mandatory)][string]$Id)
-    $text = (& winget list --id $Id --exact --disable-interactivity 2>&1 | Out-String -Width 500)
+    $text = (& winget list --id $Id --exact --scope user --disable-interactivity 2>&1 | Out-String -Width 500)
     if ($LASTEXITCODE -ne 0) { return $null }
     $lines = $text -split "`r?`n"
     $header = $lines | Where-Object { $_ -match '^Name\s+Id\s+Version' } | Select-Object -First 1
@@ -1060,7 +1053,7 @@ function Invoke-PackageRelink {
         foreach ($holder in $package.Holders) { info "    $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
         info '    Stop them and run this again.'
     }
-    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked: $($unlinked -join ', ')" }
+    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design): $($unlinked -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }

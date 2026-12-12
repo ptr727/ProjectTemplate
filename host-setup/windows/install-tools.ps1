@@ -1481,16 +1481,22 @@ function Get-DeveloperMode {
 
 # The write, as a child that raises its own prompt, and the child's exit code.
 # A function of its own so a test can stand in for the prompt.
-# A prompt that is declined makes Start-Process throw with 1223, the code Windows gives a cancelled elevation.
+# A prompt that is declined throws with 1223, the code Windows gives a cancelled elevation.
 function Start-DeveloperModeWrite {
-    $arguments = @('add', $script:DEVELOPER_MODE_KEY, '/v', $script:DEVELOPER_MODE_VALUE, '/t', 'REG_DWORD', '/d', '1', '/f')
+    param([string]$FilePath = 'reg.exe')
+    # Process.Start is used rather than Start-Process, which rewraps the Win32 error and so loses the code of a declined prompt.
+    $info = [Diagnostics.ProcessStartInfo]::new($FilePath)
+    $info.Arguments = "add `"$($script:DEVELOPER_MODE_KEY)`" /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
+    $info.UseShellExecute = $true
+    $info.Verb = 'runas'
+    $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     try {
-        $child = Start-Process -FilePath 'reg.exe' -ArgumentList $arguments -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        $child = [Diagnostics.Process]::Start($info)
+        $child.WaitForExit()
         return $child.ExitCode
-    } catch {
+    } catch [ComponentModel.Win32Exception] {
         # A declined prompt is Win32 error 1223, and any other failure to start the child keeps its own code.
-        $native = $_.Exception.PSObject.Properties['NativeErrorCode']
-        return $(if ($native -and $native.Value) { [int]$native.Value } else { 1 })
+        return $(if ($_.Exception.NativeErrorCode) { [int]$_.Exception.NativeErrorCode } else { 1 })
     }
 }
 
@@ -1514,7 +1520,7 @@ function Enable-DeveloperMode {
         return
     }
     if ($script:DRY_RUN) {
-        info "[dry run] Start-Process reg.exe -Verb RunAs -Wait -ArgumentList add $($script:DEVELOPER_MODE_KEY) /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
+        info "[dry run] reg.exe runas, which raises its own prompt: add $($script:DEVELOPER_MODE_KEY) /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
         return
     }
     # An elevated run raises no prompt, so it is never one that nothing could answer.

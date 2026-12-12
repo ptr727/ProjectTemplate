@@ -145,11 +145,6 @@ function Get-LinkTargetList {
     if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
     return , $targets
 }
-function Test-LinkShortcut {
-    param([string]$Links, [string]$Folder, [string]$Name)
-    $key = "$Links\$Name"
-    return ($script:case.links.ContainsKey($key) -and $script:case.links[$key] -ieq "$Folder\$Name")
-}
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -1101,30 +1096,28 @@ class TestPackageRelink(unittest.TestCase):
         plan = self.drive(
             "plan",
             folders={self.ONE: ["one.exe", "run.cmd"]},
-            links={"one": f"{self.ONE}\\one.exe"},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
         )["plan"]
         self.assertEqual(removed(plan, "User"), [])
-        # The link comparison itself is stubbed, so the real one is driven in the test below.
 
     @unittest.skipUnless(os.name == "nt", "builds real links, which needs Windows")
-    def test_the_real_link_and_folder_reads_see_a_shortcut_into_the_folder(self) -> None:
+    def test_the_real_link_and_folder_reads_see_a_link_whatever_it_is_named(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             folder = root / "Packages" / "Vendor.One_x"
             links = root / "Links"
             folder.mkdir(parents=True)
             links.mkdir()
-            (folder / "one.exe").write_text("", encoding="utf-8")
+            (folder / "tool-windows-amd64.exe").write_text("", encoding="utf-8")
             try:
-                (links / "one.exe").symlink_to(folder / "one.exe")
+                (links / "tool.exe").symlink_to(folder / "tool-windows-amd64.exe")
             except OSError:
                 self.skipTest("this account cannot create symbolic links")
             script = (
                 f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
                 "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
-                "-and @('Get-FolderFile','Test-LinkShortcut','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
-                f"[ordered]@{{ files = @(Get-FolderFile -Path '{folder}'); linked = (Test-LinkShortcut -Links '{links}' -Folder '{folder}' -Name 'one.exe');"
-                f" other = (Test-LinkShortcut -Links '{links}' -Folder '{root}' -Name 'one.exe'); targets = @(Get-LinkTargetList -Links '{links}').Count }} | ConvertTo-Json"
+                "-and @('Get-FolderFile','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                f"[ordered]@{{ files = @(Get-FolderFile -Path '{folder}'); targets = @(Get-LinkTargetList -Links '{links}') }} | ConvertTo-Json"
             )
             result = subprocess.run(
                 ["pwsh", "-NoProfile", "-Command", script],
@@ -1136,10 +1129,16 @@ class TestPackageRelink(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             seen = json.loads(result.stdout)
-            self.assertEqual(seen["files"], ["one.exe"])
-            self.assertTrue(seen["linked"])
-            self.assertFalse(seen["other"])
-            self.assertEqual(seen["targets"], 1)
+            self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
+            self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
+
+    def test_a_link_under_another_name_still_makes_the_entry_redundant(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["tool-windows-amd64.exe"]},
+            links={"tool.exe": f"{self.ONE}\\tool-windows-amd64.exe"},
+        )["plan"]
+        self.assertEqual([entry for entry, _ in removed(plan, "User")], [self.ONE])
 
     def test_a_folder_with_no_program_or_one_that_cannot_be_read_is_kept(self) -> None:
         plan = self.drive("plan", folders={self.ONE: ["readme.txt"]})["plan"]
