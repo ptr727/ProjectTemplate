@@ -726,6 +726,31 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(len(found["Truncated"]), 1)
         self.assertTrue(found["Truncated"][0]["Id"].startswith("Vendor.LongPortableTo"))
 
+    def test_a_shortened_id_is_set_apart_in_every_table_and_in_its_mangled_form(self) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Mystery", "Vendor.MysteryTool\u2026", "Unknown", "2.0"),
+                ("Mangled", "Vendor.MangledTool\u0393\u00c7\u00aa", "1.0", "1.1"),
+            ]
+        )
+        explicit = table([("Self One", "Vendor.SelfOneTool\u2026", "1.0", "1.1")])
+        text += "\nThe following packages require explicit targeting for upgrade:\n" + explicit
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual([r["Id"] for r in found["Ready"]], ["Vendor.ToolOne"])
+        self.assertEqual(found["Unknown"], [])
+        self.assertEqual(found["Explicit"], [])
+        self.assertEqual(len(found["Truncated"]), 3)
+
+    def test_status_counts_shortened_ids(self) -> None:
+        status = drive(
+            "Show-Status",
+            upgradable=upgradable([], truncated=[row("Vendor.LongPortableTo", "1.0", "1.1")]),
+        )
+        self.assertIn("Shortened id: 1 package(s)", "\n".join(status["lines"]))
+
     def test_shortened_ids_are_named_not_upgraded_and_counted_as_left_alone(self) -> None:
         result = drive(
             "Invoke-PackageUpgrade",

@@ -174,7 +174,9 @@ function confirm {
 # --- winget ---
 
 # What winget would upgrade, split into the packages it will move and the ones it will not.
-# The ones it will not are of two kinds, the self-updating packages that require explicit targeting and the packages whose installed version reads Unknown.
+# The ones it will not are of three kinds.
+# They are the self-updating packages that require explicit targeting, the packages whose installed version reads Unknown, and the packages whose id winget shortened.
+# A shortened id is any id with a character outside printable ASCII, since a console code page can turn the ellipsis into several characters.
 # The groups are counted here rather than read off winget's own closing count.
 # That count sums them and so reports a number that matches no list.
 # --include-unknown stays, because without it the Unknown rows would not be listed at all.
@@ -830,7 +832,7 @@ function Invoke-PackageUpgrade {
 
     if ($upgradable.Truncated.Count -gt 0) {
         step "Not upgraded, $($upgradable.Truncated.Count) package(s) whose id winget shortened"
-        info 'winget cuts a long id in its table, so the full id is unknown here. Read it in full with winget list, then upgrade it with --id and --exact.'
+        info 'winget cuts a long id in its table, so the full id is unknown here. Find it in full with winget list --id and the part before the ellipsis, then upgrade it with --id and --exact.'
         foreach ($row in $upgradable.Truncated) { info $row.Id }
     }
 
