@@ -35,6 +35,7 @@ import audit_contract
 import audit_dependabot
 import audit_develop
 import audit_environments
+import audit_hooks
 import audit_pins
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
@@ -252,7 +253,7 @@ def expected_python_directories(entry, tree):
 
 
 # The catalog's hook snippets carry this helper into repos of every language, so it is fleet tooling rather than the repo's own Python.
-CARRIED_PYTHON_HELPERS = {"hub_fetch_run.py", "hub-fetch-run.py"}
+CARRIED_PYTHON_HELPERS = {audit_hooks.HELPER, audit_hooks.FORMER}
 
 
 def is_repo_python(path):
@@ -1916,12 +1917,24 @@ def _stale_verbatim(label):
     ]
 
 
-def check_verbatim(label, down_text, canonical_rel, extract=None):
-    """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch."""
+def _modified_verbatim(label):
+    return [
+        (
+            "DRIFT",
+            f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it",
+        )
+    ]
+
+
+def check_verbatim(label, down_text, canonical_rel, extract=None, former_rels=()):
+    """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch.
+
+    Each of `former_rels` is a path the canonical had before a rename, whose revisions count as past ones too.
+    """
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
     main_text = canonical_current_text(canonical_rel)
     canon_text = main_text
-    history = git_file_history(canonical_rel)
+    history = [text for rel in (canonical_rel, *former_rels) for text in git_file_history(rel)]
     if extract is not None:
         down_text = extract(down_text)
         canon_text = None if main_text is None else extract(main_text)
@@ -1948,12 +1961,7 @@ def check_verbatim(label, down_text, canonical_rel, extract=None):
         return _stale_verbatim(label)
     if _develop_matches(canonical_rel, down_text, extract):
         return [audit_develop.advisory(label)]
-    return [
-        (
-            "DRIFT",
-            f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it",
-        )
-    ]
+    return _modified_verbatim(label)
 
 
 def classify_branch_drift(base, main, develop):
@@ -2606,6 +2614,11 @@ def check_hubonly_carried(run):
             text = f"hub-only: {path} is undeclared in spec/files.json and this repo carries it - read the file and triage it in spec/divergences.json 'gaps' (this repo's own content at a shared path, a carry to declare, or a hub copy to delete)"
         findings.append(("DRIFT", text))
     return findings
+
+
+def check_verbatim_hook_helper(run):
+    """A tracked root hook helper matches its catalog snippet, per audit_hooks.helper_findings."""
+    return audit_hooks.helper_findings(run, check_verbatim)
 
 
 def check_history_mirror(run):
