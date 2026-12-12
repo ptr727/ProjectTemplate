@@ -269,13 +269,7 @@ function Get-ParentProcessName {
 # So a package whose id begins with another's is not mistaken for it.
 function Get-PortableHolder {
     param([Parameter(Mandatory)][string]$Id)
-    $prefixes = @()
-    $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
-    $programs = [Environment]::GetEnvironmentVariable('ProgramFiles')
-    $programsX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-    if ($local) { $prefixes += "$local\Microsoft\WinGet\Packages\${Id}_" }
-    if ($programs) { $prefixes += "$programs\WinGet\Packages\${Id}_" }
-    if ($programsX86) { $prefixes += "$programsX86\WinGet\Packages\${Id}_" }
+    $prefixes = @(foreach ($location in (Get-PackageLocation)) { "$($location.Packages)\${Id}_" })
     $holders = @()
     $running = Get-RunningProcess
     foreach ($process in $running) {
@@ -595,7 +589,8 @@ function Test-LinkShortcut {
 
 # Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
 # A directory with no program in it proves nothing and is not judged redundant.
-# A directory holding a .dll is kept, since a tool that loads DLLs from its own folder may still need it on Path.
+# A directory holding a .dll or a script is kept.
+# A tool that loads DLLs from its own folder may still need it on Path.
 # A directory that could not be read is kept, since a state that could not be read is never reported as an absence.
 function Test-LinkedPackageEntry {
     param([Parameter(Mandatory)][string]$Target)
@@ -604,7 +599,8 @@ function Test-LinkedPackageEntry {
         if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         $files = Get-FolderFile -Path $folder
         if ($null -eq $files) { return $false }
-        if (@($files | Where-Object { $_ -like '*.dll' }).Count -gt 0) { return $false }
+        # A command winget does not link, such as a script, would stop resolving once the folder left Path.
+        if (@($files | Where-Object { $_ -match '\.(dll|cmd|bat|com|ps1)$' }).Count -gt 0) { return $false }
         $programs = @($files | Where-Object { $_ -like '*.exe' })
         if ($programs.Count -eq 0) { return $false }
         foreach ($program in $programs) {
@@ -953,15 +949,40 @@ function Get-DeveloperMode {
     }
 }
 
-# The portable packages whose own folder is on the user Path, each with whether every program in it already has a shortcut.
+# The targets of every link in a Links directory, or nothing where it could not be read.
+# A function of its own so a test can stand in for the host.
+function Get-LinkTargetList {
+    param([Parameter(Mandatory)][string]$Links)
+    $targets = @()
+    foreach ($item in (Get-ChildItem -LiteralPath $Links -Force -ErrorAction SilentlyContinue)) {
+        if ($item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $targets += [string]($item.LinkTarget | Select-Object -First 1) }
+    }
+    return , $targets
+}
+
+# Whether winget has linked anything from one package's folder.
+# Any link counts, since a command is linked by its alias and a package may hold programs it declares no command for.
+# So a package is never reinstalled again for lack of a link that winget does not make.
+function Test-PackageLinked {
+    param([Parameter(Mandatory)][string]$Root)
+    foreach ($location in (Get-PackageLocation)) {
+        if (-not $Root.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        foreach ($target in (Get-LinkTargetList -Links $location.Links)) {
+            if ($target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
+# The portable packages whose own folder is on the user Path, each with whether winget has linked anything from it.
 # Winget names the folder <id>_<source>_<suffix>, and an entry may name a subdirectory of it.
 # So the id is whatever precedes the source's own name.
 # An entry under a folder not named that way is not a winget package.
 # Only the user Path under the user's own package root is read, since that is where an unelevated install lands.
 function Get-RelinkCandidate {
-    $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
-    if (-not $local) { return , @() }
-    $prefix = "$local\Microsoft\WinGet\Packages\"
+    $locations = Get-PackageLocation
+    if ($locations.Count -eq 0) { return , @() }
+    $prefix = "$($locations[0].Packages)\"
     $found = [ordered]@{}
     foreach ($entry in ((Read-PathScope -Scope User).Raw -split ';')) {
         if (-not $entry.Trim()) { continue }
@@ -971,7 +992,7 @@ function Get-RelinkCandidate {
         if ($name -cnotmatch '^(?<id>.+)_Microsoft\.Winget\.Source_[0-9a-z]+$') { continue }
         $id = $Matches['id']
         if ($found.Contains($id)) { continue }
-        $found[$id] = @{ Id = $id; Linked = (Test-LinkedPackageEntry -Target ($prefix + $name)) }
+        $found[$id] = @{ Id = $id; Folder = $name; Linked = (Test-PackageLinked -Root ($prefix + $name)) }
     }
     return , @($found.Values)
 }
@@ -1008,20 +1029,28 @@ function Invoke-PackageRelink {
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
-        info 'Developer Mode is not on, so winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
+        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
         return
     }
     $relinked = @()
     $held = @()
     $unread = @()
     $failed = @()
+    $unlinked = @()
+    $locations = Get-PackageLocation
+    $prefix = "$($locations[0].Packages)\"
     foreach ($candidate in $candidates) {
         $holders = Get-PortableHolder -Id $candidate.Id
         if ($holders.Count -gt 0) { $held += @{ Id = $candidate.Id; Holders = $holders }; continue }
         $version = Get-InstalledVersion -Id $candidate.Id
-        if (-not $version -or $version -eq 'Unknown') { $unread += $candidate.Id; continue }
-        $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
-        if ($code -eq 0) { $relinked += $candidate.Id } else { $failed += @{ Id = $candidate.Id; Code = $code } }
+        # A version cell that is a range or Unknown names no version, so it is not passed to --version.
+        if (-not $version -or $version -notmatch '^\d') { $unread += $candidate.Id; continue }
+        # The scope is named because every candidate is a user copy, and a winget setting preferring machine scope would otherwise install a second one.
+        $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+        if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
+        # A success that left no link is reported apart, since winget can still fall back to the folder on Path.
+        if (-not $script:DRY_RUN -and -not (Test-PackageLinked -Root "$($prefix)$($candidate.Folder)")) { $unlinked += $candidate.Id; continue }
+        $relinked += $candidate.Id
     }
     $verb = if ($script:DRY_RUN) { 'Would re-link' } else { 'Re-linked' }
     info "${verb}: $($relinked.Count)$(if ($relinked.Count -gt 0) { '  ' + ($relinked -join ', ') })"
@@ -1031,6 +1060,7 @@ function Invoke-PackageRelink {
         foreach ($holder in $package.Holders) { info "    $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
         info '    Stop them and run this again.'
     }
+    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked: $($unlinked -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }

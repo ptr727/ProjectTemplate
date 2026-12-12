@@ -1481,14 +1481,16 @@ function Get-DeveloperMode {
 
 # The write, as a child that raises its own prompt, and the child's exit code.
 # A function of its own so a test can stand in for the prompt.
-# A prompt that is declined makes Start-Process throw, which is returned as 1223, the code Windows gives a cancelled elevation.
+# A prompt that is declined makes Start-Process throw with 1223, the code Windows gives a cancelled elevation.
 function Start-DeveloperModeWrite {
     $arguments = @('add', $script:DEVELOPER_MODE_KEY, '/v', $script:DEVELOPER_MODE_VALUE, '/t', 'REG_DWORD', '/d', '1', '/f')
     try {
         $child = Start-Process -FilePath 'reg.exe' -ArgumentList $arguments -Verb RunAs -Wait -PassThru -WindowStyle Hidden
         return $child.ExitCode
     } catch {
-        return 1223
+        # A declined prompt is Win32 error 1223, and any other failure to start the child keeps its own code.
+        $native = $_.Exception.PSObject.Properties['NativeErrorCode']
+        return $(if ($native -and $native.Value) { [int]$native.Value } else { 1 })
     }
 }
 
@@ -1502,7 +1504,7 @@ function Test-CanPrompt {
 # This script never elevates.
 # The write is a child that raises its own prompt, which matches how every installer here is left to ask for administrator itself.
 # A run that cannot show the prompt reports instead of failing, because nothing could answer it and it would hang.
-# A refusal, a policy block or a failed write is reported with its code.
+# A refusal or a failed write is reported with its code.
 # The run goes on, since a package still installs without it.
 function Enable-DeveloperMode {
     $state = Get-DeveloperMode
@@ -1515,14 +1517,15 @@ function Enable-DeveloperMode {
         info "[dry run] Start-Process reg.exe -Verb RunAs -Wait -ArgumentList add $($script:DEVELOPER_MODE_KEY) /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
         return
     }
-    if (-not (Test-CanPrompt)) {
+    # An elevated run raises no prompt, so it is never one that nothing could answer.
+    if (-not $script:ELEVATED -and -not (Test-CanPrompt)) {
         note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'it needs an administrator prompt that nothing could answer here, so it was not turned on')
         return
     }
     info 'Turning on Developer Mode, which raises an administrator prompt'
     $code = Start-DeveloperModeWrite
     if ($code -ne 0) {
-        $reason = if ($code -eq 1223) { 'the administrator prompt was declined' } else { "reg.exe exited $code, which a policy that blocks the change also gives" }
+        $reason = if ($code -eq 1223) { 'the administrator prompt was declined' } else { "the write failed with code $code" }
         note 'developer-mode' (Get-DeveloperModeAdvice -Reason "it was not turned on, since $reason")
         return
     }

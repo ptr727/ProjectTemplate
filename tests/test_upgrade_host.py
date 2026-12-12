@@ -11,6 +11,7 @@ Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,7 @@ FUNCTIONS = (
     "Get-SourceSuffix",
     "Get-PackageLocation",
     "Test-LinkedPackageEntry",
+    "Test-PackageLinked",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
 )
@@ -137,6 +139,12 @@ function Get-FolderFile {
     if ($script:case.folders.ContainsKey($Path)) { return , @($script:case.folders[$Path]) }
     return $null
 }
+function Get-LinkTargetList {
+    param([string]$Links)
+    $targets = @($script:case.links.Values)
+    if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
+    return , $targets
+}
 function Test-LinkShortcut {
     param([string]$Links, [string]$Folder, [string]$Name)
     $key = "$Links\$Name"
@@ -216,6 +224,7 @@ def drive(
         "versions": options.get("versions", {}),
         "folders": options.get("folders", {}),
         "links": options.get("links", {}),
+        "linksAfter": options.get("links_after", {}),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -986,12 +995,13 @@ class TestPackageRelink(unittest.TestCase):
             versions={"Vendor.One": "1.2.3", "Vendor.Two": "2.0", "Vendor.Three": "3.1"},
             holders={"Vendor.Two": [{"Name": "two", "Id": 7, "Parent": "pwsh"}]},
             exit_codes={"Vendor.Three": -1978335189},
+            links_after={"one": f"{self.ONE}\\one.exe"},
         )
         self.assertEqual(len(result["commands"]), 2)
         first = result["commands"][0]
         self.assertTrue(
             first.startswith(
-                "winget install --id Vendor.One --exact --source winget --version 1.2.3 --force"
+                "winget install --id Vendor.One --exact --source winget --scope user --version 1.2.3 --force"
             ),
             first,
         )
@@ -1005,12 +1015,37 @@ class TestPackageRelink(unittest.TestCase):
         self.assertIn("WARNING: 1 package(s) did not re-link", text)
 
     def test_a_package_whose_version_cannot_be_read_is_left_alone(self) -> None:
-        result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": "Unknown"})
-        self.assertEqual(result["commands"], [])
-        self.assertIn(
-            "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
-            "\n".join(result["lines"]),
+        for shown in ("Unknown", "<1.0", ">2.0"):
+            with self.subTest(shown=shown):
+                result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": shown})
+                self.assertEqual(result["commands"], [])
+                self.assertIn(
+                    "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
+                    "\n".join(result["lines"]),
+                )
+
+    def test_a_reinstall_that_leaves_no_link_is_reported_apart_from_a_relink(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
         )
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-linked: 0", text)
+        self.assertIn(
+            "Reinstalled but still not linked: Vendor.One, Vendor.Two, Vendor.Three", text
+        )
+
+    def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
+        found = self.drive(
+            "candidates",
+            links={
+                "alias": f"{self.ONE}\\bin\\tool.exe",
+                "sub": f"{self.TWO}\\bin\\two.exe",
+                "elsewhere": "C:\\Elsewhere\\three.exe",
+            },
+        )["found"]
+        linked = {c["Id"]: c["Linked"] for c in found}
+        self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
 
     def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
         for state in (False, None):
@@ -1061,6 +1096,50 @@ class TestPackageRelink(unittest.TestCase):
                 )
             ],
         )
+
+    def test_a_folder_holding_a_script_is_kept(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe", "run.cmd"]},
+            links={"one": f"{self.ONE}\\one.exe"},
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+        # The link comparison itself is stubbed, so the real one is driven in the test below.
+
+    @unittest.skipUnless(os.name == "nt", "builds real links, which needs Windows")
+    def test_the_real_link_and_folder_reads_see_a_shortcut_into_the_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Packages" / "Vendor.One_x"
+            links = root / "Links"
+            folder.mkdir(parents=True)
+            links.mkdir()
+            (folder / "one.exe").write_text("", encoding="utf-8")
+            try:
+                (links / "one.exe").symlink_to(folder / "one.exe")
+            except OSError:
+                self.skipTest("this account cannot create symbolic links")
+            script = (
+                f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
+                "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+                "-and @('Get-FolderFile','Test-LinkShortcut','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                f"[ordered]@{{ files = @(Get-FolderFile -Path '{folder}'); linked = (Test-LinkShortcut -Links '{links}' -Folder '{folder}' -Name 'one.exe');"
+                f" other = (Test-LinkShortcut -Links '{links}' -Folder '{root}' -Name 'one.exe'); targets = @(Get-LinkTargetList -Links '{links}').Count }} | ConvertTo-Json"
+            )
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-Command", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            seen = json.loads(result.stdout)
+            self.assertEqual(seen["files"], ["one.exe"])
+            self.assertTrue(seen["linked"])
+            self.assertFalse(seen["other"])
+            self.assertEqual(seen["targets"], 1)
 
     def test_a_folder_with_no_program_or_one_that_cannot_be_read_is_kept(self) -> None:
         plan = self.drive("plan", folders={self.ONE: ["readme.txt"]})["plan"]

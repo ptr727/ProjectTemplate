@@ -2620,6 +2620,7 @@ function Start-DeveloperModeWrite { Write-Host 'PROMPT'; return [int]$script:cas
 $NOTES = @()
 $NOTE_TEXTS = @()
 $DRY_RUN = [bool]$case.dryRun
+$ELEVATED = [bool]$case.elevated
 if ($case.action -eq 'report') { Add-DeveloperModeNote } else { Enable-DeveloperMode }
 $NOTES | ForEach-Object { Write-Host "NOTE $_" }
 """
@@ -2638,6 +2639,7 @@ class TestWindowsDeveloperMode(unittest.TestCase):
             "exitCode": 0,
             "dryRun": False,
             "action": "enable",
+            "elevated": False,
             **options,
         }
         result = run_pwsh_harness(DEVELOPER_MODE_HARNESS, cases)
@@ -2668,9 +2670,13 @@ class TestWindowsDeveloperMode(unittest.TestCase):
         lines = self.drive([False, False], exitCode=1223)
         self.assertIn("the administrator prompt was declined", "\n".join(lines))
 
-    def test_a_policy_block_is_reported_with_its_code(self) -> None:
+    def test_a_failed_write_is_reported_with_its_own_code(self) -> None:
         lines = self.drive([False, False], exitCode=5)
-        self.assertIn("reg.exe exited 5", "\n".join(lines))
+        self.assertIn("the write failed with code 5", "\n".join(lines))
+
+    def test_an_elevated_run_nobody_can_answer_still_writes(self) -> None:
+        lines = self.drive([False, True], canPrompt=False, elevated=True)
+        self.assertEqual(lines.count("PROMPT"), 1)
 
     def test_a_write_that_does_not_read_back_as_on_is_reported(self) -> None:
         lines = self.drive([False, False])
