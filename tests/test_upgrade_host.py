@@ -706,6 +706,16 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertTrue(with_source.endswith("--silent --source msstore"))
         self.assertNotIn("--source", no_source)
 
+    def test_a_source_name_of_several_words_is_read_whole(self) -> None:
+        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")]).replace(
+            "winget", "Private Feed"
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Source"] for r in found_rows], ["Private Feed"])
+
     def test_a_row_with_no_source_cell_is_read_without_a_source(self) -> None:
         text = "\n".join(
             line.rstrip()
