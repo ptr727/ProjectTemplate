@@ -40,6 +40,7 @@ FUNCTIONS = (
     "Get-SourceSuffix",
     "Get-PackageLocation",
     "Test-LinkedPackageEntry",
+    "Test-KeepFile",
     "Test-PackageLinked",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
@@ -127,10 +128,12 @@ function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
 if ($wanted -notcontains 'Get-DeveloperMode') {
     function Get-DeveloperMode { return $script:case.developerMode }
 }
-function Get-InstallerType {
-    param([string]$Id, [string]$Version)
-    if ($script:case.types.ContainsKey($Id)) { return $script:case.types[$Id] }
-    return 'portable'
+if ($wanted -notcontains 'Get-InstallerType') {
+    function Get-InstallerType {
+        param([string]$Id, [string]$Version)
+        if ($script:case.types.ContainsKey($Id)) { return $script:case.types[$Id] }
+        return 'portable'
+    }
 }
 if ($wanted -notcontains 'Get-InstalledVersion') {
     function Get-InstalledVersion {
@@ -166,6 +169,7 @@ try {
         'upgradable' { $found = Get-Upgradable }
         'holder' { $found = Get-PortableHolder -Id $case.holderId }
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
+        'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
         default { & $case.action }
     }
@@ -180,7 +184,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'candidates') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates') { $found } else { $null }
     commands   = $COMMANDS
 } | ConvertTo-Json -Depth 6
 """
@@ -963,12 +967,13 @@ class TestPackageRelink(unittest.TestCase):
             self.TWO: "present",
             "C:\\Tools": "present",
             f"{PACKAGES}\\NotWinget": "present",
+            **options.pop("directories_override", {}),
         }
         return drive(
             action,
             user=self.user_path(),
             directories=directories,
-            environment=self.ENVIRONMENT,
+            environment={**self.ENVIRONMENT, **options.pop("environment", {})},
             **options,
         )
 
@@ -1022,9 +1027,46 @@ class TestPackageRelink(unittest.TestCase):
                 result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": shown})
                 self.assertEqual(result["commands"], [])
                 self.assertIn(
-                    "Left alone (installed version or installer type could not be read): Vendor.One, Vendor.Two, Vendor.Three",
+                    "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
                     "\n".join(result["lines"]),
                 )
+
+    def test_a_package_whose_installer_type_is_not_portable_is_left_alone(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+            types={"Vendor.One": "exe", "Vendor.Two": "zip", "Vendor.Three": None},
+            links_after={"x": f"{self.TWO}\\bin\\two.exe", "y": f"{self.THREE}\\three.exe"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Two", result["commands"][0])
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Left alone (installer type is not portable or zip, or could not be read): "
+            "Vendor.One (exe)",
+            text,
+        )
+        self.assertNotIn("Vendor.Two (", text)
+
+    def test_the_installer_type_is_read_from_the_show_output(self) -> None:
+        rows = [
+            "Found Tool One [Vendor.One]",
+            "Version: 1.0",
+            "Installer:",
+            "  Installer Type: Portable (zip)",
+            "  Installer Url: https://example.invalid/one.zip",
+        ]
+        result = drive(
+            "type",
+            real=["Get-InstallerType"],
+            winget_text="\n".join(rows),
+            holder_id="Vendor.One",
+        )
+        self.assertEqual(result["found"], "portable")
+
+    def test_a_missing_package_folder_is_not_a_candidate(self) -> None:
+        found = self.drive("candidates", directories_override={self.TWO: "missing"})["found"]
+        self.assertEqual([c["Id"] for c in found], ["Vendor.One", "Vendor.Three"])
 
     def test_a_reinstall_that_leaves_no_link_is_reported_apart_from_a_relink(self) -> None:
         result = self.drive(
@@ -1097,6 +1139,17 @@ class TestPackageRelink(unittest.TestCase):
                 )
             ],
         )
+
+    def test_a_folder_holding_a_command_from_the_hosts_pathext_is_kept(self) -> None:
+        for name in ("run.cmd", "tool.PY", "panel.cpl", "x.dll"):
+            with self.subTest(name=name):
+                plan = self.drive(
+                    "plan",
+                    folders={self.ONE: ["one.exe", name]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                    environment={"PATHEXT": ".COM;.EXE;.PY"},
+                )["plan"]
+                self.assertEqual(removed(plan, "User"), [])
 
     def test_a_folder_holding_a_script_is_kept(self) -> None:
         plan = self.drive(
