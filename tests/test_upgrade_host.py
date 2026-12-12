@@ -699,6 +699,15 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertTrue(with_source.endswith("--silent --source msstore"))
         self.assertNotIn("--source", no_source)
 
+    def test_a_row_with_no_source_cell_is_read_without_a_source(self) -> None:
+        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")]).replace("winget", "")
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Id"] for r in found_rows], ["Vendor.ToolOne"])
+        self.assertFalse(found_rows[0]["Source"])
+
     def test_the_loop_runs_one_command_per_id_and_summarizes_each_outcome_in_hex(self) -> None:
         result = drive(
             "Invoke-PackageUpgrade",

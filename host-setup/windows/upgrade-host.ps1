@@ -226,7 +226,7 @@ function Read-UpgradeTable {
             Id        = $id
             Version   = ($line.Substring($versionColumn, $availableColumn - $versionColumn)).Trim()
             Available = (($line.Substring($availableColumn) -split '\s+')[0]).Trim()
-            Source    = @($line.Substring($availableColumn) -split '\s+' | Where-Object { $_ })[1]
+            Source    = ($line.Substring($availableColumn) -split '\s+' | Where-Object { $_ } | Select-Object -Skip 1 -First 1)
         }
     }
     return , $rows
