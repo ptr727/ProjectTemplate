@@ -1026,9 +1026,8 @@ class TestPackageRelink(unittest.TestCase):
         )
         text = "\n".join(result["lines"])
         self.assertIn("Re-linked: 0", text)
-        self.assertIn(
-            "Reinstalled but still not linked: Vendor.One, Vendor.Two, Vendor.Three", text
-        )
+        self.assertIn("Reinstalled but still not linked (a manifest may keep", text)
+        self.assertIn("by design): Vendor.One, Vendor.Two, Vendor.Three", text)
 
     def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
         found = self.drive(
