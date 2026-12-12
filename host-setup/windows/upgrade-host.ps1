@@ -832,7 +832,7 @@ function Invoke-PackageUpgrade {
 
     if ($upgradable.Truncated.Count -gt 0) {
         step "Not upgraded, $($upgradable.Truncated.Count) package(s) whose id winget shortened"
-        info 'winget cuts a long id in its table, so the full id is unknown here. Find it in full with winget list --id and the part before the ellipsis, then upgrade it with --id and --exact.'
+        info 'winget cuts a long id in its table, so the full id is unknown here. Find it in full with winget list --id and the part before the ellipsis. It may be self-updating or have an unknown version, so upgrade it by hand only once you know it is neither.'
         foreach ($row in $upgradable.Truncated) { info $row.Id }
     }
 
