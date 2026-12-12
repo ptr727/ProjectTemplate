@@ -492,6 +492,18 @@ class TestPathCleanupWrite(unittest.TestCase):
         self.assertIn("remove  C:\\gone-machine", text)
         self.assertIn("remove  C:\\gone-user", text)
 
+    def test_status_counts_unknown_version_rows_apart_from_the_ready_ones(self) -> None:
+        status = drive(
+            "Show-Status",
+            upgradable=upgradable(
+                [row("Vendor.Tool", "1.0", "1.1")], [row("Vendor.Mystery", "Unknown", "4.0")]
+            ),
+        )
+        text = "\n".join(status["lines"])
+        self.assertEqual(status["writes"], [])
+        self.assertIn("Upgradable: 1 package(s)", text)
+        self.assertIn("Unknown version: 1 package(s), which an upgrade leaves alone", text)
+
 
 def row(package: str, version: str, available: str) -> dict[str, str]:
     """One upgradable row, shaped as `Read-UpgradeTable` returns it."""
@@ -636,6 +648,21 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("Stop-Process -Id 10, 11", text)
         self.assertIn("winget upgrade --id Vendor.Tool --exact", text)
         self.assertIn("Held back (in use): 1  Vendor.Tool", text)
+
+    def test_all_ready_packages_held_back_does_not_say_nothing_to_upgrade(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([row("Vendor.Tool", "1.0", "1.1")]),
+            holders={"Vendor.Tool": [{"Name": "tool", "Id": 10, "Parent": "host"}]},
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(result["commands"], [])
+        self.assertNotIn("Nothing to upgrade", text)
+        self.assertIn("Held back (in use): 1  Vendor.Tool", text)
+
+    def test_nothing_ready_and_nothing_held_says_nothing_to_upgrade(self) -> None:
+        result = drive("Invoke-PackageUpgrade", upgradable=upgradable([]))
+        self.assertIn("Nothing to upgrade", "\n".join(result["lines"]))
 
     def test_unknown_rows_are_listed_with_a_command_and_a_reason_and_not_upgraded(self) -> None:
         result = drive(
