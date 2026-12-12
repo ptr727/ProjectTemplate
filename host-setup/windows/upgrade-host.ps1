@@ -296,9 +296,9 @@ function Format-ExitCode {
 # What a failure's code says to do, for the two codes whose cause and remedy are known.
 # Every other code gets no explanation, because a guessed one sends the reader after the wrong thing.
 function Get-UpgradeHint {
-    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code)
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code, [string]$Source)
     switch (Format-ExitCode -Code $Code) {
-        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact" }
+        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact$(if ($Source) { " --source $Source" })" }
         '0x80190193' { return 'the upstream refused the download, so retry later' }
     }
     return $null
@@ -768,7 +768,7 @@ function Show-UpgradeSummary {
     info "Failed: $($Failed.Count)"
     foreach ($row in $Failed) {
         info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)"
-        $hint = Get-UpgradeHint -Id $row.Id -Code $row.Code
+        $hint = Get-UpgradeHint -Id $row.Id -Code $row.Code -Source $row.Source
         if ($hint) { info "    $hint" }
     }
 }
@@ -800,7 +800,7 @@ function Invoke-PackageUpgrade {
             $arguments = @('upgrade', '--id', $row.Id, '--exact', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
             if ($row.Source) { $arguments += '--source', $row.Source }
             $code = run -Command 'winget' -Arguments $arguments
-            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
+            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
         }
     }
 
@@ -822,7 +822,7 @@ function Invoke-PackageUpgrade {
         info $script:UNKNOWN_REASON
         foreach ($row in $upgradable.Unknown) {
             info "$($row.Id)  source carries $($row.Available)"
-            info "  winget upgrade --id $($row.Id) --exact --include-unknown"
+            info "  winget upgrade --id $($row.Id) --exact --include-unknown$(if ($row.Source) { " --source $($row.Source)" })"
         }
     }
 

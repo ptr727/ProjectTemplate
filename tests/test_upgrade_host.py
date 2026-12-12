@@ -672,11 +672,15 @@ class TestPackageUpgrade(unittest.TestCase):
     def test_unknown_rows_are_listed_with_a_command_and_a_reason_and_not_upgraded(self) -> None:
         result = drive(
             "Invoke-PackageUpgrade",
-            upgradable=upgradable([], [row("Vendor.Mystery", "Unknown", "4.0")]),
+            upgradable=upgradable(
+                [], [{**row("Vendor.Mystery", "Unknown", "4.0"), "Source": "msstore"}]
+            ),
         )
         text = "\n".join(result["lines"])
         self.assertEqual(result["commands"], [])
-        self.assertIn("winget upgrade --id Vendor.Mystery --exact --include-unknown", text)
+        self.assertIn(
+            "winget upgrade --id Vendor.Mystery --exact --include-unknown --source msstore", text
+        )
         self.assertIn("uninstalls the previous version first", text)
         self.assertIn(
             "Left alone (unknown version, shortened id or self-updating): 1  Vendor.Mystery", text
@@ -722,7 +726,7 @@ class TestPackageUpgrade(unittest.TestCase):
             upgradable=upgradable(
                 [
                     row("Vendor.Good", "1.0", "1.1"),
-                    row("Vendor.Store", "1.0", "1.1"),
+                    {**row("Vendor.Store", "1.0", "1.1"), "Source": "msstore"},
                     row("Vendor.Blocked", "1.0", "1.1"),
                     row("Vendor.Odd", "1.0", "1.1"),
                 ]
@@ -741,7 +745,10 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("Upgraded: 1  Vendor.Good", text)
         self.assertIn("Failed: 3", text)
         self.assertIn("Vendor.Store  winget exited 0x80073D28", text)
-        self.assertIn("rerun it elevated: gsudo winget upgrade --id Vendor.Store --exact", text)
+        self.assertIn(
+            "rerun it elevated: gsudo winget upgrade --id Vendor.Store --exact --source msstore",
+            text,
+        )
         self.assertIn("Vendor.Blocked  winget exited 0x80190193", text)
         self.assertIn("the upstream refused the download, so retry later", text)
         self.assertIn("Vendor.Odd  winget exited 0x00000002", text)
