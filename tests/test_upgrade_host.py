@@ -36,6 +36,7 @@ FUNCTIONS = (
     "Show-UpgradeSummary",
     "Format-ExitCode",
     "Get-UpgradeHint",
+    "Get-SourceSuffix",
 )
 
 HARNESS = r"""
@@ -715,6 +716,16 @@ class TestPackageUpgrade(unittest.TestCase):
         ]
         found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
         self.assertEqual([r["Source"] for r in found_rows], ["Private Feed"])
+
+    def test_a_printed_command_quotes_a_source_name_that_holds_a_space(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [], [{**row("Vendor.Mystery", "Unknown", "4.0"), "Source": "Private Feed"}]
+            ),
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("--include-unknown --source 'Private Feed'", text)
 
     def test_a_row_with_no_source_cell_is_read_without_a_source(self) -> None:
         text = "\n".join(

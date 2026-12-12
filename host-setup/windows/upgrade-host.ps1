@@ -293,12 +293,20 @@ function Format-ExitCode {
     return '0x{0:X8}' -f $Code
 }
 
+# The --source argument for a command printed to be pasted, quoted when a source name holds a space.
+function Get-SourceSuffix {
+    param([string]$Source)
+    if (-not $Source) { return '' }
+    if ($Source -match '\s') { return " --source '$Source'" }
+    return " --source $Source"
+}
+
 # What a failure's code says to do, for the two codes whose cause and remedy are known.
 # Every other code gets no explanation, because a guessed one sends the reader after the wrong thing.
 function Get-UpgradeHint {
     param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code, [string]$Source)
     switch (Format-ExitCode -Code $Code) {
-        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact$(if ($Source) { " --source $Source" })" }
+        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact$(Get-SourceSuffix -Source $Source)" }
         '0x80190193' { return 'the upstream refused the download, so retry later' }
     }
     return $null
@@ -812,7 +820,7 @@ function Invoke-PackageUpgrade {
             foreach ($holder in $package.Holders) { info "  $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
             info "  Stop them, then upgrade:"
             info "    Stop-Process -Id $($package.Holders.Id -join ', ')"
-            info "    winget upgrade --id $($package.Id) --exact$(if ($package.Source) { " --source $($package.Source)" })"
+            info "    winget upgrade --id $($package.Id) --exact$(Get-SourceSuffix -Source $package.Source)"
         }
     }
 
@@ -822,7 +830,7 @@ function Invoke-PackageUpgrade {
         info $script:UNKNOWN_REASON
         foreach ($row in $upgradable.Unknown) {
             info "$($row.Id)  source carries $($row.Available)"
-            info "  winget upgrade --id $($row.Id) --exact --include-unknown$(if ($row.Source) { " --source $($row.Source)" })"
+            info "  winget upgrade --id $($row.Id) --exact --include-unknown$(Get-SourceSuffix -Source $row.Source)"
         }
     }
 
