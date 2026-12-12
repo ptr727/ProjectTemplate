@@ -2471,7 +2471,7 @@ function confirm { param([string]$Message) return $true }
 function Invoke-ToolApply { param([string]$ToolName) $script:GROWN = $true }
 function Invoke-PackageUpgrade { $script:GROWN = $true }
 function Get-HostDescription { 'a host' }
-function Get-Upgradable { @{ Ready = @(); Unknown = @(); Explicit = @() } }
+function Get-Upgradable { @{ Ready = @(); Unknown = @(); Explicit = @(); Truncated = @() } }
 function Get-WslVersion { '2.0' }
 function Get-DockerProcess { , @() }
 function Read-PathScope { @{ Raw = ''; Kind = $null } }

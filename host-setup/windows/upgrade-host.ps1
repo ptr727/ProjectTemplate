@@ -180,7 +180,7 @@ function confirm {
 # --include-unknown stays, because without it the Unknown rows would not be listed at all.
 # Each row is parsed by header offset, since a package name carries spaces and splitting on them moves the version into the name.
 function Get-Upgradable {
-    $result = @{ Ready = @(); Unknown = @(); Explicit = @() }
+    $result = @{ Ready = @(); Unknown = @(); Explicit = @(); Truncated = @() }
     $text = (& winget upgrade --include-unknown --disable-interactivity 2>&1 | Out-String -Width 500)
     if ($LASTEXITCODE -ne 0) { return $result }
 
@@ -189,11 +189,14 @@ function Get-Upgradable {
     $ready = if ($index -ge 0) { $text.Substring(0, $index) } else { $text }
     $explicit = if ($index -ge 0) { $text.Substring($index) } else { '' }
 
-    $rows = Read-UpgradeTable -Text $ready
+    $allRows = Read-UpgradeTable -Text $ready
+    $allExplicitRows = Read-UpgradeTable -Text $explicit
+    $result.Truncated = @($allRows + $allExplicitRows | Where-Object { $_.Id -cmatch '[^\x21-\x7E]' } | Sort-Object { $_.Id } -Unique)
+    $rows = @($allRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]' })
     # An id listed twice, as a package installed in two scopes is, is one package here, and a ready row outranks an unknown one.
     $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)
     $readyIds = @($result.Ready | ForEach-Object { $_.Id })
-    $explicitRows = Read-UpgradeTable -Text $explicit
+    $explicitRows = @($allExplicitRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]' })
     $result.Explicit = @($explicitRows | Where-Object { $readyIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
     $explicitIds = @($result.Explicit | ForEach-Object { $_.Id })
     $result.Unknown = @($rows | Where-Object { $_.Version -eq 'Unknown' -and $readyIds -notcontains $_.Id -and $explicitIds -notcontains $_.Id } | Sort-Object { $_.Id } -Unique)
@@ -705,6 +708,9 @@ function Show-Status {
     if ($upgradable.Unknown.Count -gt 0) {
         log "Unknown version: $($upgradable.Unknown.Count) package(s), which an upgrade leaves alone"
     }
+    if ($upgradable.Truncated.Count -gt 0) {
+        log "Shortened id: $($upgradable.Truncated.Count) package(s), which an upgrade leaves alone"
+    }
     if ($upgradable.Explicit.Count -gt 0) {
         log "Self-updating: $($upgradable.Explicit.Count) package(s), which winget does not move"
     }
@@ -755,7 +761,7 @@ function Show-UpgradeSummary {
     $verb = if ($script:DRY_RUN) { 'Would upgrade' } else { 'Upgraded' }
     info "${verb}: $($Upgraded.Count)$(if ($Upgraded.Count -gt 0) { '  ' + ($Upgraded -join ', ') })"
     info "Held back (in use): $($Held.Count)$(if ($Held.Count -gt 0) { '  ' + (($Held | ForEach-Object { $_.Id }) -join ', ') })"
-    info "Left alone (unknown version or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
+    info "Left alone (unknown version, shortened id or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
     info "Failed: $($Failed.Count)"
     foreach ($row in $Failed) {
         info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)"
@@ -822,7 +828,13 @@ function Invoke-PackageUpgrade {
         foreach ($row in $upgradable.Explicit) { info $row.Id }
     }
 
-    $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) | ForEach-Object { $_.Id })
+    if ($upgradable.Truncated.Count -gt 0) {
+        step "Not upgraded, $($upgradable.Truncated.Count) package(s) whose id winget shortened"
+        info 'winget cuts a long id in its table, so the full id is unknown here. Read it in full with winget list, then upgrade it with --id and --exact.'
+        foreach ($row in $upgradable.Truncated) { info $row.Id }
+    }
+
+    $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) + @($upgradable.Truncated) | ForEach-Object { $_.Id })
     Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
