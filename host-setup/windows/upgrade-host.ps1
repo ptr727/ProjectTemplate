@@ -226,6 +226,7 @@ function Read-UpgradeTable {
             Id        = $id
             Version   = ($line.Substring($versionColumn, $availableColumn - $versionColumn)).Trim()
             Available = (($line.Substring($availableColumn) -split '\s+')[0]).Trim()
+            Source    = @($line.Substring($availableColumn) -split '\s+' | Where-Object { $_ })[1]
         }
     }
     return , $rows
@@ -796,8 +797,9 @@ function Invoke-PackageUpgrade {
         foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
         # One call per package rather than --all, so each result is its own and a failure names the package it belongs to.
         foreach ($row in $ready) {
-            $code = run -Command 'winget' -Arguments 'upgrade', '--id', $row.Id, '--exact', '--disable-interactivity',
-            '--accept-source-agreements', '--accept-package-agreements', '--silent'
+            $arguments = @('upgrade', '--id', $row.Id, '--exact', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+            if ($row.Source) { $arguments += '--source', $row.Source }
+            $code = run -Command 'winget' -Arguments $arguments
             if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
         }
     }

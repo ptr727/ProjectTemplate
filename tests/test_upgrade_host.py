@@ -495,7 +495,7 @@ class TestPathCleanupWrite(unittest.TestCase):
 
 def row(package: str, version: str, available: str) -> dict[str, str]:
     """One upgradable row, shaped as `Read-UpgradeTable` returns it."""
-    return {"Id": package, "Version": version, "Available": available}
+    return {"Id": package, "Version": version, "Available": available, "Source": ""}
 
 
 def upgradable(
@@ -678,6 +678,26 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn(
             "Left alone (unknown version, shortened id or self-updating): 1  Vendor.Mystery", text
         )
+
+    def test_each_upgrade_command_carries_the_source_its_row_was_listed_from(self) -> None:
+        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")])
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Source"] for r in found_rows], ["winget"])
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [
+                    {**row("Vendor.WithSource", "1.0", "1.1"), "Source": "msstore"},
+                    row("Vendor.NoSource", "1.0", "1.1"),
+                ]
+            ),
+        )
+        with_source, no_source = result["commands"]
+        self.assertTrue(with_source.endswith("--silent --source msstore"))
+        self.assertNotIn("--source", no_source)
 
     def test_the_loop_runs_one_command_per_id_and_summarizes_each_outcome_in_hex(self) -> None:
         result = drive(
