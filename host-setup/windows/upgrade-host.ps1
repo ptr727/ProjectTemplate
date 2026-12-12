@@ -193,7 +193,7 @@ function Get-Upgradable {
 
     $allRows = Read-UpgradeTable -Text $ready
     $allExplicitRows = Read-UpgradeTable -Text $explicit
-    $result.Truncated = @($allRows + $allExplicitRows | Where-Object { $_.Id -cmatch '[^\x21-\x7E]' } | Sort-Object { $_.Id } -Unique)
+    $result.Truncated = @($allRows + $allExplicitRows | Where-Object { $_.Id -cmatch '[^\x21-\x7E]' } | Sort-Object { $_.Id })
     $rows = @($allRows | Where-Object { $_.Id -cnotmatch '[^\x21-\x7E]' })
     # An id listed twice, as a package installed in two scopes is, is one package here, and a ready row outranks an unknown one.
     $result.Ready = @($rows | Where-Object { $_.Version -ne 'Unknown' } | Sort-Object { $_.Id } -Unique)

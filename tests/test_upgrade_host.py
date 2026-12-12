@@ -744,6 +744,18 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertEqual(found["Explicit"], [])
         self.assertEqual(len(found["Truncated"]), 3)
 
+    def test_two_packages_shortened_to_the_same_text_are_both_counted(self) -> None:
+        text = table(
+            [
+                ("Tool A", "Vendor.LongToolNameX\u2026", "1.0", "1.1"),
+                ("Tool B", "Vendor.LongToolNameX\u2026", "2.0", "2.1"),
+            ]
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual(len(found["Truncated"]), 2)
+
     def test_status_counts_shortened_ids(self) -> None:
         status = drive(
             "Show-Status",
