@@ -1301,13 +1301,14 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('note', 'Get-NoteText', 'Show-Report', 'Resolve-Mode', 'die', 'Add-PathLengthNote', 'Get-PathLengthWarning')
+$wanted = @('note', 'Get-NoteText', 'Show-Report', 'Resolve-Mode', 'die', 'Add-PathLengthNote', 'Get-PathLengthWarning', 'Add-DeveloperModeNote')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 function log { param([string]$Message = '') Write-Host $Message }
 function info { param([string]$Message) Write-Host "  $Message" }
 function Get-HostPathLength { 0 }
+function Get-DeveloperMode { $true }
 function Get-Tool { param([string]$Name) @{ Name = $Name } }
 function Get-ToolState {
     param([hashtable]$Tool)
@@ -1580,7 +1581,7 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Show-Report', 'Invoke-ToolApply', 'Get-NoteText', 'note', 'Add-PathLengthNote', 'Get-PathLengthWarning')
+$wanted = @('Show-Report', 'Invoke-ToolApply', 'Get-NoteText', 'note', 'Add-PathLengthNote', 'Get-PathLengthWarning', 'Add-DeveloperModeNote')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -1589,6 +1590,7 @@ function info { param([string]$Message) Write-Host "INFO $Message" }
 function warn { param([string]$Message) Write-Host "WARN $Message" }
 function die { param([string]$Message) throw $Message }
 function Get-HostPathLength { 0 }
+function Get-DeveloperMode { $true }
 function Get-Tool { param([string]$Name) @{ Name = $Name; Package = 'jqlang.jq'; Probe = 'jq'; Optional = @() } }
 function Get-ToolState {
     param([hashtable]$Tool)
@@ -2470,6 +2472,11 @@ function warn { param([string]$Message) Write-Host "WARN $Message" }
 function confirm { param([string]$Message) return $true }
 function Invoke-ToolApply { param([string]$ToolName) $script:GROWN = $true }
 function Invoke-PackageUpgrade { $script:GROWN = $true }
+function Invoke-PackageRelink { }
+function Get-RelinkCandidate { , @() }
+function Enable-DeveloperMode { }
+function Add-DeveloperModeNote { }
+function Get-DeveloperMode { $true }
 function Get-HostDescription { 'a host' }
 function Get-Upgradable { @{ Ready = @(); Unknown = @(); Explicit = @(); Truncated = @() } }
 function Get-WslVersion { '2.0' }
@@ -2585,6 +2592,124 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
             with self.subTest(script=script.name):
                 lengths = json.loads(self.drive(script, "read"))
                 self.assertEqual(lengths["actual"], lengths["expected"])
+
+
+DEVELOPER_MODE_HARNESS = r"""
+param([string]$Installer, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$null, [ref]$null)
+$wanted = @('Enable-DeveloperMode', 'Get-DeveloperModeAdvice', 'Add-DeveloperModeNote', 'note')
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$DEVELOPER_MODE_KEY', '$DEVELOPER_MODE_VALUE') -contains $node.Left.Extent.Text }, $false)) {
+    . ([scriptblock]::Create($assignment.Extent.Text))
+}
+function info { param([string]$Message) Write-Host "INFO $Message" }
+$READS = 0
+function Get-DeveloperMode {
+    $script:READS++
+    $states = @($script:case.states)
+    $state = $states[[Math]::Min($script:READS, $states.Count) - 1]
+    return $state
+}
+function Test-CanPrompt { return [bool]$script:case.canPrompt }
+function Start-DeveloperModeWrite { Write-Host 'PROMPT'; return [int]$script:case.exitCode }
+$NOTES = @()
+$NOTE_TEXTS = @()
+$DRY_RUN = [bool]$case.dryRun
+$ELEVATED = [bool]$case.elevated
+if ($case.action -eq 'report') { Add-DeveloperModeNote } else { Enable-DeveloperMode }
+$NOTES | ForEach-Object { Write-Host "NOTE $_" }
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the Windows host scripts' own functions"
+)
+class TestWindowsDeveloperMode(unittest.TestCase):
+    """The installer turns Developer Mode on through a prompt of its own, and reports it rather than failing."""
+
+    def drive(self, states: list[bool | None], **options: Any) -> list[str]:
+        cases = {
+            "states": states,
+            "canPrompt": True,
+            "exitCode": 0,
+            "dryRun": False,
+            "action": "enable",
+            "elevated": False,
+            **options,
+        }
+        result = run_pwsh_harness(DEVELOPER_MODE_HARNESS, cases)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_a_host_with_it_on_is_left_alone(self) -> None:
+        self.assertEqual(self.drive([True]), [])
+
+    def test_off_raises_one_prompt_and_confirms_the_value_read_back(self) -> None:
+        lines = self.drive([False, True])
+        self.assertEqual(lines.count("PROMPT"), 1)
+        self.assertIn("INFO Developer Mode is on", lines)
+        self.assertFalse([line for line in lines if line.startswith("NOTE")])
+
+    def test_a_dry_run_prints_the_command_and_raises_no_prompt(self) -> None:
+        lines = self.drive([False], dryRun=True)
+        self.assertNotIn("PROMPT", lines)
+        self.assertIn("[dry run] reg.exe runas", "\n".join(lines))
+        self.assertIn("AllowDevelopmentWithoutDevLicense", "\n".join(lines))
+
+    def test_a_run_nobody_can_answer_reports_rather_than_prompting_or_failing(self) -> None:
+        lines = self.drive([False], canPrompt=False)
+        self.assertNotIn("PROMPT", lines)
+        self.assertIn("nothing could answer here", "\n".join(lines))
+
+    def test_a_declined_prompt_is_reported_and_the_run_goes_on(self) -> None:
+        lines = self.drive([False, False], exitCode=1223)
+        self.assertIn("the administrator prompt was declined (code 1223)", "\n".join(lines))
+
+    def test_a_failed_write_is_reported_with_its_own_code(self) -> None:
+        lines = self.drive([False, False], exitCode=5)
+        self.assertIn("the write failed with code 5", "\n".join(lines))
+
+    @unittest.skipUnless(os.name == "nt", "starts a Windows process")
+    def test_a_child_that_cannot_start_returns_its_own_win32_code(self) -> None:
+        script = (
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{WINDOWS_INSTALLER}', [ref]$null, [ref]$null);"
+            "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-DeveloperModeWrite' }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+            "$DEVELOPER_MODE_KEY = 'HKLM\\SOFTWARE\\Example'; $DEVELOPER_MODE_VALUE = 'Example';"
+            "Start-DeveloperModeWrite -FilePath 'no-such-tool-4772.exe'"
+        )
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "2")
+
+    def test_an_elevated_run_nobody_can_answer_still_writes(self) -> None:
+        lines = self.drive([False, True], canPrompt=False, elevated=True)
+        self.assertEqual(lines.count("PROMPT"), 1)
+
+    def test_a_write_that_does_not_read_back_as_on_is_reported(self) -> None:
+        lines = self.drive([False, False])
+        self.assertIn("still does not read as on", "\n".join(lines))
+
+    def test_a_value_that_cannot_be_read_is_left_alone_and_noted(self) -> None:
+        lines = self.drive([None])
+        self.assertNotIn("PROMPT", lines)
+        self.assertIn("could not be read", "\n".join(lines))
+
+    def test_the_report_notes_it_only_where_it_is_off(self) -> None:
+        self.assertEqual(self.drive([True], action="report"), [])
+        lines = self.drive([False], action="report")
+        self.assertIn("turns it on behind one administrator prompt", "\n".join(lines))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 #   - The packages winget manages, which is routine.
 #   - The WSL platform itself, which is the Windows peer of a kernel and moves on its own release schedule.
 # A third action removes the dead, duplicate and empty entries those installs leave in Path.
+# With Developer Mode on, the package upgrade also re-links each portable package that winget put on Path as a folder.
 #
 # A WSL platform update is refused while Docker Desktop is running.
 # The reason is that Docker holds the WSL service open, so the update then fails part way rather than declining.
@@ -76,10 +77,11 @@ entries installs leave behind, and no other action edits Path.
 
 Actions, name one, default -Packages:
   -s, -Status       Report the host, what is upgradable, and the WSL platform
-  -p, -Packages     Upgrade each winget package that has an upgrade, one at a time
+  -p, -Packages     Upgrade each winget package that has an upgrade, one at a time, then
+                    re-link portable packages that sit on Path as a folder
   -w, -Wsl          Update the WSL platform only
   -a, -All          Upgrade the packages, then update the WSL platform
-  -c, -CleanPath    Remove dead, duplicate and empty Path entries
+  -c, -CleanPath    Remove dead, duplicate, empty and redundant Path entries
   -h, -Help         Show this help
 
 Options:
@@ -100,12 +102,21 @@ ends with a summary of what was upgraded, held back, left alone and failed, with
 in hex. Two codes carry a hint, 0x80073D28 (rerun that package elevated) and 0x80190193 (the
 upstream refused the download, so retry later).
 
+A portable package that winget installed while Developer Mode was off sits on the user Path as its own
+folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each such package at the
+version it already has, which makes winget create its shortcut in WinGet\Links, and holds back one
+with a process running from it. Install-tools.ps1 turns Developer Mode on. With it off, nothing is
+re-linked and -Status says so. The reinstall is winget install --force at the installed version, which
+replaces the files in place and removes nothing first.
+
 Some packages report a version winget cannot move, because the application updates itself and the
 version it was installed at is the one recorded. Those are listed apart and left alone, and the
 report names where each is actually upgraded from.
 
--CleanPath removes an entry whose directory does not exist, an entry repeating an earlier one, and
-an empty entry. An entry whose drive or share does not answer is kept, since its state could not be
+-CleanPath removes an entry whose directory does not exist, an entry repeating an earlier one, an
+empty entry, and a WinGet\Packages entry made redundant by a re-link, where every .exe in the folder
+has a shortcut in WinGet\Links. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
+from there. An entry whose drive or share does not answer is kept, since its state could not be
 read. Run unelevated, it cleans the user Path and lists the machine findings, which an elevated run
 such as the same command under gsudo removes. Run elevated, it cleans both. Either way it prints
 each previous value before writing it, so a cleanup can be undone by hand. -Status lists what it
@@ -258,13 +269,7 @@ function Get-ParentProcessName {
 # So a package whose id begins with another's is not mistaken for it.
 function Get-PortableHolder {
     param([Parameter(Mandatory)][string]$Id)
-    $prefixes = @()
-    $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
-    $programs = [Environment]::GetEnvironmentVariable('ProgramFiles')
-    $programsX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-    if ($local) { $prefixes += "$local\Microsoft\WinGet\Packages\${Id}_" }
-    if ($programs) { $prefixes += "$programs\WinGet\Packages\${Id}_" }
-    if ($programsX86) { $prefixes += "$programsX86\WinGet\Packages\${Id}_" }
+    $prefixes = @(foreach ($location in (Get-PackageLocation)) { "$($location.Packages)\${Id}_" })
     $holders = @()
     $running = Get-RunningProcess
     foreach ($process in $running) {
@@ -536,6 +541,9 @@ function Test-StaleVariable {
     return $false
 }
 
+# Why an entry that was judged redundant is removed.
+$PATH_REDUNDANT_REASON = 'every program in it has a shortcut in WinGet\Links, so the folder no longer needs to be on Path'
+
 # Why an entry that was not judged is kept, by its state.
 $PATH_KEPT_REASON = @{
     stale      = 'a variable in it changed after this terminal started, so it was not judged. Run this again from a new terminal'
@@ -543,6 +551,70 @@ $PATH_KEPT_REASON = @{
     relative   = 'it is not a full path, so it was not judged'
     root       = 'its drive or share did not answer, so it was not judged'
     unreadable = 'its directory could not be read, so it was not judged'
+}
+
+# Where winget keeps portable packages, and the Links directory that holds their shortcuts, for each scope.
+# Only winget's default roots are read, and a root moved by a winget setting is not.
+function Get-PackageLocation {
+    $locations = @()
+    $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+    if ($local) { $locations += @{ Packages = "$local\Microsoft\WinGet\Packages"; Links = "$local\Microsoft\WinGet\Links" } }
+    foreach ($name in 'ProgramFiles', 'ProgramFiles(x86)') {
+        $root = [Environment]::GetEnvironmentVariable($name)
+        if ($root) { $locations += @{ Packages = "$root\WinGet\Packages"; Links = "$root\WinGet\Links" } }
+    }
+    return , $locations
+}
+
+# The names of the files directly inside a directory, or nothing where it could not be read.
+# A function of its own so a test can stand in for the host.
+function Get-FolderFile {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        return , @([IO.Directory]::GetFiles($Path) | ForEach-Object { [IO.Path]::GetFileName($_) })
+    } catch {
+        return $null
+    }
+}
+
+# Whether a file in a package folder is one that keeps its folder on Path.
+# That is a DLL, a PowerShell script, or any command the host's own PATHEXT names other than an .exe.
+# PATHEXT is read rather than listed, since a host adds its own, such as a Python install adding .py.
+function Test-KeepFile {
+    param([Parameter(Mandatory)][string]$Name)
+    $extensions = @('.dll', '.ps1', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msc', '.cpl')
+    $extensions += @(([Environment]::GetEnvironmentVariable('PATHEXT') -split ';') | Where-Object { $_ })
+    return (@($extensions | Where-Object { $_ -ine '.exe' -and $_ -ieq [IO.Path]::GetExtension($Name) }).Count -gt 0)
+}
+
+# Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
+# A directory with no program in it proves nothing and is not judged redundant.
+# A directory holding a .dll or a command that is not an .exe is kept, since the default PATHEXT and PowerShell scripts are commands too.
+# A tool that loads DLLs from its own folder may still need it on Path.
+# A directory that could not be read is kept, since a state that could not be read is never reported as an absence.
+# The paired Links directory has to be on Path too, since otherwise the folder is the only route to its commands.
+function Test-LinkedPackageEntry {
+    param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @())
+    $folder = $Target.TrimEnd('\')
+    foreach ($location in (Get-PackageLocation)) {
+        if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $files = Get-FolderFile -Path $folder
+        if ($null -eq $files) { return $false }
+        # A command winget does not link, such as a script, would stop resolving once the folder left Path.
+        if (@($files | Where-Object { Test-KeepFile -Name $_ }).Count -gt 0) { return $false }
+        $programs = @($files | Where-Object { $_ -like '*.exe' })
+        if ($programs.Count -eq 0) { return $false }
+        $linksKey = Get-PathEntryKey -Target $location.Links
+        if (@($PathTarget | Where-Object { (Get-PathEntryKey -Target $_) -ieq $linksKey }).Count -eq 0) { return $false }
+        # A link is named by its command alias, which need not be the program's own name, so a link is matched by where it leads.
+        $targets = Get-LinkTargetList -Links $location.Links
+        if ($null -eq $targets) { return $false }
+        foreach ($program in $programs) {
+            if (@($targets | Where-Object { $_ -ieq "$folder\$program" }).Count -eq 0) { return $false }
+        }
+        return $true
+    }
+    return $false
 }
 
 # What a cleanup would remove from each half, and what it keeps without judging.
@@ -553,6 +625,10 @@ $PATH_KEPT_REASON = @{
 function Get-PathCleanup {
     param([AllowEmptyString()][string]$Machine, [AllowEmptyString()][string]$User)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Every entry of both halves as a directory, read once, for the check that a Links directory is itself on Path.
+    $pathTargets = @(foreach ($half in $Machine, $User) {
+            if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim()) { Get-PathEntryTarget -Entry $each } } }
+        })
     $plan = [ordered]@{}
     foreach ($scope in 'Machine', 'User') {
         $raw = if ($scope -eq 'Machine') { $Machine } else { $User }
@@ -584,6 +660,11 @@ function Get-PathCleanup {
             # A command search looks inside each entry as a directory, so an entry naming a file never finds anything.
             if ($state -eq 'file') {
                 $removed.Add(@{ Entry = $entry; Reason = 'names a file rather than a directory' })
+                continue
+            }
+            # Judged only for an entry that is there, since the checks above own a missing one.
+            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $pathTargets)) {
+                $removed.Add(@{ Entry = $entry; Reason = $script:PATH_REDUNDANT_REASON })
                 continue
             }
             $kept.Add($entry)
@@ -739,8 +820,18 @@ function Show-Status {
 
     Write-PathLengthWarning
 
+    $developerMode = Get-DeveloperMode
+    log "Dev Mode  : $(if ($null -eq $developerMode) { 'could not be read' } elseif ($developerMode) { 'on' } else { 'off, so winget puts a portable package on Path as a folder rather than linking it' })"
+    $candidates = @((Get-RelinkCandidate) | ForEach-Object { $_ })
+    $relink = @($candidates | Where-Object { $_.Linked -eq $false })
+    $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
+    if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
+    log "Re-link   : $($relink.Count) portable package(s) on Path as a folder$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages re-links once Developer Mode is on' } elseif ($relink.Count -gt 0) { ', which -Packages re-links' })"
+
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
+    $redundant = @(@($plan.Machine.Removed) + @($plan.User.Removed) | Where-Object { $_.Reason -ceq $script:PATH_REDUNDANT_REASON }).Count
+    log "Redundant : $redundant Path entr$(if ($redundant -eq 1) { 'y' } else { 'ies' }) whose programs all have a WinGet\Links shortcut, which -CleanPath removes"
     log "Path      : $(if ($removable -gt 0) { "$removable entr$(if ($removable -eq 1) { 'y' } else { 'ies' }) that -CleanPath removes" } else { 'nothing for -CleanPath to remove' })"
     if ($removable -gt 0 -or $plan.Machine.Unjudged.Count -gt 0 -or $plan.User.Unjudged.Count -gt 0) {
         Show-PathFinding -Plan $plan -Write (Get-PathWriteScope)
@@ -851,6 +942,187 @@ function Invoke-PackageUpgrade {
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
 
+# --- Re-linking ---
+
+# Whether Developer Mode is on, as true or false, and null where the value could not be read.
+# A missing value is off.
+# With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
+# Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
+function Get-DeveloperMode {
+    try {
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock')
+        if ($null -eq $key) { return $false }
+        try {
+            return ($key.GetValue('AllowDevelopmentWithoutDevLicense', 0) -eq 1)
+        } finally {
+            $key.Dispose()
+        }
+    } catch {
+        return $null
+    }
+}
+
+# The targets of every link in a Links directory, nothing where it is absent, and null where it could not be read.
+# An unreadable inventory is not an empty one, since reading it as empty would read every linked package as unlinked.
+# A function of its own so a test can stand in for the host.
+function Get-LinkTargetList {
+    param([Parameter(Mandatory)][string]$Links)
+    $state = Get-DirectoryState -Path $Links
+    if ($state -eq 'missing') { return , @() }
+    if ($state -ne 'present') { return $null }
+    try {
+        $items = @(Get-ChildItem -LiteralPath $Links -Force -ErrorAction Stop)
+    } catch {
+        return $null
+    }
+    $targets = @()
+    foreach ($item in $items) {
+        if ($item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $targets += [string]($item.LinkTarget | Select-Object -First 1) }
+    }
+    return , $targets
+}
+
+# Whether winget has linked anything from one package's folder.
+# Any link counts, since a command is linked by its alias and a package may hold programs it declares no command for.
+# So a package is never reinstalled again for lack of a link that winget does not make.
+# The answer is null where the Links directory could not be read, and a caller never reads that as unlinked.
+function Test-PackageLinked {
+    param([Parameter(Mandatory)][string]$Root)
+    foreach ($location in (Get-PackageLocation)) {
+        if (-not $Root.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $targets = Get-LinkTargetList -Links $location.Links
+        # A Links directory that could not be read answers null, which is neither linked nor unlinked.
+        if ($null -eq $targets) { return $null }
+        foreach ($target in $targets) {
+            if ($target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
+# The portable packages whose own folder is on the user Path, each with whether winget has linked anything from it.
+# Winget names the folder <id>_<source>_<suffix>, and an entry may name a subdirectory of it.
+# So the id is whatever precedes the source's own name.
+# An entry under a folder not named that way is not a winget package.
+# Only the user Path under the user's own package root is read, since that is where an unelevated install lands.
+function Get-RelinkCandidate {
+    $locations = Get-PackageLocation
+    if ($locations.Count -eq 0) { return , @() }
+    $prefix = "$($locations[0].Packages)\"
+    $found = [ordered]@{}
+    foreach ($entry in ((Read-PathScope -Scope User).Raw -split ';')) {
+        if (-not $entry.Trim()) { continue }
+        $target = Get-PathEntryTarget -Entry $entry
+        if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $name = $target.Substring($prefix.Length).Split('\')[0]
+        if ($name -cnotmatch '^(?<id>.+)_Microsoft\.Winget\.Source_[0-9a-z]+$') { continue }
+        $id = $Matches['id']
+        if ($found.Contains($id)) { continue }
+        # A Path entry whose package folder is gone is a dead entry, which -CleanPath removes, and not a package to reinstall.
+        if ((Get-DirectoryState -Path ($prefix + $name)) -ne 'present') { continue }
+        $found[$id] = @{ Id = $id; Folder = $name; Linked = (Test-PackageLinked -Root ($prefix + $name)) }
+    }
+    return , @($found.Values)
+}
+
+# The installer type winget would pick for a fresh install of one version, or nothing where it printed none.
+# That is the type a reinstall under --force gets, since --force hides the installed copy.
+# The scope is named as the reinstall names it, since winget filters installers by scope before it picks one.
+function Get-InstallerType {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Version)
+    $text = (& winget show --id $Id --exact --source winget --scope user --version $Version --disable-interactivity 2>&1 | Out-String -Width 500)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    if ($text -match '(?m)^\s*Installer Type:\s*(\S+)') { return $Matches[1].ToLowerInvariant() }
+    return $null
+}
+
+# The version winget lists for an installed id in the user scope, or nothing where it lists none.
+# The scope is named because a package installed in both scopes lists twice, and the machine copy's version is not the one to reinstall.
+# Parsed by header offset on the same rule as the upgrade table.
+function Get-InstalledVersion {
+    param([Parameter(Mandatory)][string]$Id)
+    $text = (& winget list --id $Id --exact --scope user --disable-interactivity 2>&1 | Out-String -Width 500)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $lines = $text -split "`r?`n"
+    $header = $lines | Where-Object { $_ -match '^Name\s+Id\s+Version' } | Select-Object -First 1
+    if (-not $header) { return $null }
+    $idColumn = $header.IndexOf('Id')
+    $versionColumn = $header.IndexOf('Version')
+    foreach ($line in $lines) {
+        if ($line.Length -le $versionColumn -or $line -match '^Name\s+Id\s+Version') { continue }
+        if ($line.Substring($idColumn, $versionColumn - $idColumn).Trim() -cne $Id) { continue }
+        return (($line.Substring($versionColumn) -split '\s+')[0]).Trim()
+    }
+    return $null
+}
+
+# Reinstalls each portable package that sits on Path as a folder, so winget creates the shortcut it could not before Developer Mode was on.
+# The reinstall is winget install --force at the version already installed, and the three parts of that command are each deliberate.
+#   - Install rather than upgrade, because an upgrade of the version already installed finds nothing to do.
+#   - --force, because it makes winget search only the source, so the installed copy is not seen and the install is not turned into an upgrade.
+#     The files are then replaced in place and nothing is uninstalled first.
+#   - --version, because --force also ignores a pin, and this must never move a package that was pinned.
+# A package with a process running from it is held back on the same rule as an upgrade.
+# A package whose installed version cannot be read is left alone, since the command would then name no version.
+function Invoke-PackageRelink {
+    $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
+    $unreadable = @($all | Where-Object { $null -eq $_.Linked })
+    if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
+    $candidates = @($all | Where-Object { $_.Linked -eq $false })
+    if ($candidates.Count -eq 0) { return }
+    step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
+    if ((Get-DeveloperMode) -ne $true) {
+        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
+        return
+    }
+    $relinked = @()
+    $held = @()
+    $unread = @()
+    $failed = @()
+    $unlinked = @()
+    $unverified = @()
+    $wrongType = @()
+    $locations = Get-PackageLocation
+    $prefix = "$($locations[0].Packages)\"
+    foreach ($candidate in $candidates) {
+        $holders = Get-PortableHolder -Id $candidate.Id
+        if ($holders.Count -gt 0) { $held += @{ Id = $candidate.Id; Holders = $holders }; continue }
+        $version = Get-InstalledVersion -Id $candidate.Id
+        # A version cell that is a range or Unknown names no version, so it is not passed to --version.
+        if (-not $version -or $version -notmatch '^\d') { $unread += $candidate.Id; continue }
+        # --force hides the installed copy, so winget picks an installer as for a fresh install.
+        # A manifest that also offers another installer type could then put a second, non-portable copy beside this one.
+        $type = Get-InstallerType -Id $candidate.Id -Version $version
+        if ($type -notin @('portable', 'zip')) { $wrongType += "$($candidate.Id) ($(if ($type) { $type } else { 'type unknown' }))"; continue }
+        # The scope is named because every candidate is a user copy, and a winget setting preferring machine scope would otherwise install a second one.
+        $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+        if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
+        # A success that left no link is reported apart, since winget can still fall back to the folder on Path.
+        if (-not $script:DRY_RUN) {
+            $linked = Test-PackageLinked -Root "$($prefix)$($candidate.Folder)"
+            if ($null -eq $linked) { $unverified += $candidate.Id; continue }
+            if (-not $linked) { $unlinked += $candidate.Id; continue }
+        }
+        $relinked += $candidate.Id
+    }
+    $verb = if ($script:DRY_RUN) { 'Would re-link' } else { 'Re-linked' }
+    info "${verb}: $($relinked.Count)$(if ($relinked.Count -gt 0) { '  ' + ($relinked -join ', ') })"
+    info "Held back (in use): $($held.Count)"
+    foreach ($package in $held) {
+        info "  $($package.Id)"
+        foreach ($holder in $package.Holders) { info "    $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
+        info '    Stop them and run this again.'
+    }
+    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design): $($unlinked -join ', ')" }
+    if ($unverified.Count -gt 0) { info "Reinstalled, but the WinGet\Links directory could not be read to confirm a link: $($unverified -join ', ')" }
+    if ($wrongType.Count -gt 0) { info "Left alone (installer type is not portable or zip, or could not be read): $($wrongType -join ', ')" }
+    if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
+    info "Failed: $($failed.Count)"
+    foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }
+    if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove the Path entries these no longer need.' }
+    if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not re-link" }
+}
+
 function Invoke-WslUpdate {
     step 'Updating the WSL platform'
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
@@ -872,7 +1144,11 @@ function Invoke-Upgrade {
 
     if (-not (confirm 'Upgrade this host?')) { die 'Declined' }
 
-    if ($script:MODE -in @('packages', 'all')) { Invoke-PackageUpgrade }
+    if ($script:MODE -in @('packages', 'all')) {
+        Invoke-PackageUpgrade
+        # After the upgrades, because an upgraded portable package is linked by winget itself where Developer Mode is on.
+        Invoke-PackageRelink
+    }
     if ($script:MODE -in @('wsl', 'all')) { Invoke-WslUpdate }
 
     # After the packages rather than before, because a package move is what grows Path.

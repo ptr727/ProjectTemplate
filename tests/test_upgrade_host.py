@@ -11,6 +11,7 @@ Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,12 @@ FUNCTIONS = (
     "Format-ExitCode",
     "Get-UpgradeHint",
     "Get-SourceSuffix",
+    "Get-PackageLocation",
+    "Test-LinkedPackageEntry",
+    "Test-KeepFile",
+    "Test-PackageLinked",
+    "Get-RelinkCandidate",
+    "Invoke-PackageRelink",
 )
 
 HARNESS = r"""
@@ -49,7 +56,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$UNKNOWN_REASON') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -118,6 +125,35 @@ if ($wanted -notcontains 'run') {
     }
 }
 function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
+if ($wanted -notcontains 'Get-DeveloperMode') {
+    function Get-DeveloperMode { return $script:case.developerMode }
+}
+if ($wanted -notcontains 'Get-InstallerType') {
+    function Get-InstallerType {
+        param([string]$Id, [string]$Version)
+        if ($script:case.types.ContainsKey($Id)) { return $script:case.types[$Id] }
+        return 'portable'
+    }
+}
+if ($wanted -notcontains 'Get-InstalledVersion') {
+    function Get-InstalledVersion {
+        param([string]$Id)
+        if ($script:case.versions.ContainsKey($Id)) { return $script:case.versions[$Id] }
+        return $null
+    }
+}
+function Get-FolderFile {
+    param([string]$Path)
+    if ($script:case.folders.ContainsKey($Path)) { return , @($script:case.folders[$Path]) }
+    return $null
+}
+function Get-LinkTargetList {
+    param([string]$Links)
+    if ($script:case.linksUnreadable) { return $null }
+    $targets = @($script:case.links.Values)
+    if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
+    return , $targets
+}
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -133,6 +169,9 @@ try {
         'plan' { $plan = Get-PathCleanup -Machine $case.stored.Machine.raw -User $case.stored.User.raw }
         'upgradable' { $found = Get-Upgradable }
         'holder' { $found = Get-PortableHolder -Id $case.holderId }
+        'version' { $found = Get-InstalledVersion -Id $case.holderId }
+        'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
+        'candidates' { $found = Get-RelinkCandidate }
         default { & $case.action }
     }
 } catch {
@@ -146,7 +185,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates') { $found } else { $null }
     commands   = $COMMANDS
 } | ConvertTo-Json -Depth 6
 """
@@ -186,6 +225,13 @@ def drive(
         "processes": options.get("processes", []),
         "parents": options.get("parents", {}),
         "holderId": options.get("holder_id", ""),
+        "developerMode": options.get("developer_mode", True),
+        "versions": options.get("versions", {}),
+        "folders": options.get("folders", {}),
+        "types": options.get("types", {}),
+        "links": options.get("links", {}),
+        "linksUnreadable": options.get("links_unreadable", False),
+        "linksAfter": options.get("links_after", {}),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -884,6 +930,321 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("winget upgrade --id Vendor.Two --exact", lines[1])
         self.assertIn("Would upgrade: 2", "\n".join(result["lines"]))
         self.assertNotIn("WARNING", "\n".join(result["lines"]))
+
+
+LOCAL = "C:\\Users\\someone\\AppData\\Local"
+PACKAGES = f"{LOCAL}\\Microsoft\\WinGet\\Packages"
+LINKS = f"{LOCAL}\\Microsoft\\WinGet\\Links"
+SOURCE_SUFFIX = "Microsoft.Winget.Source_8wekyb3d8bbwe"
+
+
+def package_folder(package: str) -> str:
+    """The folder winget unpacks one portable package into."""
+    return f"{PACKAGES}\\{package}_{SOURCE_SUFFIX}"
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPackageRelink(unittest.TestCase):
+    """Re-linking portable packages that sit on Path as a folder, and removing the entries that leaves redundant."""
+
+    ENVIRONMENT: ClassVar[dict[str, str]] = {
+        "LOCALAPPDATA": LOCAL,
+        "ProgramFiles": "C:\\Program Files",
+        "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    }
+    ONE = package_folder("Vendor.One")
+    TWO = package_folder("Vendor.Two")
+    THREE = package_folder("Vendor.Three")
+
+    def user_path(self, links_on_path: bool = True) -> str:
+        entries = [self.ONE, f"{self.TWO}\\bin", self.THREE, "C:\\Tools", f"{PACKAGES}\\NotWinget"]
+        return ";".join([*entries, LINKS] if links_on_path else entries)
+
+    def drive(self, action: str, **options: Any) -> dict[str, Any]:
+        directories = {
+            self.ONE: "present",
+            f"{self.TWO}\\bin": "present",
+            self.THREE: "present",
+            self.TWO: "present",
+            "C:\\Tools": "present",
+            LINKS: "present",
+            f"{PACKAGES}\\NotWinget": "present",
+            **options.pop("directories_override", {}),
+        }
+        return drive(
+            action,
+            user=self.user_path(options.pop("links_on_path", True)),
+            directories=directories,
+            environment={**self.ENVIRONMENT, **options.pop("environment", {})},
+            **options,
+        )
+
+    def test_a_package_folder_on_the_user_path_maps_back_to_its_id(self) -> None:
+        found = self.drive("candidates")["found"]
+        self.assertEqual([c["Id"] for c in found], ["Vendor.One", "Vendor.Two", "Vendor.Three"])
+
+    def test_a_package_with_every_program_linked_is_not_a_candidate_to_relink(self) -> None:
+        found = self.drive(
+            "candidates",
+            folders={self.ONE: ["one.exe"]},
+            links={f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe"},
+        )["found"]
+        linked = {c["Id"]: c["Linked"] for c in found}
+        self.assertTrue(linked["Vendor.One"])
+        self.assertFalse(linked["Vendor.Two"])
+
+    def test_each_unlinked_package_is_reinstalled_in_place_at_its_installed_version(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            folders={
+                self.ONE: ["one.exe"],
+                f"{self.TWO}\\bin": ["two.exe"],
+                self.THREE: ["three.exe"],
+            },
+            versions={"Vendor.One": "1.2.3", "Vendor.Two": "2.0", "Vendor.Three": "3.1"},
+            holders={"Vendor.Two": [{"Name": "two", "Id": 7, "Parent": "pwsh"}]},
+            exit_codes={"Vendor.Three": -1978335189},
+            links_after={"one": f"{self.ONE}\\one.exe"},
+        )
+        self.assertEqual(len(result["commands"]), 2)
+        first = result["commands"][0]
+        self.assertTrue(
+            first.startswith(
+                "winget install --id Vendor.One --exact --source winget --scope user --version 1.2.3 --force"
+            ),
+            first,
+        )
+        for command in result["commands"]:
+            self.assertNotIn("uninstall", command)
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-linked: 1  Vendor.One", text)
+        self.assertIn("Held back (in use): 1", text)
+        self.assertIn("two (process 7), started by pwsh", text)
+        self.assertIn("Vendor.Three  winget exited 0x8A15002B", text)
+        self.assertIn("WARNING: 1 package(s) did not re-link", text)
+
+    def test_a_package_whose_version_cannot_be_read_is_left_alone(self) -> None:
+        for shown in ("Unknown", "<1.0", ">2.0"):
+            with self.subTest(shown=shown):
+                result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": shown})
+                self.assertEqual(result["commands"], [])
+                self.assertIn(
+                    "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
+                    "\n".join(result["lines"]),
+                )
+
+    def test_a_package_whose_installer_type_is_not_portable_is_left_alone(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+            types={"Vendor.One": "exe", "Vendor.Two": "zip", "Vendor.Three": None},
+            links_after={"x": f"{self.TWO}\\bin\\two.exe", "y": f"{self.THREE}\\three.exe"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Two", result["commands"][0])
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Left alone (installer type is not portable or zip, or could not be read): "
+            "Vendor.One (exe)",
+            text,
+        )
+        self.assertNotIn("Vendor.Two (", text)
+
+    def test_the_installer_type_is_read_from_the_show_output(self) -> None:
+        rows = [
+            "Found Tool One [Vendor.One]",
+            "Version: 1.0",
+            "Installer:",
+            "  Installer Type: Portable (zip)",
+            "  Installer Url: https://example.invalid/one.zip",
+        ]
+        result = drive(
+            "type",
+            real=["Get-InstallerType"],
+            winget_text="\n".join(rows),
+            holder_id="Vendor.One",
+        )
+        self.assertEqual(result["found"], "portable")
+
+    def test_a_missing_package_folder_is_not_a_candidate(self) -> None:
+        found = self.drive("candidates", directories_override={self.TWO: "missing"})["found"]
+        self.assertEqual([c["Id"] for c in found], ["Vendor.One", "Vendor.Three"])
+
+    def test_a_reinstall_that_leaves_no_link_is_reported_apart_from_a_relink(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-linked: 0", text)
+        self.assertIn("Reinstalled but still not linked (a manifest may keep", text)
+        self.assertIn("by design): Vendor.One, Vendor.Two, Vendor.Three", text)
+
+    def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
+        found = self.drive(
+            "candidates",
+            links={
+                "alias": f"{self.ONE}\\bin\\tool.exe",
+                "sub": f"{self.TWO}\\bin\\two.exe",
+                "elsewhere": "C:\\Elsewhere\\three.exe",
+            },
+        )["found"]
+        linked = {c["Id"]: c["Linked"] for c in found}
+        self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
+
+    def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
+        for state in (False, None):
+            with self.subTest(state=state):
+                result = self.drive(
+                    "Invoke-PackageRelink", developer_mode=state, versions={"Vendor.One": "1.0"}
+                )
+                self.assertEqual(result["commands"], [])
+                self.assertIn("Developer Mode is not on", "\n".join(result["lines"]))
+
+    def test_nothing_is_printed_where_no_package_needs_relinking(self) -> None:
+        result = drive("Invoke-PackageRelink", user="C:\\Tools", environment=self.ENVIRONMENT)
+        self.assertEqual(result["lines"], [])
+        self.assertEqual(result["commands"], [])
+
+    def test_the_installed_version_is_read_from_the_row_for_that_id(self) -> None:
+        rows = [
+            "Name        Id            Version  Source",
+            "--------------------------------------------",
+            "Other       Vendor.Other  9.9      winget",
+            "Tool One    Vendor.One    1.2.3    winget",
+        ]
+        text = "\n".join(rows)
+        result = drive(
+            "version", real=["Get-InstalledVersion"], winget_text=text, holder_id="Vendor.One"
+        )
+        self.assertEqual(result["found"], "1.2.3")
+
+    def test_a_linked_entry_is_removed_and_a_dll_or_missing_link_keeps_it(self) -> None:
+        folders = {
+            self.ONE: ["one.exe", "other.exe"],
+            f"{self.TWO}\\bin": ["two.exe", "two.dll"],
+            self.THREE: ["three.exe"],
+        }
+        links = {
+            f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe",
+            f"{LINKS}\\other.exe": f"{self.ONE}\\other.exe",
+            f"{LINKS}\\two.exe": f"{self.TWO}\\bin\\two.exe",
+            f"{LINKS}\\three.exe": "C:\\Elsewhere\\three.exe",
+        }
+        plan = self.drive("plan", folders=folders, links=links)["plan"]
+        self.assertEqual(
+            removed(plan, "User"),
+            [
+                (
+                    self.ONE,
+                    "every program in it has a shortcut in WinGet\\Links, so the folder no longer needs to be on Path",
+                )
+            ],
+        )
+
+    def test_a_folder_holding_a_command_from_the_hosts_pathext_is_kept(self) -> None:
+        for name in ("run.cmd", "tool.PY", "panel.cpl", "x.dll"):
+            with self.subTest(name=name):
+                plan = self.drive(
+                    "plan",
+                    folders={self.ONE: ["one.exe", name]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                    environment={"PATHEXT": ".COM;.EXE;.PY"},
+                )["plan"]
+                self.assertEqual(removed(plan, "User"), [])
+
+    def test_an_entry_is_kept_while_its_links_directory_is_not_on_path(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_on_path=False,
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_an_unreadable_links_directory_reinstalls_nothing_and_removes_nothing(self) -> None:
+        found = self.drive("candidates", links_unreadable=True)["found"]
+        self.assertTrue(all(c["Linked"] is None for c in found))
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_unreadable=True,
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_a_folder_holding_a_script_is_kept(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe", "run.cmd"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    @unittest.skipUnless(os.name == "nt", "builds real links, which needs Windows")
+    def test_the_real_link_and_folder_reads_see_a_link_whatever_it_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Packages" / "Vendor.One_x"
+            links = root / "Links"
+            folder.mkdir(parents=True)
+            links.mkdir()
+            (folder / "tool-windows-amd64.exe").write_text("", encoding="utf-8")
+            try:
+                (links / "tool.exe").symlink_to(folder / "tool-windows-amd64.exe")
+            except OSError:
+                self.skipTest("this account cannot create symbolic links")
+            script = (
+                f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
+                "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+                "-and @('Get-FolderFile','Get-LinkTargetList','Get-DirectoryState') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                f"$f = Get-FolderFile -Path '{folder}'; $t = Get-LinkTargetList -Links '{links}';"
+                "[ordered]@{ files = $f; targets = $t } | ConvertTo-Json"
+            )
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-Command", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            seen = json.loads(result.stdout)
+            self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
+            self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
+
+    def test_a_link_under_another_name_still_makes_the_entry_redundant(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["tool-windows-amd64.exe"]},
+            links={"tool.exe": f"{self.ONE}\\tool-windows-amd64.exe"},
+        )["plan"]
+        self.assertEqual([entry for entry, _ in removed(plan, "User")], [self.ONE])
+
+    def test_a_folder_with_no_program_or_one_that_cannot_be_read_is_kept(self) -> None:
+        plan = self.drive("plan", folders={self.ONE: ["readme.txt"]})["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_status_reports_developer_mode_and_both_counts(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            folders={self.ONE: ["one.exe"], f"{self.TWO}\\bin": ["two.exe"]},
+            links={f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Dev Mode  : on", text)
+        self.assertIn(
+            "Re-link   : 2 portable package(s) on Path as a folder, which -Packages re-links", text
+        )
+        self.assertIn(
+            "Redundant : 1 Path entry whose programs all have a WinGet\\Links shortcut", text
+        )
+
+    def test_status_says_a_relink_waits_for_developer_mode(self) -> None:
+        text = "\n".join(self.drive("Show-Status", developer_mode=False)["lines"])
+        self.assertIn("Dev Mode  : off", text)
+        self.assertIn("once Developer Mode is on", text)
 
 
 if __name__ == "__main__":
