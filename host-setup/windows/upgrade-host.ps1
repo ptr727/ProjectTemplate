@@ -592,8 +592,9 @@ function Test-KeepFile {
 # A directory holding a .dll or a command that is not an .exe is kept, since the default PATHEXT and PowerShell scripts are commands too.
 # A tool that loads DLLs from its own folder may still need it on Path.
 # A directory that could not be read is kept, since a state that could not be read is never reported as an absence.
+# The paired Links directory has to be on Path too, since otherwise the folder is the only route to its commands.
 function Test-LinkedPackageEntry {
-    param([Parameter(Mandatory)][string]$Target)
+    param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @())
     $folder = $Target.TrimEnd('\')
     foreach ($location in (Get-PackageLocation)) {
         if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -603,8 +604,11 @@ function Test-LinkedPackageEntry {
         if (@($files | Where-Object { Test-KeepFile -Name $_ }).Count -gt 0) { return $false }
         $programs = @($files | Where-Object { $_ -like '*.exe' })
         if ($programs.Count -eq 0) { return $false }
+        $linksKey = Get-PathEntryKey -Target $location.Links
+        if (@($PathTarget | Where-Object { (Get-PathEntryKey -Target $_) -ieq $linksKey }).Count -eq 0) { return $false }
         # A link is named by its command alias, which need not be the program's own name, so a link is matched by where it leads.
         $targets = Get-LinkTargetList -Links $location.Links
+        if ($null -eq $targets) { return $false }
         foreach ($program in $programs) {
             if (@($targets | Where-Object { $_ -ieq "$folder\$program" }).Count -eq 0) { return $false }
         }
@@ -621,6 +625,10 @@ function Test-LinkedPackageEntry {
 function Get-PathCleanup {
     param([AllowEmptyString()][string]$Machine, [AllowEmptyString()][string]$User)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Every entry of both halves as a directory, read once, for the check that a Links directory is itself on Path.
+    $pathTargets = @(foreach ($half in $Machine, $User) {
+            if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim()) { Get-PathEntryTarget -Entry $each } } }
+        })
     $plan = [ordered]@{}
     foreach ($scope in 'Machine', 'User') {
         $raw = if ($scope -eq 'Machine') { $Machine } else { $User }
@@ -655,7 +663,7 @@ function Get-PathCleanup {
                 continue
             }
             # Judged only for an entry that is there, since the checks above own a missing one.
-            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target)) {
+            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $pathTargets)) {
                 $removed.Add(@{ Entry = $entry; Reason = $script:PATH_REDUNDANT_REASON })
                 continue
             }
@@ -951,12 +959,21 @@ function Get-DeveloperMode {
     }
 }
 
-# The targets of every link in a Links directory, or nothing where it could not be read.
+# The targets of every link in a Links directory, nothing where it is absent, and null where it could not be read.
+# An unreadable inventory is not an empty one, since reading it as empty would read every linked package as unlinked.
 # A function of its own so a test can stand in for the host.
 function Get-LinkTargetList {
     param([Parameter(Mandatory)][string]$Links)
+    $state = Get-DirectoryState -Path $Links
+    if ($state -eq 'missing') { return , @() }
+    if ($state -ne 'present') { return $null }
+    try {
+        $items = @(Get-ChildItem -LiteralPath $Links -Force -ErrorAction Stop)
+    } catch {
+        return $null
+    }
     $targets = @()
-    foreach ($item in (Get-ChildItem -LiteralPath $Links -Force -ErrorAction SilentlyContinue)) {
+    foreach ($item in $items) {
         if ($item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $targets += [string]($item.LinkTarget | Select-Object -First 1) }
     }
     return , $targets
@@ -969,7 +986,10 @@ function Test-PackageLinked {
     param([Parameter(Mandatory)][string]$Root)
     foreach ($location in (Get-PackageLocation)) {
         if (-not $Root.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
-        foreach ($target in (Get-LinkTargetList -Links $location.Links)) {
+        $targets = Get-LinkTargetList -Links $location.Links
+        # A Links directory that could not be read is treated as linked, so nothing is reinstalled on a guess.
+        if ($null -eq $targets) { return $true }
+        foreach ($target in $targets) {
             if ($target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
     }

@@ -149,6 +149,7 @@ function Get-FolderFile {
 }
 function Get-LinkTargetList {
     param([string]$Links)
+    if ($script:case.linksUnreadable) { return $null }
     $targets = @($script:case.links.Values)
     if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
     return , $targets
@@ -229,6 +230,7 @@ def drive(
         "folders": options.get("folders", {}),
         "types": options.get("types", {}),
         "links": options.get("links", {}),
+        "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
     }
     with tempfile.TemporaryDirectory() as directory:
@@ -954,10 +956,9 @@ class TestPackageRelink(unittest.TestCase):
     TWO = package_folder("Vendor.Two")
     THREE = package_folder("Vendor.Three")
 
-    def user_path(self) -> str:
-        return ";".join(
-            [self.ONE, f"{self.TWO}\\bin", self.THREE, "C:\\Tools", f"{PACKAGES}\\NotWinget"]
-        )
+    def user_path(self, links_on_path: bool = True) -> str:
+        entries = [self.ONE, f"{self.TWO}\\bin", self.THREE, "C:\\Tools", f"{PACKAGES}\\NotWinget"]
+        return ";".join([*entries, LINKS] if links_on_path else entries)
 
     def drive(self, action: str, **options: Any) -> dict[str, Any]:
         directories = {
@@ -966,12 +967,13 @@ class TestPackageRelink(unittest.TestCase):
             self.THREE: "present",
             self.TWO: "present",
             "C:\\Tools": "present",
+            LINKS: "present",
             f"{PACKAGES}\\NotWinget": "present",
             **options.pop("directories_override", {}),
         }
         return drive(
             action,
-            user=self.user_path(),
+            user=self.user_path(options.pop("links_on_path", True)),
             directories=directories,
             environment={**self.ENVIRONMENT, **options.pop("environment", {})},
             **options,
@@ -1151,6 +1153,21 @@ class TestPackageRelink(unittest.TestCase):
                 )["plan"]
                 self.assertEqual(removed(plan, "User"), [])
 
+    def test_an_entry_is_kept_while_its_links_directory_is_not_on_path(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_on_path=False,
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_an_unreadable_links_directory_reinstalls_nothing_and_removes_nothing(self) -> None:
+        found = self.drive("candidates", links_unreadable=True)["found"]
+        self.assertTrue(all(c["Linked"] for c in found))
+        plan = self.drive("plan", folders={self.ONE: ["one.exe"]}, links_unreadable=True)["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
     def test_a_folder_holding_a_script_is_kept(self) -> None:
         plan = self.drive(
             "plan",
@@ -1175,7 +1192,7 @@ class TestPackageRelink(unittest.TestCase):
             script = (
                 f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
                 "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
-                "-and @('Get-FolderFile','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                "-and @('Get-FolderFile','Get-LinkTargetList','Get-DirectoryState') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
                 f"$f = Get-FolderFile -Path '{folder}'; $t = Get-LinkTargetList -Links '{links}';"
                 "[ordered]@{ files = $f; targets = $t } | ConvertTo-Json"
             )

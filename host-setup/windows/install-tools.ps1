@@ -1531,7 +1531,7 @@ function Enable-DeveloperMode {
     info 'Turning on Developer Mode, which raises an administrator prompt'
     $code = Start-DeveloperModeWrite
     if ($code -ne 0) {
-        $reason = if ($code -eq 1223) { 'the administrator prompt was declined' } else { "the write failed with code $code" }
+        $reason = if ($code -eq 1223) { 'the administrator prompt was declined (code 1223)' } else { "the write failed with code $code" }
         note 'developer-mode' (Get-DeveloperModeAdvice -Reason "it was not turned on, since $reason")
         return
     }

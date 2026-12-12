@@ -2668,7 +2668,7 @@ class TestWindowsDeveloperMode(unittest.TestCase):
 
     def test_a_declined_prompt_is_reported_and_the_run_goes_on(self) -> None:
         lines = self.drive([False, False], exitCode=1223)
-        self.assertIn("the administrator prompt was declined", "\n".join(lines))
+        self.assertIn("the administrator prompt was declined (code 1223)", "\n".join(lines))
 
     def test_a_failed_write_is_reported_with_its_own_code(self) -> None:
         lines = self.drive([False, False], exitCode=5)
