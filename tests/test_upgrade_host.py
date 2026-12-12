@@ -613,7 +613,9 @@ class TestPackageUpgrade(unittest.TestCase):
                 processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
                 parents={"30": "shell"},
             )["found"]
-        self.assertEqual([(h["Name"], h["Id"]) for h in found], [("tool", 30)])
+        # PowerShell's JSON writer unrolls a one-element array into the element itself.
+        holders = [found] if isinstance(found, dict) else found
+        self.assertEqual([(h["Name"], h["Id"]) for h in holders], [("tool", 30)])
 
     def test_a_package_with_a_holder_is_held_back_and_never_attempted(self) -> None:
         holders = [
