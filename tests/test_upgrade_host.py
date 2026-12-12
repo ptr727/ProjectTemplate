@@ -36,6 +36,7 @@ FUNCTIONS = (
     "Show-UpgradeSummary",
     "Format-ExitCode",
     "Get-UpgradeHint",
+    "Get-SourceSuffix",
 )
 
 HARNESS = r"""
@@ -495,7 +496,7 @@ class TestPathCleanupWrite(unittest.TestCase):
 
 def row(package: str, version: str, available: str) -> dict[str, str]:
     """One upgradable row, shaped as `Read-UpgradeTable` returns it."""
-    return {"Id": package, "Version": version, "Available": available}
+    return {"Id": package, "Version": version, "Available": available, "Source": ""}
 
 
 def upgradable(
@@ -627,7 +628,10 @@ class TestPackageUpgrade(unittest.TestCase):
         result = drive(
             "Invoke-PackageUpgrade",
             upgradable=upgradable(
-                [row("Vendor.Tool", "1.0", "1.1"), row("Vendor.Other", "2.0", "2.1")]
+                [
+                    {**row("Vendor.Tool", "1.0", "1.1"), "Source": "msstore"},
+                    row("Vendor.Other", "2.0", "2.1"),
+                ]
             ),
             holders={"Vendor.Tool": holders},
         )
@@ -636,7 +640,7 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("--id Vendor.Other --exact", result["commands"][0])
         self.assertIn("tool (process 10), started by host", text)
         self.assertIn("Stop-Process -Id 10, 11", text)
-        self.assertIn("winget upgrade --id Vendor.Tool --exact", text)
+        self.assertIn("winget upgrade --id Vendor.Tool --exact --source msstore", text)
         self.assertIn("Held back (in use): 1  Vendor.Tool", text)
 
     def test_all_ready_packages_held_back_does_not_say_nothing_to_upgrade(self) -> None:
@@ -669,15 +673,73 @@ class TestPackageUpgrade(unittest.TestCase):
     def test_unknown_rows_are_listed_with_a_command_and_a_reason_and_not_upgraded(self) -> None:
         result = drive(
             "Invoke-PackageUpgrade",
-            upgradable=upgradable([], [row("Vendor.Mystery", "Unknown", "4.0")]),
+            upgradable=upgradable(
+                [], [{**row("Vendor.Mystery", "Unknown", "4.0"), "Source": "msstore"}]
+            ),
         )
         text = "\n".join(result["lines"])
         self.assertEqual(result["commands"], [])
-        self.assertIn("winget upgrade --id Vendor.Mystery --exact --include-unknown", text)
+        self.assertIn(
+            "winget upgrade --id Vendor.Mystery --exact --include-unknown --source msstore", text
+        )
         self.assertIn("uninstalls the previous version first", text)
         self.assertIn(
             "Left alone (unknown version, shortened id or self-updating): 1  Vendor.Mystery", text
         )
+
+    def test_each_upgrade_command_carries_the_source_its_row_was_listed_from(self) -> None:
+        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")])
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Source"] for r in found_rows], ["winget"])
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [
+                    {**row("Vendor.WithSource", "1.0", "1.1"), "Source": "msstore"},
+                    row("Vendor.NoSource", "1.0", "1.1"),
+                ]
+            ),
+        )
+        with_source, no_source = result["commands"]
+        self.assertTrue(with_source.endswith("--silent --source msstore"))
+        self.assertNotIn("--source", no_source)
+
+    def test_a_source_name_of_several_words_is_read_whole(self) -> None:
+        text = table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")]).replace(
+            "winget", "Private Feed"
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Source"] for r in found_rows], ["Private Feed"])
+
+    def test_a_printed_command_quotes_a_source_name_that_holds_a_space(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [], [{**row("Vendor.Mystery", "Unknown", "4.0"), "Source": "Private Feed"}]
+            ),
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("--include-unknown --source 'Private Feed'", text)
+
+    def test_a_row_with_no_source_cell_is_read_without_a_source(self) -> None:
+        text = "\n".join(
+            line.rstrip()
+            for line in table([("Tool One", "Vendor.ToolOne", "1.0", "1.1")])
+            .replace("winget", "")
+            .splitlines()
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        found_rows = [found["Ready"]] if isinstance(found["Ready"], dict) else found["Ready"]
+        self.assertEqual([r["Id"] for r in found_rows], ["Vendor.ToolOne"])
+        self.assertFalse(found_rows[0]["Source"])
 
     def test_the_loop_runs_one_command_per_id_and_summarizes_each_outcome_in_hex(self) -> None:
         result = drive(
@@ -685,7 +747,7 @@ class TestPackageUpgrade(unittest.TestCase):
             upgradable=upgradable(
                 [
                     row("Vendor.Good", "1.0", "1.1"),
-                    row("Vendor.Store", "1.0", "1.1"),
+                    {**row("Vendor.Store", "1.0", "1.1"), "Source": "msstore"},
                     row("Vendor.Blocked", "1.0", "1.1"),
                     row("Vendor.Odd", "1.0", "1.1"),
                 ]
@@ -704,7 +766,10 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("Upgraded: 1  Vendor.Good", text)
         self.assertIn("Failed: 3", text)
         self.assertIn("Vendor.Store  winget exited 0x80073D28", text)
-        self.assertIn("rerun it elevated: gsudo winget upgrade --id Vendor.Store --exact", text)
+        self.assertIn(
+            "rerun it elevated: gsudo winget upgrade --id Vendor.Store --exact --source msstore",
+            text,
+        )
         self.assertIn("Vendor.Blocked  winget exited 0x80190193", text)
         self.assertIn("the upstream refused the download, so retry later", text)
         self.assertIn("Vendor.Odd  winget exited 0x00000002", text)

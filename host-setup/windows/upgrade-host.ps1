@@ -226,6 +226,7 @@ function Read-UpgradeTable {
             Id        = $id
             Version   = ($line.Substring($versionColumn, $availableColumn - $versionColumn)).Trim()
             Available = (($line.Substring($availableColumn) -split '\s+')[0]).Trim()
+            Source    = ($line.Substring($availableColumn) -replace '^\s*\S+\s*', '').Trim()
         }
     }
     return , $rows
@@ -292,12 +293,20 @@ function Format-ExitCode {
     return '0x{0:X8}' -f $Code
 }
 
+# The --source argument for a command printed to be pasted, quoted when a source name holds a space.
+function Get-SourceSuffix {
+    param([string]$Source)
+    if (-not $Source) { return '' }
+    if ($Source -match '\s') { return " --source '$Source'" }
+    return " --source $Source"
+}
+
 # What a failure's code says to do, for the two codes whose cause and remedy are known.
 # Every other code gets no explanation, because a guessed one sends the reader after the wrong thing.
 function Get-UpgradeHint {
-    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code)
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][int]$Code, [string]$Source)
     switch (Format-ExitCode -Code $Code) {
-        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact" }
+        '0x80073D28' { return "rerun it elevated: gsudo winget upgrade --id $Id --exact$(Get-SourceSuffix -Source $Source)" }
         '0x80190193' { return 'the upstream refused the download, so retry later' }
     }
     return $null
@@ -767,7 +776,7 @@ function Show-UpgradeSummary {
     info "Failed: $($Failed.Count)"
     foreach ($row in $Failed) {
         info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)"
-        $hint = Get-UpgradeHint -Id $row.Id -Code $row.Code
+        $hint = Get-UpgradeHint -Id $row.Id -Code $row.Code -Source $row.Source
         if ($hint) { info "    $hint" }
     }
 }
@@ -781,7 +790,7 @@ function Invoke-PackageUpgrade {
     $held = @()
     foreach ($row in $upgradable.Ready) {
         $holders = Get-PortableHolder -Id $row.Id
-        if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Holders = $holders } } else { $ready += $row }
+        if ($holders.Count -gt 0) { $held += @{ Id = $row.Id; Source = $row.Source; Holders = $holders } } else { $ready += $row }
     }
 
     $upgraded = @()
@@ -796,9 +805,10 @@ function Invoke-PackageUpgrade {
         foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
         # One call per package rather than --all, so each result is its own and a failure names the package it belongs to.
         foreach ($row in $ready) {
-            $code = run -Command 'winget' -Arguments 'upgrade', '--id', $row.Id, '--exact', '--disable-interactivity',
-            '--accept-source-agreements', '--accept-package-agreements', '--silent'
-            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
+            $arguments = @('upgrade', '--id', $row.Id, '--exact', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+            if ($row.Source) { $arguments += '--source', $row.Source }
+            $code = run -Command 'winget' -Arguments $arguments
+            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
         }
     }
 
@@ -810,7 +820,7 @@ function Invoke-PackageUpgrade {
             foreach ($holder in $package.Holders) { info "  $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
             info "  Stop them, then upgrade:"
             info "    Stop-Process -Id $($package.Holders.Id -join ', ')"
-            info "    winget upgrade --id $($package.Id) --exact"
+            info "    winget upgrade --id $($package.Id) --exact$(Get-SourceSuffix -Source $package.Source)"
         }
     }
 
@@ -820,7 +830,7 @@ function Invoke-PackageUpgrade {
         info $script:UNKNOWN_REASON
         foreach ($row in $upgradable.Unknown) {
             info "$($row.Id)  source carries $($row.Available)"
-            info "  winget upgrade --id $($row.Id) --exact --include-unknown"
+            info "  winget upgrade --id $($row.Id) --exact --include-unknown$(Get-SourceSuffix -Source $row.Source)"
         }
     }
 
