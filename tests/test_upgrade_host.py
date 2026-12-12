@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -591,6 +592,7 @@ class TestPackageUpgrade(unittest.TestCase):
             ],
         )
 
+    @unittest.skipUnless(sys.platform == "win32", "the script matches Windows path shapes")
     def test_a_process_started_through_a_links_shim_is_a_holder(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory)
@@ -687,6 +689,7 @@ class TestPackageUpgrade(unittest.TestCase):
                 ("Tool One", "Vendor.ToolOne", "Unknown", "1.1"),
                 ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
                 ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+                ("Self One", "Vendor.SelfOne", "Unknown", "1.1"),
             ]
         )
         explicit = table(

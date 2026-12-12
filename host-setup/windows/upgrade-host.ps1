@@ -267,7 +267,8 @@ function Get-PortableHolder {
 # So the shim is followed to the executable it names.
         if ($path -match '\\WinGet\\Links\\') {
             $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-            $target = if ($item -and $item.LinkTarget) { $item.ResolveLinkTarget($true) }
+            # LinkTarget is read only where the host's PowerShell has it, which is 7.2 and later.
+            $target = if ($item -and $item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $item.ResolveLinkTarget($true) }
             if ($target) { $path = $target.FullName }
         }
         foreach ($prefix in $prefixes) {
