@@ -595,7 +595,7 @@ class TestPackageUpgrade(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "the script matches Windows path shapes")
     def test_a_process_started_through_a_links_shim_is_a_holder(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            local = Path(directory)
+            local = Path(directory).resolve()
             package = local / "Microsoft" / "WinGet" / "Packages" / "Vendor.Tool_abc"
             links = local / "Microsoft" / "WinGet" / "Links"
             package.mkdir(parents=True)
