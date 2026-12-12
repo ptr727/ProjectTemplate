@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for `upgrade-host.ps1 -CleanPath`, driven through the script's own functions.
+"""Tests for `upgrade-host.ps1`, driven through the script's own functions.
 
 The registry read and write, the directory probe, the session-user check, and the broadcast are stubbed.
 So no test reads or changes the host's real `Path`, and the same cases run wherever `pwsh` does.
+The package upgrade tests stub winget, the process list, and the command runner, so none runs a command that changes the host.
 
 Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest discover -s tests`.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +32,10 @@ FUNCTIONS = (
     "Invoke-PathCleanup",
     "Show-Status",
     "Test-StaleVariable",
+    "Invoke-PackageUpgrade",
+    "Show-UpgradeSummary",
+    "Format-ExitCode",
+    "Get-UpgradeHint",
 )
 
 HARNESS = r"""
@@ -42,7 +48,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$PATH_KEPT_REASON' }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$UNKNOWN_REASON') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -85,7 +91,34 @@ function Get-DirectoryState {
 function Get-SessionUserMatch { return $script:case.sessionUser }
 function Write-PathLengthWarning { }
 function Get-HostDescription { 'a host' }
-function Get-Upgradable { @{ Ready = @(); Explicit = @() } }
+function Write-Host { param([Parameter(ValueFromRemainingArguments)]$Object) $script:LINES.Add("$Object") }
+$COMMANDS = [Collections.Generic.List[string]]::new()
+$global:LASTEXITCODE = 0
+if ($wanted -notcontains 'Get-Upgradable') {
+    function Get-Upgradable {
+        if ($script:case.upgradable) { return $script:case.upgradable }
+        @{ Ready = @(); Unknown = @(); Explicit = @() }
+    }
+}
+if ($wanted -notcontains 'Get-PortableHolder') {
+    function Get-PortableHolder {
+        param([string]$Id)
+        if (-not $script:case.holders.ContainsKey($Id)) { return , @() }
+        , @($script:case.holders[$Id])
+    }
+}
+if ($wanted -notcontains 'run') {
+    function run {
+        param([string]$Command, [Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
+        $script:COMMANDS.Add("$Command $($Arguments -join ' ')")
+        $id = $Arguments[[array]::IndexOf($Arguments, '--id') + 1]
+        if ($script:case.exitCodes.ContainsKey($id)) { return [int]$script:case.exitCodes[$id] }
+        return 0
+    }
+}
+function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
+function Get-RunningProcess { , @($script:case.processes) }
+function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
 function Get-DockerProcess { , @() }
 
@@ -97,6 +130,8 @@ $outcome = 'ok'
 try {
     switch ($case.action) {
         'plan' { $plan = Get-PathCleanup -Machine $case.stored.Machine.raw -User $case.stored.User.raw }
+        'upgradable' { $found = Get-Upgradable }
+        'holder' { $found = Get-PortableHolder -Id $case.holderId }
         default { & $case.action }
     }
 } catch {
@@ -110,6 +145,8 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder') { $found } else { $null }
+    commands   = $COMMANDS
 } | ConvertTo-Json -Depth 6
 """
 
@@ -125,7 +162,7 @@ def drive(
 ) -> dict[str, Any]:
     """Run `action` against stubbed registry halves, returning what it printed and wrote."""
     case = {
-        "functions": list(FUNCTIONS),
+        "functions": [*FUNCTIONS, *options.get("real", [])],
         "action": action,
         "stored": {
             "Machine": {"raw": machine, "kind": "ExpandString"},
@@ -141,6 +178,13 @@ def drive(
         "dryRun": options.get("dry_run", False),
         "confirm": options.get("confirm", True),
         "environment": options.get("environment", {}),
+        "upgradable": options.get("upgradable"),
+        "holders": options.get("holders", {}),
+        "exitCodes": options.get("exit_codes", {}),
+        "wingetText": options.get("winget_text", ""),
+        "processes": options.get("processes", []),
+        "parents": options.get("parents", {}),
+        "holderId": options.get("holder_id", ""),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -447,6 +491,239 @@ class TestPathCleanupWrite(unittest.TestCase):
         self.assertIn("Path      : 3 entries that -CleanPath removes", text)
         self.assertIn("remove  C:\\gone-machine", text)
         self.assertIn("remove  C:\\gone-user", text)
+
+
+def row(package: str, version: str, available: str) -> dict[str, str]:
+    """One upgradable row, shaped as `Read-UpgradeTable` returns it."""
+    return {"Id": package, "Version": version, "Available": available}
+
+
+def upgradable(
+    ready: list[dict[str, str]], unknown: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
+    """The `Get-Upgradable` result a package upgrade test feeds the loop."""
+    return {"Ready": ready, "Unknown": unknown or [], "Explicit": []}
+
+
+def table(rows: list[tuple[str, str, str, str]]) -> str:
+    """A winget upgrade table, with the column offsets the script reads by header."""
+    lines = [f"{'Name':<20}{'Id':<24}{'Version':<12}{'Available':<12}Source", "-" * 78]
+    lines += [f"{n:<20}{i:<24}{v:<12}{a:<12}winget" for n, i, v, a in rows]
+    return "\n".join(lines)
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPackageUpgrade(unittest.TestCase):
+    """Which packages are held back or left alone, and what the per-package loop runs and reports."""
+
+    ROOT_LOCAL = "C:\\Users\\someone\\AppData\\Local"
+    ENVIRONMENT: ClassVar[dict[str, str]] = {
+        "LOCALAPPDATA": "C:\\Users\\someone\\AppData\\Local",
+        "ProgramFiles": "C:\\Program Files",
+        "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    }
+
+    def test_unknown_rows_are_split_from_the_ready_set(self) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+                ("Tool Three", "Vendor.ToolThree", "3.0", "3.1"),
+            ]
+        )
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual([r["Id"] for r in found["Ready"]], ["Vendor.ToolOne", "Vendor.ToolThree"])
+        self.assertEqual(
+            [(r["Id"], r["Available"]) for r in found["Unknown"]], [("Vendor.ToolTwo", "2.0")]
+        )
+
+    def test_the_holder_check_matches_under_the_portable_root_and_ignores_the_rest(self) -> None:
+        local = self.ROOT_LOCAL
+        processes = [
+            {
+                "ProcessName": "tool",
+                "Id": 10,
+                "Path": f"{local}\\Microsoft\\WinGet\\Packages\\Vendor.Tool_abc\\tool.exe",
+            },
+            {
+                "ProcessName": "lower",
+                "Id": 11,
+                "Path": f"{local.lower()}\\microsoft\\winget\\packages\\vendor.tool_abc\\x.exe",
+            },
+            {
+                "ProcessName": "system",
+                "Id": 12,
+                "Path": "C:\\Program Files\\WinGet\\Packages\\Vendor.Tool_abc\\y.exe",
+            },
+            {
+                "ProcessName": "x86",
+                "Id": 13,
+                "Path": "C:\\Program Files (x86)\\WinGet\\Packages\\Vendor.Tool_abc\\w.exe",
+            },
+            {
+                "ProcessName": "other",
+                "Id": 20,
+                "Path": f"{local}\\Microsoft\\WinGet\\Packages\\Vendor.ToolExtra_abc\\z.exe",
+            },
+            {"ProcessName": "elsewhere", "Id": 21, "Path": "C:\\tools\\Vendor.Tool_abc\\tool.exe"},
+            {
+                "ProcessName": "installed",
+                "Id": 22,
+                "Path": "C:\\Program Files\\Vendor Tool\\tool.exe",
+            },
+        ]
+        found = drive(
+            "holder",
+            real=["Get-PortableHolder"],
+            holder_id="Vendor.Tool",
+            environment=self.ENVIRONMENT,
+            processes=processes,
+            parents={"10": "host", "11": "unknown", "12": "shell", "13": "shell"},
+        )["found"]
+        self.assertEqual(
+            [(h["Name"], h["Id"], h["Parent"]) for h in found],
+            [
+                ("tool", 10, "host"),
+                ("lower", 11, "unknown"),
+                ("system", 12, "shell"),
+                ("x86", 13, "shell"),
+            ],
+        )
+
+    @unittest.skipUnless(sys.platform == "win32", "the script matches Windows path shapes")
+    def test_a_process_started_through_a_links_shim_is_a_holder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory).resolve()
+            package = local / "Microsoft" / "WinGet" / "Packages" / "Vendor.Tool_abc"
+            links = local / "Microsoft" / "WinGet" / "Links"
+            package.mkdir(parents=True)
+            links.mkdir(parents=True)
+            (package / "tool.exe").write_text("x", encoding="utf-8")
+            try:
+                (links / "tool.exe").symlink_to(package / "tool.exe")
+            except OSError:
+                self.skipTest("this host cannot create a symbolic link")
+            found = drive(
+                "holder",
+                real=["Get-PortableHolder"],
+                holder_id="Vendor.Tool",
+                environment={"LOCALAPPDATA": str(local)},
+                processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
+                parents={"30": "shell"},
+            )["found"]
+        # PowerShell's JSON writer unrolls a one-element array into the element itself.
+        holders = [found] if isinstance(found, dict) else found
+        self.assertEqual([(h["Name"], h["Id"]) for h in holders], [("tool", 30)])
+
+    def test_a_package_with_a_holder_is_held_back_and_never_attempted(self) -> None:
+        holders = [
+            {"Name": "tool", "Id": 10, "Parent": "host"},
+            {"Name": "tool", "Id": 11, "Parent": "host"},
+        ]
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [row("Vendor.Tool", "1.0", "1.1"), row("Vendor.Other", "2.0", "2.1")]
+            ),
+            holders={"Vendor.Tool": holders},
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Other --exact", result["commands"][0])
+        self.assertIn("tool (process 10), started by host", text)
+        self.assertIn("Stop-Process -Id 10, 11", text)
+        self.assertIn("winget upgrade --id Vendor.Tool --exact", text)
+        self.assertIn("Held back (in use): 1  Vendor.Tool", text)
+
+    def test_unknown_rows_are_listed_with_a_command_and_a_reason_and_not_upgraded(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([], [row("Vendor.Mystery", "Unknown", "4.0")]),
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(result["commands"], [])
+        self.assertIn("winget upgrade --id Vendor.Mystery --exact --include-unknown", text)
+        self.assertIn("uninstalls the previous version first", text)
+        self.assertIn("Left alone (unknown version or self-updating): 1  Vendor.Mystery", text)
+
+    def test_the_loop_runs_one_command_per_id_and_summarizes_each_outcome_in_hex(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable(
+                [
+                    row("Vendor.Good", "1.0", "1.1"),
+                    row("Vendor.Store", "1.0", "1.1"),
+                    row("Vendor.Blocked", "1.0", "1.1"),
+                    row("Vendor.Odd", "1.0", "1.1"),
+                ]
+            ),
+            exit_codes={
+                "Vendor.Store": -2147009240,
+                "Vendor.Blocked": -2145844845,
+                "Vendor.Odd": 2,
+            },
+        )
+        self.assertEqual(len(result["commands"]), 4)
+        for command in result["commands"]:
+            self.assertNotIn("--all", command)
+            self.assertIn("--exact --disable-interactivity", command)
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded: 1  Vendor.Good", text)
+        self.assertIn("Failed: 3", text)
+        self.assertIn("Vendor.Store  winget exited 0x80073D28", text)
+        self.assertIn("rerun it elevated: gsudo winget upgrade --id Vendor.Store --exact", text)
+        self.assertIn("Vendor.Blocked  winget exited 0x80190193", text)
+        self.assertIn("the upstream refused the download, so retry later", text)
+        self.assertIn("Vendor.Odd  winget exited 0x00000002", text)
+        self.assertEqual(text.count("rerun it elevated"), 1)
+        self.assertEqual(text.count("retry later"), 1)
+        self.assertIn("WARNING: 3 package(s) did not upgrade", text)
+
+    def test_an_id_listed_twice_is_one_package_and_a_ready_row_outranks_an_unknown_one(
+        self,
+    ) -> None:
+        text = table(
+            [
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+                ("Tool One", "vendor.toolone", "1.0", "1.1"),
+                ("Tool One", "Vendor.ToolOne", "Unknown", "1.1"),
+                ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+                ("Tool Two", "Vendor.ToolTwo", "Unknown", "2.0"),
+                ("Self One", "Vendor.SelfOne", "Unknown", "1.1"),
+            ]
+        )
+        explicit = table(
+            [
+                ("Self One", "Vendor.SelfOne", "1.0", "1.1"),
+                ("Self One", "Vendor.SelfOne", "1.0", "1.1"),
+                ("Tool One", "Vendor.ToolOne", "1.0", "1.1"),
+            ]
+        )
+        text += "\nThe following packages require explicit targeting for upgrade:\n" + explicit
+        found = drive("upgradable", real=["Get-Upgradable", "Read-UpgradeTable"], winget_text=text)[
+            "found"
+        ]
+        self.assertEqual(len(found["Ready"]), 1)
+        self.assertEqual([r["Id"] for r in found["Unknown"]], ["Vendor.ToolTwo"])
+        self.assertEqual([r["Id"] for r in found["Explicit"]], ["Vendor.SelfOne"])
+
+    def test_a_dry_run_prints_each_per_id_command(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            real=["run"],
+            dry_run=True,
+            upgradable=upgradable(
+                [row("Vendor.One", "1.0", "1.1"), row("Vendor.Two", "2.0", "2.1")]
+            ),
+        )
+        lines = [line for line in result["lines"] if "[dry run]" in line]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("winget upgrade --id Vendor.One --exact", lines[0])
+        self.assertIn("winget upgrade --id Vendor.Two --exact", lines[1])
+        self.assertIn("Would upgrade: 2", "\n".join(result["lines"]))
+        self.assertNotIn("WARNING", "\n".join(result["lines"]))
 
 
 if __name__ == "__main__":
