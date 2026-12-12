@@ -238,7 +238,8 @@ function Get-ParentProcessName {
 }
 
 # The running processes whose executable sits inside one portable package's install, which is what stops winget replacing it.
-# Only the two portable roots are read, because a portable package is unzipped into a directory of its own.
+# Only winget's default portable roots are read, and a root moved by a winget setting is not.
+# A portable package is unzipped into a directory of its own, which is why a process under it holds the package.
 # An installer-based package handles files in use itself, so a process under its install holds back nothing here.
 # The id is matched with the underscore that begins the source suffix.
 # So a package whose id begins with another's is not mistaken for it.
@@ -247,8 +248,10 @@ function Get-PortableHolder {
     $prefixes = @()
     $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
     $programs = [Environment]::GetEnvironmentVariable('ProgramFiles')
+    $programsX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
     if ($local) { $prefixes += "$local\Microsoft\WinGet\Packages\${Id}_" }
     if ($programs) { $prefixes += "$programs\WinGet\Packages\${Id}_" }
+    if ($programsX86) { $prefixes += "$programsX86\WinGet\Packages\${Id}_" }
     $holders = @()
     $running = Get-RunningProcess
     foreach ($process in $running) {
@@ -767,7 +770,8 @@ function Invoke-PackageUpgrade {
         step "Upgrading $($ready.Count) winget package(s)"
         foreach ($row in $ready) { info "$($row.Id)  $($row.Version) -> $($row.Available)" }
         # One call per package rather than --all, so each result is its own and a failure names the package it belongs to.
-        foreach ($row in $ready) {
+        # An id listed twice, as a package installed in two scopes is, is tried once, since the second call names the same package.
+        foreach ($row in @($ready | Sort-Object { $_.Id } -Unique)) {
             $code = run -Command 'winget' -Arguments 'upgrade', '--id', $row.Id, '--exact', '--disable-interactivity',
             '--accept-source-agreements', '--accept-package-agreements', '--silent'
             if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code } }
@@ -792,7 +796,7 @@ function Invoke-PackageUpgrade {
         info $script:UNKNOWN_REASON
         foreach ($row in $upgradable.Unknown) {
             info "$($row.Id)  source carries $($row.Available)"
-            info "  winget upgrade --id $($row.Id) --exact"
+            info "  winget upgrade --id $($row.Id) --exact --include-unknown"
         }
     }
 

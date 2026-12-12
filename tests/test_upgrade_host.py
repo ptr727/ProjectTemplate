@@ -607,7 +607,7 @@ class TestPackageUpgrade(unittest.TestCase):
         )
         text = "\n".join(result["lines"])
         self.assertEqual(result["commands"], [])
-        self.assertIn("winget upgrade --id Vendor.Mystery --exact", text)
+        self.assertIn("winget upgrade --id Vendor.Mystery --exact --include-unknown", text)
         self.assertIn("uninstalls the previous version first", text)
         self.assertIn("Left alone (unknown version or self-updating): 1  Vendor.Mystery", text)
 
