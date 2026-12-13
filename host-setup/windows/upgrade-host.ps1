@@ -1692,6 +1692,52 @@ function Get-InstalledVersion {
     return $null
 }
 
+# Whether a portable package's install folder still holds what winget put there, by comparing it with a fresh download of the same version.
+# State is clean, modified with the relative paths that differ, or unknown with the reason it could not be told.
+# Every failure is unknown, so a package that could not be checked is never reinstalled over.
+# A file only in the install folder was added by the user and does not count.
+# A zip is extracted and each file is compared at its own relative path.
+# Any other installer type is not compared, since a single program may be installed under another name and no file of it can be matched.
+# Every temporary directory is removed in the finally block.
+function Test-PackageModified {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Folder)
+    $root = Join-Path ([IO.Path]::GetTempPath()) "upgrade-host-check-$([guid]::NewGuid().ToString('N'))"
+    try {
+        $download = Join-Path $root 'download'
+        $extract = Join-Path $root 'package'
+        New-Item -ItemType Directory -Path $download -Force | Out-Null
+        $null = & winget download --id $Id --exact --version $Version --source winget --scope user --skip-dependencies --download-directory $download --disable-interactivity --accept-source-agreements --accept-package-agreements 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { return @{ State = 'unknown'; Files = @(); Reason = "winget download exited $(Format-ExitCode -Code $LASTEXITCODE)" } }
+        $installers = @(Get-ChildItem -LiteralPath $download -File | Where-Object { $_.Extension -ine '.yaml' })
+        if ($installers.Count -ne 1) { return @{ State = 'unknown'; Files = @(); Reason = "the download held $($installers.Count) installer files, so there is no one to compare" } }
+        $installer = $installers[0]
+        $differing = @()
+        if ($installer.Extension -ieq '.zip') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($installer.FullName, $extract)
+            $compared = 0
+            foreach ($file in @(Get-ChildItem -LiteralPath $extract -File -Recurse)) {
+                $relative = $file.FullName.Substring($extract.Length).TrimStart('\', '/')
+                $installed = Join-Path $Folder $relative
+                if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { continue }
+                $compared++
+                if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash) { $differing += $relative }
+            }
+            if ($compared -eq 0) { return @{ State = 'unknown'; Files = @(); Reason = 'no file of the package is also in the install folder, so nothing could be compared' } }
+        } else {
+            return @{ State = 'unknown'; Files = @(); Reason = "the installer is a $($installer.Extension) file rather than a zip, which is not one that can be compared" }
+        }
+        if ($differing.Count -gt 0) { return @{ State = 'modified'; Files = $differing; Reason = '' } }
+        return @{ State = 'clean'; Files = @(); Reason = '' }
+    } catch {
+        return @{ State = 'unknown'; Files = @(); Reason = "the comparison failed: $($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $root) {
+            try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop } catch { warn "The temporary directory $root could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
+
 # Reinstalls each portable package that sits on Path as a folder, so winget creates the shortcut it could not before Developer Mode was on.
 # The reinstall is winget install --force at the version already installed, and the three parts of that command are each deliberate.
 #   - Install rather than upgrade, because an upgrade of the version already installed finds nothing to do.
@@ -1726,6 +1772,9 @@ function Invoke-PackageRelink {
     $unlinked = @()
     $unverified = @()
     $wrongType = @()
+    $modified = @()
+    $unchecked = @()
+    if ($script:DRY_RUN) { info 'Before each reinstall, the package is downloaded and compared with its install folder, and a modified one is skipped. Nothing is downloaded in a dry run.' }
     $locations = Get-PackageLocation
     $prefix = "$($locations[0].Packages)\"
     foreach ($candidate in $candidates) {
@@ -1738,6 +1787,12 @@ function Invoke-PackageRelink {
         # A manifest that also offers another installer type could then put a second, non-portable copy beside this one.
         $type = Get-InstallerType -Id $candidate.Id -Version $version
         if ($type -notin @('portable', 'zip')) { $wrongType += "$($candidate.Id) ($(if ($type) { $type } else { 'type unknown' }))"; continue }
+        # --force overrides winget's own guard against replacing a portable install whose files changed, so the check is made here first.
+        if (-not $script:DRY_RUN) {
+            $check = Test-PackageModified -Id $candidate.Id -Version $version -Folder "$($prefix)$($candidate.Folder)"
+            if ($check.State -eq 'modified') { $modified += @{ Id = $candidate.Id; Version = $version; Files = @($check.Files) }; continue }
+            if ($check.State -ne 'clean') { $unchecked += "$($candidate.Id) ($($check.Reason))"; continue }
+        }
         # The scope is named because every candidate is a user copy, and a winget setting preferring machine scope would otherwise install a second one.
         $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
         if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
@@ -1761,6 +1816,15 @@ function Invoke-PackageRelink {
     if ($unverified.Count -gt 0) { info "Reinstalled, but the WinGet\Links directory could not be read to confirm a link: $($unverified -join ', ')" }
     if ($wrongType.Count -gt 0) { info "Left alone (installer type is not portable or zip, or could not be read): $($wrongType -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
+    if ($unchecked.Count -gt 0) { info "Left alone (whether its files were modified could not be checked): $($unchecked -join '; ')" }
+    if ($modified.Count -gt 0) {
+        info "Not reinstalled, $($modified.Count) package(s) modified since winget installed it, so a reinstall would overwrite its changed files:"
+        foreach ($package in $modified) {
+            info "  $($package.Id)"
+            info "    Changed: $($package.Files -join ', ')"
+            info "    To reinstall anyway: winget install --id $($package.Id) --exact --force --version $($package.Version)"
+        }
+    }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }
     if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove the Path entries these no longer need.' }

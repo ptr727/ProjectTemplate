@@ -10,6 +10,8 @@ Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest disco
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import shutil
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -137,7 +140,29 @@ if ($wanted -notcontains 'run') {
         return 0
     }
 }
-function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
+$DOWNLOADS = [Collections.Generic.List[string]]::new()
+function winget {
+    if ($args[0] -eq 'download') {
+        $script:DOWNLOADS.Add(($args -join ' '))
+        $directory = $args[[array]::IndexOf($args, '--download-directory') + 1]
+        $global:LASTEXITCODE = [int]$script:case.downloadCode
+        if ($global:LASTEXITCODE -eq 0) {
+            foreach ($name in $script:case.downloadFiles.Keys) { [IO.File]::WriteAllBytes((Join-Path $directory $name), [Convert]::FromBase64String($script:case.downloadFiles[$name])) }
+        }
+        return
+    }
+    $script:case.wingetText; $global:LASTEXITCODE = 0
+}
+if ($wanted -notcontains 'Test-PackageModified') {
+    function Test-PackageModified {
+        param([string]$Id, [string]$Version, [string]$Folder)
+        $script:CHECKS.Add("$Id $Version $Folder")
+        if ($script:case.modified.ContainsKey($Id)) { return @{ State = 'modified'; Files = @($script:case.modified[$Id]); Reason = '' } }
+        if ($script:case.uncheckable.ContainsKey($Id)) { return @{ State = 'unknown'; Files = @(); Reason = $script:case.uncheckable[$Id] } }
+        return @{ State = 'clean'; Files = @(); Reason = '' }
+    }
+}
+$CHECKS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-DeveloperMode') {
     function Get-DeveloperMode { return $script:case.developerMode }
 }
@@ -193,7 +218,12 @@ if ($case.registry) {
     }
 }
 $REMOVED = [Collections.Generic.List[string]]::new()
-function Remove-Item { param($LiteralPath, [switch]$Force, $ErrorAction) $script:REMOVED.Add($LiteralPath) }
+function Remove-Item {
+    param($LiteralPath, [switch]$Force, [switch]$Recurse, $ErrorAction)
+    $script:REMOVED.Add($LiteralPath)
+    # Only a directory this script made in the real temp directory is deleted, so the other cases touch nothing.
+    if ($LiteralPath -like '*upgrade-host-check-*' -and (Test-Path -LiteralPath $LiteralPath)) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse -Force }
+}
 function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
 function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
 function Start-HelperProcess {
@@ -240,6 +270,7 @@ try {
         'upgraderelink' { Invoke-PackageUpgrade; Invoke-PackageRelink }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
+        'check' { $found = Test-PackageModified -Id 'Vendor.One' -Version '1.0' -Folder $case.folderPath }
         default { & $case.action }
     }
 } catch {
@@ -253,10 +284,12 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode', 'check') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
+    downloads  = $DOWNLOADS
+    checks     = $CHECKS
 } | ConvertTo-Json -Depth 6
 """
 
@@ -299,6 +332,11 @@ def drive(
         "versions": options.get("versions", {}),
         "folders": options.get("folders", {}),
         "types": options.get("types", {}),
+        "modified": options.get("modified", {}),
+        "uncheckable": options.get("uncheckable", {}),
+        "downloadCode": options.get("download_code", 0),
+        "downloadFiles": options.get("download_files", {}),
+        "folderPath": options.get("folder_path", ""),
         "links": options.get("links", {}),
         "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
@@ -1075,6 +1113,56 @@ class TestPackageRelink(unittest.TestCase):
         self.assertTrue(linked["Vendor.One"])
         self.assertFalse(linked["Vendor.Two"])
 
+    def test_a_modified_package_is_not_reinstalled_and_is_listed_apart(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            folders={self.ONE: ["one.exe"], f"{self.TWO}\\bin": ["two.exe"], self.THREE: ["t.exe"]},
+            versions={"Vendor.One": "1.2.3", "Vendor.Two": "2.0", "Vendor.Three": "3.1"},
+            modified={"Vendor.One": ["config.ini", "plugins\\a.dll"]},
+        )
+        commands = "\n".join(result["commands"])
+        self.assertNotIn("Vendor.One", commands)
+        self.assertIn("Vendor.Two", commands)
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "modified since winget installed it, so a reinstall would overwrite its changed files",
+            text,
+        )
+        self.assertIn("Changed: config.ini, plugins\\a.dll", text)
+        self.assertIn(
+            "winget install --id Vendor.One --exact --force --version 1.2.3",
+            text,
+        )
+        self.assertEqual(len(result["checks"]), 3)
+
+    def test_a_package_that_could_not_be_checked_is_skipped_with_the_reason(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            uncheckable={
+                "Vendor.One": "winget download exited 0x00000001",
+                "Vendor.Two": "x",
+                "Vendor.Three": "x",
+            },
+        )
+        self.assertEqual(result["commands"], [])
+        self.assertIn("Vendor.One (winget download exited 0x00000001)", "\n".join(result["lines"]))
+
+    def test_a_dry_run_downloads_and_checks_nothing_and_says_the_check_comes_first(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            dry_run=True,
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            modified={"Vendor.One": ["config.ini"]},
+        )
+        self.assertEqual(result["checks"], [])
+        self.assertEqual(result["downloads"], [])
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIn(
+            "Before each reinstall, the package is downloaded and compared",
+            "\n".join(result["lines"]),
+        )
+
     def test_each_unlinked_package_is_reinstalled_in_place_at_its_installed_version(self) -> None:
         result = self.drive(
             "Invoke-PackageRelink",
@@ -1838,6 +1926,99 @@ class TestPowerShellHandoff(unittest.TestCase):
 
     def test_no_helper_log_prints_nothing(self) -> None:
         self.assertEqual(drive("Show-HelperOutcome")["lines"], [])
+
+
+def zip_text(files: dict[str, str]) -> str:
+    """A zip of the named text files, as the base64 the harness writes into a download."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def text64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPackageModified(unittest.TestCase):
+    """Comparing a portable package's install folder with a fresh download of the same version."""
+
+    def check(
+        self,
+        installed: dict[str, str],
+        files: dict[str, str] | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory, "package")
+            for name, text in installed.items():
+                target = folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+            folder.mkdir(parents=True, exist_ok=True)
+            return drive(
+                "check",
+                real=["Test-PackageModified", "Format-ExitCode"],
+                folder_path=str(folder),
+                download_files=files if files is not None else {},
+                **options,
+            )
+
+    def zipped(self, files: dict[str, str]) -> dict[str, str]:
+        return {"Vendor.One_1.0_zip_en-US.zip": zip_text(files), "Vendor.One_1.0.yaml": text64("x")}
+
+    def test_identical_files_are_clean_and_a_user_added_file_does_not_count(self) -> None:
+        packaged = {"tool.exe": "program", "data\\a.dat": "data"}
+        result = self.check(
+            {**packaged, "settings.ini": "mine", "plugins\\extra.dll": "mine"},
+            self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
+        )
+        self.assertEqual(result["found"]["State"], "clean")
+
+    def test_a_changed_file_is_modified_and_named_by_its_relative_path(self) -> None:
+        result = self.check(
+            {"tool.exe": "program", "data\\a.dat": "edited"},
+            self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
+        )
+        self.assertEqual(result["found"]["State"], "modified")
+        self.assertEqual(result["found"]["Files"], ["data\\a.dat"])
+
+    def test_a_failed_download_is_unknown_and_the_temp_directory_is_removed(self) -> None:
+        result = self.check({"tool.exe": "program"}, download_code=1)
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("winget download exited", result["found"]["Reason"])
+        self.assertEqual(len(result["downloads"]), 1)
+        self.assertIn(
+            "--version 1.0 --source winget --scope user --skip-dependencies --download-directory",
+            result["downloads"][0],
+        )
+        self.assertIn("--disable-interactivity --accept-source-agreements", result["downloads"][0])
+        self.assertTrue(result["removed"])
+        self.assertFalse(Path(result["removed"][0]).exists())
+
+    def test_a_package_sharing_no_file_with_the_folder_is_unknown(self) -> None:
+        result = self.check({"other.exe": "x"}, self.zipped({"tool.exe": "program"}))
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("nothing could be compared", result["found"]["Reason"])
+
+    def test_an_unreadable_zip_is_unknown_and_the_temp_directory_is_removed(self) -> None:
+        result = self.check({"tool.exe": "x"}, {"Vendor.One_1.0.zip": text64("not a zip")})
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("comparison failed", result["found"]["Reason"])
+        self.assertFalse(Path(result["removed"][0]).exists())
+
+    def test_a_single_program_is_not_comparable_and_so_is_unknown(self) -> None:
+        result = self.check(
+            {"tool.exe": "program"}, {"Vendor.One_1.0_portable.exe": text64("program")}
+        )
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("rather than a zip", result["found"]["Reason"])
+
+    def test_an_installer_that_cannot_be_compared_is_unknown(self) -> None:
+        result = self.check({"tool.exe": "x"}, {"Vendor.One_1.0.msi": text64("x")})
+        self.assertEqual(result["found"]["State"], "unknown")
 
 
 HELPER_HARNESS = r"""
