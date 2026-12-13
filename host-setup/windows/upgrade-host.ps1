@@ -1144,7 +1144,7 @@ function Find-StaleSetting {
     )
     foreach ($file in $candidates) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        if (Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet) { $file }
+        if (Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet -ErrorAction SilentlyContinue) { $file }
     }
 }
 

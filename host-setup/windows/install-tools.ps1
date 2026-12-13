@@ -1540,6 +1540,7 @@ function Enable-DeveloperMode {
         return
     }
     info 'Developer Mode is on'
+    $script:CHANGED += 'Developer Mode turned on'
 }
 
 # What Developer Mode being off costs, written once for every note about it.

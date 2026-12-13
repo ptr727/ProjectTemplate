@@ -2622,10 +2622,12 @@ function Test-CanPrompt { return [bool]$script:case.canPrompt }
 function Start-DeveloperModeWrite { Write-Host 'PROMPT'; return [int]$script:case.exitCode }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$CHANGED = @()
 $DRY_RUN = [bool]$case.dryRun
 $ELEVATED = [bool]$case.elevated
 if ($case.action -eq 'report') { Add-DeveloperModeNote } else { Enable-DeveloperMode }
 $NOTES | ForEach-Object { Write-Host "NOTE $_" }
+$CHANGED | ForEach-Object { Write-Host "CHANGED $_" }
 """
 
 
@@ -2656,6 +2658,7 @@ class TestWindowsDeveloperMode(unittest.TestCase):
         lines = self.drive([False, True])
         self.assertEqual(lines.count("PROMPT"), 1)
         self.assertIn("INFO Developer Mode is on", lines)
+        self.assertIn("CHANGED Developer Mode turned on", lines)
         self.assertFalse([line for line in lines if line.startswith("NOTE")])
 
     def test_a_dry_run_prints_the_command_and_raises_no_prompt(self) -> None:

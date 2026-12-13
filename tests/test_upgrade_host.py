@@ -1597,7 +1597,7 @@ if ($case.unreadablePath) {
     }
 }
 function Start-Sleep { param($Seconds) }
-function Find-StaleSetting { @($script:case.stale) }
+if ($case.settingsDirectory) { $env:LOCALAPPDATA = $case.settingsDirectory; $env:APPDATA = $case.settingsDirectory } else { function Find-StaleSetting { @($script:case.stale) } }
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
@@ -1628,9 +1628,19 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "targetVersion": options.get("target_version", "7.7.1.0"),
         "unreadablePath": options.get("unreadable_path", False),
         "aliasDirectory": "",
+        "settingsDirectory": "",
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
+        if options.get("unreadable_setting"):
+            profile = Path(directory, "profile")
+            setting = Path(profile, "Code", "User", "settings.json")
+            setting.parent.mkdir(parents=True)
+            setting.write_text(
+                '{"path": "C:\\\\Program Files\\\\PowerShell\\\\7"}', encoding="utf-8"
+            )
+            setting.chmod(0)
+            case["settingsDirectory"] = str(profile)
         if options.get("real_probe"):
             alias = Path(directory, "alias", "Microsoft", "WindowsApps")
             alias.mkdir(parents=True)
@@ -1698,6 +1708,14 @@ class TestPowerShellHelper(unittest.TestCase):
 
     def verbs(self, result: dict[str, Any]) -> list[str]:
         return [call.split()[0] for call in result["calls"]]
+
+    @unittest.skipIf(
+        os.name == "nt" or os.geteuid() == 0, "needs a file mode that denies this user a read"
+    )
+    def test_an_unreadable_settings_file_leaves_a_finished_move_reported_as_moved(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", unreadable_setting=True)
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        self.assertEqual(result["state"]["settings"], [])
 
     def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
         result = run_helper("pwsh", "MsiToMsix")
