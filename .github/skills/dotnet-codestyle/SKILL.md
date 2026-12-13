@@ -109,10 +109,10 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   `net11.0`), and such a project's fixed `LangVersion` moves with them. The line is the
   repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or
   lag the hub's baseline. Its move edits `global.json`, the TFM, its devcontainer image tag, and
-  any analyzer project's fixed `LangVersion` together, in that repository alone. So does a
-  multi-targeted project's `netstandard`-conditioned `LangVersion`, which follows its lowest .NET
-  target framework. A move that drops a multi-targeted project's lowest target framework also
-  removes the suppressions that framework needed, per the paragraph on them below.
+  any analyzer project's fixed `LangVersion` together, in that repository alone. A move that drops
+  a multi-targeted project's lowest .NET target framework also moves its `netstandard`-conditioned
+  `LangVersion` to the new lowest's C# version. It re-checks the suppressions the dropped framework
+  needed, per the paragraph on them below.
   Every line move also edits the repository's local .NET tool manifest where a tool lags the line.
   An entry with `"rollForward": false` runs its tool only on a runtime the tool was built for. So
   a tool whose newest release ships no build for the repository's line fails on a host holding
@@ -138,17 +138,17 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   own runtime. So the repository passes the hub's `validate-task.yml` a `dotnet-versions` input
   naming every line, the `global.json` line first, such as `'["11.0", "10.0"]'`. Each line then
   runs as its own unit-test leg, with every line installed beside the selected one. An entry
-  leading with another line fails the run. The project leaves `LangVersion` unset, and suppresses
-  on its higher target frameworks alone what the lowest cannot compile, per the paragraph below.
+  leading with another line fails the run. The project leaves `LangVersion` unset, outside a
+  `netstandard` target's own group. On its higher target frameworks alone, it suppresses what the
+  lowest cannot compile, per the multi-targeted `LangVersion` paragraph below.
 
   A restore-time target that installs the hooks also runs once per target framework in such a
   project, since `CollectPackageReferences` does. A target running `dotnet husky install` before
   `Restore` and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once
   and can collide on git's config lock. So its condition adds
   `And ('$(TargetFrameworks)' == '' Or '$(TargetFramework)' == '')`. That runs it in the outer
-  build only, as often as a single-targeted project runs it. The condition holds in both shapes. So
-  it stays correct when a project drops to one target framework, and in a `Directory.Build.targets`
-  shared with single-targeted projects. `'$(TargetFramework)' == ''` alone is never true in a
+  build only, as often as a single-targeted project runs it. The condition holds in both shapes, so
+  it stays correct when a project drops to one target framework. `'$(TargetFramework)' == ''` alone is never true in a
   single-targeted project, so there the install would silently stop running.
 
   A developer host now needs a release SDK on the repository's line, 10.0.x for the fleet default
@@ -193,7 +193,8 @@ single-targeted projects:
 ```
 
 It is suppressed nowhere else: not with `[SuppressMessage]`, not in an `.editorconfig`, not on the
-lowest target framework, and never with `#pragma`. Each of those also silences the lowest build. The
+lowest target framework, and never with `#pragma`. Each of those either silences the lowest build
+too or hides the suppression from the drift rule below. The
 lowest build keeps enforcing the rule over the same source, so no coverage is lost. When the lowest
 target framework is dropped, each conditioned suppression is re-checked against the new lowest.
 One whose fix the new lowest compiles is removed, and the same change applies that fix, such as
@@ -279,8 +280,8 @@ The .NET mechanics, narrowest first:
 - **Framework-scoped**, in a multi-targeted project only: a `NoWarn` in a `PropertyGroup`
   conditioned on a target framework other than the project's lowest. It is for an analyzer whose
   fix the lowest target framework cannot compile, and "Central build and package configuration"
-  states the rule. It is the only rung for such a rule, since every other rung also silences the
-  lowest build, which must keep enforcing it.
+  states the rule. It is the only rung for such a rule. Every other rung either silences the lowest
+  build too, which must keep enforcing it, or hides the suppression from the drift rule.
 - **Project-scoped** (e.g. a test project): a `dotnet_diagnostic.<RULE>.severity` entry in that
   project's own `.editorconfig`, with a comment explaining why.
 - **Repo-wide**: a `dotnet_diagnostic.<RULE>.severity` entry in the root `.editorconfig`, only

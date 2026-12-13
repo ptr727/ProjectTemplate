@@ -6,10 +6,10 @@
    and package configuration". `LangVersion` stays unset, so the C# version follows the TFM. A
    `netstandard` analyzer or source-generator project is the exception, and that section says what
    it sets. The TFM, the `sdk` major, the devcontainer image tag, and that analyzer project's fixed
-   `LangVersion` move together, and so does a multi-targeted project's `netstandard`-conditioned
-   `LangVersion`. A multi-targeted project leaves `LangVersion` unset too, and that
-   section says how it suppresses an analyzer whose fix its lowest target framework cannot
-   compile. The line is the repository's own, so it may lead or lag the hub's
+   `LangVersion` move together. A multi-targeted project leaves `LangVersion` unset, outside a
+   `netstandard` target's own group, which moves only with its lowest .NET target framework. That
+   section says what the group sets, and how the project suppresses an analyzer whose fix its
+   lowest target framework cannot compile. The line is the repository's own, so it may lead or lag the hub's
    `global.json` baseline, and a resync never changes the repository's `sdk.version`. The hub's
    `setup-dotnet` steps install whatever line the repo's own `global.json` selects.
 2. **AOT compatibility**: `<IsAotCompatible>true</IsAotCompatible>` unconditionally, and
