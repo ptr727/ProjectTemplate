@@ -31,12 +31,14 @@ from pathlib import Path
 from types import FrameType
 
 COMMAND_TIMEOUT_SECONDS = 900
+STOP_SECONDS = 10
 # The pytest rootdir is the project, so its own pythonpath setting would put the source tree back on sys.path.
 # The cache goes to the work folder rather than off, so a caller's addopts naming a cache option still parses.
 PYTEST_ARGUMENTS = ("--import-mode=importlib", "-o", "pythonpath=")
 # Pytest's exit code for a run that collected nothing.
 PYTEST_NO_TESTS = 5
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MODULE_SUFFIXES = (".py", ".pyc", ".so", ".pyd")
 
 # Run inside the environment under test, with `-I` so neither the current directory nor PYTHONPATH reaches it.
 FILES_PROBE = """import importlib.metadata as md, json, sys
@@ -100,8 +102,14 @@ def parse_versions(raw: str) -> list[str]:
 
 
 def top_level_names(files: Sequence[str]) -> list[str]:
-    """The importable top-level names an installed distribution's file list provides, in order."""
+    """The importable top-level names an installed distribution's file list provides, in order.
+
+    A directory counts only where a module file sits somewhere below it. A data directory, such as
+    a force-included `docs/`, provides no module. Probing its name would import whatever else holds
+    that name first, such as a standard library package, and fail the location row.
+    """
     names: list[str] = []
+    modules: set[str] = set()
     for entry in files:
         parts = [p for p in entry.replace("\\", "/").split("/") if p]
         if not parts or parts[0] == ".." or "__pycache__" in parts:
@@ -112,14 +120,18 @@ def top_level_names(files: Sequence[str]) -> list[str]:
         # A single-file module or an extension module carries its suffix after the first dot.
         if len(parts) == 1:
             # A data file at the wheel root, such as a force-included LICENSE, is not importable.
-            if not head.endswith((".py", ".pyc", ".so", ".pyd")):
+            if not head.endswith(MODULE_SUFFIXES):
                 continue
             name = head.split(".", 1)[0]
         else:
             name = head
-        if IDENTIFIER.fullmatch(name) and name not in names:
+        if not IDENTIFIER.fullmatch(name):
+            continue
+        if name not in names:
             names.append(name)
-    return names
+        if parts[-1].endswith(MODULE_SUFFIXES):
+            modules.add(name)
+    return [name for name in names if name in modules]
 
 
 def is_under(path: str, roots: Sequence[str]) -> bool:
@@ -198,19 +210,39 @@ class Report:
 def run(
     command: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command captured, stopping it if it times out or this script is interrupted.
+
+    A signal held while the command started outranks a failure to start it.
+    """
     print("$ " + " ".join(command))
-    result = subprocess.run(
-        list(command),
-        cwd=cwd,
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=COMMAND_TIMEOUT_SECONDS,
-    )
-    print(neutralize(result.stdout + result.stderr), end="")
-    return result
+    child: subprocess.Popen[str] | None = None
+    try:
+        held.append(True)
+        try:
+            child = subprocess.Popen(
+                list(command),
+                cwd=cwd,
+                env=dict(env),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            held.clear()
+            if received:
+                raise KeyboardInterrupt
+        stdout, stderr = child.communicate(timeout=COMMAND_TIMEOUT_SECONDS)
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+    print(neutralize(stdout + stderr), end="")
+    return subprocess.CompletedProcess(list(command), child.returncode, stdout, stderr)
 
 
 def clean_environment() -> dict[str, str]:
@@ -409,6 +441,7 @@ def main(argv: Sequence[str] = ()) -> int:
     return check(project, version, lines, Path(work_dir).resolve())
 
 
+held: list[bool] = []
 received: list[int] = []
 
 
@@ -417,30 +450,42 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
     A later signal is passed over, since it would cut the unwinding short.
     A later signal can start inside this handler, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run` raises it once the child is set.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def interrupted() -> int:
-    """Name the recorded signal, and return it as the status the caller re-raises."""
+    """Name the recorded signal, and return it as the status the caller re-raises.
+
+    Each write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
+    """
     signum = signal.Signals(received[0] if received else signal.SIGINT)
-    print(f"{Path(__file__).name}: interrupted by {signum.name}.", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
+    with contextlib.suppress(OSError):
+        print(f"{Path(__file__).name}: interrupted by {signum.name}.", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        sys.stderr.flush()
     return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `interrupted` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 def entry(argv: Sequence[str]) -> int:
