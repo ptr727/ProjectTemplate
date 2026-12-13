@@ -365,7 +365,7 @@ function Test-KeyRegistered {
         if ($Kind -eq 'auth') {
             $keys = (Invoke-RestMethod -Uri "https://github.com/$($script:GITHUB_USER).keys" -TimeoutSec 10) -split "`n"
         } else {
-            $keys = @(Invoke-RestMethod -Uri "https://api.github.com/users/$($script:GITHUB_USER)/ssh_signing_keys" -TimeoutSec 10 | ForEach-Object { $_.key })
+            $keys = @((Invoke-RestMethod -Uri "https://api.github.com/users/$($script:GITHUB_USER)/ssh_signing_keys" -TimeoutSec 10) | ForEach-Object { $_.key })
         }
     } catch {
         return 'unknown'
