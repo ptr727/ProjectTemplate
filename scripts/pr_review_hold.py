@@ -29,7 +29,9 @@ from pr_review_checks import (
     utc_instant,
 )
 from pr_review_payload import trusted_comment_nodes
+from pr_review_promotion import verdict
 from pr_review_rounds import READS_AS_REVIEWER
+from pr_review_title import title_status
 
 
 def side_command(name: str, command: str = "review") -> str:
@@ -187,3 +189,10 @@ def pending_line(
         + (f" (reviewing: {', '.join(hosted)})" if hosted else "")
         + (f" (registration grace until: {stamp(until)})" if until is not None else "")
     )
+
+
+def exit_holds(pr: dict, code: int) -> int:
+    """`verdict`'s code with a held title's line printed first, for a `wait` exit no verdict reached."""
+    if titled := title_status(pr):
+        print(titled)
+    return verdict(pr, code)

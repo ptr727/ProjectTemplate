@@ -44,12 +44,14 @@ import pr_review
 import pr_review_answers
 import pr_review_check_lines
 import pr_review_checks
+import pr_review_closing
 import pr_review_copilot
 import pr_review_digest
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
 import pr_review_rounds
+import pr_review_title
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
 from git_env import without_git_location
@@ -6424,6 +6426,67 @@ class TestCli(GqlCase):
                 at = next(i for i, ln in enumerate(lines) if ln.startswith(want))
                 self.assertTrue(all(ln.startswith("    ") for ln in lines[start + 1 : at]))
                 self.assertLess(at, after)
+
+    def hold_title_and_closing(self, pr: dict) -> dict:
+        """`pr` with a title ending in a period, and every full read carrying a held closing set.
+
+        The set is attached by a stub in place of the range walk, so an exit's wiring is read on
+        whatever base reaches it. The title is the payload's own, read on every query.
+        """
+        missing = pr_review_closing.Closing(((25, "#45"),))
+        self.enterContext(
+            mock.patch.object(
+                pr_review.promotion.closing,
+                "attach",
+                side_effect=lambda read, *_: {**read, pr_review_closing.CLOSING_KEY: missing},
+            )
+        )
+        return {**pr, "title": "Fix the thing."}
+
+    def assert_holds_printed(self, code: int, status: str, argv: list[str]) -> None:
+        """`wait` exits `code` on its own `status` line, with both holds' lines and its code kept."""
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(code, self.cli(argv))
+        out = self.out.getvalue()
+        named = {ln.split()[0] for ln in out.splitlines() if ln.startswith("status=")}
+        held = {f"status={pr_review_title.STATUS}", f"status={pr_review_closing.MISSING}"}
+        self.assertEqual({f"status={status}", *held}, named, out)
+        self.assertIn("Drop the trailing period", out)
+        self.assertIn("#25 (from #45)", out)
+
+    def test_a_pending_timeout_prints_the_holds(self) -> None:
+        self.answer(self.hold_title_and_closing(payload([], pending=True)))
+        self.assert_holds_printed(30, "PENDING", ["wait", "7", "--timeout", "0"])
+
+    def test_an_answer_outside_a_review_prints_the_holds(self) -> None:
+        self.answer(self.hold_title_and_closing(payload([review(oid=OLD)], comments=[comment()])))
+        self.assert_holds_printed(40, "ANSWERED_OUTSIDE_REVIEW", ["wait", "7", "--timeout", "0"])
+
+    def test_a_request_that_records_nothing_prints_the_holds(self) -> None:
+        self.answer(self.hold_title_and_closing(payload([review(oid=OLD)])))
+        unchanged = request_state(events=("RRE_1",))
+        self.wire_bot("BOT_123", (unchanged, unchanged))
+        self.assert_holds_printed(40, "REQUEST_NOT_RECORDED", ["wait", "7"])
+
+    def test_a_quota_refusal_prints_the_holds(self) -> None:
+        """The exit that says to proceed on the other reviewers' coverage, the sharpest case."""
+        refused = payload([review(oid=OLD, body=QUOTA_REFUSED, at=EARLY)])
+        self.answer(self.hold_title_and_closing(refused))
+        self.wire_history([hist_review(7, QUOTA_REFUSED, at=EARLY)])
+        self.assert_holds_printed(41, "COPILOT_QUOTA_EXHAUSTED", ["wait", "7", "--timeout", "0"])
+
+    def test_a_head_awaiting_its_local_pass_prints_the_holds(self) -> None:
+        self.answer(self.hold_title_and_closing(into(payload([review(oid=OLD)]))))
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        self.assert_holds_printed(49, "AWAITING_LOCAL_PASS", ["wait", "7", "--timeout", "0"])
+
+    def test_a_checks_hold_prints_the_title_hold_beside_the_closing_hold(self) -> None:
+        self.answer(self.hold_title_and_closing(into(payload([]), base="main")))
+        with (
+            mock.patch.object(pr_review.side, "holds_for_checks", return_value=True),
+            mock.patch.object(pr_review.side, "await_green", return_value="FAILURE"),
+        ):
+            self.assert_holds_printed(40, "CHECKS_BEFORE_REVIEW", ["wait", "7", "--timeout", "0"])
 
 
 class TestCopilotHistoryReadings(GqlCase):
