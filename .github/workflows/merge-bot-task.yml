@@ -3,7 +3,7 @@ name: Merge bot task
 # The fleet merge-bot, hosted here once and reached by every repo through a thin pull_request_target caller pinned to a hub commit.
 # Merges in-repo bot PRs (Dependabot, the App's codegen and version-bump PRs) on opened/reopened, and disables auto-merge on a maintainer push.
 # Arms auto-merge where the base's rules require status checks, else waits for the head's checks and merges directly, per WORKFLOW.md D8.1.
-# Answers auto_merge_disabled on such a PR: re-arms once, or fails, since GitHub can disable auto-merge with every check green.
+# Answers auto_merge_disabled on such a PR: re-arms once on a base still requiring checks, or fails, since GitHub can disable auto-merge with every check green.
 # Deletes the head on closed when the caller sets delete-branch to true.
 # - Merge method by base: develop = squash, main = merge, since each base's ruleset allows only that form.
 # - App token, not GITHUB_TOKEN: fires downstream workflows on merge, and grants write on read-only Dependabot PRs.
@@ -404,6 +404,11 @@ jobs:
           fi
           echo "::warning::Auto-merge was disabled under the App, re-arming once the base settles: $reason"
           settle_base
+          read_api "the base branch rules" "" gh api --paginate "repos/$REPO/rules/branches/$BASE_REF" --jq '.[].type'
+          if ! grep -Fxq required_status_checks <<<"$out"; then
+            echo "::error::The $BASE_REF rules require no status checks, so auto-merge is not re-armed, since gh would merge without waiting for the head's checks: $reason"
+            exit 1
+          fi
           head=$(jq -r .headRefOid <<<"$pr")
           # Where every check is already green, gh merges at once rather than arming, so a refused merge ends here as a failed job.
           # The head pin keeps a push landing after the last read from being armed or merged in the bot's place.
@@ -416,6 +421,7 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           # The App that minted the arming token, which a caller's app-login input need not name.
           APP_BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
