@@ -91,7 +91,7 @@ jobs:
           client-id: ${{ secrets.CODEGEN_APP_CLIENT_ID }}
           private-key: ${{ secrets.CODEGEN_APP_PRIVATE_KEY }}
 
-      # Merge every tier, semver-major included: the head's checks are the gate, not the bump magnitude.
+      # Merge every tier, semver-major included: the required checks are the gate, not the bump magnitude.
       # The merge-app job aliases this step's script and env, so both jobs run one step.
       - name: Merge pull request step
         run: &merge-run |

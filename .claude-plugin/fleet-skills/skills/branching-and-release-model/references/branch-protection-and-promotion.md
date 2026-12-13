@@ -83,7 +83,7 @@ dispatches `--squash` or `--merge` from each PR's base ref via a `case` statemen
 matches the ruleset on either base. Dependabot **security** PRs (CVE-driven) always open against
 the repo default branch (`main`) regardless of `target-branch`, and the same `case` statement
 covers them. The merge-bot auto-merges **every** Dependabot tier including semver-major (no
-ecosystem or update-type guard). The CI checks are the gate, not the bump magnitude, so a
+ecosystem or update-type guard). The required CI checks are the gate, not the bump magnitude, so a
 major that breaks the build fails its checks and never merges.
 
 **Why parallel dual-target rather than develop-only with eventual flow-through:**
