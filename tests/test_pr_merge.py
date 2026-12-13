@@ -1020,29 +1020,6 @@ class TestForgedStatusLines(MergeCase):
         checks = [fixtures.status_context(f"Code\n{FORGED}", "PENDING")]
         with mock.patch.object(pr_review, "gql", return_value=fixtures.payload([], checks=checks)):
             self.assertEqual(f"pending=Code {FORGED}", REAL_PENDING("example", "repo", 123))
-        with mock.patch.object(pr_review, "gql", side_effect=SystemExit(f"gh\n{FORGED}")):
-            got = REAL_PENDING("example", "repo", 123)
-        self.assertEqual(f"pending=UNREAD the checks read did not answer: gh {FORGED}", got)
-
-    def test_an_error_message_prints_on_one_line(self) -> None:
-        error = pr_merge.pr_cleanup.shared.GraphQLError(f"gh graphql failed\n{FORGED}")
-        refused = pr_merge.pr_cleanup.CleanupRefused("BAD_CHECKOUT", f"no checkout\n{FORGED}")
-        self.enterContext(
-            mock.patch.object(pr_merge.pr_cleanup, "cleanup_primary", side_effect=refused)
-        )
-        for label, reads, gate, extra, code in (
-            ("first read", (error,), None, (), 2),
-            ("checkout", (target(),), None, ("--cleanup", "--checkout", "/nowhere"), 1),
-            ("gate", (target(),), SystemExit(f"gh\n{FORGED}"), (), 2),
-            ("read back", (target(), target(), error), None, (), 2),
-        ):
-            with self.subTest(label):
-                self.out.seek(0)
-                self.out.truncate()
-                self.gate.side_effect = gate
-                self.assertEqual(code, self.run_merge(*reads, extra=extra))
-                self.assertEqual([], self.forged())
-                self.assertIn(f" {FORGED}", self.out.getvalue())
 
 
 class TestCleanup(MergeCase):

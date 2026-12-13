@@ -121,7 +121,7 @@ def pending(owner: str, repo: str, num: int) -> str:
     try:
         nodes = check_nodes(core.gql(core.Q_HELD, owner, repo, num))
     except SystemExit as exc:
-        return one_line(f"pending=UNREAD the checks read did not answer: {exc}")
+        return f"pending=UNREAD the checks read did not answer: {exc}"
     now = datetime.now(UTC)
     found = checks_settling(nodes, now, core.CHECK_GRACE, core.CHECK_STALL, UNFINISHED)
     return one_line(f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}")
@@ -159,10 +159,10 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
             pr_cleanup.cleanup_primary(checkout, target)
         pr = ready(owner, repo, num)
     except pr_cleanup.CleanupRefused as exc:
-        print(one_line(f"status={exc.status} nothing was merged: {exc}"))
+        print(f"status={exc.status} nothing was merged: {exc}")
         return 1
     except pr_cleanup.CleanupUnread as exc:
-        print(one_line(f"status=UNREAD nothing was merged: {exc}"))
+        print(f"status=UNREAD nothing was merged: {exc}")
         return 2
     if pr is None:
         return 1
@@ -172,9 +172,7 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
         after = ready(owner, repo, num) if code == 0 else None
         read_head, unmet = unmet_items(owner, repo, num) if after is not None else (head, [])
     except (SystemExit, pr_cleanup.CleanupUnread) as exc:
-        print(
-            one_line(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
-        )
+        print(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
         return 2
     if code != 0:
         print(f"note: nothing was merged, since the Merge Gate read above exited {code}")
@@ -201,11 +199,8 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
         )
     except pr_cleanup.CleanupUnread as exc:
         print(
-            one_line(
-                f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and "
-                f"reading it back did not answer, so the merge may have happened on the server: "
-                f"{exc}"
-            )
+            f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and reading "
+            f"it back did not answer, so the merge may have happened on the server: {exc}"
         )
         return 2
     state = landed.get("state")

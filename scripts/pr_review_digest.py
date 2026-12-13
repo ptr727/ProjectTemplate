@@ -95,15 +95,9 @@ def state_fields(pr: dict) -> list[tuple[str, object]]:
 
 
 def one_line(line: str) -> str:
-    """`line` as it prints, or past its leading spaces collapsed to one line where it breaks one.
-
-    `pr_review_answers.route` reads a line opening on `status=` as a status line. A string from
-    GitHub or git can hold a line break, so printed raw it could open one and forge a route.
-    """
-    if line.splitlines() == [line]:
-        return line
-    text = line.lstrip(" ")
-    return line[: len(line) - len(text)] + " ".join(text.split())
+    """`line`, or past its indent on one line, so an API string's break opens no `status=` line."""
+    indent = line[: len(line) - len(line.lstrip(" "))]
+    return line if line.splitlines() == [line] else indent + " ".join(line.split())
 
 
 def header(fields: list[tuple[str, object]]) -> str:
