@@ -823,7 +823,7 @@ Then read each pull request it prints for its `Closes on promotion:` line. That 
 ask for. A commit it prints nothing for is a direct push. Read that commit's own message for its
 line instead. Also read the same places for a `Reopens on promotion:` line, which a change
 undoing a fix carries there per `GOVERNANCE.md` "Branching Model". Leave out each issue when the
-latest change in the range naming it uses such a line. A read that exits non-zero stops the
+latest change in the range naming it on either line uses such a line. A read that exits non-zero stops the
 assembly and is reported.
 
 **That line exists because the set has to be stated rather than inferred**, distinct from any

@@ -79,7 +79,7 @@ rather than guessing from the repo's contents.
   that line where a `Closes on promotion:` line would go. A rollback committed as an ordinary change
   is one. The line is required because a rollback often carries no revert marker for the range to
   show. The promotion body takes no closing keyword for an issue when the latest change naming it
-  uses that line. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
+  on either line uses that line. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
   promotion that already merged without it, or completed work with no promotion imminent. Closing by hand is
   not a repair for a botched promotion. Cite the squash SHA and re-read that commit before closing.
 - **A closing keyword fires inside a sentence that negates it.** GitHub matches the keyword and
