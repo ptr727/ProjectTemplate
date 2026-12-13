@@ -1167,7 +1167,11 @@ function Invoke-MsiToMsix {
         }
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
         # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
-        $code = Invoke-Winget -Arguments @('install', '--id', $script:Id, '--exact', '--source', 'winget', '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+        $installArguments = @('install', '--id', $script:Id, '--exact', '--source', 'winget')
+        # The offered version is pinned, so a version pin that limited the offer is not stepped over by an unversioned install.
+        if ($script:TargetVersion) { $installArguments += '--version', $script:TargetVersion }
+        $installArguments += '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent'
+        $code = Invoke-Winget -Arguments $installArguments
         if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
         $package = Get-MsixPackage
         if ($package -and $script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but the registered MSIX is still older than $($script:TargetVersion), so the MSI was left in place"; return }
@@ -1181,10 +1185,15 @@ function Invoke-MsiToMsix {
     if (-not $script:ProductCode) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its product code was not found"; return }
     Add-Step 'Waiting for the MSI PowerShell processes to exit'
     if (-not (Wait-PwshExit -Scope 'msi' -Seconds $script:WaitSeconds)) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its pwsh processes were still running after $($script:WaitSeconds) seconds"; return }
+    # The MSIX can stop working while the wait above runs, so it is probed again and the MSI stays unless it still starts.
+    if ((Get-MsixPowerShellVersion) -notmatch '^\d') { Set-Outcome 'partial' "the MSIX pwsh no longer starts, so the MSI was left in place"; return }
     Add-Step 'Removing the MSI'
     $code = Invoke-Winget -Arguments @('uninstall', '--product-code', $script:ProductCode, '--silent', '--disable-interactivity', '--accept-source-agreements')
     if ($code -ne 0) { Set-Outcome 'partial' "the MSIX $version works, and the MSI removal exited $(Format-Code -Code $code), so the MSI is still installed"; return }
-    Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version"
+    $aliasDirectory = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+    $onPath = @(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory
+    $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so bootstrap.ps1 and menu.ps1 will not find it until it is added" }
+    Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$note"
     Write-StaleSetting
 }
 
@@ -1193,9 +1202,18 @@ function Invoke-MsixToMsix {
     if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "pwsh processes were still running after $($script:WaitSeconds) seconds, and nothing was changed"; return }
     Add-Step 'Upgrading PowerShell'
     $code = Invoke-Winget -Arguments @('upgrade', '--id', $script:Id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
-    if ($code -ne 0) { Set-Outcome 'failed' "winget upgrade exited $(Format-Code -Code $code)"; return }
-    $script:State.version = Get-MsixPowerShellVersion
-    Set-Outcome 'upgraded' "PowerShell upgraded to $($script:State.version)"
+    if ($code -ne 0) {
+        $hint = if ((Format-Code -Code $code) -eq '0x8A150014') { ". winget cannot target the installed copy by id, usually because the new version uses a different install technology, so check: winget show --id $($script:Id)" } else { '' }
+        Set-Outcome 'failed' "winget upgrade exited $(Format-Code -Code $code)$hint"
+        return
+    }
+    $version = Get-MsixPowerShellVersion
+    # A zero exit with no working pwsh is not an upgrade to report as one.
+    if ($version -notmatch '^\d') { Set-Outcome 'partial' 'winget upgrade succeeded, but the MSIX pwsh did not start and report a version, so the result is unverified'; return }
+    $package = Get-MsixPackage
+    if ($script:TargetVersion -and -not ($package -and (Test-MsixCurrent -Package $package))) { Set-Outcome 'partial' "winget upgrade succeeded, but the registered MSIX is still older than $($script:TargetVersion), so the result is unverified"; return }
+    $script:State.version = $version
+    Set-Outcome 'upgraded' "PowerShell upgraded to $version"
 }
 
 function Invoke-HelperMain {
@@ -1227,7 +1245,14 @@ function Read-HelperOutcome {
     $path = Get-HelperLogPath
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     try {
-        return (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json)
+        $log = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+        # A log that parses but lacks a field or holds the wrong type would stop the report mid-way, so it is called unreadable.
+        $valid = $log -is [pscustomobject]
+        if ($valid) { foreach ($name in 'started', 'finished', 'outcome', 'detail', 'settings') { if (-not $log.PSObject.Properties[$name]) { $valid = $false } } }
+        $parsed = [datetime]::MinValue
+        if ($valid) { $valid = ($log.outcome -is [string]) -and ($log.detail -is [string]) -and ($log.started -is [datetime] -or ($log.started -is [string] -and [datetime]::TryParse($log.started, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed))) }
+        if (-not $valid) { throw 'unexpected shape' }
+        return $log
     } catch {
         return [pscustomobject]@{ outcome = 'unreadable'; detail = "the log at $path could not be read"; started = ''; finished = ''; version = ''; settings = @() }
     }
@@ -1281,14 +1306,20 @@ function Invoke-PowerShellHandoff {
 
 # Whether the helper that wrote a running log is still alive, by its process id.
 # A process that is a Windows PowerShell started no later than the log says is taken to be it, since an id can be reused.
+# Where the start time or the table cannot be read, it is taken to be alive.
 function Test-HelperAlive {
     param($ProcessId, [datetime]$Started)
     if ($null -eq $ProcessId) { return $false }
-    $process = Get-Process -Id ([int]$ProcessId) -ErrorAction SilentlyContinue
-    if (-not $process -or $process.ProcessName -ne 'powershell') { return $false }
-    # A start time that cannot be read, as for a process of another account, proves nothing, so it is not taken to be the helper.
-    if ($null -eq $process.StartTime) { return $false }
-    return ($process.StartTime -le $Started.AddMinutes(1))
+    # The process table is read as Get-ParentProcessName does, since the process object hides the start time of some processes from an unelevated run.
+    try {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$ProcessId)" -ErrorAction Stop
+    } catch {
+        # A table that cannot be read proves nothing, so the helper is taken to be alive and no second one is started.
+        return $true
+    }
+    if (-not $process -or $process.Name -ne 'powershell.exe') { return $false }
+    if ($null -eq $process.CreationDate) { return $true }
+    return ($process.CreationDate -le $Started.AddMinutes(1))
 }
 
 # Why a PowerShell row is not handed to the helper, or nothing where it can be.
@@ -1341,11 +1372,14 @@ function Start-PowerShellHelper {
         Write-Host "  [dry run] powershell.exe $($arguments -join ' ')"
         return 'planned'
     }
+    $helper = $null
     try {
         $helper = Write-HelperScript
         $arguments[$arguments.IndexOf('<helper>')] = "`"$helper`""
         Start-HelperProcess -Arguments $arguments
     } catch {
+        # No child exists to delete the copy, so it is deleted here.
+        if ($helper) { Remove-Item -LiteralPath $helper -Force -ErrorAction SilentlyContinue }
         warn "The PowerShell helper did not start: $($_.Exception.Message)"
         return 'failed'
     }
@@ -1564,7 +1598,12 @@ function Invoke-Upgrade {
             # After the upgrades, because an upgraded portable package is linked by winget itself where Developer Mode is on.
             Invoke-PackageRelink
         }
-        if ($script:MODE -in @('wsl', 'all')) { Invoke-WslUpdate }
+        if ($script:MODE -in @('wsl', 'all')) {
+            # The WSL action ends the run with exit where Docker has started since the first check, and exit runs finally with no catch.
+            # That refusal is a failure to carry on from and not an abort, so the flag is cleared first.
+            if ((Get-DockerProcess).Count -gt 0) { $aborted = $false }
+            Invoke-WslUpdate
+        }
 
         # After the packages rather than before, because a package move is what grows Path.
         Write-PathLengthWarning
