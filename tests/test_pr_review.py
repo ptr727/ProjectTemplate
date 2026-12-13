@@ -6329,6 +6329,29 @@ class TestCli(GqlCase):
             self.assertEqual(42, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(42, "COVERAGE_IS_PARTIAL")
 
+    def test_a_broken_rate_limit_sentence_prints_inside_the_quota_line(self) -> None:
+        """The sentence's pattern stops only at a line feed, so a carriage return reached the line."""
+        self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
+        self.wire_history([hist_review(7, ERROR_REFUSED)])
+        self.run_log(RATE_LIMIT_LOG.replace("12:00 AM", f"12:00 AM\r{FORGED}", 1))
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(41, self.cli(["wait", "7"]))
+        self.assert_no_forged_line(41, "COPILOT_QUOTA_EXHAUSTED")
+
+    def test_a_broken_skipped_check_name_prints_inside_the_grace_note(self) -> None:
+        """A SKIPPED CodeRabbit check is named in the note a released grace prints."""
+        done = {**check(started=real_ago(900)), "completedAt": real_ago(600)}
+        name = f"Review\n{FORGED}"
+        skipped = check(name=name, conclusion="SKIPPED", slug="coderabbitai", started=real_ago(900))
+        skipped["completedAt"] = real_ago(600)
+        self.answer(self.into(payload([review(oid=OLD)], checks=[done, skipped]), attest=True))
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
+        out = self.out.getvalue()
+        self.assertIn(f"(skipped, not a review: Review {FORGED})", out)
+        self.assertFalse([ln for ln in out.splitlines() if ln.startswith(FORGED)], out)
+
     def test_an_unread_run_log_keeps_the_quota_reading_and_says_so(self) -> None:
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])

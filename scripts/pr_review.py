@@ -717,7 +717,7 @@ def confirmed_quota(owner: str, repo: str, node: dict) -> str:
     cause = node_cause(owner, repo, node)
     if cause is None or cause[0] != "rate_limit":
         return ""
-    return cause[1] or "the run logged a rate limit and stated no reset time"
+    return one_line(cause[1]) or "the run logged a rate limit and stated no reset time"
 
 
 def transient_error(owner: str, repo: str, node: dict) -> str:
@@ -1801,7 +1801,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             )
             return 45
         if note := grace_note(final, checks, now):
-            print(note)
+            print(one_line(note))
         return 0
     # Every refusal and quota state is 41, the kind named by its status line.
     refusal = refusing_review(final)
