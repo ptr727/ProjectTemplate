@@ -102,7 +102,7 @@ directly to `develop`, and CI runs on the push as advisory feedback only. The ma
 into `develop` writes it in its body. The promotion reads a merged pull request's line from its
 body, never from its commits. The
 promotion pull request carrying the change takes a closing keyword in its body for each issue the
-line names. A rollback's line takes an issue back out, per "Branching Model". Its body takes no closing keyword for a change without that line. A PR still exists for a
+line names. Its body takes no closing keyword for a change without that line. A rollback's `Reopens on promotion:` line takes an issue back out, per "Branching Model". A PR still exists for a
 change worth reviewing, and the `main` promotion gate is unchanged. Release happens only by manual
 dispatch.
 
