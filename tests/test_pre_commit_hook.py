@@ -39,6 +39,7 @@ GATE = REPO / ".github" / "actions" / "prose-gate" / "prose_lint.py"
 
 COMMENT = "# The value is read once, since the second read can disagree.\n"
 WAIT_SECONDS = 120
+BOUND_SECONDS = 30
 IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
 
 
@@ -466,7 +467,9 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
 
     def test_a_step_ignoring_sigterm_is_killed_at_the_bound(self) -> None:
         """The trap's wait is bounded, so a step that ignores SIGTERM cannot hold the hook open."""
+        started = time.monotonic()
         status, stderr = self.interrupt_the_hook_alone(signal.SIGTERM, ignore_term=True)
+        self.assertLess(time.monotonic() - started, BOUND_SECONDS, "the trap waited out the step")
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-commit: interrupted by SIGTERM.", stderr)
         self.assertEqual([], list(self.tmp.iterdir()))
@@ -591,7 +594,9 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
         self.git("add", "scripts/local_review.py")
         self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "b")
         self.head = self.git("rev-parse", "HEAD").strip()
+        started = time.monotonic()
         status, stderr = self.interrupt(signal.SIGTERM, group=False)
+        self.assertLess(time.monotonic() - started, BOUND_SECONDS, "the trap waited out the engine")
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-push: interrupted by SIGTERM.", stderr)
 
