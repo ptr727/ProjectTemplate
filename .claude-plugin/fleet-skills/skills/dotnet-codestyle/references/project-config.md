@@ -3,12 +3,11 @@
 1. **Target framework and SDK line**: the repository's own line, .NET 10.0 for the fleet default (`<TargetFramework>net10.0</TargetFramework>`).
    The root `global.json` `sdk` block selects the same line (`"version": "10.0.100"`,
    `"rollForward": "latestFeature"`, `"allowPrerelease": false`). See `SKILL.md`'s "Central build
-   and package configuration". `LangVersion` stays unset in a project targeting one .NET TFM and
-   nothing else, so the C# version follows the TFM. A `netstandard` analyzer or source-generator
-   project, and a project targeting more than one framework, are the two exceptions. That section
-   says what each sets. The TFM, the `sdk` major, the devcontainer image tag, and an analyzer
-   project's fixed `LangVersion` move together. A multi-targeted project's moves with its lowest
-   .NET target framework. The line is the repository's own, so it may lead or lag the hub's
+   and package configuration". `LangVersion` stays unset, so the C# version follows the TFM. A
+   `netstandard` analyzer or source-generator project is the exception, and that section says what
+   it sets. A multi-targeted project leaves it unset too, and that section says how it suppresses
+   an analyzer whose fix its lowest target framework cannot compile. The TFM, the `sdk` major, the devcontainer image tag, and that project's fixed
+   `LangVersion` move together. The line is the repository's own, so it may lead or lag the hub's
    `global.json` baseline, and a resync never changes the repository's `sdk.version`. The hub's
    `setup-dotnet` steps install whatever line the repo's own `global.json` selects.
 2. **AOT compatibility**: `<IsAotCompatible>true</IsAotCompatible>` unconditionally, and
