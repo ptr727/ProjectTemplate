@@ -64,7 +64,7 @@ Two workflow models, set per repo by the registry `workflowModel` field. Most re
 promotions, and forward-only with no back-merges. That model has promotion traps worth knowing before the
 first one (never delete `develop`, resolve an EOL-only conflict by taking `develop`'s side).
 **GitHub's own "default branch" repository setting reads `main`, but `develop` is where work starts and where in-flight content lives.** So a worktree or clone that defaults to "the default branch" lands on `main`. It can silently miss content already merged to `develop` but not yet promoted. Branch from `develop`, on either workflow model, unless the task is explicitly about `main`-only content.
-Issue-closing keywords go only in a promotion pull request's body. A squash setting can copy a pull request's body into its commit. Then a keyword in a feature pull request's body closes its issue once the promotion reaches `main`. A direct-push commit message does the same. So neither carries a keyword. Where either names the issues it fixes, it uses the inert `Closes on promotion:` line. A keyword fires even inside a sentence that negates it.
+Issue-closing keywords go only in a promotion pull request's body. A squash setting can copy a pull request's body into its commit. Then a keyword in a feature pull request's body closes its issue once the promotion reaches `main`. A direct-push commit message does the same. So neither carries a keyword. Where either names the issues it fixes, it uses the inert `Closes on promotion:` line. A keyword fires even inside a sentence that negates it. A change that undoes a fix not yet on `main` names that fix's issues in one `Reopens on promotion:` line. It writes that line where a `Closes on promotion:` line would go. A rollback committed as an ordinary change is one. The line is required because a rollback often carries no revert marker for the range to show. The promotion body takes no closing keyword for an issue when the latest change naming it on either line uses that line.
 **Operational** repos differ substantially (direct-to-`develop`, advisory CI, dispatch-only
 release), covered as a delta rather than a separate model.
 
@@ -102,12 +102,7 @@ directly to `develop`, and CI runs on the push as advisory feedback only. The ma
 into `develop` writes it in its body. The promotion reads a merged pull request's line from its
 body, never from its commits. The
 promotion pull request carrying the change takes a closing keyword in its body for each issue the
-line names. Its body takes no closing keyword for a change without that line. A change that undoes a
-fix not yet on `main` names that fix's issues in one `Reopens on promotion:` line, written where a
-`Closes on promotion:` line would go. A rollback committed as an ordinary change is one. The line is
-required because a rollback often carries no revert marker for the range to show. The promotion body
-takes no closing keyword for an issue that line names. Where the range names one issue on both
-lines, the line of the latest change naming it decides. A PR still exists for a
+line names. Its body takes no closing keyword for a change without that line. A rollback's `Reopens on promotion:` line takes an issue back out, per "Branching Model". A PR still exists for a
 change worth reviewing, and the `main` promotion gate is unchanged. Release happens only by manual
 dispatch.
 

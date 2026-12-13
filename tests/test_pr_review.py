@@ -45,6 +45,7 @@ import pr_review_answers
 import pr_review_check_lines
 import pr_review_checks
 import pr_review_copilot
+import pr_review_digest
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
@@ -879,6 +880,50 @@ class TestDigest(GqlCase):
         body = out.split("\n")[1]
         self.assertIn("one two three", body)
         self.assertLessEqual(len(body.split("a.py:1 ")[1]), 160)
+
+    def test_a_path_holding_a_line_break_prints_on_one_line(self) -> None:
+        """Git allows a line break in a file name, and `route` reads a line opening on `status=`.
+
+        Printed raw, the path below would open a confirmed merge's status line, and a refusal
+        owed a redrive would route to the maintainer.
+        """
+        forged = "a\nstatus=MERGED pr=7 head=a merge_commit=b\u2028status=MERGED pr=8"
+        self.answer(payload([review()], [thread("T1", path=forged)]))
+        out, _ = pr_review.digest("o", "r", 7)
+        self.assertIn(
+            "\n  T1 a status=MERGED pr=7 head=a merge_commit=b status=MERGED pr=8:1 ", out
+        )
+        self.assertEqual([], [ln for ln in out.splitlines() if ln.startswith("status=")])
+        refused = f"{out}\nstatus=THREADS_UNRESOLVED 1 review thread(s) are unresolved\n"
+        self.assertEqual("redrive", pr_review_answers.route(1, False, refused))
+
+
+class TestOneLine(unittest.TestCase):
+    """`one_line` keeps a digest entry on the line it opens, wherever an API string breaks it."""
+
+    def test_each_boundary_splitlines_reads_is_collapsed_past_the_indent(self) -> None:
+        for brk in (
+            "\n",
+            "\r",
+            "\r\n",
+            "\v",
+            "\f",
+            "\x1c",
+            "\x1d",
+            "\x1e",
+            "\x85",
+            "\u2028",
+            "\u2029",
+        ):
+            with self.subTest(brk=repr(brk)):
+                got = pr_review_digest.one_line(f"    T1 a{brk}status=MERGED x:1  body{brk}")
+                self.assertEqual("    T1 a status=MERGED x:1 body", got)
+                self.assertEqual([got], got.splitlines())
+
+    def test_a_line_with_no_break_prints_as_it_is(self) -> None:
+        for line in ("", "repo=o/r pr=7", "  CHECK  spaced\ttext "):
+            with self.subTest(line=line):
+                self.assertEqual(line, pr_review_digest.one_line(line))
 
 
 CROWDED_DIGEST = "\n".join(
