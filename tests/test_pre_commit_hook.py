@@ -39,6 +39,7 @@ GATE = REPO / ".github" / "actions" / "prose-gate" / "prose_lint.py"
 
 COMMENT = "# The value is read once, since the second read can disagree.\n"
 WAIT_SECONDS = 120
+IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -370,10 +371,11 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
     A hook that exits 130 or 143 instead has not died by the signal, so a calling loop runs on.
     """
 
-    def block_last_step(self, ready: Path) -> None:
+    def block_last_step(self, ready: Path, ignore_term: bool = False) -> None:
         """Make the eol step, the one the hook starts in the background, mark itself and sleep."""
         (self.root / "scripts" / "repo_gate.py").write_text(
-            f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
+            (IGNORE_SIGTERM if ignore_term else "")
+            + f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
             encoding="utf-8",
         )
 
@@ -411,7 +413,9 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
             end_group(hook)
         return hook.returncode, stderr
 
-    def interrupt_the_hook_alone(self, sig: signal.Signals) -> tuple[int, str]:
+    def interrupt_the_hook_alone(
+        self, sig: signal.Signals, ignore_term: bool = False
+    ) -> tuple[int, str]:
         """Signal the hook's own process while its background step runs, as a `kill` of one PID does.
 
         The step takes no signal of its own here, so only the hook's trap can stop it. Under
@@ -420,7 +424,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         """
         ready = self.outside / "step-started"
         ready.unlink(missing_ok=True)
-        self.block_last_step(ready)
+        self.block_last_step(ready, ignore_term)
         hook = subprocess.Popen(
             ["sh", ".husky/pre-commit"],
             cwd=str(self.root),
@@ -460,6 +464,13 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
                 self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
                 self.assertEqual([], list(self.tmp.iterdir()))
 
+    def test_a_step_ignoring_sigterm_is_killed_at_the_bound(self) -> None:
+        """The trap's wait is bounded, so a step that ignores SIGTERM cannot hold the hook open."""
+        status, stderr = self.interrupt_the_hook_alone(signal.SIGTERM, ignore_term=True)
+        self.assertEqual(-signal.SIGTERM, status, stderr)
+        self.assertIn("pre-commit: interrupted by SIGTERM.", stderr)
+        self.assertEqual([], list(self.tmp.iterdir()))
+
 
 class TestTheSnippetDiffsAMergeAgainstBothParents(TestTheHookDiffsAMergeAgainstBothParents):
     hook = SNIPPET_HOOK
@@ -476,10 +487,11 @@ class TestTheSnippetRefusesWhenItsPathListFails(TestTheHookRefusesWhenItsPathLis
 class TestTheSnippetCleansUpWhenInterrupted(TestTheHookCleansUpWhenInterrupted):
     hook = SNIPPET_HOOK
 
-    def block_last_step(self, ready: Path) -> None:
+    def block_last_step(self, ready: Path, ignore_term: bool = False) -> None:
         """Make the helper block on the eol step, the one the snippet starts in the background."""
         (self.root / "hub_fetch_run.py").write_text(
-            f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
+            (IGNORE_SIGTERM if ignore_term else "")
+            + f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
             encoding="utf-8",
         )
 
@@ -570,6 +582,18 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
                     status, stderr = self.interrupt(sig, group)
                     self.assertEqual(-sig, status, stderr)
                     self.assertIn(f"pre-push: interrupted by {sig.name}.", stderr)
+
+    def test_an_engine_ignoring_sigterm_is_killed_at_the_bound(self) -> None:
+        """The trap's wait is bounded, so an engine that ignores SIGTERM cannot hold the hook open."""
+        engine = self.root / "scripts" / "local_review.py"
+        engine.write_text(IGNORE_SIGTERM + engine.read_text(encoding="utf-8"), encoding="utf-8")
+        identity = ("-c", "user.email=test@example.invalid", "-c", "user.name=Test")
+        self.git("add", "scripts/local_review.py")
+        self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "b")
+        self.head = self.git("rev-parse", "HEAD").strip()
+        status, stderr = self.interrupt(signal.SIGTERM, group=False)
+        self.assertEqual(-signal.SIGTERM, status, stderr)
+        self.assertIn("pre-push: interrupted by SIGTERM.", stderr)
 
 
 if __name__ == "__main__":

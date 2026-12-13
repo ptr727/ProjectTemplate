@@ -12,6 +12,14 @@ pids=()
 interrupted() {
     if [ "${#pids[@]}" -ne 0 ]; then
         kill "${pids[@]}" 2>/dev/null || :
+        local polls=0
+        while kill -0 "${pids[@]}" 2>/dev/null && [ "$polls" -lt 100 ]; do
+            sleep 0.1 || :
+            polls=$((polls + 1))
+        done
+        if kill -0 "${pids[@]}" 2>/dev/null; then
+            kill -s KILL "${pids[@]}" 2>/dev/null || :
+        fi
         wait "${pids[@]}" || :
     fi
     echo "pre-push: interrupted by SIG$1." >&2
