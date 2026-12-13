@@ -1202,7 +1202,7 @@ function Get-ProcessDetail {
             $command = [string]$entry.CommandLine
             $parentId = [int]$entry.ParentProcessId
             $owner = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $parentId" -ErrorAction Stop
-            $parent = if ($null -eq $started) { "pid $parentId" } elseif ($owner -and $owner.CreationDate -le $started) { "$([IO.Path]::GetFileNameWithoutExtension([string]$owner.Name)) (pid $parentId)" } else { "pid $parentId, which has exited" }
+            $parent = if ($owner -and $owner.CreationDate -le $started) { "$([IO.Path]::GetFileNameWithoutExtension([string]$owner.Name)) (pid $parentId)" } else { "pid $parentId, which has exited" }
         }
     } catch {
         Write-Verbose "The process table could not be read for pid ${Id}: $($_.Exception.Message)"
@@ -1276,6 +1276,10 @@ function Show-PwshBlocker {
 function Stop-PwshBlocker {
     param([object[]]$Blocker)
     foreach ($entry in $Blocker) {
+        if ($entry.Started -and (Get-ProcessDetail -Id $entry.Id).Started -ne $entry.Started) {
+            Write-Host "  pwsh $($entry.Id) is no longer the process listed, so it was not stopped."
+            continue
+        }
         try {
             Stop-Process -Id $entry.Id -Force -ErrorAction Stop
             Add-Step "Stopped pwsh $($entry.Id) at the operator's request"
@@ -1560,7 +1564,7 @@ function Show-HelperOutcome {
     if ($outcome.outcome -eq 'unreadable') {
         info $outcome.detail
     } elseif ($outcome.outcome -eq 'running' -or -not $outcome.finished) {
-        info 'It did not finish, so the move may be incomplete. It may still be waiting for PowerShell windows to close.'
+        info 'It did not finish, so the move may be incomplete. It may still be waiting for PowerShell processes to exit.'
     } else {
         info "$($outcome.outcome): $($outcome.detail)"
     }
@@ -1637,7 +1641,7 @@ function Get-HandoffRefusal {
     }
     $last = Read-HelperOutcome
     if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and (Test-HelperAlive -ProcessId $(if ($last.PSObject.Properties['pid']) { $last.pid }) -Started ([datetime]$last.started))) {
-        return "A helper started at $(([datetime]$last.started).ToString('s')) is still running, so another is not started. Close the PowerShell windows, answer any prompt in its window, or wait for it to end."
+        return "A helper started at $(([datetime]$last.started).ToString('s')) is still running, so another is not started. Close the PowerShell processes, answer any prompt in its window, or wait for it to end."
     }
     return $null
 }
