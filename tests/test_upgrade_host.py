@@ -45,6 +45,7 @@ FUNCTIONS = (
     "Test-LinkedPackageEntry",
     "Test-KeepFile",
     "Test-PackageLinked",
+    "Get-LinkTargetList",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
     "Start-PowerShellHelper",
@@ -156,12 +157,20 @@ function Get-FolderFile {
     if ($script:case.folders.ContainsKey($Path)) { return , @($script:case.folders[$Path]) }
     return $null
 }
-function Get-LinkTargetList {
+function Get-LinkEntryList {
     param([string]$Links)
     if ($script:case.linksUnreadable) { return $null }
-    $targets = @($script:case.links.Values)
-    if ($script:COMMANDS.Count -gt 0) { $targets += @($script:case.linksAfter.Values) }
-    return , $targets
+    $entries = @()
+    $sources = @($script:case.links)
+    if ($script:COMMANDS.Count -gt 0) { $sources += $script:case.linksAfter }
+    foreach ($source in $sources) {
+        foreach ($key in $source.Keys) {
+            # A key that is a full path belongs to the Links directory it names, and a bare key to every one.
+            if ($key.Contains('\') -and -not $key.StartsWith("$Links\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $entries += [pscustomobject]@{ Name = ($key -split '\\')[-1]; Target = $source[$key] }
+        }
+    }
+    return , $entries
 }
 $HELPERS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-PowerShellInstallKind') { function Get-PowerShellInstallKind { return $script:case.psKind } }
@@ -687,7 +696,7 @@ class TestPackageUpgrade(unittest.TestCase):
         ]
         found = drive(
             "holder",
-            real=["Get-PortableHolder"],
+            real=["Get-PortableHolder", "Get-LinkItemTarget"],
             holder_id="Vendor.Tool",
             environment=self.ENVIRONMENT,
             processes=processes,
@@ -718,7 +727,7 @@ class TestPackageUpgrade(unittest.TestCase):
                 self.skipTest("this host cannot create a symbolic link")
             found = drive(
                 "holder",
-                real=["Get-PortableHolder"],
+                real=["Get-PortableHolder", "Get-LinkItemTarget"],
                 holder_id="Vendor.Tool",
                 environment={"LOCALAPPDATA": str(local)},
                 processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
@@ -1259,7 +1268,7 @@ class TestPackageRelink(unittest.TestCase):
             script = (
                 f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
                 "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
-                "-and @('Get-FolderFile','Get-LinkTargetList','Get-DirectoryState') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                "-and @('Get-FolderFile','Get-LinkItemTarget','Get-LinkEntryList','Get-LinkTargetList','Get-DirectoryState') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
                 f"$f = Get-FolderFile -Path '{folder}'; $t = Get-LinkTargetList -Links '{links}';"
                 "[ordered]@{ files = $f; targets = $t } | ConvertTo-Json"
             )
@@ -1276,13 +1285,110 @@ class TestPackageRelink(unittest.TestCase):
             self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
             self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
 
-    def test_a_link_under_another_name_still_makes_the_entry_redundant(self) -> None:
-        plan = self.drive(
-            "plan",
-            folders={self.ONE: ["tool-windows-amd64.exe"]},
-            links={"tool.exe": f"{self.ONE}\\tool-windows-amd64.exe"},
-        )["plan"]
+    def test_a_link_under_another_name_does_not_make_the_entry_redundant(self) -> None:
+        folders = {self.ONE: ["tool-windows-amd64.exe"]}
+        other_name = {"tool.exe": f"{self.ONE}\\tool-windows-amd64.exe"}
+        plan = self.drive("plan", folders=folders, links=other_name)["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+        same_name = {"tool-windows-amd64.exe": f"{self.ONE}\\tool-windows-amd64.exe"}
+        plan = self.drive("plan", folders=folders, links=same_name)["plan"]
         self.assertEqual([entry for entry, _ in removed(plan, "User")], [self.ONE])
+
+    def test_a_machine_entry_needs_machine_links_and_a_user_link_never_justifies_it(self) -> None:
+        pf = "C:\\Program Files\\WinGet"
+        machine_folder = f"{pf}\\Packages\\Vendor.Mach_{SOURCE_SUFFIX}"
+        machine_links = f"{pf}\\Links"
+        user_folder = package_folder("Vendor.One")
+        directories = {
+            machine_folder: "present",
+            machine_links: "present",
+            LINKS: "present",
+            user_folder: "present",
+        }
+        # Each case holds the machine entry, the Links directory with the link.
+        # Then the other machine entry, the user half, and whether the entry goes.
+        cases: list[tuple[str, str, str, str, str, bool]] = [
+            ("user link", machine_folder, LINKS, machine_links, LINKS, False),
+            (
+                "machine links on the user half only",
+                machine_folder,
+                machine_links,
+                "",
+                machine_links,
+                False,
+            ),
+            ("machine links", machine_folder, machine_links, machine_links, "", True),
+            ("user package root", user_folder, LINKS, LINKS, "", False),
+        ]
+        for label, folder, link_dir, machine_extra, user, gone in cases:
+            with self.subTest(label=label):
+                plan = drive(
+                    "plan",
+                    machine=";".join(x for x in (folder, machine_extra) if x),
+                    user=user,
+                    directories=directories,
+                    environment=self.ENVIRONMENT,
+                    folders={folder: ["mach.exe"]},
+                    links={f"{link_dir}\\mach.exe": f"{folder}\\mach.exe"},
+                )["plan"]
+                self.assertEqual(
+                    [entry for entry, _ in removed(plan, "Machine")], [folder] if gone else []
+                )
+
+    def test_a_links_directory_named_by_a_stale_variable_is_not_counted_as_on_path(self) -> None:
+        for stored, expected in (
+            ({"TOOL_LINKS": "C:\\Elsewhere"}, []),
+            ({"TOOL_LINKS": LINKS}, [self.ONE]),
+        ):
+            with self.subTest(stored=stored):
+                plan = drive(
+                    "plan",
+                    user=f"{self.ONE};%TOOL_LINKS%",
+                    directories={self.ONE: "present", LINKS: "present"},
+                    environment={**self.ENVIRONMENT, "TOOL_LINKS": LINKS},
+                    stored_variables=stored,
+                    folders={self.ONE: ["one.exe"]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                )["plan"]
+                self.assertEqual([entry for entry, _ in removed(plan, "User")], expected)
+
+    def test_a_link_target_is_read_on_a_powershell_7_that_has_no_linktarget(self) -> None:
+        body = r"""
+        function Get-DirectoryState { param($Path) 'present' }
+        $script:items = @()
+        function Get-ChildItem { param($LiteralPath, [switch]$Force, $ErrorAction) $script:items }
+        $old = [pscustomobject]@{ Name = 'a.exe'; Target = @('C:\Pkg\a.exe', 'C:\Other\a.exe') }
+        $modern = [pscustomobject]@{ Name = 'b.exe'; LinkTarget = 'C:\Pkg\b.exe' }
+        $script:items = @($old, $modern)
+        $first = Get-LinkEntryList -Links 'C:\Links'
+        $names = @($first | ForEach-Object { "$($_.Name)=$($_.Target)" })
+        $unknown = [pscustomobject]@{ Name = 'c.exe'; Attributes = [IO.FileAttributes]::ReparsePoint }
+        $script:items = @($old, $unknown)
+        $second = Get-LinkEntryList -Links 'C:\Links'
+        $plain = [pscustomobject]@{ Name = 'notes.txt'; Attributes = [IO.FileAttributes]::Archive }
+        $script:items = @($old, $plain)
+        $third = (Get-LinkTargetList -Links 'C:\Links')
+        [ordered]@{ names = $names; unreadable = ($null -eq $second); targets = $third } | ConvertTo-Json
+        """
+        script = (
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
+            "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+            "-and @('Get-LinkItemTarget','Get-LinkEntryList','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+            + body
+        )
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = json.loads(result.stdout)
+        self.assertEqual(seen["names"], ["a.exe=C:\\Pkg\\a.exe", "b.exe=C:\\Pkg\\b.exe"])
+        self.assertTrue(seen["unreadable"])
+        self.assertEqual(seen["targets"], ["C:\\Pkg\\a.exe"])
 
     def test_a_folder_with_no_program_or_one_that_cannot_be_read_is_kept(self) -> None:
         plan = self.drive("plan", folders={self.ONE: ["readme.txt"]})["plan"]
@@ -1297,7 +1403,9 @@ class TestPackageRelink(unittest.TestCase):
         text = "\n".join(result["lines"])
         self.assertIn("Dev Mode  : on", text)
         self.assertIn(
-            "Re-link   : 2 portable package(s) on Path as a folder, which -Packages re-links", text
+            "Re-link   : 2 portable package(s) on Path as a folder with no link in WinGet\\Links, "
+            "which -Packages reinstalls, and a reinstall may still leave no link",
+            text,
         )
         self.assertIn(
             "Redundant : 1 Path entry whose programs all have a WinGet\\Links shortcut", text
@@ -1346,10 +1454,26 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn("-TargetVersion 7.7.1", line)
         self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
         self.assertIn(
-            "and any bootstrap or menu run that started it, close every PowerShell 7 window, including this one",
+            "Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one",
             text,
         )
         self.assertIn("Upgraded: 1  Vendor.Tool", text)
+
+    def test_an_msi_host_is_handed_off_only_for_an_offer_of_7_7_0_or_later(self) -> None:
+        for offered, handed in (("7.6.9", False), ("7.7", True), ("7.7.0", True), ("7.8.1", True)):
+            with self.subTest(offered=offered):
+                result = drive(
+                    "upgradeflow",
+                    upgradable=upgradable([row("Microsoft.PowerShell", "7.5.0", offered)]),
+                    ps_kind="msi",
+                    product_code=self.CODE,
+                )
+                self.assertEqual(len(result["helpers"]), 1 if handed else 0)
+                if not handed:
+                    text = "\n".join(result["lines"])
+                    self.assertIn("is left alone", text)
+                    self.assertIn("below 7.7.0", text)
+                    self.assertNotIn("Handing PowerShell to a helper", text)
 
     def test_an_msix_install_launches_the_helper_in_msix_mode_without_a_product_code(self) -> None:
         line = self.run_upgrade(ps_kind="msix")["helpers"][0]
@@ -1845,6 +1969,16 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertNotIn("uninstall", self.verbs(result))
         self.assertEqual(result["state"]["outcome"], "partial")
 
+    def test_the_msi_stays_where_the_last_probe_is_not_a_version_at_the_target(self) -> None:
+        for later in ("7.x", "7.6.0", "7.7.0"):
+            with self.subTest(later=later):
+                result = run_helper("pwsh", "MsiToMsix", msix_version_later=later)
+                self.assertNotIn("uninstall", self.verbs(result))
+                self.assertEqual(result["state"]["outcome"], "partial")
+        result = run_helper("pwsh", "MsiToMsix", msix_version_later="7.7.1")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+
     def test_a_failed_detached_upgrade_with_the_technology_code_carries_the_lookup_hint(
         self,
     ) -> None:
@@ -1873,7 +2007,10 @@ class TestPowerShellHelper(unittest.TestCase):
         self,
     ) -> None:
         result = run_helper(
-            "powershell.exe", "MsiToMsix", real_probe=shutil.which("powershell.exe")
+            "powershell.exe",
+            "MsiToMsix",
+            real_probe=shutil.which("powershell.exe"),
+            target_version="",
         )
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertTrue(result["state"]["version"].startswith("5."))

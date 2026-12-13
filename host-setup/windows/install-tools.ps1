@@ -1539,7 +1539,8 @@ function Enable-DeveloperMode {
         return
     }
     info 'Developer Mode is on'
-    $script:CHANGED += 'Developer Mode turned on'
+    # Listed with the packages, since it is a change this run made to the host.
+    $script:CHANGED += 'developer-mode off -> on'
 }
 
 # What Developer Mode being off costs, written once for every note about it.
