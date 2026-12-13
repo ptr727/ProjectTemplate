@@ -877,11 +877,12 @@ $UNKNOWN_REASON = 'winget cannot tell an upgrade from a reinstall for these, and
 
 # The packages named as held back, left alone, or failed, so one reading shows what an upgrade did and did not do.
 function Show-UpgradeSummary {
-    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @())
+    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @(), [string[]]$NotMoved = @())
     step 'Summary'
     $verb = if ($script:DRY_RUN) { 'Would upgrade' } else { 'Upgraded' }
     info "${verb}: $($Upgraded.Count)$(if ($Upgraded.Count -gt 0) { '  ' + ($Upgraded -join ', ') })"
     if ($HandedOff.Count -gt 0) { info "$(if ($script:DRY_RUN) { 'Would hand' } else { 'Will hand' }) to the PowerShell helper after the other actions: $($HandedOff -join ', ')" }
+    if ($NotMoved.Count -gt 0) { info "Not moved, see above: $($NotMoved -join ', ')" }
     info "Held back (in use): $($Held.Count)$(if ($Held.Count -gt 0) { '  ' + (($Held | ForEach-Object { $_.Id }) -join ', ') })"
     info "Left alone (unknown version, shortened id or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
     info "Failed: $($Failed.Count)"
@@ -929,8 +930,19 @@ function Invoke-PackageUpgrade {
 
     # The hand-off waits until every other action has ended.
     # The helper's wait begins when it starts, and its window asks for the windows to be closed.
-    foreach ($row in $handoff) { $script:PENDING_HANDOFF += $row }
-    $handedOff = @($handoff | ForEach-Object { $_.Id })
+    $handedOff = @()
+    $notMoved = @()
+    foreach ($row in $handoff) {
+        $refusal = Get-HandoffRefusal -Row $row
+        if ($refusal) {
+            step 'PowerShell is not handed to the helper'
+            info $refusal
+            $notMoved += $row.Id
+        } else {
+            $script:PENDING_HANDOFF += $row
+            $handedOff += $row.Id
+        }
+    }
 
     if ($held.Count -gt 0) {
         step "Held back, $($held.Count) portable package(s) running from their install"
@@ -967,7 +979,7 @@ function Invoke-PackageUpgrade {
     }
 
     $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) + @($upgradable.Truncated) | ForEach-Object { $_.Id })
-    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff
+    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff -NotMoved $notMoved
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
 
@@ -1034,7 +1046,10 @@ function Save-State {
     if (-not $script:LogPath) { return }
     $directory = Split-Path -Parent $script:LogPath
     if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
-    $script:State | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:LogPath -Encoding UTF8
+    # A complete copy is written beside the log and moved over it, so a reader never sees a half-written log.
+    $temporary = "$($script:LogPath).tmp"
+    $script:State | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $script:LogPath -Force
 }
 
 function Add-Step {
@@ -1142,11 +1157,17 @@ function Invoke-MsiToMsix {
     if ($package -and (Test-MsixCurrent -Package $package)) {
         Add-Step 'The MSIX build is already installed at the version winget offers, so only the MSI is left to remove'
     } else {
+        if ($package) {
+            # An older MSIX is replaced in place, and Windows will not replace files a running process holds.
+            Add-Step 'Waiting for the older MSIX PowerShell processes to exit'
+            if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "an older MSIX pwsh was still running after $($script:WaitSeconds) seconds, and the MSI was left untouched"; return }
+        }
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
         # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
         $code = Invoke-Winget -Arguments @('install', '--id', $script:Id, '--exact', '--source', 'winget', '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
         if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
         $package = Get-MsixPackage
+        if ($package -and $script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but the registered MSIX is still older than $($script:TargetVersion), so the MSI was left in place"; return }
     }
     if (-not $package) { Set-Outcome 'failed' 'winget reported success but no MSIX package is registered, so the MSI was left in place'; return }
     Add-Step 'Checking that the MSIX PowerShell starts'
@@ -1257,22 +1278,30 @@ function Invoke-PowerShellHandoff {
 
 # Hands the PowerShell upgrade to the helper, or says why it is not.
 # Under a dry run it prints the plan and starts nothing.
-function Start-PowerShellHelper {
+function Get-HandoffRefusal {
     param([Parameter(Mandatory)][hashtable]$Row)
     $kind = Get-PowerShellInstallKind
     if ($kind -eq 'other') {
-        info "$($Row.Id) is not moved, because this PowerShell was not installed by winget as an MSI or an MSIX. Upgrade it where it came from."
-        return 'skipped'
+        return "$($Row.Id) is not moved, because this PowerShell was not installed by winget as an MSI or an MSIX. Upgrade it where it came from."
     }
     if ($kind -eq 'msi' -and (Get-SessionUserMatch) -eq 'other') {
-        info "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
-        return 'skipped'
+        return "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
     }
     $last = Read-HelperOutcome
     if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and ([datetime]$last.started) -gt (Get-Date).AddSeconds(-2 * $script:HELPER_WAIT_SECONDS)) {
-        info "A helper started at $(([datetime]$last.started).ToString('s')) may still be waiting, so another is not started. Close the PowerShell windows, or wait for it to give up."
+        return "A helper started at $(([datetime]$last.started).ToString('s')) may still be waiting, so another is not started. Close the PowerShell windows, or wait for it to give up."
+    }
+    return $null
+}
+
+function Start-PowerShellHelper {
+    param([Parameter(Mandatory)][hashtable]$Row)
+    $refusal = Get-HandoffRefusal -Row $Row
+    if ($refusal) {
+        info $refusal
         return 'skipped'
     }
+    $kind = Get-PowerShellInstallKind
     $mode = if ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
     $productCode = if ($kind -eq 'msi') { Get-MsiProductCode } else { $null }
     $waitSeconds = $script:HELPER_WAIT_SECONDS
@@ -1507,18 +1536,21 @@ function Invoke-Upgrade {
 
     if (-not (confirm 'Upgrade this host?')) { die 'Declined' }
 
-    if ($script:MODE -in @('packages', 'all')) {
-        Show-HelperOutcome
-        Invoke-PackageUpgrade
-        # After the upgrades, because an upgraded portable package is linked by winget itself where Developer Mode is on.
-        Invoke-PackageRelink
+    try {
+        if ($script:MODE -in @('packages', 'all')) {
+            Show-HelperOutcome
+            Invoke-PackageUpgrade
+            # After the upgrades, because an upgraded portable package is linked by winget itself where Developer Mode is on.
+            Invoke-PackageRelink
+        }
+        if ($script:MODE -in @('wsl', 'all')) { Invoke-WslUpdate }
+
+        # After the packages rather than before, because a package move is what grows Path.
+        Write-PathLengthWarning
+    } finally {
+        # Last, and even when an action above failed, since the summary has already promised the hand-off.
+        Invoke-PowerShellHandoff
     }
-    if ($script:MODE -in @('wsl', 'all')) { Invoke-WslUpdate }
-
-    # After the packages rather than before, because a package move is what grows Path.
-    Write-PathLengthWarning
-
-    Invoke-PowerShellHandoff
 
     step 'Done'
 }

@@ -46,6 +46,8 @@ FUNCTIONS = (
     "Invoke-PackageRelink",
     "Start-PowerShellHelper",
     "Invoke-PowerShellHandoff",
+    "Get-HandoffRefusal",
+    "Invoke-Upgrade",
     "Show-HelperOutcome",
 )
 
@@ -181,6 +183,14 @@ function Start-HelperProcess {
 function Read-HelperOutcome { return $script:case.helperOutcome }
 $HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
+function Assert-DockerStopped { }
+function Invoke-WslUpdate { $script:LINES.Add('wsl update') }
+if ($case.action -eq 'upgrade') {
+    function Invoke-PackageRelink {
+        $script:LINES.Add('relink')
+        if ($script:case.relinkThrows) { throw 'DIE relink failed' }
+    }
+}
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -189,7 +199,7 @@ function Get-DockerProcess { , @() }
 foreach ($name in $case.environment.Keys) { Set-Item -LiteralPath "Env:\$name" -Value $case.environment[$name] }
 $ELEVATED = $case.elevated
 $DRY_RUN = $case.dryRun
-$MODE = 'cleanpath'
+$MODE = if ($case.mode) { $case.mode } else { 'cleanpath' }
 $outcome = 'ok'
 try {
     switch ($case.action) {
@@ -199,6 +209,7 @@ try {
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
         'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
+        'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
@@ -268,6 +279,8 @@ def drive(
         "helperFails": options.get("helper_fails", False),
         "helperOutcome": options.get("helper_outcome"),
         "registry": options.get("registry"),
+        "mode": options.get("mode", ""),
+        "relinkThrows": options.get("relink_throws", False),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -1408,6 +1421,28 @@ class TestPowerShellHandoff(unittest.TestCase):
         text = "\n".join(result["lines"])
         self.assertIn("was not installed by winget as an MSI or an MSIX", text)
         self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("Will hand to the PowerShell helper", text)
+        self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
+
+    def test_the_handoff_runs_after_the_relink_and_the_wsl_update_even_where_one_fails(
+        self,
+    ) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        for throws in (False, True):
+            with self.subTest(relink_throws=throws):
+                result = drive(
+                    "upgrade",
+                    upgradable=upgradable(rows),
+                    mode="all",
+                    ps_kind="msix",
+                    relink_throws=throws,
+                )
+                self.assertEqual(len(result["helpers"]), 1)
+                lines = result["lines"]
+                started = next(i for i, line in enumerate(lines) if "Handing PowerShell" in line)
+                self.assertLess(lines.index("relink"), started)
+                self.assertEqual("wsl update" in lines, not throws)
+                self.assertEqual(result["outcome"], "DIE relink failed" if throws else "ok")
 
     def test_a_helper_that_cannot_start_is_a_warning_and_asks_for_no_windows_to_close(self) -> None:
         result = self.run_upgrade(ps_kind="msix", helper_fails=True)
@@ -1612,11 +1647,19 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
 
-    def test_an_older_msix_that_is_already_installed_does_not_stand_in_for_the_new_one(
-        self,
-    ) -> None:
+    def test_an_older_msix_left_in_place_by_the_install_keeps_the_msi(self) -> None:
         result = run_helper("pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0")
-        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("still older", result["state"]["detail"])
+        self.assertEqual(result["probes"], ["msix"])
+
+    def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
+        result = run_helper(
+            "pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0", stuck=["msix"]
+        )
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
 
     def test_a_pwsh_whose_path_cannot_be_read_is_waited_for(self) -> None:
         for mode, verbs in (("MsiToMsix", ["install"]), ("MsixToMsix", [])):
