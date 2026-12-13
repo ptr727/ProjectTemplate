@@ -109,7 +109,9 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   `net11.0`), and such a project's fixed `LangVersion` moves with them. The line is the
   repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or
   lag the hub's baseline. Its move edits `global.json`, the TFM, its devcontainer image tag, and
-  any analyzer or multi-targeted project's fixed `LangVersion` together, in that repository alone.
+  any analyzer project's fixed `LangVersion` together, in that repository alone. A move that drops
+  a multi-targeted project's lowest .NET target framework also moves that project's fixed
+  `LangVersion`, per the paragraph on it below.
   It also edits the repository's local .NET tool manifest where a tool lags the line.
   An entry with `"rollForward": false` runs its tool only on a runtime the tool was built for. So
   a tool whose newest release ships no build for the repository's line fails on a host holding
@@ -138,11 +140,15 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   leading with another line fails the run. The project fixes `LangVersion` at its lowest target
   framework's C# version, per the paragraph below.
 
-  A restore-time target that installs the hooks runs once per target framework in such a project,
-  since `CollectPackageReferences` does. A target running `dotnet husky install` before `Restore`
-  and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once and can
-  collide on git's config lock. So its condition adds `And '$(TargetFramework)' == ''`, which runs
-  it once, in the outer restore.
+  A restore-time target that installs the hooks also runs once per target framework in such a
+  project, since `CollectPackageReferences` does. A target running `dotnet husky install` before
+  `Restore` and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once
+  and can collide on git's config lock. So its condition adds
+  `And ('$(TargetFrameworks)' == '' Or '$(TargetFramework)' == '')`. That runs it in the outer
+  build only, as often as a single-targeted project runs it. The condition holds in both shapes. So
+  it stays correct when a project drops to one target framework, and in a `Directory.Build.targets`
+  shared with single-targeted projects. `'$(TargetFramework)' == ''` alone is never true in a
+  single-targeted project, so there the install would silently stop running.
 
   A developer host now needs a release SDK on the repository's line, 10.0.x for the fleet default
   today. A host holding only another major, or only a 10.0 preview, fails with a clear error. It
@@ -153,7 +159,7 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   warning and in the report.
 
 **`LangVersion` is left unset** in every `.props` or `.targets` file the repo holds and every
-project targeting a .NET TFM. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
+project targeting one .NET TFM and nothing else. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
 anywhere to `latest`, `latestMajor`, or `preview`, and never set `EnablePreviewFeatures`, which
 reaches `preview` through the SDK. Those float with the installed SDK's compiler. A newer
 SDK then has IDE0028 suggest a syntax the older SDK cannot compile (CS8652), so no single source
@@ -162,18 +168,21 @@ analyzer or source-generator project is one exception to leaving it unset. Unset
 at C# 7.3, which `Nullable` `enable` refuses (CS8630). So it sets a fixed number in its own
 `.csproj`, the TFM's C# version (`14` beside `net10.0`), which does not float.
 
-A multi-targeted project is the other exception. Unset, `LangVersion` compiles one source text as
+A project targeting more than one framework is the other exception, a `netstandard` target among
+them included. Unset, `LangVersion` compiles one source text as
 each target framework's own C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. IDE0028 then
 asks the `net11.0` build for C# 15's collection form, such as
 `[with(StringComparer.OrdinalIgnoreCase)]`, which the C# 14 compile cannot parse. So no single
 source text passes the format gate on both builds. The multi-targeted `.csproj` therefore sets a
-fixed number, its lowest target framework's C# version (`14` beside `net10.0;net11.0`). Every
-build then compiles and is analyzed at that one version, and every analyzer stays enforced on
+fixed number, its lowest .NET target framework's C# version (`14` beside `net10.0;net11.0`). A
+`netstandard` target never sets the number, since its C# 7.3 fails `Nullable` `enable` (CS8630).
+So `netstandard2.0;net10.0` also takes `14`. Every build then compiles and is analyzed at that one version, and every analyzer stays enforced on
 every build. Never suppress the higher build's diagnostic instead, such as with a `NoWarn`
 conditioned on `TargetFramework`. A suppression covers only the rule it names, so the next
 analyzer suggesting the higher version's syntax needs another one. The number moves only when the
-lowest target framework is dropped. It then becomes the new lowest target framework's C# version,
-or is removed where one target framework remains, since a single-targeted project leaves it unset.
+lowest .NET target framework is dropped. It then becomes the new lowest .NET target framework's C#
+version. Where one .NET target framework remains and nothing else, it is removed instead, since
+a single-targeted project leaves it unset.
 That same change adopts what the analyzers ask for at the new version, such as IDE0028's newer
 collection form. It also removes any suppression the older version needed. So the code is written for
 the line it now builds on. `AnalysisLevel` stays
