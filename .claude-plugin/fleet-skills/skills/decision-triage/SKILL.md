@@ -255,7 +255,7 @@ A rule, a Skill, or a brief names a model tier, never a model. A model release i
 | --- | --- | --- | --- | --- |
 | Claude Code | `fable` | `opus` | `sonnet` | `haiku` |
 
-Each cell is the name that tool's subagent dispatch takes, which follows the latest model of its family. A dispatch on a tool with no row here, or on one that cannot name a model per subagent, names no model.
+Each cell is the name that tool's subagent dispatch takes, which follows the latest model of its family. A dispatch on a tool with no row here, or on one that cannot name a model per subagent, names no model. A worker dispatched that way inherits the session's tier, and that is acceptable. Dispatching is still preferred to doing the work inline, since it keeps the work's file context out of the seat holding the judgment. Where the tool lets an agent definition set a model, the session dispatches to one pinned to the tier the work calls for.
 
 - **A tier resolves only through this table.** A word such as "frontier", "strongest", or "most capable" never resolves to `highest`. The industry's "frontier model" is the opposite of what this tier means here. A session that cannot see this table names no model rather than guessing one.
 - **An orchestrating seat runs at `frontier`, or at `highest` where the maintainer chose that for the session, and names a tier on every dispatch.** It defaults a subagent to `frontier`, and picks `standard` or `bulk` deliberately for execution or mechanical work.
