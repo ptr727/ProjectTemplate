@@ -40,6 +40,7 @@ GATE = REPO / ".github" / "actions" / "prose-gate" / "prose_lint.py"
 COMMENT = "# The value is read once, since the second read can disagree.\n"
 WAIT_SECONDS = 120
 BOUND_SECONDS = 30
+PROMPT_SECONDS = 5
 IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
 
 
@@ -406,6 +407,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         )
         try:
             wait_until_started(hook, ready)
+            self.signalled_at = time.monotonic()
             self.assertNotEqual([], list(self.tmp.glob("tmp.*")), "the hook holds no list file")
             os.killpg(hook.pid, sig)
             _, stderr = hook.communicate(timeout=WAIT_SECONDS)
@@ -438,6 +440,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         )
         try:
             wait_until_started(hook, ready)
+            self.signalled_at = time.monotonic()
             os.kill(hook.pid, sig)
             _, stderr = hook.communicate(timeout=WAIT_SECONDS)
             assert_group_ended(hook.pid)
@@ -461,15 +464,21 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig.name):
                 status, stderr = self.interrupt_the_hook_alone(sig)
+                self.assertLess(
+                    time.monotonic() - self.signalled_at,
+                    PROMPT_SECONDS,
+                    "a step that stops waited out the bound",
+                )
                 self.assertEqual(-sig, status, stderr)
                 self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
                 self.assertEqual([], list(self.tmp.iterdir()))
 
     def test_a_step_ignoring_sigterm_is_killed_at_the_bound(self) -> None:
         """The trap's wait is bounded, so a step that ignores SIGTERM cannot hold the hook open."""
-        started = time.monotonic()
         status, stderr = self.interrupt_the_hook_alone(signal.SIGTERM, ignore_term=True)
-        self.assertLess(time.monotonic() - started, BOUND_SECONDS, "the trap waited out the step")
+        self.assertLess(
+            time.monotonic() - self.signalled_at, BOUND_SECONDS, "the trap waited out the step"
+        )
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-commit: interrupted by SIGTERM.", stderr)
         self.assertEqual([], list(self.tmp.iterdir()))
@@ -567,6 +576,7 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
             )
         try:
             wait_until_started(hook, self.ready)
+            self.signalled_at = time.monotonic()
             if group:
                 os.killpg(hook.pid, sig)
             else:
@@ -583,6 +593,11 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
                 with self.subTest(signal=sig.name, group=group):
                     self.ready.unlink(missing_ok=True)
                     status, stderr = self.interrupt(sig, group)
+                    self.assertLess(
+                        time.monotonic() - self.signalled_at,
+                        PROMPT_SECONDS,
+                        "an engine that stops waited out the bound",
+                    )
                     self.assertEqual(-sig, status, stderr)
                     self.assertIn(f"pre-push: interrupted by {sig.name}.", stderr)
 
@@ -594,9 +609,10 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
         self.git("add", "scripts/local_review.py")
         self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "b")
         self.head = self.git("rev-parse", "HEAD").strip()
-        started = time.monotonic()
         status, stderr = self.interrupt(signal.SIGTERM, group=False)
-        self.assertLess(time.monotonic() - started, BOUND_SECONDS, "the trap waited out the engine")
+        self.assertLess(
+            time.monotonic() - self.signalled_at, BOUND_SECONDS, "the trap waited out the engine"
+        )
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-push: interrupted by SIGTERM.", stderr)
 
