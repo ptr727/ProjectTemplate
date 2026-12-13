@@ -12,7 +12,7 @@ This repository uses the `<model>` model. The self-audit covers the `main` and `
 
 Fetch the hub and check out `main`. Check out `develop` instead while this repository's registry entry has not yet reached `main`. Fast-forward the checked-out branch with `git pull --ff-only`, since a fetch leaves an existing local branch where it was. Run `repo-config/configure.sh check "<owner>/<repo>" "<model>"` from that checkout. The command checks what `repo-config/configure.sh apply` writes, and the deployment environments the registry declares. It reports each ruleset's `bypass_actors` without asserting them, since who may bypass a ruleset is a human decision no payload declares. The token needs project access as well as admin on the repository, since the command reads the fleet project link through GraphQL.
 
-The result must be exactly two rulesets named `develop` and `main`. A missing ruleset or a divergent payload is a **defect**, and a duplicate or stray ruleset is a **drift finding**. Run `uv run --no-project --script spec/audit.py "<Repo>"` from the same checkout. Its `ruleset:` findings report a duplicate or stray ruleset.
+The result must be exactly two rulesets named `develop` and `main`. A missing ruleset or a divergent payload is a **defect**, and a duplicate or stray ruleset is a **drift finding**. The `spec/audit.py` run under Secrets below also reports a duplicate or stray ruleset, as a `ruleset:` finding.
 
 ## Secrets
 
