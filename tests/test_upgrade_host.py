@@ -2077,19 +2077,12 @@ function Test-MsiRegistered {
 }
 $STOPPED = New-Object System.Collections.ArrayList
 $READS = 0
-$TIMES = @{}
-function Get-ProcessStartTime {
-    param([int]$Id)
-    if (($script:STOPPED -contains $Id) -or ($script:case.exitedBeforeStop -and $script:TIMES.ContainsKey($Id))) { return [pscustomobject]@{ Found = $false; Started = $null } }
-    $started = if ($script:case.unreadableStart) { $null } else { [datetime]'2026-01-01T10:00:00' }
-    if ($script:case.reusedId -and $script:TIMES.ContainsKey($Id)) { $started = [datetime]'2026-01-01T11:00:00' }
-    $script:TIMES[$Id] = $true
-    return [pscustomobject]@{ Found = $true; Started = $started }
+if (-not $case.realDetail) {
+    function Get-ProcessDetail { param([int]$Id) [pscustomobject]@{ Started = [datetime]'2026-01-01T10:00:00'; Parent = [string]$script:case.parent; Command = [string]$script:case.command } }
 }
-function Get-ProcessOrigin { param([int]$Id) [pscustomobject]@{ Parent = [string]$script:case.parent; Command = [string]$script:case.command } }
 function Test-HelperInteractive { return [bool]$script:case.interactive }
 $KEYS = 0
-function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq 1) }
+function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq 2) }
 function Stop-Process {
     param([int]$Id, [switch]$Force, $ErrorAction)
     if ($script:case.stopFails) { throw 'Access is denied' }
@@ -2103,7 +2096,10 @@ if ($case.unreadablePath) {
         [void]$script:PROBES.Add($Scope)
         $script:READS++
         if ($script:case.stuckReads -and $script:READS -gt $script:case.stuckReads) { return }
-        if (@($script:case.stuck) -contains $Scope -and $script:STOPPED -notcontains 41) { [pscustomobject]@{ Id = 41 } }
+        if (@($script:case.stuck) -notcontains $Scope) { return }
+        if ($script:case.realDetail) { return [pscustomobject]@{ Id = $PID } }
+        if ($script:STOPPED -notcontains 41) { [pscustomobject]@{ Id = 41 } }
+        if ($script:case.newcomerAfter -and $script:READS -gt $script:case.newcomerAfter -and $script:STOPPED -notcontains 42) { [pscustomobject]@{ Id = 42 } }
     }
 }
 $SLEEPS = 0
@@ -2148,9 +2144,8 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "interactive": options.get("interactive", False),
         "stopKey": options.get("stop_key", False),
         "stopFails": options.get("stop_fails", False),
-        "reusedId": options.get("reused_id", False),
-        "unreadableStart": options.get("unreadable_start", False),
-        "exitedBeforeStop": options.get("exited_before_stop", False),
+        "newcomerAfter": options.get("newcomer_after", 0),
+        "realDetail": options.get("real_detail", False),
         "parent": options.get("parent", "herdr (pid 40)"),
         "command": options.get("command", "pwsh -NoLogo"),
     }
@@ -2447,34 +2442,65 @@ class TestPowerShellHelper(unittest.TestCase):
             "FinishMsiMove",
             preinstalled=True,
             stuck=["msi"],
+            stuck_reads=3,
+            wait_seconds=60,
             interactive=True,
-            wait_seconds=0,
+        )
+        self.assertIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    def test_a_y_pressed_before_the_list_changed_is_dropped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            newcomer_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
         )
         self.assertEqual(result["stopped"], [])
-        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 42,", result["shown"])
 
-    def test_a_process_that_cannot_be_proven_the_listed_one_is_not_stopped(self) -> None:
-        cases = {
-            "reused id": ({"reused_id": True}, "now names a different process"),
-            "unreadable start": ({"unreadable_start": True}, "start time could not be read"),
-            "already exited": ({"exited_before_stop": True}, "has already exited"),
-            "stop refused": ({"stop_fails": True}, "could not be stopped: Access is denied"),
-        }
-        for label, (options, text) in cases.items():
-            with self.subTest(label=label):
+    def test_a_stop_that_fails_is_reported_and_the_wait_goes_on(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            stop_fails=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 could not be stopped: Access is denied", result["shown"])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs the Windows process table"
+    )
+    def test_the_process_table_names_the_start_time_and_parent(self) -> None:
+        for shell in ("pwsh", "powershell.exe"):
+            with self.subTest(shell=shell):
                 result = run_helper(
-                    "pwsh",
+                    shell,
                     "FinishMsiMove",
                     preinstalled=True,
                     stuck=["msi"],
-                    stuck_reads=4,
+                    stuck_reads=1,
                     wait_seconds=60,
-                    interactive=True,
-                    stop_key=True,
-                    **options,
+                    real_detail=True,
                 )
-                self.assertEqual(result["stopped"], [])
-                self.assertIn(text, result["shown"])
+                self.assertRegex(
+                    result["shown"],
+                    r"pwsh \d+, started \d\d:\d\d:\d\d, by python[\w.]* \(pid \d+\): ",
+                )
 
     def test_an_unknown_product_code_installs_the_msix_and_keeps_the_msi(self) -> None:
         result = run_helper("pwsh", "MsiToMsix", product_code="")

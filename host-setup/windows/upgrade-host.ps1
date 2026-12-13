@@ -1187,33 +1187,27 @@ function Get-PwshProcess {
     }
 }
 
-# Whether a process with this id runs, and when it started, where Started is null if the start time cannot be read.
-function Get-ProcessStartTime {
+# When a process started, the process that started it, and the command line it runs, each null or empty where it cannot be read.
+# The process table is read rather than the process object, which hides an elevated process's start time from an unelevated run.
+# A parent that started after its child holds a process id reused since, the test Get-ParentProcessName makes, so it is not named.
+function Get-ProcessDetail {
     param([int]$Id)
-    $process = Get-Process -Id $Id -ErrorAction SilentlyContinue
-    if (-not $process) { return [pscustomobject]@{ Found = $false; Started = $null } }
     $started = $null
-    try { $started = [datetime]$process.StartTime } catch { $started = $null }
-    return [pscustomobject]@{ Found = $true; Started = $started }
-}
-
-# The process that started this one and the command line it runs, each empty where it cannot be read.
-function Get-ProcessOrigin {
-    param([int]$Id)
     $parent = ''
     $command = ''
     try {
         $entry = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $Id" -ErrorAction Stop
         if ($entry) {
+            $started = $entry.CreationDate
             $command = [string]$entry.CommandLine
             $parentId = [int]$entry.ParentProcessId
-            $owner = Get-Process -Id $parentId -ErrorAction SilentlyContinue
-            $parent = if ($owner) { "$($owner.ProcessName) (pid $parentId)" } else { "pid $parentId, which has exited" }
+            $owner = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $parentId" -ErrorAction Stop
+            $parent = if ($null -eq $started) { "pid $parentId" } elseif ($owner -and $owner.CreationDate -le $started) { "$([IO.Path]::GetFileNameWithoutExtension([string]$owner.Name)) (pid $parentId)" } else { "pid $parentId, which has exited" }
         }
     } catch {
-        $parent = ''
+        Write-Verbose "The process table could not be read for pid ${Id}: $($_.Exception.Message)"
     }
-    return [pscustomobject]@{ Parent = $parent; Command = $command }
+    return [pscustomobject]@{ Started = $started; Parent = $parent; Command = $command }
 }
 
 # Each process the wait is blocked on, with what an operator needs to find it, since one with no window cannot be closed as a window.
@@ -1221,9 +1215,15 @@ function Get-PwshBlocker {
     param([string]$Scope)
     foreach ($process in @(Get-PwshProcess -Scope $Scope)) {
         $id = [int]$process.Id
-        $origin = Get-ProcessOrigin -Id $id
-        [pscustomobject]@{ Id = $id; Started = (Get-ProcessStartTime -Id $id).Started; Parent = $origin.Parent; Command = $origin.Command }
+        $detail = Get-ProcessDetail -Id $id
+        [pscustomobject]@{ Id = $id; Started = $detail.Started; Parent = $detail.Parent; Command = $detail.Command }
     }
+}
+
+# What names the listed processes, where a start time tells a reused process id apart from the process that was shown.
+function Get-BlockerKey {
+    param([object[]]$Blocker)
+    return (@($Blocker | ForEach-Object { if ($_.Started) { "$($_.Id)@$($_.Started.Ticks)" } else { "$($_.Id)@unknown" } } | Sort-Object) -join ',')
 }
 
 function Format-PwshBlocker {
@@ -1277,14 +1277,9 @@ function Show-PwshBlocker {
     }
 }
 
-# Stops each listed process the operator chose to stop, where its start time proves the id still names the process that was listed.
 function Stop-PwshBlocker {
     param([object[]]$Blocker)
     foreach ($entry in $Blocker) {
-        $now = Get-ProcessStartTime -Id $entry.Id
-        if (-not $now.Found) { Write-Host "  pwsh $($entry.Id) has already exited."; continue }
-        if ($null -eq $entry.Started -or $null -eq $now.Started) { Write-Host "  pwsh $($entry.Id) was not stopped, because its start time could not be read and a reused process id could not be told apart. Close it yourself."; continue }
-        if ($now.Started -ne $entry.Started) { Write-Host "  pwsh $($entry.Id) was not stopped, because that id now names a different process."; continue }
         try {
             Stop-Process -Id $entry.Id -Force -ErrorAction Stop
             Add-Step "Stopped pwsh $($entry.Id) at the operator's request"
@@ -1305,12 +1300,14 @@ function Wait-PwshExit {
         $script:Blockers = $blockers
         if ($blockers.Count -eq 0) { return $true }
         if ((Get-Date) -ge $deadline) { return $false }
-        # The list is shown again only when it changes, so a long wait does not scroll it away.
-        $key = (@($blockers | ForEach-Object { $_.Id } | Sort-Object) -join ',')
-        if ($key -ne $shown) { Show-PwshBlocker -Blocker $blockers -Offer:$offer -Deadline $deadline; $shown = $key }
-        if ($offer -and (Read-StopRequest)) {
+        $key = Get-BlockerKey -Blocker $blockers
+        if ($key -ne $shown) {
+            # A changed list is shown again, and a Y pressed before it was shown is dropped, so Y only ever stops what is on screen.
+            Show-PwshBlocker -Blocker $blockers -Offer:$offer -Deadline $deadline
+            $shown = $key
+            if ($offer) { [void](Read-StopRequest) }
+        } elseif ($offer -and (Read-StopRequest)) {
             Stop-PwshBlocker -Blocker $blockers
-            $shown = ''
         }
         Start-Sleep -Seconds 3
     }
@@ -1326,7 +1323,7 @@ function Invoke-Winget {
 # Removes the MSI through msiexec, the uninstall Windows registered for it, and returns msiexec's exit code.
 # winget uninstall --product-code finds no package once winget correlates the MSI to the MSIX's id, and exits 0x8A150014.
 # /passive lets Windows Installer raise the administrator prompt, where /qn would fail without one.
-# The product code goes in as one unquoted argument, since msiexec reads a quoted code as an unknown product.
+# The product code goes in as one argument with no quotes of its own, since msiexec reads a single-quoted code as an unknown product.
 # Restart Manager is turned off, so Windows Installer never closes a process the helper did not list and the operator did not stop.
 # A file still in use is then replaced at the next restart, and msiexec exits 3010.
 function Get-MsiUninstallArgument {
@@ -1352,8 +1349,8 @@ function Get-MsiexecReason {
     param([int]$Code)
     switch ($Code) {
         0 { return 'msiexec exited 0 but the MSI is still registered' }
-        1602 { return 'the removal was cancelled, or its administrator prompt was declined, so run host-upgrade again to retry' }
-        1618 { return 'another installation was running, so run host-upgrade again once it finishes' }
+        1602 { return 'the removal was cancelled, or its administrator prompt was declined, so run upgrade-host.ps1 again to retry' }
+        1618 { return 'another installation was running, so run upgrade-host.ps1 again once it finishes' }
         default { return "msiexec exited $Code" }
     }
 }
