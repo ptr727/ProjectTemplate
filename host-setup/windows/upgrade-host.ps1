@@ -1391,14 +1391,14 @@ function Start-PowerShellHelper {
 
 # --- Re-linking ---
 
-# Whether Developer Mode is on, as true or false, and null where the value could not be read.
-# A missing value is off.
-# With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
-# Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
 # The registry key and value that turn Developer Mode on, the same pair install-tools.ps1 writes.
 $DEVELOPER_MODE_KEY = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
 $DEVELOPER_MODE_VALUE = 'AllowDevelopmentWithoutDevLicense'
 
+# Whether Developer Mode is on, as true or false, and null where the value could not be read.
+# A missing value is off.
+# With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
+# Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
 function Get-DeveloperMode {
     try {
         $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:DEVELOPER_MODE_KEY.Substring(5))
