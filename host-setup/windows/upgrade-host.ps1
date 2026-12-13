@@ -1164,7 +1164,9 @@ function Find-StaleSetting {
     )
     foreach ($file in $candidates) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        if (Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet -ErrorAction SilentlyContinue) { $file }
+        $readError = $null
+        $named = Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet -ErrorAction SilentlyContinue -ErrorVariable readError
+        if ($readError) { "$file (could not be read, so it was not checked)" } elseif ($named) { $file }
     }
 }
 
@@ -1173,7 +1175,7 @@ function Write-StaleSetting {
     $script:State.settings = $files
     Save-State
     if ($files.Count -eq 0) { return }
-    Write-Host 'These settings files still name the MSI install under Program Files. They are listed only, and nothing was changed:'
+    Write-Host 'These settings files still name the MSI install under Program Files, or could not be read to check. They are listed only, and nothing was changed:'
     foreach ($file in $files) { Write-Host "  $file" }
 }
 

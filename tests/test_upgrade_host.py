@@ -1761,14 +1761,15 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
-        if options.get("unreadable_setting"):
+        if options.get("setting"):
             profile = Path(directory, "profile")
             setting = Path(profile, "Code", "User", "settings.json")
             setting.parent.mkdir(parents=True)
             setting.write_text(
                 '{"path": "C:\\\\Program Files\\\\PowerShell\\\\7"}', encoding="utf-8"
             )
-            setting.chmod(0)
+            if options["setting"] == "unreadable":
+                setting.chmod(0)
             case["settingsDirectory"] = str(profile)
         if options.get("real_probe"):
             alias = Path(directory, "alias", "Microsoft", "WindowsApps")
@@ -1842,9 +1843,21 @@ class TestPowerShellHelper(unittest.TestCase):
         os.name == "nt" or RUNNING_AS_ROOT, "needs a file mode that denies this user a read"
     )
     def test_an_unreadable_settings_file_leaves_a_finished_move_reported_as_moved(self) -> None:
-        result = run_helper("pwsh", "MsiToMsix", unreadable_setting=True)
+        result = run_helper("pwsh", "MsiToMsix", setting="unreadable")
         self.assertEqual(result["state"]["outcome"], "moved", result["state"])
-        self.assertEqual(result["state"]["settings"], [])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(
+            settings[0].endswith("settings.json (could not be read, so it was not checked)"),
+            settings,
+        )
+
+    def test_a_settings_file_naming_the_msi_is_listed_after_a_move(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", setting="readable")
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(settings[0].endswith("settings.json"), settings)
 
     def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
         result = run_helper("pwsh", "MsiToMsix")
