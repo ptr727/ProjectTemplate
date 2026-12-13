@@ -1206,7 +1206,8 @@ function Invoke-MsiToMsix {
     # The MSIX can stop working while the wait above runs, so it is probed again and the MSI stays unless it still starts.
     $recheck = Get-MsixPowerShellVersion
     if ($recheck -notmatch '^\d') { Set-Outcome 'partial' "the MSIX pwsh no longer starts, so the MSI was left in place"; return }
-    # The probe has to parse and reach the offered version, since a pwsh that starts at an older or odd version is not the one the MSI is traded for.
+    # The probe has to parse and reach the offered version.
+    # A pwsh that starts at an older or odd version is not the one the MSI is traded for.
     $parsed = ConvertTo-FullVersion -Text $recheck
     if ($null -eq $parsed) { Set-Outcome 'partial' "the MSIX pwsh reported '$recheck', which is not a version, so the MSI was left in place"; return }
     $wanted = ConvertTo-FullVersion -Text $script:TargetVersion
