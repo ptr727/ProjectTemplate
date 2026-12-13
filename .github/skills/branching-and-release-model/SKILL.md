@@ -75,11 +75,11 @@ rather than guessing from the repo's contents.
   where it names them, in the inert `Closes on promotion: #N, #M` line. The promotion PR's body
   carries one closing keyword per issue those lines name. In an operational repository that line
   is required, as "Operational repositories (the complete delta)" below sets. A change that undoes
-  a fix not yet on `main` names that fix's issues in one `Reopens on promotion:` line, written
-  where a `Closes on promotion:` line would go. A rollback committed as an ordinary change is one.
-  The line is required because a rollback often carries no revert marker for the range to show.
-  The promotion body takes no closing keyword for an issue that line names, unless a later change
-  names it on a `Closes on promotion:` line. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
+  a fix not yet on `main` names that fix's issues in one `Reopens on promotion:` line. It writes
+  that line where a `Closes on promotion:` line would go. A rollback committed as an ordinary change
+  is one. The line is required because a rollback often carries no revert marker for the range to
+  show. The promotion body takes no closing keyword for an issue when the latest change naming it
+  uses that line. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
   promotion that already merged without it, or completed work with no promotion imminent. Closing by hand is
   not a repair for a botched promotion. Cite the squash SHA and re-read that commit before closing.
 - **A closing keyword fires inside a sentence that negates it.** GitHub matches the keyword and
