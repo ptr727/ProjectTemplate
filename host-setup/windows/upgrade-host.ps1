@@ -295,9 +295,8 @@ function Get-PortableHolder {
 # So the shim is followed to the executable it names.
         if ($path -match '\\WinGet\\Links\\') {
             $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-            # LinkTarget is read only where the host's PowerShell has it, which is 7.2 and later.
-            $target = if ($item -and $item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $item.ResolveLinkTarget($true) }
-            if ($target) { $path = $target.FullName }
+            $target = if ($item) { Get-LinkItemTarget -Item $item }
+            if ($target) { $path = $target }
         }
         foreach ($prefix in $prefixes) {
             if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -576,10 +575,10 @@ $PATH_KEPT_REASON = @{
 function Get-PackageLocation {
     $locations = @()
     $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
-    if ($local) { $locations += @{ Packages = "$local\Microsoft\WinGet\Packages"; Links = "$local\Microsoft\WinGet\Links" } }
+    if ($local) { $locations += @{ Packages = "$local\Microsoft\WinGet\Packages"; Links = "$local\Microsoft\WinGet\Links"; Scope = 'user' } }
     foreach ($name in 'ProgramFiles', 'ProgramFiles(x86)') {
         $root = [Environment]::GetEnvironmentVariable($name)
-        if ($root) { $locations += @{ Packages = "$root\WinGet\Packages"; Links = "$root\WinGet\Links" } }
+        if ($root) { $locations += @{ Packages = "$root\WinGet\Packages"; Links = "$root\WinGet\Links"; Scope = 'machine' } }
     }
     return , $locations
 }
@@ -613,11 +612,15 @@ function Test-KeepFile {
 # A tool that loads DLLs from its own folder may still need it on Path.
 # A directory that could not be read is kept, since a state that could not be read is never reported as an absence.
 # The paired Links directory has to be on Path too, since otherwise the folder is the only route to its commands.
+# A machine entry is judged only against the machine Links directory, since other accounts read the machine Path and never see a user's links.
+# Each program needs a link of its own file name that leads to it.
+# Otherwise a script naming the program by that name finds nothing to run.
 function Test-LinkedPackageEntry {
-    param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @())
+    param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @(), [string]$Scope = 'User')
     $folder = $Target.TrimEnd('\')
     foreach ($location in (Get-PackageLocation)) {
         if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($Scope -eq 'Machine' -and $location.Scope -ne 'machine') { continue }
         $files = Get-FolderFile -Path $folder
         if ($null -eq $files) { return $false }
         # A command winget does not link, such as a script, would stop resolving once the folder left Path.
@@ -626,11 +629,10 @@ function Test-LinkedPackageEntry {
         if ($programs.Count -eq 0) { return $false }
         $linksKey = Get-PathEntryKey -Target $location.Links
         if (@($PathTarget | Where-Object { (Get-PathEntryKey -Target $_) -ieq $linksKey }).Count -eq 0) { return $false }
-        # A link is named by its command alias, which need not be the program's own name, so a link is matched by where it leads.
-        $targets = Get-LinkTargetList -Links $location.Links
-        if ($null -eq $targets) { return $false }
+        $links = Get-LinkEntryList -Links $location.Links
+        if ($null -eq $links) { return $false }
         foreach ($program in $programs) {
-            if (@($targets | Where-Object { $_ -ieq "$folder\$program" }).Count -eq 0) { return $false }
+            if (@($links | Where-Object { $_.Name -ieq $program -and $_.Target -ieq "$folder\$program" }).Count -eq 0) { return $false }
         }
         return $true
     }
@@ -646,9 +648,15 @@ function Get-PathCleanup {
     param([AllowEmptyString()][string]$Machine, [AllowEmptyString()][string]$User)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     # Every entry of both halves as a directory, read once, for the check that a Links directory is itself on Path.
-    $pathTargets = @(foreach ($half in $Machine, $User) {
-            if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim()) { Get-PathEntryTarget -Entry $each } } }
-        })
+    # An entry whose variable changed since this terminal started is left out.
+    # Its old expansion could name a Links directory that the stored value no longer does.
+    # A machine entry is judged against the machine half alone, since other accounts never read the user half.
+    $halfTargets = @{}
+    foreach ($name in 'Machine', 'User') {
+        $half = if ($name -eq 'Machine') { $Machine } else { $User }
+        $halfTargets[$name] = @(if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim() -and -not (Test-StaleVariable -Entry $each)) { Get-PathEntryTarget -Entry $each } } })
+    }
+    $pathTargets = @($halfTargets.Machine) + @($halfTargets.User)
     $plan = [ordered]@{}
     foreach ($scope in 'Machine', 'User') {
         $raw = if ($scope -eq 'Machine') { $Machine } else { $User }
@@ -683,7 +691,7 @@ function Get-PathCleanup {
                 continue
             }
             # Judged only for an entry that is there, since the checks above own a missing one.
-            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $pathTargets)) {
+            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $(if ($scope -eq 'Machine') { $halfTargets.Machine } else { $pathTargets }) -Scope $scope)) {
                 $removed.Add(@{ Entry = $entry; Reason = $script:PATH_REDUNDANT_REASON })
                 continue
             }
@@ -849,7 +857,7 @@ function Show-Status {
     $relink = @($candidates | Where-Object { $_.Linked -eq $false })
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
-    if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages re-links once Developer Mode is on' } elseif ($relink.Count -gt 0) { ', which -Packages re-links' })" }
+    if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link' } elseif ($relink.Count -gt 0) { ', which -Packages reinstalls, and a reinstall may still leave no link' })" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
@@ -1134,6 +1142,13 @@ function Get-MsixPowerShellVersion {
     }
 }
 
+# A version text as four parts, so 7.7.1 and 7.7.1.0 compare equal, or nothing where it does not parse.
+function ConvertTo-FullVersion {
+    param([string]$Text)
+    try { $v = [version](($Text -split '[-+]')[0]) } catch { return $null }
+    return New-Object version $v.Major, $v.Minor, ([Math]::Max($v.Build, 0)), ([Math]::Max($v.Revision, 0))
+}
+
 function Find-StaleSetting {
     $candidates = @(
         (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'),
@@ -1188,7 +1203,14 @@ function Invoke-MsiToMsix {
     Add-Step 'Waiting for the MSI PowerShell processes to exit'
     if (-not (Wait-PwshExit -Scope 'msi' -Seconds $script:WaitSeconds)) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its pwsh processes were still running after $($script:WaitSeconds) seconds"; return }
     # The MSIX can stop working while the wait above runs, so it is probed again and the MSI stays unless it still starts.
-    if ((Get-MsixPowerShellVersion) -notmatch '^\d') { Set-Outcome 'partial' "the MSIX pwsh no longer starts, so the MSI was left in place"; return }
+    $recheck = Get-MsixPowerShellVersion
+    if ($recheck -notmatch '^\d') { Set-Outcome 'partial' "the MSIX pwsh no longer starts, so the MSI was left in place"; return }
+    # The probe has to parse and reach the offered version.
+    # A pwsh that starts at an older or odd version is not the one the MSI is traded for.
+    $parsed = ConvertTo-FullVersion -Text $recheck
+    if ($null -eq $parsed) { Set-Outcome 'partial' "the MSIX pwsh reported '$recheck', which is not a version, so the MSI was left in place"; return }
+    $wanted = ConvertTo-FullVersion -Text $script:TargetVersion
+    if ($wanted -and $parsed -lt $wanted) { Set-Outcome 'partial' "the MSIX pwsh reports $recheck, which is below $($script:TargetVersion), so the MSI was left in place"; return }
     Add-Step 'Removing the MSI'
     $code = Invoke-Winget -Arguments @('uninstall', '--product-code', $script:ProductCode, '--silent', '--disable-interactivity', '--accept-source-agreements')
     if ($code -ne 0) { Set-Outcome 'partial' "the MSIX $version works, and the MSI removal exited $(Format-Code -Code $code), so the MSI is still installed"; return }
@@ -1337,6 +1359,13 @@ function Get-HandoffRefusal {
     if ($kind -eq 'msi' -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
         return "$($Row.Id) is not moved, because the version winget offers, '$($Row.Available)', cannot be compared with the one the helper installs."
     }
+    # Winget's package is MSIX-only from 7.7.0, so an earlier offer is an MSI that the MSIX install would not match.
+    if ($kind -eq 'msi') {
+        $offered = if (($Row.Available -split '\.').Count -lt 3) { "$($Row.Available).0" } else { $Row.Available }
+        if ([version]$offered -lt [version]'7.7.0') {
+            return "$($Row.Id) is left alone, because the version winget offers, $($Row.Available), is below 7.7.0, which is the first build winget ships as an MSIX. This MSI install is not moved to an MSIX it would not match."
+        }
+    }
     $last = Read-HelperOutcome
     if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and (Test-HelperAlive -ProcessId $(if ($last.PSObject.Properties['pid']) { $last.pid }) -Started ([datetime]$last.started))) {
         return "A helper started at $(([datetime]$last.started).ToString('s')) is still running, so another is not started. Close the PowerShell windows, answer any prompt in its window, or wait for it to end."
@@ -1409,10 +1438,29 @@ function Get-DeveloperMode {
     }
 }
 
-# The targets of every link in a Links directory, nothing where it is absent, and null where it could not be read.
+# Where one link leads, or nothing where this host cannot say.
+# LinkTarget exists from PowerShell 7.2, so the item's Target is read on an older 7, and the .NET resolver where that has it.
+function Get-LinkItemTarget {
+    param([Parameter(Mandatory)]$Item)
+    foreach ($name in 'LinkTarget', 'Target') {
+        if ($Item.PSObject.Properties[$name] -and $Item.$name) { return [string]($Item.$name | Select-Object -First 1) }
+    }
+    if ($Item.PSObject.Properties['FullName'] -and [IO.File].GetMethod('ResolveLinkTarget')) {
+        try {
+            $resolved = [IO.File]::ResolveLinkTarget([string]$Item.FullName, $false)
+            if ($resolved) { return $resolved.FullName }
+        } catch {
+            return $null
+        }
+    }
+    return $null
+}
+
+# The name and target of every link in a Links directory, nothing where it is absent, and null where it could not be read.
 # An unreadable inventory is not an empty one, since reading it as empty would read every linked package as unlinked.
+# A link whose target cannot be read here makes the inventory unreadable too, since it could be the one that names a package.
 # A function of its own so a test can stand in for the host.
-function Get-LinkTargetList {
+function Get-LinkEntryList {
     param([Parameter(Mandatory)][string]$Links)
     $state = Get-DirectoryState -Path $Links
     if ($state -eq 'missing') { return , @() }
@@ -1422,11 +1470,24 @@ function Get-LinkTargetList {
     } catch {
         return $null
     }
-    $targets = @()
+    $entries = @()
     foreach ($item in $items) {
-        if ($item.PSObject.Properties['LinkTarget'] -and $item.LinkTarget) { $targets += [string]($item.LinkTarget | Select-Object -First 1) }
+        $target = Get-LinkItemTarget -Item $item
+        if ($target) {
+            $entries += [pscustomobject]@{ Name = [string]$item.Name; Target = $target }
+        } elseif ($item.PSObject.Properties['Attributes'] -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return $null
+        }
     }
-    return , $targets
+    return , $entries
+}
+
+# The targets of every link in a Links directory, on the same terms as the entries.
+function Get-LinkTargetList {
+    param([Parameter(Mandatory)][string]$Links)
+    $entries = Get-LinkEntryList -Links $Links
+    if ($null -eq $entries) { return $null }
+    return , @($entries | ForEach-Object { $_.Target })
 }
 
 # Whether winget has linked anything from one package's folder.
