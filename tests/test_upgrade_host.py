@@ -1527,6 +1527,11 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertEqual(result["helpers"], [])
         self.assertIn("is left alone", "\n".join(result["lines"]))
 
+    def test_a_pinned_package_with_an_offer_row_is_not_finished(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0", pinned=True)
+        self.assertNotIn("FinishMsiMove", "\n".join(result["helpers"]))
+
     def test_an_msix_below_the_offered_version_is_a_normal_move(self) -> None:
         rows = [row("Microsoft.PowerShell", "7.6.1", "7.8.0")]
         result = self.finish_run(rows, msix_registered="7.7.1.0")

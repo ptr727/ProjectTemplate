@@ -1075,6 +1075,8 @@ function Get-MsiFinishRow {
     if ((Get-PowerShellInstallKind) -ne 'msi') { return $null }
     # Without a product code the helper could not remove the MSI, so a window would open on every run for nothing.
     if (-not (Get-MsiProductCode)) { return $null }
+    # A pin is checked on both paths, since winget lists no upgrade for a pinned package and a gating pin can still permit an offer.
+    if (Test-PackagePinned -Id 'Microsoft.PowerShell') { return $null }
     $registered = Get-MsixRegisteredVersion
     $msix = ConvertTo-ComparableVersion -Text $registered
     if ($null -eq $msix) { return $null }
@@ -1086,8 +1088,6 @@ function Get-MsiFinishRow {
         $from = $Row.Version
         $target = $Row.Available
     } else {
-        # Winget lists no upgrade for a pinned package either, so a pin is what keeps the MSI from being taken for a half-done move.
-        if (Test-PackagePinned -Id 'Microsoft.PowerShell') { return $null }
         # An MSIX below 7.7.0 is not one winget ships, so it is not the other half of a move this script started.
         if ($msix -lt (New-Object version 7, 7, 0, 0)) { return $null }
         $running = Get-RunningPowerShellVersion
