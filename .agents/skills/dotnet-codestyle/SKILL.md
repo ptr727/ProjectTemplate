@@ -164,18 +164,23 @@ anywhere to `latest`, `latestMajor`, or `preview`, and never set `EnablePreviewF
 reaches `preview` through the SDK. Those float with the installed SDK's compiler. A newer
 SDK then has IDE0028 suggest a syntax the older SDK cannot compile (CS8652), so no single source
 text passes `dotnet format style --verify-no-changes --severity=info` on both. A `netstandard`
-analyzer or source-generator project is the one exception to leaving it unset. Unset, it compiles
+analyzer or source-generator project is one exception to leaving it unset. Unset, it compiles
 at C# 7.3, which `Nullable` `enable` refuses (CS8630). So it sets a fixed number in its own
 `.csproj`, the TFM's C# version (`14` beside `net10.0`), which does not float.
 
 A multi-targeted project leaves `LangVersion` unset too. Each target framework then compiles at its
-own default C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. Shared source is written for
-the project's lowest target framework, a `netstandard` one included, since that build compiles all
-of it. An analyzer can then ask a higher build for a fix the lowest cannot compile. That is newer
+own default C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. A `netstandard` target in
+such a project is the exception, since its default fails `Nullable` `enable` as above. It sets
+`LangVersion` in a `PropertyGroup` conditioned on that framework alone. The number is the C# version
+of the project's lowest .NET target framework (`14` for `netstandard2.0` beside `net10.0`). Shared
+source is written for the project's lowest target framework, a `netstandard` one included, since
+that build compiles all of it. An analyzer can then ask a higher build for a fix the lowest cannot compile. That is newer
 syntax, or an API the lowest framework lacks. IDE0028 asks the `net11.0` build for C# 15's
 collection form, such as `[with(StringComparer.OrdinalIgnoreCase)]`, which C# 14 cannot parse.
 Such a rule is suppressed on each higher target framework alone. A `NoWarn` in a `PropertyGroup`
-conditioned on that framework does it, with a comment saying why:
+conditioned on that framework does it, with a comment saying why. The group sits in each
+multi-targeted project's own `.csproj`, never in a `Directory.Build.props`, which also reaches
+single-targeted projects:
 
 ```xml
 <!-- IDE0028's C# 15 collection form does not compile on net10.0, which still enforces the rule. -->
@@ -184,13 +189,15 @@ conditioned on that framework does it, with a comment saying why:
 </PropertyGroup>
 ```
 
-It is suppressed nowhere else: not in an `.editorconfig`, not on the lowest target framework, and
-never with `#pragma`. The lowest build keeps enforcing the rule over the same source, so no
-coverage is lost. When the lowest target framework is dropped, its suppressions go in the same
-change. That change also applies what each analyzer then asks for, such as IDE0028's newer form.
-So the code is written for the line it now builds on. A condition naming one framework, such as
-`== 'net11.0'`, would otherwise keep suppressing after `net10.0` is dropped. The drift rule below
-makes that leftover a finding rather than something to remember.
+It is suppressed nowhere else: not with `[SuppressMessage]`, not in an `.editorconfig`, not on the
+lowest target framework, and never with `#pragma`. Each of those also silences the lowest build. The
+lowest build keeps enforcing the rule over the same source, so no coverage is lost. When the lowest
+target framework is dropped, each conditioned suppression is re-checked against the new lowest.
+One whose fix the new lowest compiles is removed, and the same change applies that fix, such as
+IDE0028's newer form. So the code is written for the line it now builds on. A condition naming one
+framework, such as `== 'net11.0'`, would otherwise keep suppressing after `net10.0` is dropped. The
+drift rule below catches a leftover on the new lowest target framework, or in a project left with
+one. A suppression still on a higher framework is re-checked by hand.
 
 `AnalysisLevel` stays `latest-all` with `AnalysisMode` `All`, since it is not what floats the syntax. The `sdk` block
 and an unset `LangVersion` together guarantee the same SDK major and C# version locally and in CI.
@@ -275,7 +282,8 @@ The .NET mechanics, narrowest first:
 - **Framework-scoped**, in a multi-targeted project only: a `NoWarn` in a `PropertyGroup`
   conditioned on a target framework other than the project's lowest. It is for an analyzer whose
   fix the lowest target framework cannot compile, and "Central build and package configuration"
-  states the rule.
+  states the rule. It is the only rung for such a rule, since every rung above also silences the
+  lowest build, which must keep enforcing it.
 
 A code-style option in the root `.editorconfig` takes a `dotnet_diagnostic.<RULE>.severity = warning`
 entry for each rule it configures. An option alone leaves its rule at the default severity, often
