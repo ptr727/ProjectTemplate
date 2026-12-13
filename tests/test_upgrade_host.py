@@ -1182,6 +1182,27 @@ class TestPackageRelink(unittest.TestCase):
             text,
         )
 
+    def test_an_upgraded_package_with_developer_mode_off_names_that_cause(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            developer_mode=False,
+            folders={},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded but still not linked", text)
+        self.assertIn("Run install-tools.ps1 -Install, which turns it on", text)
+
+    def test_a_dry_run_does_not_claim_a_package_was_upgraded_but_not_linked(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            dry_run=True,
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded in this dry run, so not re-linked", text)
+        self.assertNotIn("Upgraded but still not linked", text)
+
     def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
         for state in (False, None):
             with self.subTest(state=state):

@@ -500,7 +500,7 @@ function Get-PathEntryKey {
 function Get-NormalizedFolder {
     param([Parameter(Mandatory)][string]$Target)
     $text = $Target
-    if ([IO.Path]::DirectorySeparatorChar -eq '\\') {
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]'\') {
         try { $text = [IO.Path]::GetFullPath($Target) } catch { $text = $Target }
     }
     return (Get-PathEntryKey -Target $text).TrimEnd('\')
@@ -1597,11 +1597,15 @@ function Invoke-PackageRelink {
     # A package this run just upgraded was installed by the same installer under the same Developer Mode state, so a reinstall gains nothing.
     $upgradedHere = @($unlinkedNow | Where-Object { $_.Id -in $script:UPGRADED_IDS })
     $candidates = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
-    if ($upgradedHere.Count -gt 0) { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $(($upgradedHere | ForEach-Object { $_.Id }) -join ', ')" }
+    if ($upgradedHere.Count -gt 0) {
+        $names = ($upgradedHere | ForEach-Object { $_.Id }) -join ', '
+        if ($script:DRY_RUN) { info "Upgraded in this dry run, so not re-linked, and a folder may stay on Path: $names" } else { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $names" }
+        if ((Get-DeveloperMode) -ne $true) { info 'Developer Mode is not on, which also leaves a portable package unlinked. Run install-tools.ps1 -Install, which turns it on.' }
+    }
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
-        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
+        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1 -Install, which turns it on.'
         return
     }
     $relinked = @()

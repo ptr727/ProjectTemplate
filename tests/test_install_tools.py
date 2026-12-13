@@ -2825,6 +2825,27 @@ class TestWindowsHeldBackTools(unittest.TestCase):
         self.assertNotIn("INSTALL", text)
         self.assertIn("INFO   install-tools.ps1 -Reinstall example", lines)
 
+    def test_the_rerun_command_keeps_the_scope_and_optional_switches(self) -> None:
+        result = run_pwsh_harness(
+            HELD_BACK_HARNESS.replace("$WANT_SCOPE = $null", "$WANT_SCOPE = 'machine'").replace(
+                "$WITH_OPTIONAL = $false", "$WITH_OPTIONAL = $true"
+            ),
+            {"mode": "reinstall", "holders": self.HOLDERS},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "install-tools.ps1 -Reinstall example -Scope machine -Optional", result.stdout
+        )
+
+    def test_the_parent_name_function_is_the_same_in_both_scripts(self) -> None:
+        pattern = re.compile(r"^function Get-ParentProcessName \{.*?^\}", re.DOTALL | re.MULTILINE)
+        copies = [
+            pattern.search(path.read_text(encoding="utf-8").replace("\r\n", "\n"))
+            for path in (WINDOWS_INSTALLER, WINDOWS_UPGRADER)
+        ]
+        self.assertTrue(all(copies))
+        self.assertEqual(copies[0].group(0), copies[1].group(0))  # type: ignore[union-attr]
+
     def test_a_tool_nothing_runs_from_is_upgraded_as_before(self) -> None:
         lines = self.drive("upgrade", [])
         self.assertIn("UPGRADE Example.Cli", lines)
