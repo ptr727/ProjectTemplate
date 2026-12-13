@@ -119,7 +119,7 @@ It checks that its pwsh starts and waits for the MSI's processes to exit. Only t
 remove the MSI by its product code, through msiexec. After the install it waits up to 60 seconds for the MSIX to
 register. Where an MSIX at or above the offered version is already registered, even with no
 winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
-step leaves the MSI installed. From an MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
+step leaves the MSI installed. From an MSIX install it upgrades in place once its pwsh processes have exited. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
 Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
 it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
@@ -1247,18 +1247,14 @@ function Get-BlockerNote {
 
 # Whether a person is at this window to answer, the same check upgrade-host.ps1 makes.
 function Test-HelperInteractive {
-    try { return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) } catch { return $false }
+    return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
 }
 
 # Whether Y was pressed since the last read, where every waiting key is read so an old one does not act later.
 function Read-StopRequest {
     $requested = $false
-    try {
-        while ([Console]::KeyAvailable) {
-            if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Y) { $requested = $true }
-        }
-    } catch {
-        return $false
+    while ([Console]::KeyAvailable) {
+        if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Y) { $requested = $true }
     }
     return $requested
 }
@@ -1325,7 +1321,7 @@ function Invoke-Winget {
 # /passive lets Windows Installer raise the administrator prompt, where /qn would fail without one.
 # The product code goes in as one argument with no quotes of its own, since msiexec reads a single-quoted code as an unknown product.
 # Restart Manager is turned off, so Windows Installer never closes a process the helper did not list and the operator did not stop.
-# A file still in use is then replaced at the next restart, and msiexec exits 3010.
+# A file still in use is then removed at the next restart, and msiexec exits 3010.
 function Get-MsiUninstallArgument {
     param([string]$ProductCode)
     return @('/x', $ProductCode, '/passive', '/norestart', 'MSIRESTARTMANAGERCONTROL=Disable')
@@ -1483,7 +1479,7 @@ function Invoke-MsiToMsix {
     $code = Invoke-MsiUninstall -ProductCode $script:ProductCode
     # Whether the MSI is still registered decides the outcome, and the exit code only explains a removal that did not happen.
     if (Test-MsiRegistered -ProductCode $script:ProductCode) { Set-Outcome 'partial' "the MSIX $version works, and the MSI is still installed, because $(Get-MsiexecReason -Code $code)"; return }
-    $restart = if ($code -eq 3010 -or $code -eq 1641) { '. Windows asks for a restart to finish removing the MSI' } else { '' }
+    $restart = if ($code -eq 3010) { '. Windows asks for a restart to finish removing the MSI' } else { '' }
     $aliasDirectory = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' } else { '' }
     $onPath = (-not $aliasDirectory) -or (@(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory)
     $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so bootstrap.ps1 and menu.ps1 will not find it until it is added" }
@@ -1669,7 +1665,7 @@ function Start-PowerShellHelper {
         info 'This PowerShell is the MSI build, and winget now carries an MSIX build. The helper installs the MSIX, checks that it starts, and only then removes the MSI.'
         if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
     } else {
-        info 'The helper waits for the PowerShell windows to close, then upgrades it.'
+        info 'The helper waits for the PowerShell 7 processes to exit, then upgrades it.'
     }
     info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 processes to exit, and its window names each one it waits on."
     $log = Get-HelperLogPath

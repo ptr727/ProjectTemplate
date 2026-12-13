@@ -2073,12 +2073,23 @@ function Test-MsiRegistered {
     param([string]$ProductCode)
     if ($null -ne $script:case.msiRemains) { return [bool]$script:case.msiRemains }
     $property = $script:case.codes.PSObject.Properties['uninstall']
-    return ($property -and @(0, 3010, 1641) -notcontains [int]$property.Value)
+    return ($property -and @(0, 3010) -notcontains [int]$property.Value)
 }
 $STOPPED = New-Object System.Collections.ArrayList
 $READS = 0
-if (-not $case.realDetail) {
-    function Get-ProcessDetail { param([int]$Id) [pscustomobject]@{ Started = [datetime]'2026-01-01T10:00:00'; Parent = [string]$script:case.parent; Command = [string]$script:case.command } }
+if ($case.cimParent) {
+    function Get-CimInstance {
+        param($ClassName, $Filter, $ErrorAction)
+        if ($Filter -eq 'ProcessId = 41') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T10:00:00'; CommandLine = 'pwsh -NoLogo'; ParentProcessId = 40; Name = 'pwsh.exe' } }
+        if ($script:case.cimParent -eq 'older') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T09:00:00'; Name = 'herdr.exe' } }
+        if ($script:case.cimParent -eq 'newer') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T11:00:00'; Name = 'notepad.exe' } }
+    }
+} elseif (-not $case.realDetail) {
+    function Get-ProcessDetail {
+        param([int]$Id)
+        $started = if ($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
+        [pscustomobject]@{ Started = $started; Parent = [string]$script:case.parent; Command = [string]$script:case.command }
+    }
 }
 function Test-HelperInteractive { return [bool]$script:case.interactive }
 $KEYS = 0
@@ -2146,6 +2157,8 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "stopFails": options.get("stop_fails", False),
         "newcomerAfter": options.get("newcomer_after", 0),
         "realDetail": options.get("real_detail", False),
+        "cimParent": options.get("cim_parent", ""),
+        "restartAfter": options.get("restart_after", 0),
         "parent": options.get("parent", "herdr (pid 40)"),
         "command": options.get("command", "pwsh -NoLogo"),
     }
@@ -2465,6 +2478,41 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(result["stopped"], [])
         self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
         self.assertIn("pwsh 42,", result["shown"])
+
+    def test_a_reused_id_shows_the_list_again_and_drops_a_pending_y(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            restart_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 41, started 10:05:00", result["shown"])
+
+    def test_a_parent_is_named_only_where_it_started_before_the_process(self) -> None:
+        cases = {
+            "older": "by herdr (pid 40): pwsh -NoLogo",
+            "newer": "by pid 40, which has exited: pwsh -NoLogo",
+            "none": "by pid 40, which has exited: pwsh -NoLogo",
+        }
+        for parent, text in cases.items():
+            with self.subTest(parent=parent):
+                result = run_helper(
+                    "pwsh",
+                    "FinishMsiMove",
+                    preinstalled=True,
+                    stuck=["msi"],
+                    stuck_reads=1,
+                    wait_seconds=60,
+                    cim_parent=parent,
+                )
+                self.assertIn(f"pwsh 41, started 10:00:00, {text}", result["shown"])
 
     def test_a_stop_that_fails_is_reported_and_the_wait_goes_on(self) -> None:
         result = run_helper(
