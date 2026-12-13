@@ -23,8 +23,7 @@ from typing import NamedTuple
 import pr_review_closing as closing
 import pr_review_rounds as rounds
 from pr_review_checks import head_commit
-from pr_review_closing import DEVELOP, landing
-from pr_review_payload import default_branch
+from pr_review_closing import DEVELOP, landing, promotes, walk
 
 BUMPS_KEY = "_dependabotBumps"
 DEPENDABOT = "dependabot"
@@ -109,8 +108,7 @@ def read_bumps(commits: list[dict]) -> Bumps:
 def eligible(pr: dict) -> bool:
     """Whether this head is a promotion a round covers, reading `none`, its whole list in view."""
     return (
-        pr.get("headRefName") == DEVELOP
-        and pr.get("baseRefName") == default_branch(pr)
+        promotes(pr)
         and bool(rounds.head_reviews(pr))
         and rounds.coverage(pr)[0] == "none"
         and not rounds.changed_paths(pr)[1]
@@ -122,25 +120,9 @@ def eligible(pr: dict) -> bool:
 def constituents(
     pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
 ) -> Bumps:
-    """The bumps a promotion's commits show, or why none can be counted.
-
-    `follow` pages a connection and ends the run on a failed read, which here costs only the walk.
-    A head moved while the list was paged reads as no bumps at all, not a partial answer, as does
-    a list GitHub cut short.
-    """
-    commits: list[dict] = []
-    total = 0
-    try:
-        for page in follow(Q_CONSTITUENTS, owner, repo, num, "commits"):
-            if page.get("headRefOid") != pr.get("headRefOid"):
-                return Bumps(why="the head moved while its commits were paged")
-            commits.extend(page["commits"]["nodes"])
-            total = page["commits"].get("totalCount") or 0
-    except SystemExit as exc:
-        return Bumps(why=f"its commits could not be read: {exc}")
-    return (
-        Bumps(why="the commit list is cut short") if total != len(commits) else read_bumps(commits)
-    )
+    """The bumps a promotion's commits show, or why none can be counted, per `closing.walk`."""
+    commits, _, why = walk(pr, follow, Q_CONSTITUENTS, owner, repo, num)
+    return Bumps(why=why) if why else read_bumps(commits)
 
 
 def attach(

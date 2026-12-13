@@ -1,8 +1,10 @@
 """A develop -> main promotion's body read against the issues its range's changes say it closes.
 
-This is a library module and has no command line, and nothing here makes a call. `attach` takes
-the pager `pr_review.py` already holds. `pr_review_promotion.py` wires it into the full read and
-into the exit `status` and `wait` return, so a promotion meets it whoever assembled its body.
+This is a library module and has no command line, and it makes no call of its own. `attach` reads
+through the pager `pr_review.py` hands it, and `walk` is that paging, shared with the Dependabot
+reading. `pr_review_promotion.py` wires it into the full read and into the exit `status` and
+`wait` return, so a promotion meets it whoever assembled its body. A promotion is `develop`, or
+the conflicted-promotion cut `branching-and-release-model` names, into the default branch.
 
 A change reaching `develop` names the issues it fixes in one `Closes on promotion: #N, #M` line.
 The promotion body then carries one closing keyword per issue those lines name, per
@@ -13,8 +15,9 @@ never from its commits. A commit no pull request landed on `develop` is a direct
 its own message. That is how `backlog-burndown` "Assembling the Promotion Body" reads the range.
 
 A line reads only where it opens with those words, and only for the `#N` references leading it.
-So `Closes on promotion: none. Follow-up to #N` names nothing. A line inside a fenced code block
-is an example rather than a claim, and is passed over. Within one change, a `Reopens` line
+So `Closes on promotion: none. Follow-up to #N` names nothing. A line inside a code block or an
+HTML block is an example rather than a claim, and is passed over. CommonMark decides which lines
+those are, through the parser the reviewer adapter already holds. Within one change, a `Reopens` line
 outranks a `Closes` line naming the same issue. The hold must never demand a closure a change
 took back.
 
@@ -30,16 +33,19 @@ import re
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
+from pr_review_copilot import PARSER
 from pr_review_payload import default_branch
 from pr_review_rounds import commit_oid, is_open
 
 CLOSING_KEY = "_closingSet"
 DEVELOP = "develop"
+CUT = "promote/develop-to-main"
 HELD = 50
 MISSING, UNREAD = "CLOSING_KEYWORDS_MISSING", "CLOSING_SET_UNREAD"
 LINE = re.compile(r"[ \t]*(closes|reopens) on promotion:(.*)", re.IGNORECASE)
 LEAD = re.compile(r"(?:[ \t,]*(?:and[ \t]+)?#\d+\b)+", re.IGNORECASE)
-FENCE = re.compile(r"[ \t]*(`{3,}|~{3,})")
+CODE = frozenset(("fence", "code_block", "html_block"))
+BREAK = re.compile(r"\r\n?|\n")
 
 Q_RANGE = """
 query($o:String!,$r:String!,$n:Int!,$after:String){
@@ -73,17 +79,18 @@ def landing(node: dict) -> dict | None:
 
 
 def lines(text: str) -> Iterator[tuple[str, list[int]]]:
-    """Each on-promotion line in `text` outside a fence, as its lower-cased verb and its issues."""
-    fence = ""
-    for line in text.splitlines():
-        if opened := FENCE.match(line):
-            mark = opened[1]
-            if not fence:
-                fence = mark
-            elif mark[0] == fence[0] and len(mark) >= len(fence):
-                fence = ""
-            continue
-        if fence or not (found := LINE.match(line)):
+    """Each on-promotion line in `text` outside code and HTML, as its lower-cased verb and issues.
+
+    Lines are split as the parser splits them, so its line map indexes the same rows.
+    """
+    skipped = {
+        row
+        for token in PARSER.parse(text)
+        if token.type in CODE and token.map
+        for row in range(*token.map)
+    }
+    for row, line in enumerate(BREAK.split(text)):
+        if row in skipped or not (found := LINE.match(line)):
             continue
         lead = LEAD.match(found[2])
         yield found[1].lower(), [int(n) for n in re.findall(r"#(\d+)", lead[0] if lead else "")]
@@ -123,29 +130,47 @@ def closed(refs: dict, owner: str, repo: str) -> frozenset[int] | None:
     )
 
 
+def promotes(pr: dict) -> bool:
+    """Whether the pull request is `develop` into the default branch, whatever its state."""
+    return pr.get("headRefName") == DEVELOP and pr.get("baseRefName") == default_branch(pr)
+
+
 def eligible(pr: dict) -> bool:
-    """Whether this is an open promotion, `develop` into the default branch."""
-    return (
-        is_open(pr)
-        and pr.get("headRefName") == DEVELOP
-        and pr.get("baseRefName") == default_branch(pr)
-    )
+    """Whether this is an open promotion, `develop` or its conflicted cut into the default branch."""
+    cut = pr.get("headRefName") == CUT and pr.get("baseRefName") == default_branch(pr)
+    return is_open(pr) and (promotes(pr) or cut)
 
 
-def read(pr: dict, owner: str, repo: str, pages: Iterator[dict]) -> Closing:
-    """The closing set `pages` show for `pr`, or why it cannot be read whole."""
+def walk(
+    pr: dict, follow: Callable[..., Iterator[dict]], query: str, owner: str, repo: str, num: int
+) -> tuple[list[dict], dict, str]:
+    """Every commit node `query` pages for `pr`, its first page, and why the list is not whole.
+
+    `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
+    and its message is kept as the reason. A head moved while the list was paged, and a list
+    GitHub cut short, read as no list at all rather than a partial answer.
+    """
     commits: list[dict] = []
-    total, refs = 0, None
-    for page in pages:
-        if page.get("headRefOid") != pr.get("headRefOid"):
-            return Closing(why="the head moved while its commits were paged")
-        commits.extend(page["commits"]["nodes"])
-        total = page["commits"].get("totalCount") or 0
-        refs = page.get("closingIssuesReferences") if refs is None else refs
-    if refs is None:
-        return Closing(why="no page of its commits carried the body's closing references")
+    first: dict = {}
+    total = 0
+    try:
+        for page in follow(query, owner, repo, num, "commits"):
+            if page.get("headRefOid") != pr.get("headRefOid"):
+                return [], {}, "the head moved while its commits were paged"
+            first = first or page
+            commits.extend(page["commits"]["nodes"])
+            total = page["commits"].get("totalCount") or 0
+    except SystemExit as exc:
+        return [], {}, f"its commits could not be read: {exc}"
     if total != len(commits):
-        return Closing(why=f"its commit list is cut short at {len(commits)} of {total}")
+        return [], {}, f"its commit list is cut short at {len(commits)} of {total}"
+    return commits, first, ""
+
+
+def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
+    """The closing set a whole commit list and its first page show."""
+    if (refs := first.get("closingIssuesReferences")) is None:
+        return Closing(why="no page of its commits carried the body's closing references")
     if (stated := closed(refs, owner, repo)) is None:
         return Closing(why="the body's closing references run past one page")
     return Closing(tuple(sorted((n, s) for n, s in owed(commits).items() if n not in stated)))
@@ -154,17 +179,11 @@ def read(pr: dict, owner: str, repo: str, pages: Iterator[dict]) -> Closing:
 def attach(
     pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
 ) -> dict:
-    """Attach an open promotion's closing set under `CLOSING_KEY`, and return `pr`.
-
-    `follow` pages a connection and ends the run on a failed read. Here that costs only this
-    reading, and its message is kept as the reason the set is unread.
-    """
+    """Attach an open promotion's closing set under `CLOSING_KEY`, and return `pr`."""
     if not eligible(pr):
         return pr
-    try:
-        pr[CLOSING_KEY] = read(pr, owner, repo, follow(Q_RANGE, owner, repo, num, "commits"))
-    except SystemExit as exc:
-        pr[CLOSING_KEY] = Closing(why=f"its commits could not be read: {exc}")
+    commits, first, why = walk(pr, follow, Q_RANGE, owner, repo, num)
+    pr[CLOSING_KEY] = Closing(why=why) if why else read(commits, first, owner, repo)
     return pr
 
 

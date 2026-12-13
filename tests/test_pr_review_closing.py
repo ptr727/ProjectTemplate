@@ -132,8 +132,27 @@ class TestLines(unittest.TestCase):
             "~~~~",
             "Reopens on promotion: #16",
         ]
-        text = "\n".join(body)
-        self.assertEqual([("closes", [14]), ("reopens", [16])], self.read(text))
+        self.assertEqual([("closes", [14]), ("reopens", [16])], self.read("\n".join(body)))
+
+    def test_code_and_html_are_passed_over_wherever_they_sit(self) -> None:
+        for name, body in (
+            ("an indented block", ["Text.", "", "    Closes on promotion: #12"]),
+            (
+                "a fence in a list item",
+                ["- An example:", "", "  ```", "  Closes on promotion: #12", "  ```"],
+            ),
+            ("an HTML comment", ["<!--", "Closes on promotion: #12", "-->"]),
+            (
+                "a fence a line with an info string does not close",
+                ["```", "``` x", "Closes on promotion: #12", "```"],
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual([], self.read("\n".join(body)))
+
+    def test_rows_split_as_the_parser_splits_them(self) -> None:
+        text = "```\r\nCloses on promotion: #12\r\n```\rCloses on promotion: #13"
+        self.assertEqual([("closes", [13])], self.read(text))
 
 
 class TestOwed(unittest.TestCase):
@@ -178,7 +197,9 @@ class TestOwed(unittest.TestCase):
 
 class TestRead(unittest.TestCase):
     def read(self, *pages: dict) -> closing.Closing:
-        return closing.read(promotion(), "o", "r", iter(pages))
+        pr = promotion()
+        closing.attach(pr, "o", "r", 7, pager(*pages))
+        return pr[closing.CLOSING_KEY]
 
     def test_an_issue_the_body_leaves_out_is_missing(self) -> None:
         """The defect this module exists for: two lines in the range, a body closing neither."""
@@ -242,6 +263,7 @@ class TestAttach(unittest.TestCase):
             {"state": "MERGED"},
             {"state": "CLOSED"},
             {"baseRepository": {"defaultBranchRef": {"name": "trunk"}}},
+            {"headRefName": "promote/develop-to-main", "state": "CLOSED"},
         ):
             with self.subTest(change=change):
                 pr = promotion(**change)
@@ -249,6 +271,12 @@ class TestAttach(unittest.TestCase):
                 closing.attach(pr, "o", "r", 7, follow)
                 follow.assert_not_called()
                 self.assertNotIn(closing.CLOSING_KEY, pr)
+
+    def test_a_conflicted_promotion_cut_is_walked(self) -> None:
+        pr = promotion(headRefName=closing.CUT)
+        follow = pager(page(merged("1" * 40, 45, "Closes on promotion: #25")))
+        closing.attach(pr, "o", "r", 7, follow)
+        self.assertEqual(((25, "#45"),), pr[closing.CLOSING_KEY].missing)
 
     def test_a_failed_read_is_kept_as_the_reason_and_does_not_end_the_run(self) -> None:
         pr = promotion()
