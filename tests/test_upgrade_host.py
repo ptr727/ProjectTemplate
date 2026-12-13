@@ -1614,7 +1614,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertEqual(result["helpers"], [])
         text = "\n".join(result["lines"])
         self.assertIn("was not installed by winget as an MSI or an MSIX", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertNotIn("Will hand to the PowerShell helper", text)
         self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
 
@@ -1644,7 +1644,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         result = self.run_upgrade(ps_kind="msix", helper_fails=True)
         text = "\n".join(result["lines"])
         self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertEqual(result["removed"], ["C:\\temp\\upgrade-host-pwsh-test.ps1"])
 
     def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:

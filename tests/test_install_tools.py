@@ -2563,13 +2563,17 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
         self.assertIn("expand to 5000 characters", rows[5000])
 
     def test_both_scripts_carry_the_same_functions(self) -> None:
-        installer = self.drive(WINDOWS_INSTALLER, "text", 0, "Get-DeveloperMode")
+        installer = self.drive(WINDOWS_INSTALLER, "text", 0, "Get-DeveloperMode", "Test-CanPrompt")
         self.assertIn("function Get-HostPathLength", installer)
         self.assertIn("function Get-PathLengthWarning", installer)
         self.assertIn("function Get-DeveloperMode", installer)
+        self.assertIn("function Test-CanPrompt", installer)
         self.assertIn("$DEVELOPER_MODE_KEY = ", installer)
         self.assertIn("$DEVELOPER_MODE_VALUE = ", installer)
-        self.assertEqual(installer, self.drive(WINDOWS_UPGRADER, "text", 0, "Get-DeveloperMode"))
+        self.assertEqual(
+            installer,
+            self.drive(WINDOWS_UPGRADER, "text", 0, "Get-DeveloperMode", "Test-CanPrompt"),
+        )
 
     def test_the_report_files_it_as_a_note(self) -> None:
         wanted = ("Show-Report", "Add-PathLengthNote", "note", "Get-NoteText")

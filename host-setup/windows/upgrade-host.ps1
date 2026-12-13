@@ -189,11 +189,16 @@ function run {
     return $LASTEXITCODE
 }
 
+# Whether a person is at the console to answer a prompt, the same check install-tools.ps1 makes.
+# Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
+function Test-CanPrompt {
+    return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
+}
+
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
-    # Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-CanPrompt)) {
         die 'Not a terminal and -Yes was not given, refusing to change the host unattended'
     }
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
