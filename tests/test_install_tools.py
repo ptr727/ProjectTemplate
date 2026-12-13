@@ -2778,6 +2778,7 @@ $HELD = @()
 $CHANGED = @()
 $WANT_SCOPE = $null
 $WITH_OPTIONAL = $false
+$REPO = $null
 $DRY_RUN = $false
 $MODE = $case.mode
 $code = Invoke-Apply
@@ -2827,14 +2828,17 @@ class TestWindowsHeldBackTools(unittest.TestCase):
 
     def test_the_rerun_command_keeps_the_scope_and_optional_switches(self) -> None:
         result = run_pwsh_harness(
-            HELD_BACK_HARNESS.replace("$WANT_SCOPE = $null", "$WANT_SCOPE = 'machine'").replace(
-                "$WITH_OPTIONAL = $false", "$WITH_OPTIONAL = $true"
-            ),
+            HELD_BACK_HARNESS.replace("$WANT_SCOPE = $null", "$WANT_SCOPE = 'machine'")
+            .replace("$WITH_OPTIONAL = $false", "$WITH_OPTIONAL = $true")
+            .replace("$REPO = $null", "$REPO = 'C:\\Example\\repo'")
+            .replace("$DRY_RUN = $false", "$DRY_RUN = $true"),
             {"mode": "reinstall", "holders": self.HOLDERS},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "install-tools.ps1 -Reinstall example -Scope machine -Optional", result.stdout
+            "install-tools.ps1 -Reinstall example -Scope machine -Optional"
+            " -Repo 'C:\\Example\\repo' -DryRun",
+            result.stdout,
         )
 
     def test_the_parent_name_function_is_the_same_in_both_scripts(self) -> None:

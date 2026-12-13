@@ -680,7 +680,7 @@ function Test-ToolHeldBack {
     foreach ($process in $holders) { info "  $($process.ProcessName) (process $($process.Id)), started by $(Get-ParentProcessName -ProcessId $process.Id)" }
     info 'Stop them, then run this again:'
     info "  Stop-Process -Id $($holders.Id -join ', ')"
-    $extra = "$(if ($script:WANT_SCOPE) { " -Scope $($script:WANT_SCOPE)" })$(if ($script:WITH_OPTIONAL) { ' -Optional' })"
+    $extra = "$(if ($script:WANT_SCOPE) { " -Scope $($script:WANT_SCOPE)" })$(if ($script:WITH_OPTIONAL) { ' -Optional' })$(if ($script:REPO) { " -Repo '$($script:REPO)'" })$(if ($script:DRY_RUN) { ' -DryRun' })"
     info "  install-tools.ps1 $flag $ToolName$extra"
     $script:HELD += $ToolName
     return $true
