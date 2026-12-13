@@ -33,6 +33,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from host_capability import RUNNING_AS_ROOT
+from test_hub_fetch_run import Exited, Stream
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -325,6 +326,9 @@ class Case(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(ss.time, "sleep", lambda _seconds: None))
         if RUNNING_AS_ROOT:
             self.enterContext(unittest.mock.patch.object(ss, "refuse_root", lambda: None))
+        for state in (ss.received, ss.held):
+            state.clear()
+            self.addCleanup(state.clear)
 
     def answer(self, question: str) -> bool:
         self.asked.append(question)
@@ -2443,6 +2447,7 @@ class TestOutput(Case):
 
 STUB = """#!/bin/sh
 echo "$*" >>"$STUB_DIR/calls"
+if [ -f "$STUB_DIR/ignore-term" ]; then trap '' TERM; fi
 case "$1 $2" in
 "account list") echo '[{}]' ;;
 "vault list")
@@ -2460,11 +2465,13 @@ case "$1 $2" in
 esac
 """
 
-DRIVER = """import importlib.util, sys
+DRIVER = """import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("secrets_sync", {script!r})
 module = importlib.util.module_from_spec(spec)
 sys.modules["secrets_sync"] = module
 spec.loader.exec_module(module)
+if "STOP_SECONDS" in os.environ:
+    module.STOP_SECONDS = float(os.environ["STOP_SECONDS"])
 module.stdin_is_tty = lambda: True
 module.ask = lambda question: True
 module.refuse_root = lambda: None
@@ -2515,15 +2522,27 @@ class TestInterrupt(unittest.TestCase):
             "PYTHONIOENCODING": "utf-8",
         }
 
-    def interrupted(self, signum: int, *argv: str) -> tuple[int, str, str]:
-        process = subprocess.Popen(
-            [sys.executable, "-c", DRIVER.format(script=str(SCRIPT)), *argv],
-            env=self.env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+    def interrupted(
+        self, signum: int, *argv: str, dead_stderr: bool = False
+    ) -> tuple[int, str, str]:
+        """Signal the run once the stub `op` blocks, returning its status and both streams.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, so every interrupt write fails.
+        The run writes a line per `op` call to stderr, so a reader already gone would end it before the call.
+        """
+        reader, stderr_target = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", DRIVER.format(script=str(SCRIPT)), *argv],
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=stderr_target,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            if dead_stderr:
+                os.close(stderr_target)
         pid_file = self.stub_dir / "pid"
         child = 0
         try:
@@ -2532,17 +2551,22 @@ class TestInterrupt(unittest.TestCase):
                 time.sleep(0.05)
             self.assertTrue(pid_file.exists(), "the stub op never reached its long-running call")
             child = int(pid_file.read_text(encoding="utf-8"))
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
             process.send_signal(signum)
             out, err = process.communicate(timeout=20)
             survived = alive(child)
         finally:
+            if reader != -1:
+                os.close(reader)
             if process.poll() is None:
                 process.kill()
                 process.wait()
             if child and alive(child):
                 os.kill(child, signal.SIGKILL)
         self.assertFalse(survived, "the op child outlived the interrupt")
-        return process.returncode, out, err
+        return process.returncode, out, err or ""
 
     def calls(self) -> list[str]:
         return (self.stub_dir / "calls").read_text(encoding="utf-8").splitlines()
@@ -2566,6 +2590,132 @@ class TestInterrupt(unittest.TestCase):
             any(line.startswith("vault delete v1") for line in self.calls()), self.calls()
         )
         self.assertNotIn("signout", self.calls())
+
+    def test_an_op_ignoring_sigterm_is_killed_once_the_stop_times_out(self) -> None:
+        """The stub `op` ignores SIGTERM and sleeps past the run's own timeout, so an unbounded wait fails the case."""
+        (self.stub_dir / "vault").write_text("Secrets alpha", encoding="utf-8")
+        (self.stub_dir / "ambient").touch()
+        (self.stub_dir / "ignore-term").touch()
+        self.env["STOP_SECONDS"] = "0.5"
+        code, _, err = self.interrupted(signal.SIGTERM, "pull", "--bucket", "alpha", "--yes")
+        self.assertEqual(code, -signal.SIGTERM, err)
+        self.assertIn("interrupted by SIGTERM", err)
+
+    def test_a_dead_stderr_pipe_still_ends_the_run_by_the_signal(self) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler, and the run exits with a status, not by the signal.
+        The session is ambient, so no signout writes to the dead pipe as the run unwinds.
+        """
+        (self.stub_dir / "vault").write_text("Secrets alpha", encoding="utf-8")
+        (self.stub_dir / "ambient").touch()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                (self.stub_dir / "pid").unlink(missing_ok=True)
+                code, _, _ = self.interrupted(
+                    signum, "pull", "--bucket", "alpha", "--yes", dead_stderr=True
+                )
+                self.assertEqual(code, -signum)
+
+
+class TestInterruptExit(unittest.TestCase):
+    """The start-window hold, the interrupt line's writes, and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        for state in (ss.received, ss.held):
+            state.clear()
+            self.addCleanup(state.clear)
+
+    def test_a_signal_as_op_starts_still_stops_it(self) -> None:
+        """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
+
+        The stand-in `Popen` takes the signal through the installed handler once it has a child to return.
+        Raised there, the signal would unwind with no `child` to stop, and the `op` it started would run on.
+        The signout made as the interrupt unwinds raises no second one, so it runs to its end.
+        """
+        started = unittest.mock.Mock()
+        started.poll.return_value = None
+        signout = unittest.mock.Mock(returncode=0)
+        signout.communicate.return_value = (b"", b"")
+        signout.poll.return_value = 0
+
+        def start(argv: Sequence[str], **_kwargs: object) -> unittest.mock.Mock:
+            if list(argv[1:]) == ["signout"]:
+                return signout
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            handler(signal.SIGTERM, None)
+            return started
+
+        def interrupted(_argv: Sequence[str]) -> int:
+            try:
+                REAL_RUN_OP(["whoami"], {}, attached=False)
+            finally:
+                REAL_RUN_OP(["signout"], {}, attached=False)
+            return 0
+
+        with (
+            unittest.mock.patch.object(ss.subprocess, "Popen", side_effect=start),
+            unittest.mock.patch.object(ss, "main", interrupted),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(signal.SIGTERM, ss.run([]))
+        started.terminate.assert_called_once_with()
+        started.communicate.assert_not_called()
+        signout.communicate.assert_called_once_with()
+        self.assertEqual([], ss.held)
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for name, (stdout, stderr) in cases.items():
+            with self.subTest(name):
+                log: list[str] = []
+                with (
+                    unittest.mock.patch.object(ss, "main", side_effect=KeyboardInterrupt),
+                    unittest.mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                    unittest.mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+                ):
+                    self.assertEqual(signal.SIGINT, ss.run([]))
+                self.assertEqual(order, list(dict.fromkeys(log)))
+
+    def leave(self, windows: bool, signum: signal.Signals) -> tuple[unittest.mock.Mock, int]:
+        """Call reraise where the signal does not end this process, returning `os.kill` and the `os._exit` status."""
+        with (
+            unittest.mock.patch.object(ss, "IS_WINDOWS", windows),
+            unittest.mock.patch.object(signal, "signal"),
+            unittest.mock.patch.object(os, "kill") as kill,
+            unittest.mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            unittest.mock.patch.object(
+                sys, "exit", side_effect=AssertionError("left through sys.exit")
+            ),
+            self.assertRaises(Exited),
+        ):
+            ss.reraise(signum)
+        leave.assert_called_once()
+        return kill, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                kill, status = self.leave(False, signum)
+                kill.assert_called_once_with(os.getpid(), signum)
+                self.assertEqual(128 + signum, status)
+
+    def test_windows_leaves_through_os_exit_with_130(self) -> None:
+        kill, status = self.leave(True, signal.SIGINT)
+        kill.assert_not_called()
+        self.assertEqual(130, status)
 
 
 if __name__ == "__main__":

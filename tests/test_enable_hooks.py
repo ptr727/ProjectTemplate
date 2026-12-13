@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -21,12 +22,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import FrameType
+from types import FrameType, ModuleType
+from typing import IO
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "enable_hooks.py"
 sys.path.insert(0, str(ROOT / "spec"))
 import git_env
+from test_hub_fetch_run import Exited, Stream
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 RECORD = """\
@@ -337,45 +341,166 @@ class TestRefusals(EnableHooksCase):
 
 @unittest.skipIf(os.name == "nt", "Windows delivers neither signal for a script to handle")
 class TestInterrupt(EnableHooksCase):
+    def signalled(self, signum: signal.Signals, stderr: int | IO[str]) -> int:
+        """Signal the script once its step blocks, returning its status once its group has ended.
+
+        SIGINT is reset to its default in the child, since a runner started in the background
+        ignores it and the child would inherit that.
+        """
+        self.write(".pre-commit-config.yaml", "repos: []\n")
+        self.stub("pre-commit", BLOCK)
+        ready = self.root / f"ready-{signum.name}"
+        self.env["STUB_READY"] = str(ready)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", RESET_SIGINT, str(SCRIPT)],
+            cwd=self.clone,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            text=True,
+            encoding="utf-8",
+            start_new_session=True,
+        )
+        try:
+            wait_until_started(proc, ready)
+            proc.send_signal(signum)
+            proc.wait(timeout=60)
+            assert_group_ended(proc.pid)
+        finally:
+            end_group(proc)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        self.assertFalse((self.clone / ".git" / "hooks" / "pre-commit").exists())
+        return proc.returncode
+
     def test_a_signal_stops_the_step_and_ends_the_script_by_that_signal(self) -> None:
         """The script dies by the signal, and the step it started is gone with it.
 
         Standard error goes to a file rather than a pipe, so a surviving step cannot hold a read
-        open. SIGINT is reset to its default in the child, since a runner started in the
-        background ignores it and the child would inherit that.
+        open.
         """
-        self.write(".pre-commit-config.yaml", "repos: []\n")
-        self.stub("pre-commit", BLOCK)
         for signum in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum.name):
-                ready = self.root / f"ready-{signum.name}"
-                self.env["STUB_READY"] = str(ready)
                 with (self.root / f"stderr-{signum.name}").open("w+", encoding="utf-8") as err:
-                    proc = subprocess.Popen(
-                        [sys.executable, "-c", RESET_SIGINT, str(SCRIPT)],
-                        cwd=self.clone,
-                        env=self.env,
-                        stdout=subprocess.DEVNULL,
-                        stderr=err,
-                        text=True,
-                        encoding="utf-8",
-                        start_new_session=True,
-                    )
-                    try:
-                        wait_until_started(proc, ready)
-                        proc.send_signal(signum)
-                        proc.wait(timeout=60)
-                        err.seek(0)
-                        stderr = err.read()
-                        self.assertEqual(proc.returncode, -signum, stderr)
-                        self.assertIn(f"interrupted by {signum.name}.", stderr)
-                        self.assertNotIn("Traceback", stderr)
-                        assert_group_ended(proc.pid)
-                        self.assertFalse((self.clone / ".git" / "hooks" / "pre-commit").exists())
-                    finally:
-                        end_group(proc)
-                        with contextlib.suppress(ProcessLookupError):
-                            os.killpg(proc.pid, signal.SIGKILL)
+                    status = self.signalled(signum, err)
+                    err.seek(0)
+                    stderr = err.read()
+                self.assertEqual(status, -signum, stderr)
+                self.assertIn(f"interrupted by {signum.name}.", stderr)
+                self.assertNotIn("Traceback", stderr)
+
+    def test_a_dead_stderr_pipe_still_ends_the_script_by_the_signal(self) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler, and the script exits with a status, not by the signal.
+        """
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    status = self.signalled(signum, writer)
+                finally:
+                    os.close(writer)
+                self.assertEqual(status, -signum)
+
+
+def load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("enable_hooks_under_test", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestInterruptExit(unittest.TestCase):
+    """The start-window hold, the interrupt line's writes, and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        self.module = load_script()
+
+    def test_a_signal_as_the_step_starts_still_stops_it(self) -> None:
+        """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
+
+        The stand-in `Popen` takes the signal through the installed handler once it has a child to return.
+        Raised there, the signal would unwind with no `child` to stop, and the step it started would run on.
+        """
+        child = mock.Mock()
+        child.poll.return_value = None
+
+        def start(command: list[str], cwd: Path) -> mock.Mock:
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            handler(signal.SIGTERM, None)
+            return child
+
+        def step(_argv: list[str]) -> int:
+            self.module.run_step(["step"], "step", Path())
+            return 0
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            mock.patch.object(self.module, "main", step),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(signal.SIGTERM, self.module.run([]))
+        child.terminate.assert_called_once_with()
+        self.assertNotIn(
+            mock.call(), child.wait.call_args_list, "run_step waited on a stopped step"
+        )
+        self.assertEqual([], self.module.held)
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for name, (stdout, stderr) in cases.items():
+            with self.subTest(name):
+                log: list[str] = []
+                with (
+                    mock.patch.object(self.module, "main", side_effect=KeyboardInterrupt),
+                    mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                    mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+                ):
+                    self.assertEqual(signal.SIGINT, self.module.run([]))
+                self.assertEqual(order, list(dict.fromkeys(log)))
+
+    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, int]:
+        """Call reraise where the signal does not end this process, returning `os.kill` and the `os._exit` status."""
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(signal, "signal"),
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
+            self.assertRaises(Exited),
+        ):
+            self.module.reraise(signum)
+        leave.assert_called_once()
+        return kill, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                kill, status = self.leave("linux", signum)
+                kill.assert_called_once_with(os.getpid(), signum)
+                self.assertEqual(128 + signum, status)
+
+    def test_windows_leaves_through_os_exit_with_130(self) -> None:
+        kill, status = self.leave("win32", signal.SIGINT)
+        kill.assert_not_called()
+        self.assertEqual(130, status)
 
 
 class TestFirstSignal(unittest.TestCase):
@@ -385,11 +510,7 @@ class TestFirstSignal(unittest.TestCase):
         Python checks for signals as a function starts, so the pair can be handled there.
         A profile hook makes that nested call at that point, so the order is fixed, not raced.
         """
-        spec = importlib.util.spec_from_file_location("enable_hooks_under_test", SCRIPT)
-        assert spec is not None
-        assert spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script()
 
         def nest(frame: FrameType, event: str, _arg: object) -> None:
             if event == "call" and frame.f_code is module.on_signal.__code__:
