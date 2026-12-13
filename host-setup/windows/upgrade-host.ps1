@@ -601,7 +601,9 @@ function Get-FolderFile {
 function Test-KeepFile {
     param([Parameter(Mandatory)][string]$Name)
     $extensions = @('.dll', '.ps1', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msc', '.cpl')
-    $extensions += @(([Environment]::GetEnvironmentVariable('PATHEXT') -split ';') | Where-Object { $_ })
+    foreach ($target in @('Process', 'User', 'Machine')) {
+        $extensions += @(([Environment]::GetEnvironmentVariable('PATHEXT', $target) -split ';') | Where-Object { $_ })
+    }
     return (@($extensions | Where-Object { $_ -ine '.exe' -and $_ -ieq [IO.Path]::GetExtension($Name) }).Count -gt 0)
 }
 
@@ -847,7 +849,7 @@ function Show-Status {
     $relink = @($candidates | Where-Object { $_.Linked -eq $false })
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
-    log "Re-link   : $($relink.Count) portable package(s) on Path as a folder$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages re-links once Developer Mode is on' } elseif ($relink.Count -gt 0) { ', which -Packages re-links' })"
+    if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages re-links once Developer Mode is on' } elseif ($relink.Count -gt 0) { ', which -Packages re-links' })" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
@@ -1077,13 +1079,13 @@ function Format-Code {
 
 function Get-PwshProcess {
     param([string]$Scope)
-    $msiRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7') + '\'
+    $msiRoots = @(@('ProgramFiles', 'ProgramFilesX86') | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ } | ForEach-Object { (Join-Path $_ 'PowerShell\7') + '\' })
     foreach ($process in @(Get-Process -Name pwsh -ErrorAction SilentlyContinue)) {
         $path = ''
         try { $path = [string]$process.Path } catch { $path = '' }
         # A process whose path cannot be read, such as an elevated one, may be in either install, so it is waited for.
         if (-not $path) { $process; continue }
-        if ($Scope -eq 'msi' -and $path.StartsWith($msiRoot, [StringComparison]::OrdinalIgnoreCase)) { $process }
+        if ($Scope -eq 'msi' -and @($msiRoots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { $process }
         if ($Scope -eq 'msix' -and $path -like '*\WindowsApps\Microsoft.PowerShell_*') { $process }
     }
 }
