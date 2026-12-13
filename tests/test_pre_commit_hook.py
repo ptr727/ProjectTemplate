@@ -22,6 +22,7 @@ Run as `python3 tests/test_pre_commit_hook.py`, or under `python3 -m unittest di
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -615,6 +616,18 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
         )
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-push: interrupted by SIGTERM.", stderr)
+
+
+class TestTheSnippetBoundOutlastsTheHelperStop(unittest.TestCase):
+    def test_the_bound_exceeds_the_helpers_stop_timeout(self) -> None:
+        """The snippet must not SIGKILL hub_fetch_run.py while it is still stopping its own child."""
+        helper = (REPO / "catalog" / "snippets" / "hub_fetch_run.py").read_text(encoding="utf-8")
+        stop = re.search(r"^STOP_TIMEOUT = (\d+)$", helper, re.MULTILINE)
+        polls = re.search(r'"\$polls" -lt (\d+) \]', SNIPPET_HOOK.read_text(encoding="utf-8"))
+        self.assertIsNotNone(stop)
+        self.assertIsNotNone(polls)
+        assert stop is not None and polls is not None
+        self.assertGreater(int(polls.group(1)) * 0.1, int(stop.group(1)))
 
 
 if __name__ == "__main__":
