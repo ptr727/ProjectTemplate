@@ -83,7 +83,7 @@ dispatches `--squash` or `--merge` from each PR's base ref via a `case` statemen
 matches the ruleset on either base. Dependabot **security** PRs (CVE-driven) always open against
 the repo default branch (`main`) regardless of `target-branch`, and the same `case` statement
 covers them. The merge-bot auto-merges **every** Dependabot tier including semver-major (no
-ecosystem or update-type guard). The required CI checks are the gate, not the bump magnitude, so a
+ecosystem or update-type guard). The CI checks are the gate, not the bump magnitude, so a
 major that breaks the build fails its checks and never merges.
 
 **Why parallel dual-target rather than develop-only with eventual flow-through:**
@@ -94,16 +94,17 @@ during long-running develop features. Codegen content can also be production-cri
 So both branches need fresh codegen on their own cadence.
 
 **Maintainer-pushed commits on a bot PR auto-disable auto-merge.** The merge-bot's
-`merge-dependabot` and `merge-app` jobs run only on `opened`/`reopened` events. They arm auto-merge
-where the base's rules require status checks, and otherwise wait for the head's checks and merge
-directly, per WORKFLOW.md D8.1. Its
+`merge-dependabot` and `merge-app` jobs merge or arm auto-merge only on `opened`/`reopened` events.
+They arm it where the base's rules require status checks, and otherwise wait for the head's checks
+and merge directly, per WORKFLOW.md D8.1. Its
 `rearm-auto-merge` job leaves the disable below in place, since the head is then not the bot's own push. A maintainer may push commits to a bot's branch. Such a push is a `synchronize`
 event with an actor that isn't the same bot. When it happens, the merge-bot's
 `disable-auto-merge-on-maintainer-push` job fires and calls `gh pr merge --disable-auto`. The
 maintainer's commits stay in the PR but won't auto-merge with the bot's content. Where the base
-requires status checks, re-enable auto-merge manually (`gh pr merge --auto "<PR>"` or the GitHub
-UI) when ready. Where it requires none, that command merges at once with checks still pending, so
-merge by hand once every check on the head is green.
+requires status checks, re-enable auto-merge manually when ready, in the GitHub UI or with
+`gh pr merge --auto "<method>" "<PR>" --repo "<owner>/<repo>"`. The `<method>` is `--squash` into
+`develop` and `--merge` into `main`. Where the base requires none, that command merges at once with
+checks still pending. So merge by hand there once every check on the head is green.
 
 **A disable GitHub makes is re-armed once, then fails visibly.** GitHub can disable an armed
 auto-merge with every check green. It does so for a merge that would write workflow content the
