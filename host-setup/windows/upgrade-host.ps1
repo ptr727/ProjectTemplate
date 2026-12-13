@@ -1049,7 +1049,8 @@ function Save-State {
     # A complete copy is written beside the log and moved over it, so a reader never sees a half-written log.
     $temporary = "$($script:LogPath).tmp"
     $script:State | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temporary -Encoding UTF8
-    Move-Item -LiteralPath $temporary -Destination $script:LogPath -Force
+    # File.Replace swaps the files in one step, where Move-Item -Force in Windows PowerShell 5.1 deletes the target first.
+    if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::Replace($temporary, $script:LogPath, [NullString]::Value) } else { Move-Item -LiteralPath $temporary -Destination $script:LogPath }
 }
 
 function Add-Step {
@@ -1276,8 +1277,7 @@ function Invoke-PowerShellHandoff {
     }
 }
 
-# Hands the PowerShell upgrade to the helper, or says why it is not.
-# Under a dry run it prints the plan and starts nothing.
+# Why a PowerShell row is not handed to the helper, or nothing where it can be.
 function Get-HandoffRefusal {
     param([Parameter(Mandatory)][hashtable]$Row)
     $kind = Get-PowerShellInstallKind
@@ -1287,13 +1287,18 @@ function Get-HandoffRefusal {
     if ($kind -eq 'msi' -and (Get-SessionUserMatch) -eq 'other') {
         return "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
     }
+    if ($kind -eq 'msi' -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
+        return "$($Row.Id) is not moved, because the version winget offers, '$($Row.Available)', cannot be compared with the one the helper installs."
+    }
     $last = Read-HelperOutcome
-    if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and ([datetime]$last.started) -gt (Get-Date).AddSeconds(-2 * $script:HELPER_WAIT_SECONDS)) {
+    if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and ([datetime]$last.started) -gt (Get-Date).AddSeconds(-3 * $script:HELPER_WAIT_SECONDS)) {
         return "A helper started at $(([datetime]$last.started).ToString('s')) may still be waiting, so another is not started. Close the PowerShell windows, or wait for it to give up."
     }
     return $null
 }
 
+# Hands the PowerShell upgrade to the helper, or says why it is not.
+# Under a dry run it prints the plan and starts nothing.
 function Start-PowerShellHelper {
     param([Parameter(Mandatory)][hashtable]$Row)
     $refusal = Get-HandoffRefusal -Row $Row
@@ -1547,6 +1552,10 @@ function Invoke-Upgrade {
 
         # After the packages rather than before, because a package move is what grows Path.
         Write-PathLengthWarning
+    } catch [System.Management.Automation.PipelineStoppedException] {
+        # An abort with Ctrl+C is not a failure to carry on from, so nothing is handed to the helper.
+        $script:PENDING_HANDOFF = @()
+        throw
     } finally {
         # Last, and even when an action above failed, since the summary has already promised the hand-off.
         Invoke-PowerShellHandoff

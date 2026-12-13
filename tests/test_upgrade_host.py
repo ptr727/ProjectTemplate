@@ -1415,6 +1415,14 @@ class TestPowerShellHandoff(unittest.TestCase):
         text = "\n".join(self.run_upgrade(ps_kind="msi", product_code=None)["lines"])
         self.assertIn("The MSI product code was not found, so the MSI would be kept.", text)
 
+    def test_an_offered_version_that_cannot_be_compared_is_not_handed_over(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "Unknown")]
+        result = drive(
+            "upgradeflow", upgradable=upgradable(rows), ps_kind="msi", product_code=self.CODE
+        )
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("cannot be compared", "\n".join(result["lines"]))
+
     def test_another_install_kind_is_said_to_be_left_to_its_owner(self) -> None:
         result = self.run_upgrade(ps_kind="other")
         self.assertEqual(result["helpers"], [])
@@ -1514,7 +1522,7 @@ function Invoke-Winget {
 }
 function Get-MsixPackage {
     if ($script:case.noPackage) { return $null }
-    if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$script:case.packageVersion } }
+    if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
     return $null
 }
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
@@ -1554,6 +1562,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "stale": options.get("stale", []),
         "preinstalled": options.get("preinstalled", False),
         "packageVersion": options.get("package_version", "7.7.1.0"),
+        "packageVersionAfter": options.get("package_version_after", ""),
         "targetVersion": options.get("target_version", "7.7.1.0"),
         "unreadablePath": options.get("unreadable_path", False),
         "aliasDirectory": "",
@@ -1653,6 +1662,18 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(result["state"]["outcome"], "failed")
         self.assertIn("still older", result["state"]["detail"])
         self.assertEqual(result["probes"], ["msix"])
+
+    def test_an_older_msix_replaced_by_the_install_lets_the_msi_go(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "MsiToMsix",
+            preinstalled=True,
+            package_version="7.4.0.0",
+            package_version_after="7.7.1.0",
+        )
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["probes"], ["msix", "msi"])
 
     def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
         result = run_helper(
