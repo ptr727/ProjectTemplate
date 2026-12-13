@@ -26,13 +26,15 @@ the whole argument for this file. See docs/host-setup.md for the contract this r
 GOVERNANCE.md "Hub-Hosted Tooling" for how a repository reaches it.
 
 Exit 0 = every required tool is present and at or above its floor. 1 = at least one is missing or
-below. 2 = the declaration itself could not be read, which is a defect here rather than on the host.
+below. 2 = a declaration could not be read or the --repo tree could not be entered. Either is a
+defect in the run's inputs rather than on the host.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -101,7 +103,7 @@ def probe(argv: list[str], cwd: Path | None = None) -> str | None:
 def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str | None]:
     """One tool's state as (status, version, detail).
 
-    Status is `absent` where no probe ran and `unreadable` where a pattern does not compile.
+    Status is `absent` where no probe ran and `unreadable` where a pattern does not compile or captures nothing.
     It is `unmatched` where a probe ran and a compiling pattern matched none of the output, and `read` otherwise.
     They have different remedies: install the tool, fix this file's pattern, install what the pattern names, or act on the version.
     The probes run in `cwd`.
@@ -124,6 +126,8 @@ def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str
             # A local entry is caught by field_problems and the hub one by spec/validate.py, so this is the backstop for neither having run.
             return "unreadable", None, " ".join(argv)
         if m:
+            if not m.re.groups:
+                return "unreadable", None, " ".join(argv)
             return "read", m.group(1), " ".join(argv)
     if not answered:
         return "absent", None, None
@@ -208,9 +212,12 @@ def field_problems(entry: dict) -> list[str]:
             problems.append("pattern must be a non-empty string")
         else:
             try:
-                re.compile(pattern)
+                compiled = re.compile(pattern)
             except re.error as e:
                 problems.append(f"pattern does not compile ({e})")
+            else:
+                if not compiled.groups:
+                    problems.append("pattern has no capturing group to read the version from")
     return problems
 
 
@@ -528,6 +535,25 @@ def overlay_above(start: Path) -> Path | None:
     return None
 
 
+def enter_problem(root: Path) -> str | None:
+    """A refusal naming `root` where it is a directory the probes cannot run in, or None.
+
+    Every probe runs in the --repo tree. Where that directory cannot be entered, each probe fails to start.
+    The gate would then report every tool as not installed and point at installs the host does not need.
+    Entering it is the real operation, so this enters it and returns rather than predicting the outcome from its permissions.
+    A missing path or one that is not a directory is not refused, and main runs the probes in the gate's own directory for it.
+    """
+    here = os.getcwd()
+    try:
+        os.chdir(root)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        return f"cannot enter --repo {root} ({e.strerror or e}), and every probe runs there. Give this user access to it or pass a tree it can enter, then re-run."
+    os.chdir(here)
+    return None
+
+
 def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
     """Every declared tool against its floor, returning one line per failure.
 
@@ -637,6 +663,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     a = ap.parse_args(argv)
     REMEDY_REPO = Path(a.repo or ".").resolve()
+    refusal = enter_problem(REMEDY_REPO)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 2
 
     # One reader for both declarations, so a shape guard added to one cannot go missing from the other.
     # Checking only the local file was exactly that asymmetry, and the hub file is no better validated at the point it is read.
