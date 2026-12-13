@@ -45,6 +45,7 @@ FUNCTIONS = (
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
     "Start-PowerShellHelper",
+    "Invoke-PowerShellHandoff",
     "Show-HelperOutcome",
 )
 
@@ -179,6 +180,7 @@ function Start-HelperProcess {
 }
 function Read-HelperOutcome { return $script:case.helperOutcome }
 $HELPER_WAIT_SECONDS = 900
+$PENDING_HANDOFF = @()
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -197,6 +199,7 @@ try {
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
         'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
+        'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
         default { & $case.action }
@@ -1288,7 +1291,7 @@ class TestPowerShellHandoff(unittest.TestCase):
 
     def run_upgrade(self, **options: Any) -> dict[str, Any]:
         rows = [row("Vendor.Tool", "1.0", "1.1"), row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
-        return drive("Invoke-PackageUpgrade", upgradable=upgradable(rows), **options)
+        return drive("upgradeflow", upgradable=upgradable(rows), **options)
 
     def test_powershell_is_never_upgraded_in_process(self) -> None:
         result = self.run_upgrade(ps_kind="msi", product_code=self.CODE)
@@ -1307,7 +1310,12 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
         self.assertIn("-WaitSeconds 900", line)
         text = "\n".join(result["lines"])
-        self.assertIn("Handed to the PowerShell helper: Microsoft.PowerShell", text)
+        self.assertIn(
+            "Will hand to the PowerShell helper after the other actions: Microsoft.PowerShell", text
+        )
+        self.assertIn("-TargetVersion 7.7.1", line)
+        self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
+        self.assertIn("Close every PowerShell 7 window, including this one", text)
         self.assertIn("Upgraded: 1  Vendor.Tool", text)
 
     def test_an_msix_install_launches_the_helper_in_msix_mode_without_a_product_code(self) -> None:
@@ -1325,7 +1333,10 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn(
             "installs the MSIX, checks that it starts, and only then removes the MSI", text
         )
-        self.assertIn("Would hand to the PowerShell helper: Microsoft.PowerShell", text)
+        self.assertIn(
+            "Would hand to the PowerShell helper after the other actions: Microsoft.PowerShell",
+            text,
+        )
 
     def test_the_install_kind_follows_where_pwsh_runs_from(self) -> None:
         env = {"ProgramFiles": "C:\\Program Files"}
@@ -1333,6 +1344,7 @@ class TestPowerShellHandoff(unittest.TestCase):
             "C:\\Program Files\\PowerShell\\7": "msi",
             "C:\\Program Files\\PowerShell\\7\\": "msi",
             "C:\\Program Files\\PowerShell\\7-preview": "other",
+            "C:\\Program Files\\WindowsApps\\Microsoft.PowerShellPreview_7.8.0.0_x64__abc": "other",
             "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.7.1.0_x64__abc": "msix",
             "C:\\Tools\\pwsh": "other",
         }
@@ -1390,19 +1402,18 @@ class TestPowerShellHandoff(unittest.TestCase):
         text = "\n".join(self.run_upgrade(ps_kind="msi", product_code=None)["lines"])
         self.assertIn("The MSI product code was not found, so the MSI would be kept.", text)
 
-    def test_another_install_kind_is_left_alone(self) -> None:
+    def test_another_install_kind_is_said_to_be_left_to_its_owner(self) -> None:
         result = self.run_upgrade(ps_kind="other")
         self.assertEqual(result["helpers"], [])
         text = "\n".join(result["lines"])
         self.assertIn("was not installed by winget as an MSI or an MSIX", text)
-        self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
+        self.assertNotIn("Close every PowerShell 7 window", text)
 
-    def test_a_helper_that_cannot_start_is_a_warning_and_a_left_alone_row(self) -> None:
+    def test_a_helper_that_cannot_start_is_a_warning_and_asks_for_no_windows_to_close(self) -> None:
         result = self.run_upgrade(ps_kind="msix", helper_fails=True)
         text = "\n".join(result["lines"])
         self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
-        self.assertNotIn("Handed to the PowerShell helper", text)
-        self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
+        self.assertNotIn("Close every PowerShell 7 window", text)
 
     def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:
         result = drive(
@@ -1468,7 +1479,7 @@ function Invoke-Winget {
 }
 function Get-MsixPackage {
     if ($script:case.noPackage) { return $null }
-    if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = '7.7.1' } }
+    if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$script:case.packageVersion } }
     return $null
 }
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
@@ -1487,6 +1498,7 @@ $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
 $script:WaitSeconds = 0
+$script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
 [ordered]@{ calls = @($CALLS); probes = @($PROBES); state = $state } | ConvertTo-Json -Depth 6
@@ -1506,6 +1518,8 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "stuck": options.get("stuck", []),
         "stale": options.get("stale", []),
         "preinstalled": options.get("preinstalled", False),
+        "packageVersion": options.get("package_version", "7.7.1.0"),
+        "targetVersion": options.get("target_version", "7.7.1.0"),
         "unreadablePath": options.get("unreadable_path", False),
         "aliasDirectory": "",
     }
@@ -1598,6 +1612,12 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
 
+    def test_an_older_msix_that_is_already_installed_does_not_stand_in_for_the_new_one(
+        self,
+    ) -> None:
+        result = run_helper("pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+
     def test_a_pwsh_whose_path_cannot_be_read_is_waited_for(self) -> None:
         for mode, verbs in (("MsiToMsix", ["install"]), ("MsixToMsix", [])):
             with self.subTest(mode=mode):
@@ -1673,7 +1693,9 @@ class TestPowerShellHelper(unittest.TestCase):
     @unittest.skipUnless(
         os.name == "nt" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
     )
-    def test_the_version_probe_runs_a_real_pwsh_alias_under_windows_powershell(self) -> None:
+    def test_the_version_probe_runs_a_native_executable_named_pwsh_under_windows_powershell(
+        self,
+    ) -> None:
         result = run_helper(
             "powershell.exe", "MsiToMsix", real_probe=shutil.which("powershell.exe")
         )

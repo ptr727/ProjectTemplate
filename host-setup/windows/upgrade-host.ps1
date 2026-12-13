@@ -37,7 +37,7 @@ $DOCKER_PROCESSES = @('Docker Desktop', 'com.docker.backend', 'com.docker.build'
 
 # How long the PowerShell helper waits for every PowerShell 7 window to close before it gives up and changes nothing.
 $HELPER_WAIT_SECONDS = 900
-$HELPER_LAUNCHED = $false
+$PENDING_HANDOFF = @()
 
 # Where a package that winget will not move is actually upgraded from.
 # One line per package rather than a rule, because the answer is the application's own and nothing about it can be worked out from winget.
@@ -877,12 +877,11 @@ $UNKNOWN_REASON = 'winget cannot tell an upgrade from a reinstall for these, and
 
 # The packages named as held back, left alone, or failed, so one reading shows what an upgrade did and did not do.
 function Show-UpgradeSummary {
-    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @(), [string[]]$NotMoved = @())
+    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @())
     step 'Summary'
     $verb = if ($script:DRY_RUN) { 'Would upgrade' } else { 'Upgraded' }
     info "${verb}: $($Upgraded.Count)$(if ($Upgraded.Count -gt 0) { '  ' + ($Upgraded -join ', ') })"
-    if ($HandedOff.Count -gt 0) { info "$(if ($script:DRY_RUN) { 'Would hand' } else { 'Handed' }) to the PowerShell helper: $($HandedOff -join ', ')" }
-    if ($NotMoved.Count -gt 0) { info "Not moved, see above: $($NotMoved -join ', ')" }
+    if ($HandedOff.Count -gt 0) { info "$(if ($script:DRY_RUN) { 'Would hand' } else { 'Will hand' }) to the PowerShell helper after the other actions: $($HandedOff -join ', ')" }
     info "Held back (in use): $($Held.Count)$(if ($Held.Count -gt 0) { '  ' + (($Held | ForEach-Object { $_.Id }) -join ', ') })"
     info "Left alone (unknown version, shortened id or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
     info "Failed: $($Failed.Count)"
@@ -928,12 +927,10 @@ function Invoke-PackageUpgrade {
         }
     }
 
-    $handedOff = @()
-    $notMoved = @()
-    foreach ($row in $handoff) {
-        $result = Start-PowerShellHelper -Row $row
-        if ($result -in @('launched', 'planned')) { $handedOff += $row.Id } else { $notMoved += $row.Id }
-    }
+    # The hand-off waits until every other action has ended.
+    # The helper's wait begins when it starts, and its window asks for the windows to be closed.
+    foreach ($row in $handoff) { $script:PENDING_HANDOFF += $row }
+    $handedOff = @($handoff | ForEach-Object { $_.Id })
 
     if ($held.Count -gt 0) {
         step "Held back, $($held.Count) portable package(s) running from their install"
@@ -970,7 +967,7 @@ function Invoke-PackageUpgrade {
     }
 
     $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) + @($upgradable.Truncated) | ForEach-Object { $_.Id })
-    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff -NotMoved $notMoved
+    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
 
@@ -992,7 +989,7 @@ function Get-HelperLogPath {
 function Get-PowerShellInstallKind {
     param([string]$InstallPath = $PSHOME)
     $home7 = [string]$InstallPath
-    if ($home7 -like '*\WindowsApps\*') { return 'msix' }
+    if ($home7 -like '*\WindowsApps\Microsoft.PowerShell_*') { return 'msix' }
     $programFiles = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
     $msiRoot = "$programFiles\PowerShell\7"
     if ($home7.TrimEnd('\') -ieq $msiRoot) { return 'msi' }
@@ -1025,6 +1022,7 @@ param(
     [string]$ProductCode = '',
     [int]$WaitSeconds = 900,
     [string]$Id = 'Microsoft.PowerShell',
+    [string]$TargetVersion = '',
     [string]$Winget = 'winget',
     [switch]$NoPause
 )
@@ -1078,7 +1076,7 @@ function Wait-PwshExit {
     $announced = $false
     while (@(Get-PwshProcess -Scope $Scope).Count -gt 0) {
         if ((Get-Date) -ge $deadline) { return $false }
-        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Close them, including the one that started this.'; $announced = $true }
+        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this finish, then close them all.'; $announced = $true }
         Start-Sleep -Seconds 3
     }
     return $true
@@ -1093,6 +1091,12 @@ function Invoke-Winget {
 
 function Get-MsixPackage {
     return (Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1)
+}
+
+function Test-MsixCurrent {
+    param($Package)
+    if (-not $script:TargetVersion) { return $false }
+    try { return ([version][string]$Package.Version) -ge ([version]$script:TargetVersion) } catch { return $false }
 }
 
 function Get-MsixPowerShellVersion {
@@ -1135,8 +1139,8 @@ function Write-StaleSetting {
 
 function Invoke-MsiToMsix {
     $package = Get-MsixPackage
-    if ($package) {
-        Add-Step 'The MSIX build is already installed, so only the MSI is left to remove'
+    if ($package -and (Test-MsixCurrent -Package $package)) {
+        Add-Step 'The MSIX build is already installed at the version winget offers, so only the MSI is left to remove'
     } else {
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
         # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
@@ -1241,6 +1245,16 @@ function Start-HelperProcess {
     Start-Process -FilePath $exe -ArgumentList $Arguments -WindowStyle Normal | Out-Null
 }
 
+# Runs the hand-offs the package upgrade left pending, last, so no window is closed in the middle of a re-link or a WSL update.
+function Invoke-PowerShellHandoff {
+    $pending = @($script:PENDING_HANDOFF)
+    $script:PENDING_HANDOFF = @()
+    foreach ($row in $pending) {
+        $result = Start-PowerShellHelper -Row $row
+        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
+    }
+}
+
 # Hands the PowerShell upgrade to the helper, or says why it is not.
 # Under a dry run it prints the plan and starts nothing.
 function Start-PowerShellHelper {
@@ -1273,6 +1287,7 @@ function Start-PowerShellHelper {
     info "The helper waits up to $([int]($waitSeconds / 60)) minutes for every PowerShell 7 window to close."
     $log = Get-HelperLogPath
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds")
+    if ($Row.Available -match '^\d+(\.\d+){1,3}$') { $arguments += '-TargetVersion', $Row.Available }
     if ($productCode) { $arguments += '-ProductCode', "`"$productCode`"" }
     if ($script:DRY_RUN) {
         Write-Host "  [dry run] powershell.exe $($arguments -join ' ')"
@@ -1287,7 +1302,6 @@ function Start-PowerShellHelper {
         return 'failed'
     }
     info "The helper's outcome is recorded at $log and reported by the next run."
-    $script:HELPER_LAUNCHED = $true
     return 'launched'
 }
 
@@ -1504,8 +1518,7 @@ function Invoke-Upgrade {
     # After the packages rather than before, because a package move is what grows Path.
     Write-PathLengthWarning
 
-    # Last, so the windows are not closed in the middle of a re-link or a WSL update.
-    if ($script:HELPER_LAUNCHED) { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
+    Invoke-PowerShellHandoff
 
     step 'Done'
 }

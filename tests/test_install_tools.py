@@ -2476,7 +2476,7 @@ function Invoke-PackageRelink { }
 function Get-RelinkCandidate { , @() }
 function Get-PowerShellInstallKind { 'msix' }
 function Show-HelperOutcome { }
-$HELPER_LAUNCHED = $false
+function Invoke-PowerShellHandoff { }
 function Enable-DeveloperMode { }
 function Add-DeveloperModeNote { }
 function Get-DeveloperMode { $true }
