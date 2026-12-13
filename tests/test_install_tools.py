@@ -1992,6 +1992,7 @@ $results['roots'] = @($case.roots | ForEach-Object { [string](Get-InstallRoot -P
 $results['absent holders'] = @(
     (Get-ToolHolder -Probe 'no-such-tool-on-path').Count
     (Get-ToolHolder -Probe 'no-such-tool-on-path' -Executable '').Count
+    (Get-ToolHolder -Probe 'pwsh' -PortableOnly).Count
 )
 if ($IsWindows) {
     # This harness runs as pwsh from a directory none of the containers above name, so the name fallback finds it, and a tree read from a file elsewhere does not.
@@ -2308,7 +2309,7 @@ class TestWindowsInstallFailureReason(unittest.TestCase):
         )
 
     def test_a_tool_off_path_has_no_holders_rather_than_failing(self) -> None:
-        self.assertEqual(self.run_cases()["absent holders"], [0, 0])
+        self.assertEqual(self.run_cases()["absent holders"], [0, 0, 0])
 
     def test_the_utf8_run_switches_only_for_console_output_and_restores_it(self) -> None:
         results = self.run_cases()
@@ -2497,6 +2498,7 @@ $ELEVATED = $false
 $SELECTED = if ($case.action -eq 'Invoke-Apply') { @('jq') } else { @() }
 $CHANGED = @()
 $FAILED = @()
+$HELD = @()
 $MODE = 'packages'
 $DRY_RUN = $false
 switch ($case.action) {
@@ -2718,7 +2720,115 @@ class TestWindowsDeveloperMode(unittest.TestCase):
     def test_the_report_notes_it_only_where_it_is_off(self) -> None:
         self.assertEqual(self.drive([True], action="report"), [])
         lines = self.drive([False], action="report")
-        self.assertIn("turns it on behind one administrator prompt", "\n".join(lines))
+        text = "\n".join(lines)
+        self.assertIn("install-tools.ps1 -Upgrade (or -Install)", text)
+        self.assertIn("turns it on behind one administrator prompt", text)
+        self.assertNotIn("interactively once", text)
+
+    def test_every_advice_names_the_switch_and_none_says_run_it_interactively_once(self) -> None:
+        for options in ({"canPrompt": False}, {"exitCode": 1223}, {"exitCode": 5}):
+            with self.subTest(options=options):
+                text = "\n".join(self.drive([False, False], **options))
+                self.assertIn("install-tools.ps1 -Upgrade (or -Install)", text)
+                self.assertNotIn("interactively once", text)
+        self.assertNotIn("interactively once", WINDOWS_INSTALLER.read_text(encoding="utf-8"))
+
+
+HELD_BACK_HARNESS = r"""
+param([string]$Installer, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
+$wanted = @('Invoke-Apply', 'Invoke-ToolApply', 'Test-ToolHeldBack')
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+function log { param([string]$Message = '') Write-Host "LOG $Message" }
+function info { param([string]$Message) Write-Host "INFO $Message" }
+function step { param([string]$Message) Write-Host "STEP $Message" }
+function warn { param([string]$Message) Write-Host "WARN $Message" }
+function die { param([string]$Message) throw $Message }
+function confirm { param([string]$Question) return $true }
+function Enable-DeveloperMode { }
+function Add-PathLengthNote { }
+function Get-Tool { param([string]$Name) @{ Name = $Name; Package = 'Example.Cli'; Probe = 'example'; Optional = @() } }
+function Get-ToolState {
+    param([hashtable]$Tool)
+    return @{ Package = 'Example.Cli'; Installed = '1.0'; Rows = @('1.0'); Readable = $true; Available = '1.1'; Scope = @('user'); Status = 'outdated' }
+}
+function Get-ToolHolder {
+    param([string]$Probe, [string]$Executable, [switch]$PortableOnly)
+    Write-Host "HOLDER portable=$($PortableOnly.IsPresent)"
+    return , @($case.holders | ForEach-Object { [pscustomobject]@{ ProcessName = $_.name; Id = $_.id } })
+}
+function Get-ParentProcessName { param([int]$ProcessId) return 'pwsh' }
+function Invoke-WingetInstall { param([string]$Id) Write-Host "INSTALL $Id"; return 0 }
+function Invoke-WingetUpgrade { param([string]$Id) Write-Host "UPGRADE $Id"; return 0 }
+function Invoke-WingetRemove { param([string]$Id, [string]$InScope) Write-Host "REMOVE $Id"; return 0 }
+function Get-WingetInstalled { param([string]$Id) return '1.1' }
+function Resolve-InstalledVersion { param($Version) return $Version }
+$NOTES = @()
+$ELEVATED = $false
+$SELECTED = @('example')
+$FAILED = @()
+$HELD = @()
+$CHANGED = @()
+$WANT_SCOPE = $null
+$WITH_OPTIONAL = $false
+$DRY_RUN = $false
+$MODE = $case.mode
+$code = Invoke-Apply
+Write-Host "EXIT $code"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
+)
+class TestWindowsHeldBackTools(unittest.TestCase):
+    """A portable tool with a process running from it is held back before winget is asked to replace it."""
+
+    HOLDERS: ClassVar[list[dict[str, Any]]] = [
+        {"name": "example", "id": 11},
+        {"name": "example-server", "id": 12},
+    ]
+
+    def drive(self, mode: str, holders: list[dict[str, Any]]) -> list[str]:
+        result = run_pwsh_harness(HELD_BACK_HARNESS, {"mode": mode, "holders": holders})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_a_held_tool_is_not_upgraded_and_lists_its_holders_and_the_commands(self) -> None:
+        lines = self.drive("upgrade", self.HOLDERS)
+        text = "\n".join(lines)
+        self.assertNotIn("UPGRADE Example.Cli", text)
+        self.assertNotIn("INSTALL", text)
+        self.assertIn("HOLDER portable=True", lines)
+        self.assertIn("INFO   example (process 11), started by pwsh", lines)
+        self.assertIn("INFO   example-server (process 12), started by pwsh", lines)
+        self.assertIn("INFO   Stop-Process -Id 11, 12", lines)
+        self.assertIn("INFO   install-tools.ps1 -Upgrade example", lines)
+
+    def test_a_held_tool_counts_as_held_back_and_not_as_failed(self) -> None:
+        lines = self.drive("upgrade", self.HOLDERS)
+        self.assertIn("LOG Held back (in use): example", lines)
+        self.assertNotIn("Failed", "\n".join(lines))
+        self.assertIn("EXIT 0", lines)
+
+    def test_a_reinstall_is_held_back_before_anything_is_removed(self) -> None:
+        lines = self.drive("reinstall", self.HOLDERS)
+        text = "\n".join(lines)
+        self.assertNotIn("REMOVE", text)
+        self.assertNotIn("INSTALL", text)
+        self.assertIn("INFO   install-tools.ps1 -Reinstall example", lines)
+
+    def test_a_tool_nothing_runs_from_is_upgraded_as_before(self) -> None:
+        lines = self.drive("upgrade", [])
+        self.assertIn("UPGRADE Example.Cli", lines)
+        self.assertNotIn("LOG Held back (in use): example", lines)
 
 
 if __name__ == "__main__":
