@@ -6,8 +6,6 @@ An empty or absent input selects the root .python-version line, so it equals a o
 
 import json
 
-import yaml
-
 CALLERS = (
     ".github/workflows/test-pull-request.yml",
     ".github/workflows/publish-release.yml",
@@ -15,6 +13,7 @@ CALLERS = (
 HOOK = ".github/actions/build-pypi/action.yml"
 VALIDATE = "validate-task.yml"
 BUILD = "build-release-task.yml"
+MATRIX_INPUTS = ("test-matrix", "test-matrix-file")
 
 
 def root_line(text):
@@ -40,12 +39,15 @@ def lines_of(value, root):
     return frozenset(v.strip() for v in parsed)
 
 
-def _calls(jobs, task):
-    """`{job key: with mapping}` for each job whose `uses:` names `task`."""
+def _calls(text, task, helpers):
+    """`{job key: with inputs}` for each job calling `task`, read through spec/audit.py's own YAML helpers."""
+    job_nodes, code_view, mapping, plain = helpers
     out = {}
-    for key, job in jobs.items():
-        if isinstance(job, dict) and task in str(job.get("uses", "")):
-            out[key] = job.get("with") if isinstance(job.get("with"), dict) else {}
+    for key, job in job_nodes(text).items():
+        if task in code_view(job):
+            node = mapping(job).get("with")
+            inputs = None if node is None else plain(node)
+            out[key] = inputs if isinstance(inputs, dict) else {}
     return out
 
 
@@ -58,21 +60,25 @@ def _shown(lines):
     return sorted(lines) if isinstance(lines, frozenset) else repr(lines)
 
 
-def findings(path, text, root):
-    """DRIFT for each PyPI build call in `text` whose python-versions lines differ from its validate call's."""
+def findings(path, text, root, helpers):
+    """DRIFT for each PyPI build call in `text` whose python-versions lines differ from its validate job's."""
     if path not in CALLERS:
         return []
-    try:
-        doc = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return []
-    jobs = doc.get("jobs") if isinstance(doc, dict) else None
-    if not isinstance(jobs, dict):
-        return []
-    validate = _calls(jobs, VALIDATE).get("validate")
-    builds = {k: v for k, v in _calls(jobs, BUILD).items() if _pypi_on(v)}
+    validate = _calls(text, VALIDATE, helpers).get("validate")
+    builds = {k: v for k, v in _calls(text, BUILD, helpers).items() if _pypi_on(v)}
     if validate is None or not builds:
         return []
+    matrix = [k for k in MATRIX_INPUTS if str(validate.get(k) or "").strip()]
+    if matrix:
+        return [
+            (
+                "DRIFT",
+                (
+                    f"python-versions: {path} job validate sets {', '.join(matrix)}, so its legs name "
+                    "their own lines and this check cannot compare them (WORKFLOW.md D1.8); verify by hand"
+                ),
+            )
+        ]
     tested = lines_of(validate.get("python-versions"), root)
     out = []
     for key, inputs in sorted(builds.items()):
@@ -90,13 +96,10 @@ def findings(path, text, root):
     return out
 
 
-def check_interface_python_versions(run, path):
+def check(run, path, fidelity, helpers):
     """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own."""
-    item = run.baseline[path][0]
     text = run.content.get(path)
-    if (item or {}).get("fidelity") != "interface" or text is None or path not in CALLERS:
-        return []
-    if run.tree is None or HOOK in run.tree:
+    if fidelity != "interface" or text is None or run.tree is None or HOOK in run.tree:
         return []
     root = run.read_text(".python-version") if ".python-version" in run.tree else None
-    return findings(path, text, root_line(root))
+    return findings(path, text, root_line(root), helpers)

@@ -37,6 +37,7 @@ import audit_develop
 import audit_environments
 import audit_hooks
 import audit_pins
+import audit_python_lines
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -55,7 +56,6 @@ from audit_markdown import (
     undeclared_h2_headings,
     workspace_fragment_run_findings,
 )
-from audit_python_lines import check_interface_python_versions  # noqa: F401  # check_function finds it by name
 from fidelity_text import (
     extract_anchored,
     extract_section,
@@ -2382,6 +2382,11 @@ def check_interface_concurrency(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     return concurrency_caller_findings(path, run.content[path])
+
+
+def check_interface_python_versions(run, path):
+    helpers = (job_nodes, code_view, _mapping, _plain)
+    return audit_python_lines.check(run, path, _fidelity(run, path)[1], helpers)
 
 
 def check_verbatim_jobs(run, path):

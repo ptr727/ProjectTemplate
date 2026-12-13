@@ -14,9 +14,12 @@ import audit_python_lines
 
 PUBLISHER = ".github/workflows/publish-release.yml"
 HUB = "o/h/.github/workflows"
+HELPERS = (audit.job_nodes, audit.code_view, audit._mapping, audit._plain)
 
 
-def stub(validate_lines: str | None, build_lines: str | None, pypi: str | None = None) -> str:
+def stub(
+    validate_lines: str | None, build_lines: str | None, pypi: str | None = None, matrix: str = ""
+) -> str:
     """A caller whose validate job and publish job pass the given python-versions values."""
 
     def inputs(lines: str | None, extra: str = "") -> str:
@@ -26,14 +29,14 @@ def stub(validate_lines: str | None, build_lines: str | None, pypi: str | None =
     pypi_line = f"      enable_pypi: {pypi}\n" if pypi is not None else ""
     return (
         "on:\n  push:\njobs:\n"
-        f"  validate:\n    uses: {HUB}/validate-task.yml@x\n{inputs(validate_lines)}"
+        f"  validate:\n    uses: {HUB}/validate-task.yml@x\n{inputs(validate_lines, matrix)}"
         f"  publish:\n    needs: [validate]\n    uses: {HUB}/build-release-task.yml@x\n"
         f"{inputs(build_lines, pypi_line)}"
     )
 
 
 def drift(text: str, root: str | None = "3.13") -> list:
-    return audit_python_lines.findings(PUBLISHER, text, root)
+    return audit_python_lines.findings(PUBLISHER, text, root, HELPERS)
 
 
 class FindingsCase(unittest.TestCase):
@@ -77,9 +80,19 @@ class FindingsCase(unittest.TestCase):
 
     def test_other_paths_and_unparsed_text_report_nothing(self) -> None:
         text = stub('["3.13", "3.14"]', None)
-        self.assertEqual(audit_python_lines.findings(".github/workflows/x.yml", text, "3.13"), [])
+        self.assertEqual(
+            audit_python_lines.findings(".github/workflows/x.yml", text, "3.13", HELPERS), []
+        )
         self.assertEqual(drift("jobs: [unclosed\n"), [])
         self.assertEqual(drift("jobs: {}\n"), [])
+
+    def test_a_matrix_caller_is_named_for_a_check_by_hand(self) -> None:
+        for key in audit_python_lines.MATRIX_INPUTS:
+            with self.subTest(key=key):
+                text = stub('["3.13"]', '["3.13"]', matrix=f"      {key}: legs.json\n")
+                [(kind, message)] = drift(text)
+                self.assertEqual(kind, "DRIFT")
+                self.assertIn(f"job validate sets {key}", message)
 
     def test_root_line_skips_comments_and_blanks(self) -> None:
         self.assertEqual(audit_python_lines.root_line("# pin\n\n 3.14 \n3.13\n"), "3.14")
@@ -106,29 +119,25 @@ class CheckCase(unittest.TestCase):
 
     def test_default_leaf_caller_is_checked_against_its_root_line(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version"})
-        self.assertEqual(len(audit_python_lines.check_interface_python_versions(run, PUBLISHER)), 1)
+        self.assertEqual(len(audit.check_interface_python_versions(run, PUBLISHER)), 1)
         self.assertEqual(run.reads, [".python-version"])
 
     def test_own_build_pypi_hook_is_out_of_scope(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version", audit_python_lines.HOOK})
-        self.assertEqual(audit_python_lines.check_interface_python_versions(run, PUBLISHER), [])
+        self.assertEqual(audit.check_interface_python_versions(run, PUBLISHER), [])
 
     def test_unread_tree_or_other_fidelity_reports_nothing(self) -> None:
         run = self.run_for(set())
         run.tree = None
-        self.assertEqual(audit_python_lines.check_interface_python_versions(run, PUBLISHER), [])
+        self.assertEqual(audit.check_interface_python_versions(run, PUBLISHER), [])
         self.assertEqual(
-            audit_python_lines.check_interface_python_versions(
-                self.run_for({PUBLISHER}, "presence"), PUBLISHER
-            ),
+            audit.check_interface_python_versions(self.run_for({PUBLISHER}, "presence"), PUBLISHER),
             [],
         )
 
     def test_audit_registers_the_check(self) -> None:
         [check] = [c for c in audit.registered_checks() if c["id"] == "interface.python-versions"]
-        self.assertIs(
-            audit.check_function(check), audit_python_lines.check_interface_python_versions
-        )
+        self.assertIs(audit.check_function(check), audit.check_interface_python_versions)
 
 
 if __name__ == "__main__":
