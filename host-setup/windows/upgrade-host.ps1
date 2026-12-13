@@ -116,8 +116,8 @@ It checks that its pwsh starts and waits for the MSI's processes to exit. Only t
 remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
 MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
-Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, changing
-nothing. -DryRun prints the plan and starts no helper.
+Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
+it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
 
 A portable package that winget installed while Developer Mode was off sits on the user Path as its own
 folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each such package at the
@@ -189,11 +189,16 @@ function run {
     return $LASTEXITCODE
 }
 
+# Whether a person is at the console to answer a prompt, the same check install-tools.ps1 makes.
+# Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
+function Test-CanPrompt {
+    return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
+}
+
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
-    # Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-CanPrompt)) {
         die 'Not a terminal and -Yes was not given, refusing to change the host unattended'
     }
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
@@ -1167,7 +1172,7 @@ function Wait-PwshExit {
     $announced = $false
     while (@(Get-PwshProcess -Scope $Scope).Count -gt 0) {
         if ((Get-Date) -ge $deadline) { return $false }
-        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this finish, then close them all.'; $announced = $true }
+        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this, and any bootstrap or menu run around it, finish, then close them all.'; $announced = $true }
         Start-Sleep -Seconds 3
     }
     return $true
@@ -1222,7 +1227,9 @@ function Find-StaleSetting {
     )
     foreach ($file in $candidates) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        if (Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet) { $file }
+        $readError = $null
+        $named = Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet -ErrorAction SilentlyContinue -ErrorVariable readError
+        if ($readError) { "$file (could not be read, so it was not checked)" } elseif ($named) { $file }
     }
 }
 
@@ -1231,7 +1238,7 @@ function Write-StaleSetting {
     $script:State.settings = $files
     Save-State
     if ($files.Count -eq 0) { return }
-    Write-Host 'These settings files still name the MSI install under Program Files. They are listed only, and nothing was changed:'
+    Write-Host 'These settings files still name the MSI install under Program Files, or could not be read to check. They are listed only, and nothing was changed:'
     foreach ($file in $files) { Write-Host "  $file" }
 }
 
@@ -1391,7 +1398,7 @@ function Show-HelperOutcome {
     }
     $settings = @($outcome.settings)
     if ($settings.Count -gt 0) {
-        info 'Settings files that still name Program Files\PowerShell\7, listed and not changed:'
+        info 'Settings files that still name Program Files\PowerShell\7, or could not be read to check, listed and not changed:'
         foreach ($file in $settings) { info "  $file" }
     }
 }
@@ -1417,7 +1424,7 @@ function Invoke-PowerShellHandoff {
     $script:PENDING_HANDOFF = @()
     foreach ($row in $pending) {
         $result = Start-PowerShellHelper -Row $row
-        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
+        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one.' }
     }
 }
 
@@ -1518,16 +1525,20 @@ function Start-PowerShellHelper {
 
 # --- Re-linking ---
 
+# The registry key and value that turn Developer Mode on, the same pair install-tools.ps1 writes.
+$DEVELOPER_MODE_KEY = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+$DEVELOPER_MODE_VALUE = 'AllowDevelopmentWithoutDevLicense'
+
 # Whether Developer Mode is on, as true or false, and null where the value could not be read.
 # A missing value is off.
 # With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
 # Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
 function Get-DeveloperMode {
     try {
-        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock')
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:DEVELOPER_MODE_KEY.Substring(5))
         if ($null -eq $key) { return $false }
         try {
-            return ($key.GetValue('AllowDevelopmentWithoutDevLicense', 0) -eq 1)
+            return ($key.GetValue($script:DEVELOPER_MODE_VALUE, 0) -eq 1)
         } finally {
             $key.Dispose()
         }

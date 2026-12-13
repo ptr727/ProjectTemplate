@@ -237,8 +237,7 @@ function Invoke-Utf8Run {
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
-    # Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-CanPrompt)) {
         die 'Not a terminal and -Yes was not given, refusing to change the host unattended'
     }
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
@@ -1413,7 +1412,7 @@ function Enter-DockerMaintenance {
         # Nothing can answer that prompt without a person at the console.
         # So a run with neither elevation nor a person would hang rather than fail.
         # That is what -Yes is supposed to rule out, not walk into unattended.
-        if (-not $script:ELEVATED -and (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected)) {
+        if (-not $script:ELEVATED -and -not (Test-CanPrompt)) {
             # Built rather than a fixed string.
             # This is because whether this refusal itself restarts Docker Desktop depends on whether $result.Stopped is set.
             # It is also because a run that found Docker Desktop already stopped restarts nothing for the remedy below to run into.

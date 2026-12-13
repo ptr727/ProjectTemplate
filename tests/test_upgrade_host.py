@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+from host_capability import RUNNING_AS_ROOT
+
 ROOT = Path(__file__).resolve().parent.parent
 UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
 
@@ -1459,7 +1461,10 @@ class TestPowerShellHandoff(unittest.TestCase):
         )
         self.assertIn("-TargetVersion 7.7.1", line)
         self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
-        self.assertIn("Close every PowerShell 7 window, including this one", text)
+        self.assertIn(
+            "Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one",
+            text,
+        )
         self.assertIn("Upgraded: 1  Vendor.Tool", text)
 
     def test_an_msi_host_is_handed_off_only_for_an_offer_of_7_7_0_or_later(self) -> None:
@@ -1694,7 +1699,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertEqual(result["helpers"], [])
         text = "\n".join(result["lines"])
         self.assertIn("was not installed by winget as an MSI or an MSIX", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertNotIn("Will hand to the PowerShell helper", text)
         self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
 
@@ -1724,7 +1729,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         result = self.run_upgrade(ps_kind="msix", helper_fails=True)
         text = "\n".join(result["lines"])
         self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertEqual(result["removed"], ["C:\\temp\\upgrade-host-pwsh-test.ps1"])
 
     def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:
@@ -1818,7 +1823,7 @@ if ($case.unreadablePath) {
 }
 $SLEEPS = 0
 function Start-Sleep { param($Seconds) $script:SLEEPS++ }
-function Find-StaleSetting { @($script:case.stale) }
+if ($case.settingsDirectory) { $env:LOCALAPPDATA = $case.settingsDirectory; $env:APPDATA = $case.settingsDirectory } else { function Find-StaleSetting { @($script:case.stale) } }
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
@@ -1850,9 +1855,20 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "unreadablePath": options.get("unreadable_path", False),
         "appxSequence": options.get("appx_sequence"),
         "aliasDirectory": "",
+        "settingsDirectory": "",
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
+        if options.get("setting"):
+            profile = Path(directory, "profile")
+            setting = Path(profile, "Code", "User", "settings.json")
+            setting.parent.mkdir(parents=True)
+            setting.write_text(
+                '{"path": "C:\\\\Program Files\\\\PowerShell\\\\7"}', encoding="utf-8"
+            )
+            if options["setting"] == "unreadable":
+                setting.chmod(0)
+            case["settingsDirectory"] = str(profile)
         if options.get("real_probe"):
             alias = Path(directory, "alias", "Microsoft", "WindowsApps")
             alias.mkdir(parents=True)
@@ -1920,6 +1936,26 @@ class TestPowerShellHelper(unittest.TestCase):
 
     def verbs(self, result: dict[str, Any]) -> list[str]:
         return [call.split()[0] for call in result["calls"]]
+
+    @unittest.skipIf(
+        os.name == "nt" or RUNNING_AS_ROOT, "needs a file mode that denies this user a read"
+    )
+    def test_an_unreadable_settings_file_leaves_a_finished_move_reported_as_moved(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", setting="unreadable")
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(
+            settings[0].endswith("settings.json (could not be read, so it was not checked)"),
+            settings,
+        )
+
+    def test_a_settings_file_naming_the_msi_is_listed_after_a_move(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", setting="readable")
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(settings[0].endswith("settings.json"), settings)
 
     def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
         result = run_helper("pwsh", "MsiToMsix")
