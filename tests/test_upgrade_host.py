@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+from host_capability import RUNNING_AS_ROOT
+
 ROOT = Path(__file__).resolve().parent.parent
 UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
 
@@ -1343,7 +1345,10 @@ class TestPowerShellHandoff(unittest.TestCase):
         )
         self.assertIn("-TargetVersion 7.7.1", line)
         self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
-        self.assertIn("Close every PowerShell 7 window, including this one", text)
+        self.assertIn(
+            "and any bootstrap or menu run that started it, close every PowerShell 7 window, including this one",
+            text,
+        )
         self.assertIn("Upgraded: 1  Vendor.Tool", text)
 
     def test_an_msix_install_launches_the_helper_in_msix_mode_without_a_product_code(self) -> None:
@@ -1710,7 +1715,7 @@ class TestPowerShellHelper(unittest.TestCase):
         return [call.split()[0] for call in result["calls"]]
 
     @unittest.skipIf(
-        os.name == "nt" or os.geteuid() == 0, "needs a file mode that denies this user a read"
+        os.name == "nt" or RUNNING_AS_ROOT, "needs a file mode that denies this user a read"
     )
     def test_an_unreadable_settings_file_leaves_a_finished_move_reported_as_moved(self) -> None:
         result = run_helper("pwsh", "MsiToMsix", unreadable_setting=True)

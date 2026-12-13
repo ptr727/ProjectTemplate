@@ -1096,7 +1096,7 @@ function Wait-PwshExit {
     $announced = $false
     while (@(Get-PwshProcess -Scope $Scope).Count -gt 0) {
         if ((Get-Date) -ge $deadline) { return $false }
-        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this finish, then close them all.'; $announced = $true }
+        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this finish, and any bootstrap or menu run around it, then close them all.'; $announced = $true }
         Start-Sleep -Seconds 3
     }
     return $true
@@ -1302,7 +1302,7 @@ function Invoke-PowerShellHandoff {
     $script:PENDING_HANDOFF = @()
     foreach ($row in $pending) {
         $result = Start-PowerShellHelper -Row $row
-        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
+        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Once this run has ended, and any bootstrap or menu run that started it, close every PowerShell 7 window, including this one.' }
     }
 }
 
@@ -1395,12 +1395,16 @@ function Start-PowerShellHelper {
 # A missing value is off.
 # With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
 # Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
+# The registry key and value that turn Developer Mode on, the same pair install-tools.ps1 writes.
+$DEVELOPER_MODE_KEY = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+$DEVELOPER_MODE_VALUE = 'AllowDevelopmentWithoutDevLicense'
+
 function Get-DeveloperMode {
     try {
-        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock')
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:DEVELOPER_MODE_KEY.Substring(5))
         if ($null -eq $key) { return $false }
         try {
-            return ($key.GetValue('AllowDevelopmentWithoutDevLicense', 0) -eq 1)
+            return ($key.GetValue($script:DEVELOPER_MODE_VALUE, 0) -eq 1)
         } finally {
             $key.Dispose()
         }
