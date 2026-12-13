@@ -268,7 +268,7 @@ internal static class Program
             Description = "The files to run the tool on",
             Arity = ArgumentArity.OneOrMore,
         };
-        // The with(...) collection expression argument needs C# 15, which the .NET 11 SDK compiles.
+        // The with(...) collection expression argument needs C# 15, which a net11.0 target selects on the .NET 11 SDK.
         RootCommand root = [with("Runs a tool on each file"), tool, files];
         root.SetAction(
             (parseResult, cancellationToken) =>
