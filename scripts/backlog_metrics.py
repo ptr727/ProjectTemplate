@@ -45,11 +45,11 @@ Exit codes
      and its history. A failed one still writes the report, names that read on stderr, and
      exits 1. Where the policy itself went unread, the report shows `error` in its place. A failed
      read of the attention lists, which `--format json` makes, writes the report too. Each
-     repository's `attention` is then `null`, one note says so, and the exit status is 1. A token
+     repository's `attention` is then `null`, one note says so, and the exit status is 1. A failed
+     read of a repository's workflow list is such a failure. A token
      that cannot read a head's check runs, as a fine-grained one cannot on a private repository,
      is not a failed read.
      The lists are read from the rollup state and Actions runs instead, and a note says so.
-     A failed read of a repository's workflow list fails the attention read the same way.
   2  the command line was wrong.
 """
 
@@ -122,8 +122,6 @@ UNDECIDED_RUNS = frozenset({"cancelled", "skipped", "neutral"})
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 ATTENTION_RUN_LIMIT = 200
 DEFAULT_BRANCH_DAYS = 30
-WORKFLOW_PAGE_SIZE = 100
-WORKFLOW_PAGE_CAP = 10
 LABELS = ("pre-existing", "prose", "documentation", "bug", "script", "enhancement", "decision")
 
 Items = Sequence[Mapping[str, Any]]
@@ -1212,21 +1210,19 @@ def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def active_workflows(owner: str, name: str, truncated: list[str]) -> set[str]:
+def active_workflows(owner: str, name: str) -> set[str]:
     """The database ids of the repository's workflows in state `active`.
 
-    A disabled or deleted workflow is absent, and so is one whose file is gone. The list is read a
-    page at a time, up to `WORKFLOW_PAGE_CAP` pages, and a list cut there is noted in `truncated`.
+    A disabled or deleted workflow is absent, and so is one whose file is gone.
     """
-    active: set[str] = set()
-    for page in range(1, WORKFLOW_PAGE_CAP + 1):
-        path = f"repos/{owner}/{name}/actions/workflows?per_page={WORKFLOW_PAGE_SIZE}&page={page}"
-        workflows = run_gh(["api", path]).get("workflows") or []
-        active |= {str(w.get("id")) for w in workflows if w.get("state") == "active"}
-        if len(workflows) < WORKFLOW_PAGE_SIZE:
-            return active
-    truncated.append(f"workflows cut at {WORKFLOW_PAGE_CAP * WORKFLOW_PAGE_SIZE}")
-    return active
+    path = f"repos/{owner}/{name}/actions/workflows?per_page=100"
+    pages = run_gh(["api", path, "--paginate", "--slurp"])
+    return {
+        str(w.get("id"))
+        for page in pages
+        for w in page.get("workflows") or []
+        if w.get("state") == "active"
+    }
 
 
 def branch_attention(
@@ -1408,7 +1404,7 @@ def collect_attention(
             if (page["pullRequests"].get("pageInfo") or {}).get("hasNextPage"):
                 result["truncated"].append(f"open pull requests cut at {PR_CAP}")
             break
-    active = active_workflows(owner, name, result["truncated"]) if branches else set()
+    active = active_workflows(owner, name) if branches else set()
     run_floor = now - datetime.timedelta(days=branch_days)
     for branch in branches:
         fields = "name,workflowName,workflowDatabaseId,url,conclusion,createdAt,event"

@@ -950,7 +950,7 @@ def quiet_rest(args: list[str]) -> object:
     if "contents" in args[1] or "branches" in args[1]:
         raise bm.GhError("gh: Not Found (HTTP 404)")
     if "actions/workflows" in args[1]:
-        return {"workflows": []}
+        return [{"workflows": []}]
     return []
 
 
@@ -1327,7 +1327,7 @@ class AttentionTests(unittest.TestCase):
 
         def fake(args: list[str]) -> object:
             if args[0] == "api":
-                return {"workflows": listed}
+                return [{"workflows": listed}]
             return runs.get(args[args.index("--branch") + 1], [])
 
         with (
@@ -1567,43 +1567,37 @@ class AttentionTests(unittest.TestCase):
                 bm, "graphql", side_effect=[attention_page([], develop=False)]
             ),
             unittest.mock.patch.object(
-                bm, "run_gh", side_effect=lambda a: {"workflows": []} if a[0] == "api" else [run]
+                bm, "run_gh", side_effect=lambda a: [{"workflows": []}] if a[0] == "api" else [run]
             ),
         ):
             result = bm.collect_attention("o", "alpha", self.START, self.NOW, 7)
         self.assertEqual(result["failing_branches"], [])
 
-    def test_the_workflow_list_is_read_in_pages_and_a_cut_is_named(self) -> None:
-        full = {"workflows": [{"id": n, "state": "active"} for n in range(bm.WORKFLOW_PAGE_SIZE)]}
-        seen: list[str] = []
+    def test_the_workflow_list_is_read_whole_across_pages(self) -> None:
+        pages = [
+            {"workflows": [{"id": 1, "state": "active"}, {"id": 2, "state": "deleted"}]},
+            {"workflows": [{"id": 3, "state": "active"}]},
+        ]
+        with unittest.mock.patch.object(bm, "run_gh", return_value=pages) as run:
+            active = bm.active_workflows("o", "alpha")
+        self.assertEqual(active, {"1", "3"})
+        self.assertIn("--paginate", run.call_args.args[0])
+        self.assertIn("--slurp", run.call_args.args[0])
 
-        def fake(args: list[str]) -> object:
-            seen.append(args[1])
-            return full
-
-        with unittest.mock.patch.object(bm, "run_gh", side_effect=fake):
-            truncated: list[str] = []
-            active = bm.active_workflows("o", "alpha", truncated)
-        self.assertEqual(len(seen), bm.WORKFLOW_PAGE_CAP)
-        self.assertIn("page=2", seen[1])
-        self.assertEqual(len(active), bm.WORKFLOW_PAGE_SIZE)
-        self.assertEqual(
-            truncated, [f"workflows cut at {bm.WORKFLOW_PAGE_CAP * bm.WORKFLOW_PAGE_SIZE}"]
-        )
+    def test_a_run_with_no_readable_date_is_kept(self) -> None:
+        runs = {"main": [{**run_record("Build", "failure", "2026-11-23", "b"), "createdAt": ""}]}
+        result = self.attention([], runs)
+        self.assertEqual([e["html_url"] for e in result["failing_branches"]], ["b"])  # type: ignore[attr-defined]
+        self.assertEqual(result["failing_branches"][0]["created_at"], "")  # type: ignore[index]
 
     def test_a_deciding_run_older_than_the_bound_decides_nothing(self) -> None:
         stale = run_record("Stale", "failure", "2026-10-25", "s")
         edge = {**run_record("Edge", "failure", "2026-10-25", "e"), "workflowDatabaseId": 9}
         edge["createdAt"] = "2026-10-25T08:00:00Z"
-        healed = [
-            {**run_record("Mended", "success", "2026-10-20", "m2"), "workflowDatabaseId": 8},
-            {**run_record("Mended", "failure", "2026-10-19", "m1"), "workflowDatabaseId": 8},
-        ]
-        runs = {"main": [stale, edge, *healed]}
+        runs = {"main": [stale, edge]}
         result = self.attention([], runs)
         self.assertEqual([e["workflow"] for e in result["failing_branches"]], ["Edge"])  # type: ignore[attr-defined]
         self.assertEqual(result["failing_branches"][0]["created_at"], "2026-10-25T08:00:00Z")  # type: ignore[index]
-        self.assertEqual(result["recovered_branches"], [])
 
     def test_branch_days_moves_the_bound_for_failing_and_recovered_alike(self) -> None:
         failing = run_record("Build", "failure", "2026-11-10", "f")
@@ -1643,7 +1637,7 @@ class AttentionTests(unittest.TestCase):
                 bm, "graphql", side_effect=[attention_page([], develop=False)]
             ),
             unittest.mock.patch.object(
-                bm, "run_gh", side_effect=lambda a: {"workflows": []} if a[0] == "api" else []
+                bm, "run_gh", side_effect=lambda a: [{"workflows": []}] if a[0] == "api" else []
             ) as run,
         ):
             bm.collect_attention("o", "alpha", self.START, self.NOW, 7)
@@ -1662,7 +1656,7 @@ class AttentionTests(unittest.TestCase):
         with (
             unittest.mock.patch.object(bm, "graphql", side_effect=pages),
             unittest.mock.patch.object(
-                bm, "run_gh", side_effect=lambda a: {"workflows": []} if a[0] == "api" else []
+                bm, "run_gh", side_effect=lambda a: [{"workflows": []}] if a[0] == "api" else []
             ),
         ):
             result = bm.collect_attention("o", "alpha", self.START, self.NOW, 7)
@@ -1768,7 +1762,7 @@ class TokenLimitTests(unittest.TestCase):
             if "--commit" in args:
                 return (runs or {}).get(args[args.index("--commit") + 1], [])
             if args[0] == "api" and "actions/workflows" in args[1]:
-                return {"workflows": []}
+                return [{"workflows": []}]
             if args[0] == "api":
                 run = int(args[1].split("/")[5])
                 return [{"jobs": (jobs or {}).get(run, [])}]
@@ -2054,7 +2048,7 @@ class BillingOptInTests(unittest.TestCase):
             if args[0] == "api" and "contents" in args[1]:
                 raise bm.GhError("gh: Not Found (HTTP 404)")
             if args[0] == "api" and "actions/workflows" in args[1]:
-                return {"workflows": []}
+                return [{"workflows": []}]
             return {"usageItems": []} if args[0] == "api" and "usage" in args[1] else []
 
         out = io.StringIO()
