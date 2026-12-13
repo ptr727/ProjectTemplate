@@ -1614,9 +1614,14 @@ def main(argv=()):
                 )
             else:
                 try:
-                    re.compile(t["pattern"])
+                    compiled = re.compile(t["pattern"])
                 except re.error as e:
                     errors.append(f"host-tools.json: '{name}' pattern does not compile ({e})")
+                else:
+                    if not compiled.groups:
+                        errors.append(
+                            f"host-tools.json: '{name}' pattern has no capturing group to read the version from"
+                        )
             probes = t.get("probes")
             # The emptiness of each argument is read as well as its type, so this says what it claims and agrees with the gate's own check.
             # An empty argument passes a type test and produces a probe that cannot execute.
