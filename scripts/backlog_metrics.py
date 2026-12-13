@@ -1552,33 +1552,41 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def run() -> int | signal.Signals:
+def run(argv: Sequence[str] | None = None) -> int | signal.Signals:
     """Run main, returning its status, or the signal that interrupted it once the unwind ran.
 
     The unwind stops the `gh` call in flight, since `subprocess.run` kills its child on any
     exception. A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
     """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, on_signal)
     try:
-        return main()
+        return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        print(f"backlog_metrics.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"backlog_metrics.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":
