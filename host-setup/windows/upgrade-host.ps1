@@ -651,9 +651,13 @@ function Get-PathCleanup {
     # Every entry of both halves as a directory, read once, for the check that a Links directory is itself on Path.
     # An entry whose variable changed since this terminal started is left out.
     # Its old expansion could name a Links directory that the stored value no longer does.
-    $pathTargets = @(foreach ($half in $Machine, $User) {
-            if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim() -and -not (Test-StaleVariable -Entry $each)) { Get-PathEntryTarget -Entry $each } } }
-        })
+    # A machine entry is judged against the machine half alone, since other accounts never read the user half.
+    $halfTargets = @{}
+    foreach ($name in 'Machine', 'User') {
+        $half = if ($name -eq 'Machine') { $Machine } else { $User }
+        $halfTargets[$name] = @(if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim() -and -not (Test-StaleVariable -Entry $each)) { Get-PathEntryTarget -Entry $each } } })
+    }
+    $pathTargets = @($halfTargets.Machine) + @($halfTargets.User)
     $plan = [ordered]@{}
     foreach ($scope in 'Machine', 'User') {
         $raw = if ($scope -eq 'Machine') { $Machine } else { $User }
@@ -688,7 +692,7 @@ function Get-PathCleanup {
                 continue
             }
             # Judged only for an entry that is there, since the checks above own a missing one.
-            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $pathTargets -Scope $scope)) {
+            if ($state -eq 'present' -and (Test-LinkedPackageEntry -Target $target -PathTarget $(if ($scope -eq 'Machine') { $halfTargets.Machine } else { $pathTargets }) -Scope $scope)) {
                 $removed.Add(@{ Entry = $entry; Reason = $script:PATH_REDUNDANT_REASON })
                 continue
             }

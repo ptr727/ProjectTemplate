@@ -1293,26 +1293,45 @@ class TestPackageRelink(unittest.TestCase):
         self.assertEqual([entry for entry, _ in removed(plan, "User")], [self.ONE])
 
     def test_a_machine_entry_needs_machine_links_and_a_user_link_never_justifies_it(self) -> None:
-        machine_folder = "C:\\Program Files\\WinGet\\Packages\\Vendor.Mach_" + SOURCE_SUFFIX
-        machine_links = "C:\\Program Files\\WinGet\\Links"
-        directories = {machine_folder: "present", machine_links: "present", LINKS: "present"}
-        folders = {machine_folder: ["mach.exe"]}
-        machine_path = f"{machine_folder};{machine_links}"
-        for links, expected in (
-            ({f"{LINKS}\\mach.exe": f"{machine_folder}\\mach.exe"}, []),
-            ({f"{machine_links}\\mach.exe": f"{machine_folder}\\mach.exe"}, [machine_folder]),
-        ):
-            with self.subTest(links=links):
+        pf = "C:\\Program Files\\WinGet"
+        machine_folder = f"{pf}\\Packages\\Vendor.Mach_{SOURCE_SUFFIX}"
+        machine_links = f"{pf}\\Links"
+        user_folder = package_folder("Vendor.One")
+        directories = {
+            machine_folder: "present",
+            machine_links: "present",
+            LINKS: "present",
+            user_folder: "present",
+        }
+        # Each case holds the machine entry, the Links directory with the link.
+        # Then the other machine entry, the user half, and whether the entry goes.
+        cases: list[tuple[str, str, str, str, str, bool]] = [
+            ("user link", machine_folder, LINKS, machine_links, LINKS, False),
+            (
+                "machine links on the user half only",
+                machine_folder,
+                machine_links,
+                "",
+                machine_links,
+                False,
+            ),
+            ("machine links", machine_folder, machine_links, machine_links, "", True),
+            ("user package root", user_folder, LINKS, LINKS, "", False),
+        ]
+        for label, folder, link_dir, machine_extra, user, gone in cases:
+            with self.subTest(label=label):
                 plan = drive(
                     "plan",
-                    machine=machine_path,
-                    user=LINKS,
+                    machine=";".join(x for x in (folder, machine_extra) if x),
+                    user=user,
                     directories=directories,
                     environment=self.ENVIRONMENT,
-                    folders=folders,
-                    links=links,
+                    folders={folder: ["mach.exe"]},
+                    links={f"{link_dir}\\mach.exe": f"{folder}\\mach.exe"},
                 )["plan"]
-                self.assertEqual([entry for entry, _ in removed(plan, "Machine")], expected)
+                self.assertEqual(
+                    [entry for entry, _ in removed(plan, "Machine")], [folder] if gone else []
+                )
 
     def test_a_links_directory_named_by_a_stale_variable_is_not_counted_as_on_path(self) -> None:
         for stored, expected in (
