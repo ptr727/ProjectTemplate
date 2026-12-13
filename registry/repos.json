@@ -58,7 +58,7 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "two-phase",
-            "driftNotes": ["No get-version-task, relying on validate-task instead.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.5), and it sets SemVer2 in nugetPackageVersion."]
+            "driftNotes": ["No get-version-task, relying on validate-task instead."]
         },
         {
             "name": "aiopurpleair",

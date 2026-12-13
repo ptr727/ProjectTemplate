@@ -9,6 +9,7 @@
 #
 # Nothing here elevates, and no scope is passed unless the caller names one.
 # An installer that needs administrator raises its own prompt.
+# Turning on Developer Mode is the same case, and it runs as a child that raises its own prompt.
 # That is the path with the fewest failures.
 # This is because forcing user scope installs a second copy beside a machine wide one.
 # It is also because some installers fail outright when launched from an already elevated process.
@@ -141,6 +142,11 @@ Run this without elevation. No scope is passed unless -Scope names one, so winge
 it finds and an installer that needs administrator asks for it itself. Naming a scope that
 disagrees with the installed copy would add a second copy beside the first rather than replacing
 it, so an upgrade refuses that case and names -Reinstall, which removes the old copy first.
+
+An install, upgrade or reinstall first turns on Developer Mode where it is off, behind one administrator
+prompt that a child process raises, since this script never elevates. Without it winget cannot link a
+portable package's command into WinGet\Links, and adds the package's folder to the user Path instead,
+so every such tool grows Path. A run that cannot show the prompt reports Developer Mode rather than failing.
 
 An install, upgrade or reinstall of docker also brings the WSL platform itself up to Docker
 Desktop's own floor where it is behind, and stops Docker Desktop first either way, since Docker
@@ -1449,6 +1455,101 @@ function Exit-DockerMaintenance {
     Start-DockerDesktop | Out-Null
 }
 
+# --- Developer Mode ---
+
+# The registry key and value that turn Developer Mode on.
+# With it on, winget can create the symbolic link a portable package's command needs without administrator.
+$DEVELOPER_MODE_KEY = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+$DEVELOPER_MODE_VALUE = 'AllowDevelopmentWithoutDevLicense'
+
+# Whether Developer Mode is on, as true or false, and null where the value could not be read.
+# A missing value is off.
+# Reading it needs no elevation.
+function Get-DeveloperMode {
+    try {
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:DEVELOPER_MODE_KEY.Substring(5))
+        if ($null -eq $key) { return $false }
+        try {
+            return ($key.GetValue($script:DEVELOPER_MODE_VALUE, 0) -eq 1)
+        } finally {
+            $key.Dispose()
+        }
+    } catch {
+        return $null
+    }
+}
+
+# The write, as a child that raises its own prompt, and the child's exit code.
+# A function of its own so a test can stand in for the prompt.
+# A prompt that is declined throws with 1223, the code Windows gives a cancelled elevation.
+function Start-DeveloperModeWrite {
+    param([string]$FilePath = 'reg.exe')
+    # Process.Start is used rather than Start-Process, which rewraps the Win32 error and so loses the code of a declined prompt.
+    $info = [Diagnostics.ProcessStartInfo]::new($FilePath)
+    $info.Arguments = "add `"$($script:DEVELOPER_MODE_KEY)`" /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
+    $info.UseShellExecute = $true
+    $info.Verb = 'runas'
+    $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    try {
+        $child = [Diagnostics.Process]::Start($info)
+        $child.WaitForExit()
+        return $child.ExitCode
+    } catch [ComponentModel.Win32Exception] {
+        # A declined prompt is Win32 error 1223, and any other failure to start the child keeps its own code.
+        return $(if ($_.Exception.NativeErrorCode) { [int]$_.Exception.NativeErrorCode } else { 1 })
+    }
+}
+
+# Whether a person is at the console to answer an administrator prompt.
+# Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
+function Test-CanPrompt {
+    return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
+}
+
+# Turns Developer Mode on before any package is installed, since a portable package installed without it lands on Path.
+# This script never elevates.
+# The write is a child that raises its own prompt, which matches how every installer here is left to ask for administrator itself.
+# A run that cannot show the prompt reports instead of failing, because nothing could answer it and it would hang.
+# A refusal or a failed write is reported with its code.
+# The run goes on, since a package still installs without it.
+function Enable-DeveloperMode {
+    $state = Get-DeveloperMode
+    if ($state -eq $true) { return }
+    if ($null -eq $state) {
+        note 'developer-mode' 'Developer Mode could not be read, so it was left alone'
+        return
+    }
+    if ($script:DRY_RUN) {
+        info "[dry run] reg.exe runas, which raises its own prompt: add $($script:DEVELOPER_MODE_KEY) /v $($script:DEVELOPER_MODE_VALUE) /t REG_DWORD /d 1 /f"
+        return
+    }
+    # An elevated run raises no prompt, so it is never one that nothing could answer.
+    if (-not $script:ELEVATED -and -not (Test-CanPrompt)) {
+        note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'it needs an administrator prompt that nothing could answer here, so it was not turned on')
+        return
+    }
+    info 'Turning on Developer Mode, which raises an administrator prompt'
+    $code = Start-DeveloperModeWrite
+    if ($code -ne 0) {
+        $reason = if ($code -eq 1223) { 'the administrator prompt was declined (code 1223)' } else { "the write failed with code $code" }
+        note 'developer-mode' (Get-DeveloperModeAdvice -Reason "it was not turned on, since $reason")
+        return
+    }
+    if ((Get-DeveloperMode) -ne $true) {
+        note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'the write reported success but the value still does not read as on')
+        return
+    }
+    info 'Developer Mode is on'
+    # Listed with the packages, since it is a change this run made to the host.
+    $script:CHANGED += 'developer-mode off -> on'
+}
+
+# What Developer Mode being off costs, written once for every note about it.
+function Get-DeveloperModeAdvice {
+    param([Parameter(Mandatory)][string]$Reason)
+    return "Developer Mode is off, and $Reason. While it is off, winget cannot link a portable package into WinGet\Links, so it adds the package's own folder to the user Path instead and Path grows with each one. Turn it on in Settings, under System and For developers, or run this interactively once."
+}
+
 # --- Actions ---
 
 function Show-List {
@@ -1483,6 +1584,14 @@ function Get-PathLengthWarning {
 function Add-PathLengthNote {
     $warning = Get-PathLengthWarning -Length (Get-HostPathLength)
     if ($warning) { note 'path' $warning }
+}
+
+# A report shows Developer Mode only where it is off, which is the state that costs something.
+function Add-DeveloperModeNote {
+    $state = Get-DeveloperMode
+    if ($state -eq $true) { return }
+    if ($null -eq $state) { note 'developer-mode' 'Developer Mode could not be read'; return }
+    note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'a run that installs turns it on behind one administrator prompt')
 }
 
 function Show-Report {
@@ -1520,6 +1629,7 @@ function Show-Report {
         note 'report' 'this pwsh is elevated, and some installers fail when launched from an elevated process, so an unelevated run is the one to prefer'
     }
     Add-PathLengthNote
+    Add-DeveloperModeNote
 
     if ($script:JSON_OUTPUT) {
         [ordered]@{
@@ -1682,6 +1792,9 @@ function Invoke-Apply {
         warn 'This pwsh is elevated, and some installers fail when launched from an elevated process. An unelevated run lets each installer ask for administrator only where it needs it.'
     }
     if (-not (confirm "$($script:MODE) these tools?")) { die 'Declined' }
+
+    # Before the first install, because a portable package installed with it off has already grown Path.
+    Enable-DeveloperMode
 
     foreach ($tool in $script:SELECTED) {
         step $tool

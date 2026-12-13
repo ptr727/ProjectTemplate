@@ -11,11 +11,13 @@ Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -37,6 +39,19 @@ FUNCTIONS = (
     "Format-ExitCode",
     "Get-UpgradeHint",
     "Get-SourceSuffix",
+    "Get-PackageLocation",
+    "Test-LinkedPackageEntry",
+    "Test-KeepFile",
+    "Test-PackageLinked",
+    "Get-LinkTargetList",
+    "Get-RelinkCandidate",
+    "Invoke-PackageRelink",
+    "Start-PowerShellHelper",
+    "Invoke-PowerShellHandoff",
+    "Get-HandoffRefusal",
+    "Test-HelperAlive",
+    "Invoke-Upgrade",
+    "Show-HelperOutcome",
 )
 
 HARNESS = r"""
@@ -49,7 +64,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$UNKNOWN_REASON') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -118,6 +133,82 @@ if ($wanted -notcontains 'run') {
     }
 }
 function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
+if ($wanted -notcontains 'Get-DeveloperMode') {
+    function Get-DeveloperMode { return $script:case.developerMode }
+}
+if ($wanted -notcontains 'Get-InstallerType') {
+    function Get-InstallerType {
+        param([string]$Id, [string]$Version)
+        if ($script:case.types.ContainsKey($Id)) { return $script:case.types[$Id] }
+        return 'portable'
+    }
+}
+if ($wanted -notcontains 'Get-InstalledVersion') {
+    function Get-InstalledVersion {
+        param([string]$Id)
+        if ($script:case.versions.ContainsKey($Id)) { return $script:case.versions[$Id] }
+        return $null
+    }
+}
+function Get-FolderFile {
+    param([string]$Path)
+    if ($script:case.folders.ContainsKey($Path)) { return , @($script:case.folders[$Path]) }
+    return $null
+}
+function Get-LinkEntryList {
+    param([string]$Links)
+    if ($script:case.linksUnreadable) { return $null }
+    $entries = @()
+    $sources = @($script:case.links)
+    if ($script:COMMANDS.Count -gt 0) { $sources += $script:case.linksAfter }
+    foreach ($source in $sources) {
+        foreach ($key in $source.Keys) {
+            # A key that is a full path belongs to the Links directory it names, and a bare key to every one.
+            if ($key.Contains('\') -and -not $key.StartsWith("$Links\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $entries += [pscustomobject]@{ Name = ($key -split '\\')[-1]; Target = $source[$key] }
+        }
+    }
+    return , $entries
+}
+$HELPERS = [Collections.Generic.List[string]]::new()
+if ($wanted -notcontains 'Get-PowerShellInstallKind') { function Get-PowerShellInstallKind { return $script:case.psKind } }
+if ($wanted -notcontains 'Get-MsiProductCode') { function Get-MsiProductCode { return $script:case.productCode } }
+if ($case.registry) {
+    function Get-ChildItem {
+        param([string]$LiteralPath, $ErrorAction)
+        foreach ($entry in $script:case.registry) { [pscustomobject]@{ PSPath = $entry.key; PSChildName = $entry.key } }
+    }
+    function Get-ItemProperty {
+        param([string]$LiteralPath, $ErrorAction)
+        $entry = $script:case.registry | Where-Object { $_.key -eq $LiteralPath }
+        [pscustomobject]@{ DisplayName = $entry.name; WindowsInstaller = 1 }
+    }
+}
+$REMOVED = [Collections.Generic.List[string]]::new()
+function Remove-Item { param($LiteralPath, [switch]$Force, $ErrorAction) $script:REMOVED.Add($LiteralPath) }
+function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
+function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
+function Start-HelperProcess {
+    param([string[]]$Arguments)
+    if ($script:case.helperFails) { throw 'no powershell.exe' }
+    $script:HELPERS.Add(($Arguments -join ' '))
+}
+function Read-HelperOutcome { if ($script:case.helperOutcome) { return [pscustomobject]$script:case.helperOutcome } return $null }
+function Get-CimInstance {
+    param($ClassName, $Filter, $ErrorAction)
+    $live = $script:case.liveProcess
+    if ($live -and $live.ContainsKey("unreadable")) { throw 'access denied' }
+    if ($live -and $Filter -eq "ProcessId = $($live.id)") { [pscustomobject]@{ Name = "$($live.name).exe"; CreationDate = $(if ($live["start"]) { [datetime]$live["start"] }) } }
+}
+$PENDING_HANDOFF = @()
+function Assert-DockerStopped { }
+function Invoke-WslUpdate { $script:LINES.Add('wsl update') }
+if ($case.action -eq 'upgrade') {
+    function Invoke-PackageRelink {
+        $script:LINES.Add('relink')
+        if ($script:case.relinkThrows) { throw 'DIE relink failed' }
+    }
+}
 function Get-RunningProcess { , @($script:case.processes) }
 function Get-ParentProcessName { param([int]$ProcessId) return $script:case.parents["$ProcessId"] }
 function Get-WslVersion { '2.0' }
@@ -126,13 +217,20 @@ function Get-DockerProcess { , @() }
 foreach ($name in $case.environment.Keys) { Set-Item -LiteralPath "Env:\$name" -Value $case.environment[$name] }
 $ELEVATED = $case.elevated
 $DRY_RUN = $case.dryRun
-$MODE = 'cleanpath'
+$MODE = if ($case.mode) { $case.mode } else { 'cleanpath' }
 $outcome = 'ok'
 try {
     switch ($case.action) {
         'plan' { $plan = Get-PathCleanup -Machine $case.stored.Machine.raw -User $case.stored.User.raw }
         'upgradable' { $found = Get-Upgradable }
         'holder' { $found = Get-PortableHolder -Id $case.holderId }
+        'version' { $found = Get-InstalledVersion -Id $case.holderId }
+        'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
+        'candidates' { $found = Get-RelinkCandidate }
+        'upgrade' { Invoke-Upgrade }
+        'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
+        'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
+        'productcode' { $found = Get-MsiProductCode }
         default { & $case.action }
     }
 } catch {
@@ -146,8 +244,10 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode') { $found } else { $null }
     commands   = $COMMANDS
+    helpers    = $HELPERS
+    removed    = $REMOVED
 } | ConvertTo-Json -Depth 6
 """
 
@@ -186,6 +286,21 @@ def drive(
         "processes": options.get("processes", []),
         "parents": options.get("parents", {}),
         "holderId": options.get("holder_id", ""),
+        "developerMode": options.get("developer_mode", True),
+        "versions": options.get("versions", {}),
+        "folders": options.get("folders", {}),
+        "types": options.get("types", {}),
+        "links": options.get("links", {}),
+        "linksUnreadable": options.get("links_unreadable", False),
+        "linksAfter": options.get("links_after", {}),
+        "psKind": options.get("ps_kind", "msix"),
+        "productCode": options.get("product_code"),
+        "helperFails": options.get("helper_fails", False),
+        "helperOutcome": options.get("helper_outcome"),
+        "liveProcess": options.get("live_process"),
+        "registry": options.get("registry"),
+        "mode": options.get("mode", ""),
+        "relinkThrows": options.get("relink_throws", False),
     }
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory, "harness.ps1")
@@ -579,7 +694,7 @@ class TestPackageUpgrade(unittest.TestCase):
         ]
         found = drive(
             "holder",
-            real=["Get-PortableHolder"],
+            real=["Get-PortableHolder", "Get-LinkItemTarget"],
             holder_id="Vendor.Tool",
             environment=self.ENVIRONMENT,
             processes=processes,
@@ -610,7 +725,7 @@ class TestPackageUpgrade(unittest.TestCase):
                 self.skipTest("this host cannot create a symbolic link")
             found = drive(
                 "holder",
-                real=["Get-PortableHolder"],
+                real=["Get-PortableHolder", "Get-LinkItemTarget"],
                 holder_id="Vendor.Tool",
                 environment={"LOCALAPPDATA": str(local)},
                 processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
@@ -884,6 +999,1006 @@ class TestPackageUpgrade(unittest.TestCase):
         self.assertIn("winget upgrade --id Vendor.Two --exact", lines[1])
         self.assertIn("Would upgrade: 2", "\n".join(result["lines"]))
         self.assertNotIn("WARNING", "\n".join(result["lines"]))
+
+
+LOCAL = "C:\\Users\\someone\\AppData\\Local"
+PACKAGES = f"{LOCAL}\\Microsoft\\WinGet\\Packages"
+LINKS = f"{LOCAL}\\Microsoft\\WinGet\\Links"
+SOURCE_SUFFIX = "Microsoft.Winget.Source_8wekyb3d8bbwe"
+
+
+def package_folder(package: str) -> str:
+    """The folder winget unpacks one portable package into."""
+    return f"{PACKAGES}\\{package}_{SOURCE_SUFFIX}"
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPackageRelink(unittest.TestCase):
+    """Re-linking portable packages that sit on Path as a folder, and removing the entries that leaves redundant."""
+
+    ENVIRONMENT: ClassVar[dict[str, str]] = {
+        "LOCALAPPDATA": LOCAL,
+        "ProgramFiles": "C:\\Program Files",
+        "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    }
+    ONE = package_folder("Vendor.One")
+    TWO = package_folder("Vendor.Two")
+    THREE = package_folder("Vendor.Three")
+
+    def user_path(self, links_on_path: bool = True) -> str:
+        entries = [self.ONE, f"{self.TWO}\\bin", self.THREE, "C:\\Tools", f"{PACKAGES}\\NotWinget"]
+        return ";".join([*entries, LINKS] if links_on_path else entries)
+
+    def drive(self, action: str, **options: Any) -> dict[str, Any]:
+        directories = {
+            self.ONE: "present",
+            f"{self.TWO}\\bin": "present",
+            self.THREE: "present",
+            self.TWO: "present",
+            "C:\\Tools": "present",
+            LINKS: "present",
+            f"{PACKAGES}\\NotWinget": "present",
+            **options.pop("directories_override", {}),
+        }
+        return drive(
+            action,
+            user=self.user_path(options.pop("links_on_path", True)),
+            directories=directories,
+            environment={**self.ENVIRONMENT, **options.pop("environment", {})},
+            **options,
+        )
+
+    def test_a_package_folder_on_the_user_path_maps_back_to_its_id(self) -> None:
+        found = self.drive("candidates")["found"]
+        self.assertEqual([c["Id"] for c in found], ["Vendor.One", "Vendor.Two", "Vendor.Three"])
+
+    def test_a_package_with_every_program_linked_is_not_a_candidate_to_relink(self) -> None:
+        found = self.drive(
+            "candidates",
+            folders={self.ONE: ["one.exe"]},
+            links={f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe"},
+        )["found"]
+        linked = {c["Id"]: c["Linked"] for c in found}
+        self.assertTrue(linked["Vendor.One"])
+        self.assertFalse(linked["Vendor.Two"])
+
+    def test_each_unlinked_package_is_reinstalled_in_place_at_its_installed_version(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            folders={
+                self.ONE: ["one.exe"],
+                f"{self.TWO}\\bin": ["two.exe"],
+                self.THREE: ["three.exe"],
+            },
+            versions={"Vendor.One": "1.2.3", "Vendor.Two": "2.0", "Vendor.Three": "3.1"},
+            holders={"Vendor.Two": [{"Name": "two", "Id": 7, "Parent": "pwsh"}]},
+            exit_codes={"Vendor.Three": -1978335189},
+            links_after={"one": f"{self.ONE}\\one.exe"},
+        )
+        self.assertEqual(len(result["commands"]), 2)
+        first = result["commands"][0]
+        self.assertTrue(
+            first.startswith(
+                "winget install --id Vendor.One --exact --source winget --scope user --version 1.2.3 --force"
+            ),
+            first,
+        )
+        for command in result["commands"]:
+            self.assertNotIn("uninstall", command)
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-linked: 1  Vendor.One", text)
+        self.assertIn("Held back (in use): 1", text)
+        self.assertIn("two (process 7), started by pwsh", text)
+        self.assertIn("Vendor.Three  winget exited 0x8A15002B", text)
+        self.assertIn("WARNING: 1 package(s) did not re-link", text)
+
+    def test_a_package_whose_version_cannot_be_read_is_left_alone(self) -> None:
+        for shown in ("Unknown", "<1.0", ">2.0"):
+            with self.subTest(shown=shown):
+                result = self.drive("Invoke-PackageRelink", versions={"Vendor.One": shown})
+                self.assertEqual(result["commands"], [])
+                self.assertIn(
+                    "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
+                    "\n".join(result["lines"]),
+                )
+
+    def test_a_package_whose_installer_type_is_not_portable_is_left_alone(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+            types={"Vendor.One": "exe", "Vendor.Two": "zip", "Vendor.Three": None},
+            links_after={"x": f"{self.TWO}\\bin\\two.exe", "y": f"{self.THREE}\\three.exe"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Two", result["commands"][0])
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Left alone (installer type is not portable or zip, or could not be read): "
+            "Vendor.One (exe)",
+            text,
+        )
+        self.assertNotIn("Vendor.Two (", text)
+
+    def test_the_installer_type_is_read_from_the_show_output(self) -> None:
+        rows = [
+            "Found Tool One [Vendor.One]",
+            "Version: 1.0",
+            "Installer:",
+            "  Installer Type: Portable (zip)",
+            "  Installer Url: https://example.invalid/one.zip",
+        ]
+        result = drive(
+            "type",
+            real=["Get-InstallerType"],
+            winget_text="\n".join(rows),
+            holder_id="Vendor.One",
+        )
+        self.assertEqual(result["found"], "portable")
+
+    def test_a_missing_package_folder_is_not_a_candidate(self) -> None:
+        found = self.drive("candidates", directories_override={self.TWO: "missing"})["found"]
+        self.assertEqual([c["Id"] for c in found], ["Vendor.One", "Vendor.Three"])
+
+    def test_a_reinstall_that_leaves_no_link_is_reported_apart_from_a_relink(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-linked: 0", text)
+        self.assertIn("Reinstalled but still not linked (a manifest may keep", text)
+        self.assertIn("by design): Vendor.One, Vendor.Two, Vendor.Three", text)
+
+    def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
+        found = self.drive(
+            "candidates",
+            links={
+                "alias": f"{self.ONE}\\bin\\tool.exe",
+                "sub": f"{self.TWO}\\bin\\two.exe",
+                "elsewhere": "C:\\Elsewhere\\three.exe",
+            },
+        )["found"]
+        linked = {c["Id"]: c["Linked"] for c in found}
+        self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
+
+    def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
+        for state in (False, None):
+            with self.subTest(state=state):
+                result = self.drive(
+                    "Invoke-PackageRelink", developer_mode=state, versions={"Vendor.One": "1.0"}
+                )
+                self.assertEqual(result["commands"], [])
+                self.assertIn("Developer Mode is not on", "\n".join(result["lines"]))
+
+    def test_nothing_is_printed_where_no_package_needs_relinking(self) -> None:
+        result = drive("Invoke-PackageRelink", user="C:\\Tools", environment=self.ENVIRONMENT)
+        self.assertEqual(result["lines"], [])
+        self.assertEqual(result["commands"], [])
+
+    def test_the_installed_version_is_read_from_the_row_for_that_id(self) -> None:
+        rows = [
+            "Name        Id            Version  Source",
+            "--------------------------------------------",
+            "Other       Vendor.Other  9.9      winget",
+            "Tool One    Vendor.One    1.2.3    winget",
+        ]
+        text = "\n".join(rows)
+        result = drive(
+            "version", real=["Get-InstalledVersion"], winget_text=text, holder_id="Vendor.One"
+        )
+        self.assertEqual(result["found"], "1.2.3")
+
+    def test_a_linked_entry_is_removed_and_a_dll_or_missing_link_keeps_it(self) -> None:
+        folders = {
+            self.ONE: ["one.exe", "other.exe"],
+            f"{self.TWO}\\bin": ["two.exe", "two.dll"],
+            self.THREE: ["three.exe"],
+        }
+        links = {
+            f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe",
+            f"{LINKS}\\other.exe": f"{self.ONE}\\other.exe",
+            f"{LINKS}\\two.exe": f"{self.TWO}\\bin\\two.exe",
+            f"{LINKS}\\three.exe": "C:\\Elsewhere\\three.exe",
+        }
+        plan = self.drive("plan", folders=folders, links=links)["plan"]
+        self.assertEqual(
+            removed(plan, "User"),
+            [
+                (
+                    self.ONE,
+                    "every program in it has a shortcut in WinGet\\Links, so the folder no longer needs to be on Path",
+                )
+            ],
+        )
+
+    def test_a_folder_holding_a_command_from_the_hosts_pathext_is_kept(self) -> None:
+        for name in ("run.cmd", "tool.PY", "panel.cpl", "x.dll"):
+            with self.subTest(name=name):
+                plan = self.drive(
+                    "plan",
+                    folders={self.ONE: ["one.exe", name]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                    environment={"PATHEXT": ".COM;.EXE;.PY"},
+                )["plan"]
+                self.assertEqual(removed(plan, "User"), [])
+
+    def test_an_entry_is_kept_while_its_links_directory_is_not_on_path(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_on_path=False,
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_an_unreadable_links_directory_reinstalls_nothing_and_removes_nothing(self) -> None:
+        found = self.drive("candidates", links_unreadable=True)["found"]
+        self.assertTrue(all(c["Linked"] is None for c in found))
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+            links_unreadable=True,
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_a_folder_holding_a_script_is_kept(self) -> None:
+        plan = self.drive(
+            "plan",
+            folders={self.ONE: ["one.exe", "run.cmd"]},
+            links={"one.exe": f"{self.ONE}\\one.exe"},
+        )["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    @unittest.skipUnless(os.name == "nt", "builds real links, which needs Windows")
+    def test_the_real_link_and_folder_reads_see_a_link_whatever_it_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "Packages" / "Vendor.One_x"
+            links = root / "Links"
+            folder.mkdir(parents=True)
+            links.mkdir()
+            (folder / "tool-windows-amd64.exe").write_text("", encoding="utf-8")
+            try:
+                (links / "tool.exe").symlink_to(folder / "tool-windows-amd64.exe")
+            except OSError:
+                self.skipTest("this account cannot create symbolic links")
+            script = (
+                f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
+                "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+                "-and @('Get-FolderFile','Get-LinkItemTarget','Get-LinkEntryList','Get-LinkTargetList','Get-DirectoryState') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+                f"$f = Get-FolderFile -Path '{folder}'; $t = Get-LinkTargetList -Links '{links}';"
+                "[ordered]@{ files = $f; targets = $t } | ConvertTo-Json"
+            )
+            result = subprocess.run(
+                ["pwsh", "-NoProfile", "-Command", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            seen = json.loads(result.stdout)
+            self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
+            self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
+
+    def test_a_link_under_another_name_does_not_make_the_entry_redundant(self) -> None:
+        folders = {self.ONE: ["tool-windows-amd64.exe"]}
+        other_name = {"tool.exe": f"{self.ONE}\\tool-windows-amd64.exe"}
+        plan = self.drive("plan", folders=folders, links=other_name)["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+        same_name = {"tool-windows-amd64.exe": f"{self.ONE}\\tool-windows-amd64.exe"}
+        plan = self.drive("plan", folders=folders, links=same_name)["plan"]
+        self.assertEqual([entry for entry, _ in removed(plan, "User")], [self.ONE])
+
+    def test_a_machine_entry_needs_machine_links_and_a_user_link_never_justifies_it(self) -> None:
+        pf = "C:\\Program Files\\WinGet"
+        machine_folder = f"{pf}\\Packages\\Vendor.Mach_{SOURCE_SUFFIX}"
+        machine_links = f"{pf}\\Links"
+        user_folder = package_folder("Vendor.One")
+        directories = {
+            machine_folder: "present",
+            machine_links: "present",
+            LINKS: "present",
+            user_folder: "present",
+        }
+        # Each case holds the machine entry, the Links directory with the link.
+        # Then the other machine entry, the user half, and whether the entry goes.
+        cases: list[tuple[str, str, str, str, str, bool]] = [
+            ("user link", machine_folder, LINKS, machine_links, LINKS, False),
+            (
+                "machine links on the user half only",
+                machine_folder,
+                machine_links,
+                "",
+                machine_links,
+                False,
+            ),
+            ("machine links", machine_folder, machine_links, machine_links, "", True),
+            ("user package root", user_folder, LINKS, LINKS, "", False),
+        ]
+        for label, folder, link_dir, machine_extra, user, gone in cases:
+            with self.subTest(label=label):
+                plan = drive(
+                    "plan",
+                    machine=";".join(x for x in (folder, machine_extra) if x),
+                    user=user,
+                    directories=directories,
+                    environment=self.ENVIRONMENT,
+                    folders={folder: ["mach.exe"]},
+                    links={f"{link_dir}\\mach.exe": f"{folder}\\mach.exe"},
+                )["plan"]
+                self.assertEqual(
+                    [entry for entry, _ in removed(plan, "Machine")], [folder] if gone else []
+                )
+
+    def test_a_links_directory_named_by_a_stale_variable_is_not_counted_as_on_path(self) -> None:
+        for stored, expected in (
+            ({"TOOL_LINKS": "C:\\Elsewhere"}, []),
+            ({"TOOL_LINKS": LINKS}, [self.ONE]),
+        ):
+            with self.subTest(stored=stored):
+                plan = drive(
+                    "plan",
+                    user=f"{self.ONE};%TOOL_LINKS%",
+                    directories={self.ONE: "present", LINKS: "present"},
+                    environment={**self.ENVIRONMENT, "TOOL_LINKS": LINKS},
+                    stored_variables=stored,
+                    folders={self.ONE: ["one.exe"]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                )["plan"]
+                self.assertEqual([entry for entry, _ in removed(plan, "User")], expected)
+
+    def test_a_link_target_is_read_on_a_powershell_7_that_has_no_linktarget(self) -> None:
+        body = r"""
+        function Get-DirectoryState { param($Path) 'present' }
+        $script:items = @()
+        function Get-ChildItem { param($LiteralPath, [switch]$Force, $ErrorAction) $script:items }
+        $old = [pscustomobject]@{ Name = 'a.exe'; Target = @('C:\Pkg\a.exe', 'C:\Other\a.exe') }
+        $modern = [pscustomobject]@{ Name = 'b.exe'; LinkTarget = 'C:\Pkg\b.exe' }
+        $script:items = @($old, $modern)
+        $first = Get-LinkEntryList -Links 'C:\Links'
+        $names = @($first | ForEach-Object { "$($_.Name)=$($_.Target)" })
+        $unknown = [pscustomobject]@{ Name = 'c.exe'; Attributes = [IO.FileAttributes]::ReparsePoint }
+        $script:items = @($old, $unknown)
+        $second = Get-LinkEntryList -Links 'C:\Links'
+        $plain = [pscustomobject]@{ Name = 'notes.txt'; Attributes = [IO.FileAttributes]::Archive }
+        $script:items = @($old, $plain)
+        $third = (Get-LinkTargetList -Links 'C:\Links')
+        [ordered]@{ names = $names; unreadable = ($null -eq $second); targets = $third } | ConvertTo-Json
+        """
+        script = (
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UPGRADER}', [ref]$null, [ref]$null);"
+            "foreach ($d in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] "
+            "-and @('Get-LinkItemTarget','Get-LinkEntryList','Get-LinkTargetList') -contains $n.Name }, $true)) { . ([scriptblock]::Create($d.Extent.Text)) };"
+            + body
+        )
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = json.loads(result.stdout)
+        self.assertEqual(seen["names"], ["a.exe=C:\\Pkg\\a.exe", "b.exe=C:\\Pkg\\b.exe"])
+        self.assertTrue(seen["unreadable"])
+        self.assertEqual(seen["targets"], ["C:\\Pkg\\a.exe"])
+
+    def test_a_folder_with_no_program_or_one_that_cannot_be_read_is_kept(self) -> None:
+        plan = self.drive("plan", folders={self.ONE: ["readme.txt"]})["plan"]
+        self.assertEqual(removed(plan, "User"), [])
+
+    def test_status_reports_developer_mode_and_both_counts(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            folders={self.ONE: ["one.exe"], f"{self.TWO}\\bin": ["two.exe"]},
+            links={f"{LINKS}\\one.exe": f"{self.ONE}\\one.exe"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Dev Mode  : on", text)
+        self.assertIn(
+            "Re-link   : 2 portable package(s) on Path as a folder with no link in WinGet\\Links, "
+            "which -Packages reinstalls, and a reinstall may still leave no link",
+            text,
+        )
+        self.assertIn(
+            "Redundant : 1 Path entry whose programs all have a WinGet\\Links shortcut", text
+        )
+
+    def test_status_says_a_relink_waits_for_developer_mode(self) -> None:
+        text = "\n".join(self.drive("Show-Status", developer_mode=False)["lines"])
+        self.assertIn("Dev Mode  : off", text)
+        self.assertIn("once Developer Mode is on", text)
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPowerShellHandoff(unittest.TestCase):
+    """PowerShell is handed to a helper and never upgraded in process."""
+
+    CODE = "{11111111-2222-3333-4444-555555555555}"
+
+    def run_upgrade(self, **options: Any) -> dict[str, Any]:
+        rows = [row("Vendor.Tool", "1.0", "1.1"), row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        return drive("upgradeflow", upgradable=upgradable(rows), **options)
+
+    def test_powershell_is_never_upgraded_in_process(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE)
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Tool", result["commands"][0])
+        self.assertNotIn("Microsoft.PowerShell", "\n".join(result["commands"]))
+
+    def test_an_msi_install_launches_the_helper_in_msi_mode_with_its_product_code(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE)
+        self.assertEqual(len(result["helpers"]), 1)
+        line = result["helpers"][0]
+        self.assertTrue(line.startswith("-NoProfile -ExecutionPolicy Bypass -File "))
+        self.assertIn('-File "C:\\temp\\upgrade-host-pwsh-test.ps1"', line)
+        self.assertIn("-Mode MsiToMsix", line)
+        self.assertIn(f'-ProductCode "{self.CODE}"', line)
+        self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
+        self.assertIn("-WaitSeconds 900", line)
+        self.assertIn(
+            "up to 15 minutes at a time for the PowerShell 7 windows to close",
+            "\n".join(result["lines"]),
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Will hand to the PowerShell helper after the other actions: Microsoft.PowerShell", text
+        )
+        self.assertIn("-TargetVersion 7.7.1", line)
+        self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
+        self.assertIn("Close every PowerShell 7 window, including this one", text)
+        self.assertIn("Upgraded: 1  Vendor.Tool", text)
+
+    def test_an_msi_host_is_handed_off_only_for_an_offer_of_7_7_0_or_later(self) -> None:
+        for offered, handed in (("7.6.9", False), ("7.7", True), ("7.7.0", True), ("7.8.1", True)):
+            with self.subTest(offered=offered):
+                result = drive(
+                    "upgradeflow",
+                    upgradable=upgradable([row("Microsoft.PowerShell", "7.5.0", offered)]),
+                    ps_kind="msi",
+                    product_code=self.CODE,
+                )
+                self.assertEqual(len(result["helpers"]), 1 if handed else 0)
+                if not handed:
+                    text = "\n".join(result["lines"])
+                    self.assertIn("is left alone", text)
+                    self.assertIn("below 7.7.0", text)
+                    self.assertNotIn("Handing PowerShell to a helper", text)
+
+    def test_an_msix_install_launches_the_helper_in_msix_mode_without_a_product_code(self) -> None:
+        line = self.run_upgrade(ps_kind="msix")["helpers"][0]
+        self.assertIn("-Mode MsixToMsix", line)
+        self.assertNotIn("-ProductCode", line)
+
+    def test_a_dry_run_prints_the_plan_and_launches_nothing(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE, dry_run=True)
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "[dry run] powershell.exe -NoProfile -ExecutionPolicy Bypass -File <helper>", text
+        )
+        self.assertIn(
+            "installs the MSIX, checks that it starts, and only then removes the MSI", text
+        )
+        self.assertIn(
+            "Would hand to the PowerShell helper after the other actions: Microsoft.PowerShell",
+            text,
+        )
+
+    def test_the_install_kind_follows_where_pwsh_runs_from(self) -> None:
+        env = {"ProgramFiles": "C:\\Program Files"}
+        kinds = {
+            "C:\\Program Files\\PowerShell\\7": "msi",
+            "C:\\Program Files\\PowerShell\\7\\": "msi",
+            "C:\\Program Files\\PowerShell\\7-preview": "other",
+            "C:\\Program Files\\WindowsApps\\Microsoft.PowerShellPreview_7.8.0.0_x64__abc": "other",
+            "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.7.1.0_x64__abc": "msix",
+            "C:\\Tools\\pwsh": "other",
+        }
+        for path, expected in kinds.items():
+            with self.subTest(path=path):
+                result = drive(
+                    "kind", real=["Get-PowerShellInstallKind"], holder_id=path, environment=env
+                )
+                self.assertEqual(result["found"], expected)
+
+    def test_the_product_code_is_the_stable_msi_and_never_a_preview_or_an_ambiguous_one(
+        self,
+    ) -> None:
+        stable = {"key": "{11111111-2222-3333-4444-555555555555}", "name": "PowerShell 7-x64"}
+        second = {**stable, "key": "{bbbbbbbb-2222-3333-4444-555555555555}"}
+        preview = {
+            "key": "{99999999-2222-3333-4444-555555555555}",
+            "name": "PowerShell 7-preview-x64",
+        }
+        other = {"key": "{aaaaaaaa-2222-3333-4444-555555555555}", "name": "Some Other Tool"}
+        cases = {
+            "among others": ([stable, preview, other], stable["key"]),
+            "only a preview": ([preview], None),
+            "two stable": ([stable, second], None),
+        }
+        for label, (registry, expected) in cases.items():
+            with self.subTest(label=label):
+                result = drive("productcode", real=["Get-MsiProductCode"], registry=registry)
+                self.assertEqual(result["found"], expected)
+
+    def test_a_helper_that_is_still_alive_is_not_started_twice_however_long_it_has_run(
+        self,
+    ) -> None:
+        started = datetime.now() - timedelta(hours=3)
+        stamp = started.strftime("%Y-%m-%dT%H:%M:%S")
+        outcome = {"started": stamp, "finished": None, "outcome": "running", "pid": 4242}
+        live = {"id": 4242, "name": "powershell", "start": stamp}
+        result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome, live_process=live)
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("is still running, so another is not started", "\n".join(result["lines"]))
+
+    def test_a_running_log_whose_helper_is_gone_does_not_block_a_new_one(self) -> None:
+        stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        base = {"started": stamp, "finished": None, "outcome": "running"}
+        cases = {
+            "no such process": ({**base, "pid": 4242}, None),
+            "no pid recorded": (base, {"id": 4242, "name": "powershell", "start": stamp}),
+            "pid reused by another program": (
+                {**base, "pid": 4242},
+                {"id": 4242, "name": "pwsh", "start": stamp},
+            ),
+            "pid reused later by a Windows PowerShell": (
+                {**base, "pid": 4242},
+                {"id": 4242, "name": "powershell", "start": "2999-01-01T00:00:00"},
+            ),
+        }
+        for label, (outcome, live) in cases.items():
+            with self.subTest(label=label):
+                result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome, live_process=live)
+                self.assertEqual(len(result["helpers"]), 1)
+
+    def test_a_helper_whose_start_time_or_process_table_cannot_be_read_is_taken_to_be_alive(
+        self,
+    ) -> None:
+        stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        outcome = {"started": stamp, "finished": None, "outcome": "running", "pid": 4242}
+        cases = {
+            "no start time": {"id": 4242, "name": "powershell", "start": None},
+            "table unreadable": {"id": 4242, "name": "powershell", "unreadable": True},
+        }
+        for label, live in cases.items():
+            with self.subTest(label=label):
+                result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome, live_process=live)
+                self.assertEqual(result["helpers"], [])
+                self.assertIn(
+                    "is still running, so another is not started", "\n".join(result["lines"])
+                )
+
+    def test_an_msi_move_is_refused_where_the_run_is_elevated_as_another_account(self) -> None:
+        result = self.run_upgrade(ps_kind="msi", product_code=self.CODE, session_user="other")
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("elevated as another account", "\n".join(result["lines"]))
+
+    def test_an_unreadable_log_is_reported_as_unreadable_and_not_as_unfinished(self) -> None:
+        outcome = {
+            "outcome": "unreadable",
+            "detail": "the log could not be read",
+            "started": "",
+            "finished": "",
+            "settings": [],
+        }
+        text = "\n".join(drive("Show-HelperOutcome", helper_outcome=outcome)["lines"])
+        self.assertIn("the log could not be read", text)
+        self.assertNotIn("did not finish", text)
+
+    def test_a_missing_product_code_is_said_before_the_helper_runs(self) -> None:
+        text = "\n".join(self.run_upgrade(ps_kind="msi", product_code=None)["lines"])
+        self.assertIn("The MSI product code was not found, so the MSI would be kept.", text)
+
+    def test_an_offered_version_that_cannot_be_compared_is_not_handed_over(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "Unknown")]
+        result = drive(
+            "upgradeflow", upgradable=upgradable(rows), ps_kind="msi", product_code=self.CODE
+        )
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("cannot be compared", "\n".join(result["lines"]))
+
+    def test_another_install_kind_is_said_to_be_left_to_its_owner(self) -> None:
+        result = self.run_upgrade(ps_kind="other")
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("was not installed by winget as an MSI or an MSIX", text)
+        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("Will hand to the PowerShell helper", text)
+        self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
+
+    def test_the_handoff_runs_after_the_relink_and_the_wsl_update_even_where_one_fails(
+        self,
+    ) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        for throws in (False, True):
+            with self.subTest(relink_throws=throws):
+                result = drive(
+                    "upgrade",
+                    upgradable=upgradable(rows),
+                    mode="all",
+                    ps_kind="msix",
+                    relink_throws=throws,
+                )
+                self.assertEqual(len(result["helpers"]), 1)
+                lines = result["lines"]
+                started = next(i for i, line in enumerate(lines) if "Handing PowerShell" in line)
+                self.assertLess(lines.index("relink"), started)
+                self.assertEqual("wsl update" in lines, not throws)
+                if not throws:
+                    self.assertLess(lines.index("wsl update"), started)
+                self.assertEqual(result["outcome"], "DIE relink failed" if throws else "ok")
+
+    def test_a_helper_that_cannot_start_is_a_warning_and_asks_for_no_windows_to_close(self) -> None:
+        result = self.run_upgrade(ps_kind="msix", helper_fails=True)
+        text = "\n".join(result["lines"])
+        self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
+        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertEqual(result["removed"], ["C:\\temp\\upgrade-host-pwsh-test.ps1"])
+
+    def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([row("Microsoft.PowerShell", "7.6.1", "7.7.1")]),
+        )
+        self.assertNotIn("Nothing to upgrade", "\n".join(result["lines"]))
+
+    def test_the_different_install_technology_code_gets_its_hint(self) -> None:
+        result = drive(
+            "Invoke-PackageUpgrade",
+            upgradable=upgradable([row("Vendor.Tool", "1.0", "1.1")]),
+            exit_codes={"Vendor.Tool": -1978335212},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("winget exited 0x8A150014", text)
+        self.assertIn(
+            "uses a different install technology, so check: winget show --id Vendor.Tool", text
+        )
+
+    def test_the_last_helper_outcome_is_reported_with_the_settings_it_found(self) -> None:
+        outcome = {
+            "started": "2026-01-02T03:04:05",
+            "finished": "2026-01-02T03:09:05",
+            "outcome": "moved",
+            "detail": "PowerShell moved from the MSI to the MSIX build 7.7.1",
+            "settings": ["C:\\Users\\someone\\settings.json"],
+        }
+        text = "\n".join(drive("Show-HelperOutcome", helper_outcome=outcome)["lines"])
+        self.assertIn("Last PowerShell helper run, started 2026-01-02T03:04:05", text)
+        self.assertIn("moved: PowerShell moved from the MSI to the MSIX build 7.7.1", text)
+        self.assertIn("C:\\Users\\someone\\settings.json", text)
+
+    def test_a_helper_that_never_finished_is_reported_as_unfinished(self) -> None:
+        outcome: dict[str, Any] = {
+            "started": "2026-01-02T03:04:05",
+            "finished": None,
+            "outcome": "running",
+            "detail": "",
+            "settings": [],
+        }
+        text = "\n".join(drive("Show-HelperOutcome", helper_outcome=outcome)["lines"])
+        self.assertIn("It did not finish", text)
+
+    def test_no_helper_log_prints_nothing(self) -> None:
+        self.assertEqual(drive("Show-HelperOutcome")["lines"], [])
+
+
+HELPER_HARNESS = r"""
+param([string]$Helper, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+. $Helper -NoPause
+$CALLS = New-Object System.Collections.ArrayList
+$PROBES = New-Object System.Collections.ArrayList
+function Invoke-Winget {
+    param([string[]]$Arguments)
+    [void]$script:CALLS.Add(($Arguments -join ' '))
+    $property = $script:case.codes.PSObject.Properties[$Arguments[0]]
+    if ($property) { return [int]$property.Value }
+    return 0
+}
+function Get-MsixPackage {
+    if ($script:case.noPackage) { return $null }
+    if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
+    return $null
+}
+$PROBED = 0
+if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { $script:PROBED++; if ($script:PROBED -gt 1 -and $script:case.msixVersionLater -ne $null) { return [string]$script:case.msixVersionLater } return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
+if ($case.unreadablePath) {
+    function Get-Process { param($Name, $ErrorAction) [pscustomobject]@{ Id = 7; Path = $null } }
+} else {
+    function Get-PwshProcess {
+        param([string]$Scope)
+        [void]$script:PROBES.Add($Scope)
+        if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
+    }
+}
+function Start-Sleep { param($Seconds) }
+function Find-StaleSetting { @($script:case.stale) }
+$script:Mode = $case.mode
+$script:LogPath = $case.logPath
+$script:ProductCode = $case.productCode
+$script:WaitSeconds = 0
+$script:TargetVersion = $case.targetVersion
+Invoke-HelperMain
+$state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); state = $state } | ConvertTo-Json -Depth 6
+"""
+
+MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
+
+
+def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
+    """Load the helper text out of upgrade-host.ps1 and run one mode of it against stubs."""
+    case = {
+        "mode": mode,
+        "productCode": options.get("product_code", MSI_CODE),
+        "codes": options.get("codes", {}),
+        "noPackage": options.get("no_package", False),
+        "msixVersion": options.get("msix_version", "7.7.1"),
+        "msixVersionLater": options.get("msix_version_later"),
+        "stuck": options.get("stuck", []),
+        "stale": options.get("stale", []),
+        "preinstalled": options.get("preinstalled", False),
+        "packageVersion": options.get("package_version", "7.7.1.0"),
+        "packageVersionAfter": options.get("package_version_after", ""),
+        "targetVersion": options.get("target_version", "7.7.1.0"),
+        "unreadablePath": options.get("unreadable_path", False),
+        "aliasDirectory": "",
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
+        if options.get("real_probe"):
+            alias = Path(directory, "alias", "Microsoft", "WindowsApps")
+            alias.mkdir(parents=True)
+            shutil.copy(options["real_probe"], alias / "pwsh.exe")
+            case["aliasDirectory"] = str(Path(directory, "alias"))
+        extract = Path(directory, "extract.ps1")
+        extract.write_text(
+            "param([string]$Script, [string]$Out)\n"
+            "$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$null)\n"
+            "$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-HelperScriptText' }, $true)\n"
+            ". ([scriptblock]::Create($f.Extent.Text))\n"
+            "Get-HelperScriptText | Set-Content -LiteralPath $Out -Encoding Ascii\n",
+            encoding="utf-8",
+        )
+        helper = Path(directory, "helper.ps1")
+        subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-File",
+                str(extract),
+                "-Script",
+                str(UPGRADER),
+                "-Out",
+                str(helper),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+        harness = Path(directory, "harness.ps1")
+        harness.write_text(HELPER_HARNESS, encoding="utf-8")
+        data = Path(directory, "case.json")
+        data.write_text(json.dumps(case), encoding="utf-8")
+        result = subprocess.run(
+            [
+                shell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(harness),
+                "-Helper",
+                str(helper),
+                "-Cases",
+                str(data),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=120,
+        )
+    if result.returncode != 0:
+        raise AssertionError(f"helper harness failed ({result.returncode}): {result.stderr}")
+    start = result.stdout.index("{")
+    output: dict[str, Any] = json.loads(result.stdout[start:])
+    return output
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to run the helper against stubs")
+class TestPowerShellHelper(unittest.TestCase):
+    """What the helper runs, in what order, and what it leaves in place when a step fails."""
+
+    def verbs(self, result: dict[str, Any]) -> list[str]:
+        return [call.split()[0] for call in result["calls"]]
+
+    def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertGreater(result["state"]["pid"], 0)
+        self.assertIn("--id Microsoft.PowerShell --exact --source winget", result["calls"][0])
+        self.assertIn(f"--product-code {MSI_CODE}", result["calls"][1])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["state"]["version"], "7.7.1")
+        self.assertTrue(result["state"]["finished"])
+        self.assertEqual(result["probes"], ["msi"])
+
+    def test_the_msix_install_is_forced_so_the_installed_msi_is_not_seen(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix")
+        self.assertIn("--force", result["calls"][0])
+
+    def test_an_msix_that_is_already_installed_skips_the_install_and_removes_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", preinstalled=True)
+        self.assertEqual(self.verbs(result), ["uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+
+    def test_an_older_msix_left_in_place_by_the_install_keeps_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0")
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("still older", result["state"]["detail"])
+        self.assertEqual(result["probes"], ["msix"])
+
+    def test_an_older_msix_replaced_by_the_install_lets_the_msi_go(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "MsiToMsix",
+            preinstalled=True,
+            package_version="7.4.0.0",
+            package_version_after="7.7.1.0",
+        )
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["probes"], ["msix", "msi"])
+
+    def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
+        result = run_helper(
+            "pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0", stuck=["msix"]
+        )
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_a_pwsh_whose_path_cannot_be_read_is_waited_for(self) -> None:
+        for mode, verbs in (("MsiToMsix", ["install"]), ("MsixToMsix", [])):
+            with self.subTest(mode=mode):
+                result = run_helper("pwsh", mode, unreadable_path=True)
+                self.assertEqual(self.verbs(result), verbs)
+                self.assertNotIn(result["state"]["outcome"], ("moved", "upgraded"))
+
+    def test_a_failed_msix_install_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", codes={"install": -1978335212})
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("0x8A150014", result["state"]["detail"])
+        self.assertEqual(result["probes"], [])
+
+    def test_an_msix_that_does_not_start_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", msix_version="")
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("did not start", result["state"]["detail"])
+
+    def test_an_install_that_registered_no_package_leaves_the_msi_alone(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", no_package=True)
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_msi_processes_still_running_keep_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", stuck=["msi"])
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("still running", result["state"]["detail"])
+
+    def test_a_failed_msi_removal_is_reported_and_the_msix_stays(self) -> None:
+        result = run_helper(
+            "pwsh", "MsiToMsix", codes={"uninstall": 1603}, stale=["C:\\x\\settings.json"]
+        )
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("the MSI is still installed", result["state"]["detail"])
+        self.assertEqual(result["state"]["settings"], [])
+
+    def test_an_unknown_product_code_installs_the_msix_and_keeps_the_msi(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", product_code="")
+        self.assertEqual(self.verbs(result), ["install"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("product code was not found", result["state"]["detail"])
+
+    def test_a_move_lists_the_settings_that_still_name_the_msi_path(self) -> None:
+        stale = ["C:\\Users\\someone\\Code\\User\\settings.json"]
+        result = run_helper("pwsh", "MsiToMsix", stale=stale)
+        self.assertEqual(result["state"]["settings"], stale)
+
+    def test_an_msix_host_waits_for_its_processes_then_upgrades(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", preinstalled=True)
+        self.assertEqual(self.verbs(result), ["upgrade"])
+        self.assertEqual(result["probes"], ["msix"])
+        self.assertEqual(result["state"]["outcome"], "upgraded")
+
+    def test_an_msix_upgrade_that_cannot_be_verified_is_not_reported_as_upgraded(self) -> None:
+        cases = {
+            "pwsh does not start": {"msix_version": ""},
+            "package still older": {"package_version": "7.6.1.0"},
+        }
+        for label, options in cases.items():
+            with self.subTest(label=label):
+                result = run_helper("pwsh", "MsixToMsix", preinstalled=True, **options)
+                self.assertEqual(result["state"]["outcome"], "partial")
+                self.assertIn("unverified", result["state"]["detail"])
+
+    def test_the_forced_install_is_pinned_to_the_offered_version(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix")
+        self.assertIn("--version 7.7.1.0", result["calls"][0])
+
+    def test_the_msi_stays_where_the_msix_stops_starting_before_the_uninstall(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", msix_version_later="")
+        self.assertNotIn("uninstall", self.verbs(result))
+        self.assertEqual(result["state"]["outcome"], "partial")
+
+    def test_the_msi_stays_where_the_last_probe_is_not_a_version_at_the_target(self) -> None:
+        for later in ("7.x", "7.6.0", "7.7.0"):
+            with self.subTest(later=later):
+                result = run_helper("pwsh", "MsiToMsix", msix_version_later=later)
+                self.assertNotIn("uninstall", self.verbs(result))
+                self.assertEqual(result["state"]["outcome"], "partial")
+        result = run_helper("pwsh", "MsiToMsix", msix_version_later="7.7.1")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+
+    def test_a_failed_detached_upgrade_with_the_technology_code_carries_the_lookup_hint(
+        self,
+    ) -> None:
+        result = run_helper("pwsh", "MsixToMsix", codes={"upgrade": -1978335212})
+        self.assertIn("winget show --id", result["state"]["detail"])
+
+    def test_an_msix_host_with_processes_still_running_changes_nothing(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", stuck=["msix"])
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_a_failed_msix_upgrade_is_reported_with_its_code(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", codes={"upgrade": 1})
+        self.assertEqual(result["state"]["outcome"], "failed")
+        self.assertIn("0x00000001", result["state"]["detail"])
+
+    def test_an_unknown_mode_changes_nothing(self) -> None:
+        result = run_helper("pwsh", "Other")
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "failed")
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
+    )
+    def test_the_version_probe_runs_a_native_executable_named_pwsh_under_windows_powershell(
+        self,
+    ) -> None:
+        result = run_helper(
+            "powershell.exe",
+            "MsiToMsix",
+            real_probe=shutil.which("powershell.exe"),
+            target_version="",
+        )
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertTrue(result["state"]["version"].startswith("5."))
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
+    )
+    def test_the_helper_loads_and_runs_under_windows_powershell(self) -> None:
+        result = run_helper("powershell.exe", "MsiToMsix")
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
 
 
 if __name__ == "__main__":

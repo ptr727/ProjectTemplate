@@ -22,6 +22,15 @@ child=""
 interrupted() {
     if [ -n "$child" ]; then
         kill "$child" 2>/dev/null || :
+        # The bound is 15 seconds, past hub_fetch_run.py's own 10-second STOP_TIMEOUT, so its stop and cleanup finish first.
+        polls=0
+        while kill -0 "$child" 2>/dev/null && [ "$polls" -lt 150 ]; do
+            sleep 0.1 || :
+            polls=$((polls + 1))
+        done
+        if kill -0 "$child" 2>/dev/null; then
+            kill -s KILL "$child" 2>/dev/null || :
+        fi
         wait "$child" || :
     fi
     if [ -n "$staged" ]; then

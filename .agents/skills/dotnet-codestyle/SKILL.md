@@ -109,9 +109,17 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   `net11.0`), and such a project's fixed `LangVersion` moves with them. The line is the
   repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or
   lag the hub's baseline. Its move edits `global.json`, the TFM, its devcontainer image tag, and
-  any analyzer project's fixed `LangVersion` together, in that repository alone. A resync carries
-  the baseline's `rollForward` and `allowPrerelease` and never changes the repository's
-  `sdk.version`. The hub's workflows install the line the calling repo's own `global.json`
+  any analyzer project's fixed `LangVersion` together, in that repository alone. A move that drops
+  a multi-targeted project's lowest .NET target framework also moves its `netstandard`-conditioned
+  `LangVersion` to the new lowest's C# version. It re-checks the suppressions the dropped framework
+  needed, per the paragraph on them below.
+  Every line move also edits the repository's local .NET tool manifest where a tool lags the line.
+  An entry with `"rollForward": false` runs its tool only on a runtime the tool was built for. So
+  a tool whose newest release ships no build for the repository's line fails on a host holding
+  only that line's runtime. Husky.Net and dotnet-outdated-tool have each lagged a .NET line this
+  way. Such an entry sets `"rollForward": true`, and every other entry keeps its value. A resync
+  carries the `global.json` baseline's `sdk` `rollForward` and `allowPrerelease` and never changes
+  the repository's `sdk.version`. The hub's workflows install the line the calling repo's own `global.json`
   selects, through `setup-dotnet`'s `global-json-file`, so CI follows each repo's file. A repo
   carrying no `sdk.version` fails the validate workflow's lint job, since every repo states its
   line. The other jobs install `10.x`, the baseline's major, which the hub's tests hold to the
@@ -130,7 +138,18 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   own runtime. So the repository passes the hub's `validate-task.yml` a `dotnet-versions` input
   naming every line, the `global.json` line first, such as `'["11.0", "10.0"]'`. Each line then
   runs as its own unit-test leg, with every line installed beside the selected one. An entry
-  leading with another line fails the run.
+  leading with another line fails the run. The project leaves `LangVersion` unset, outside a
+  `netstandard` target's own group. On its higher target frameworks alone, it suppresses what the
+  lowest cannot compile, per the multi-targeted `LangVersion` paragraph below.
+
+  A restore-time target that installs the hooks also runs once per target framework in such a
+  project, since `CollectPackageReferences` does. A target running `dotnet husky install` before
+  `Restore` and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once
+  and can collide on git's config lock. So its condition adds
+  `And ('$(TargetFrameworks)' == '' Or '$(TargetFramework)' == '')`. That runs it in the outer
+  build only, as often as a single-targeted project runs it. The condition holds in both shapes, so
+  it stays correct when a project drops to one target framework. `'$(TargetFramework)' == ''` alone is never true in a
+  single-targeted project, so there the install would silently stop running.
 
   A developer host now needs a release SDK on the repository's line, 10.0.x for the fleet default
   today. A host holding only another major, or only a 10.0 preview, fails with a clear error. It
@@ -141,15 +160,54 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   warning and in the report.
 
 **`LangVersion` is left unset** in every `.props` or `.targets` file the repo holds and every
-project targeting a .NET TFM. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
+project targeting a .NET TFM. A `netstandard` target's own group in a multi-targeted project is
+an exception, stated below. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
 anywhere to `latest`, `latestMajor`, or `preview`, and never set `EnablePreviewFeatures`, which
 reaches `preview` through the SDK. Those float with the installed SDK's compiler. A newer
 SDK then has IDE0028 suggest a syntax the older SDK cannot compile (CS8652), so no single source
 text passes `dotnet format style --verify-no-changes --severity=info` on both. A `netstandard`
-analyzer or source-generator project is the one exception to leaving it unset. Unset, it compiles
+analyzer or source-generator project is one exception to leaving it unset. Unset, it compiles
 at C# 7.3, which `Nullable` `enable` refuses (CS8630). So it sets a fixed number in its own
-`.csproj`, the TFM's C# version (`14` beside `net10.0`), which does not float. `AnalysisLevel` stays
-`latest-all` with `AnalysisMode` `All`, since it is not what floats the syntax. The `sdk` block
+`.csproj`, the TFM's C# version (`14` beside `net10.0`), which does not float.
+
+A multi-targeted project leaves `LangVersion` unset too. Each target framework then compiles at its
+own default C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. A `netstandard` target in
+such a project is the exception. Its default C# version, 7.3 or 8.0, cannot compile source
+written for the lowest .NET target framework's C# version. It sets
+`LangVersion` in a `PropertyGroup` conditioned on that framework alone, in the project's own
+`.csproj` like the suppressions below. The number is the C# version
+of the project's lowest .NET target framework (`14` for `netstandard2.0` beside `net10.0`). Shared
+source is written for the project's lowest target framework, a `netstandard` one included, since
+that build compiles all of it. An analyzer can then ask a higher build for a fix the lowest cannot compile. That is newer
+syntax, or an API the lowest framework lacks. IDE0028 asks the `net11.0` build for C# 15's
+collection form, such as `[with(StringComparer.OrdinalIgnoreCase)]`, which C# 14 cannot parse.
+Such a rule is suppressed on each higher target framework alone. A `NoWarn` in a `PropertyGroup`
+conditioned on that framework does it, with a comment saying why. The group sits in each
+multi-targeted project's own `.csproj`, never in a `Directory.Build.props`, which also reaches
+single-targeted projects:
+
+```xml
+<!-- IDE0028's C# 15 collection form does not compile on net10.0. net10.0 enforces the rule on shared source; code only net11.0 compiles goes unchecked. -->
+<PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+  <NoWarn>$(NoWarn);IDE0028</NoWarn>
+</PropertyGroup>
+```
+
+It is suppressed nowhere else: not with `[SuppressMessage]`, not in an `.editorconfig`, not on the
+lowest target framework, and never with `#pragma`. Each of those either silences the lowest build
+too or hides the suppression from the drift rule below. The
+lowest build keeps enforcing a syntax rule over the source it compiles. Code only a higher target
+compiles, such as an `#if NET11_0_OR_GREATER` block, goes unchecked by the rule. So does a rule about
+an API the lowest framework lacks, which the lowest build never reports. The comment states that
+cost. When the lowest
+target framework is dropped, each conditioned suppression is re-checked against the new lowest.
+One whose fix the new lowest compiles is removed, and the same change applies that fix, such as
+IDE0028's newer form. So the code is written for the line it now builds on. A condition naming one
+framework, such as `== 'net11.0'`, would otherwise keep suppressing after `net10.0` is dropped. The
+drift rule below catches a leftover on the new lowest target framework, or in a project left with
+one. A suppression still on a higher framework is re-checked by hand.
+
+`AnalysisLevel` stays `latest-all` with `AnalysisMode` `All`, since it is not what floats the syntax. The `sdk` block
 and an unset `LangVersion` together guarantee the same SDK major and C# version locally and in CI.
 Analyzer output can still differ between feature bands on one line, such as a distro-packaged
 1xx SDK against CI's latest band.
@@ -161,7 +219,9 @@ the rule above does not allow is drifted too. So is an `sdk` block whose `versio
 the TFM major's `.0.100` (`10.0.100`). So is one whose `rollForward` is not `latestFeature` or whose
 `allowPrerelease` is not `false`. Any later version is a higher floor, such as the `10.0.404` that
 `dotnet new globaljson` writes on a newer host. It refuses a host whose newest SDK on the line is
-older, such as a lagging distro-packaged one.
+older, such as a lagging distro-packaged one. A `TargetFramework`-conditioned `NoWarn` is drifted
+in a project targeting one framework, and wherever its condition names the project's lowest target
+framework.
 
 ### Build tasks
 
@@ -221,6 +281,11 @@ The .NET mechanics, narrowest first:
   )]
   ```
 
+- **Framework-scoped**, in a multi-targeted project only: a `NoWarn` in a `PropertyGroup`
+  conditioned on a target framework other than the project's lowest. It is for an analyzer whose
+  fix the lowest target framework cannot compile, and "Central build and package configuration"
+  states the rule. It is the only rung for such a rule. Every other rung either silences the lowest
+  build too, which must keep enforcing it, or hides the suppression from the drift rule.
 - **Project-scoped** (e.g. a test project): a `dotnet_diagnostic.<RULE>.severity` entry in that
   project's own `.editorconfig`, with a comment explaining why.
 - **Repo-wide**: a `dotnet_diagnostic.<RULE>.severity` entry in the root `.editorconfig`, only
