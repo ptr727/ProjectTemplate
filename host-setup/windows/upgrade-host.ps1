@@ -1825,7 +1825,7 @@ function Invoke-PackageRelink {
         foreach ($package in $modified) {
             info "  $($package.Id)"
             info "    Changed: $($package.Files -join ', ')"
-            info "    To reinstall anyway: winget install --id $($package.Id) --exact --force --version $($package.Version)"
+            info "    To reinstall anyway: winget install --id $($package.Id) --exact --source winget --scope user --force --version $($package.Version)"
         }
     }
     info "Failed: $($failed.Count)"

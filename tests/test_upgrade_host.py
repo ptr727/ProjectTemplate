@@ -1130,7 +1130,7 @@ class TestPackageRelink(unittest.TestCase):
         )
         self.assertIn("Changed: config.ini, plugins\\a.dll", text)
         self.assertIn(
-            "winget install --id Vendor.One --exact --force --version 1.2.3",
+            "winget install --id Vendor.One --exact --source winget --scope user --force --version 1.2.3",
             text,
         )
         self.assertEqual(len(result["checks"]), 3)
