@@ -343,14 +343,14 @@ owns formatting and IDE0055 stays `none`.
    cancelled. It returns a domain result such as a cancelled outcome. A cancellation the filter does
    not match still propagates. A caller of such a boundary stops on a cancelled outcome or checks
    the stop token before its next call. A stop then starts no further work. A catch at the last
-   frame an exception can reach logs or reports it and does not rethrow. Each such frame has its
-   own reason. The entry point's catches turn an exception into the error exit status. A signal
+   frame an exception can reach logs or reports a failure and does not rethrow. Each such frame has
+   its own reason. The entry point's catches turn an exception into the error exit status. A signal
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
    handler's guard keeps a failed kill from skipping the log flush. A callback off the main flow
-   reports a fault, since an exception escaping it aborts the process before cleanup. It ends
-   quietly on a cancellation caught `when` the stop token is cancelled, since a stop is not a fault.
-   See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
-   `references/console-lifetime.md`, which shows each frame.
+   reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
+   cancellation is not a failure, so the callback ends quietly on one caught `when` the stop token
+   is cancelled. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
+   `references/console-lifetime.md`, which shows or describes each frame.
 
 ## Code patterns
 
