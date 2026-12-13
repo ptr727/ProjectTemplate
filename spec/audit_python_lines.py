@@ -90,7 +90,9 @@ def findings(path, text, root, helpers):
 def check(run, path, fidelity, helpers):
     """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own."""
     text = run.content.get(path)
-    if fidelity != "interface" or text is None or run.tree is None or HOOK in run.tree:
+    if fidelity != "interface" or text is None or path not in CALLERS:
+        return []
+    if run.tree is None or HOOK in run.tree:
         return []
     root = run.read_text(".python-version") if ".python-version" in run.tree else None
     return findings(path, text, root_line(root), helpers)

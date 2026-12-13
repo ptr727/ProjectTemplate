@@ -126,6 +126,14 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(len(audit.check_interface_python_versions(run, PUBLISHER)), 1)
         self.assertEqual(run.reads, [".python-version"])
 
+    def test_another_interface_file_reads_nothing(self) -> None:
+        run = self.run_for({PUBLISHER, ".python-version"})
+        other = ".github/workflows/merge-bot-pull-request.yml"
+        run.baseline[other] = run.baseline[PUBLISHER]
+        run.content[other] = run.content[PUBLISHER]
+        self.assertEqual(audit.check_interface_python_versions(run, other), [])
+        self.assertEqual(run.reads, [])
+
     def test_own_build_pypi_hook_is_out_of_scope(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version", audit_python_lines.HOOK})
         self.assertEqual(audit.check_interface_python_versions(run, PUBLISHER), [])
