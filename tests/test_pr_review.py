@@ -92,6 +92,7 @@ GATE_SOURCES = (
     "pr_review_answers.py",
     "pr_review_payload.py",
     "pr_review_promotion.py",
+    "pr_review_closing.py",
     "pr_review_hold.py",
     "pr_review_summary.py",
     "pr_review_title.py",
@@ -110,6 +111,7 @@ READER_IMPORTS = frozenset(
         "pr_review_copilot",
         "pr_review_checks",
         "pr_review_check_lines",
+        "pr_review_closing",
         "pr_review_hold",
         "pr_review_payload",
         "pr_review_promotion",
@@ -127,6 +129,7 @@ READER_FLOORS = {
     "pr_review_answers": "pr_review_rounds",
     "pr_review_payload": "typing",
     "pr_review_promotion": "pr_review_rounds",
+    "pr_review_closing": "pr_review_rounds",
     "pr_review_hold": "pr_review_checks",
     "pr_review_summary": "pr_review_rounds",
     "pr_review_title": "pr_review_rounds",
@@ -9380,6 +9383,30 @@ class TestWaitInterrupt(unittest.TestCase):
                 end_group(proc)
             self.assertEqual(-signal.SIGTERM, proc.returncode, err)
             self.assertEqual("pr_review.py: interrupted by SIGTERM.\n", err)
+            assert_group_ended(proc.pid)
+
+    def test_a_dead_stderr_pipe_still_ends_the_wait_by_the_signal(self) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee` once left the print raising.
+
+        Standard error is a pipe whose read end is closed before the start, so every write to it
+        fails. The interrupt line then cannot print, and the script must still die by the signal.
+        A failed write or the shutdown flush would leave a status instead, 120 in the old shape.
+        """
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                proc, ready = self.start_wait(Path(tmp), write_end)
+            finally:
+                os.close(write_end)
+            try:
+                wait_until_started(proc, ready)
+                time.sleep(0.5)
+                proc.send_signal(signal.SIGTERM)
+                proc.communicate(timeout=60)
+            finally:
+                end_group(proc)
+            self.assertEqual(-signal.SIGTERM, proc.returncode)
             assert_group_ended(proc.pid)
 
     def test_a_second_sigterm_during_the_interrupted_line_is_passed_over(self) -> None:

@@ -37,6 +37,7 @@ import audit_develop
 import audit_environments
 import audit_hooks
 import audit_pins
+import audit_python_lines
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -1326,10 +1327,7 @@ def check_interface(path, contract, text):
 
 
 # The callers whose validate job may declare validate-task.yml's `python-directories` input, per WORKFLOW.md.
-PYTHON_DIRECTORIES_CALLERS = (
-    ".github/workflows/test-pull-request.yml",
-    ".github/workflows/publish-release.yml",
-)
+PYTHON_DIRECTORIES_CALLERS = audit_python_lines.CALLERS
 
 
 def normalize_declared_python_directory(line):
@@ -2381,6 +2379,11 @@ def check_interface_concurrency(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     return concurrency_caller_findings(path, run.content[path])
+
+
+def check_interface_python_versions(run, path):
+    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
+    return audit_python_lines.check(run, path, _fidelity(run, path)[1], helpers)
 
 
 def check_verbatim_jobs(run, path):
