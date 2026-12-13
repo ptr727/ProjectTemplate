@@ -1173,7 +1173,7 @@ function Invoke-RestMethod {
     param([string]$Uri, [int]$TimeoutSec)
     if ($script:Case.publicError) { throw 'constructed network failure' }
     if ($Uri -like '*ssh_signing_keys') {
-        # The real cmdlet writes a JSON array as one object, so the stub does too; a function's plain return would enumerate it.
+        # The real cmdlet writes a JSON array as one object, so the stub does too. A function's plain return would enumerate it.
         if ($script:Case.publicSigning) { Write-Output -NoEnumerate @([pscustomobject]@{ key = $script:Case.pub }); return }
         Write-Output -NoEnumerate @()
         return
