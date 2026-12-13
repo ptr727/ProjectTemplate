@@ -282,8 +282,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [merge-app]
     # GitHub can disable auto-merge with every check green, as for a merge writing workflow content the App may not write.
-    # Since gh pr merge --auto only arms the merge, this job answers the caller's auto_merge_disabled event: it re-arms once, or fails.
-    # Runs only for a PR the merge jobs would arm: any in-repo Dependabot PR, or an App PR whose head matches a merge rule.
+    # This job answers the caller's auto_merge_disabled event: it re-arms once, or fails.
+    # Runs only for a PR the merge jobs would merge: any in-repo Dependabot PR, or an App PR whose head matches a merge rule.
     if: >-
       !cancelled() &&
       (needs.merge-app.result == 'success' || needs.merge-app.result == 'skipped') &&
