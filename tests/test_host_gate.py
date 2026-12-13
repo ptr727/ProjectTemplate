@@ -790,6 +790,8 @@ class TestUnmatchedPattern(unittest.TestCase):
         issues = host_gate.check([entry])
         self.assertEqual(len(issues), 1)
         self.assertIn("declared pattern read no version", issues[0])
+        self.assertIn("CAUSE: pattern does not compile", issues[0])
+        self.assertIn("REMEDY: fix the pattern of odd in the host-tools.json", issues[0])
         self.assertNotIn("WHY:", issues[0])
 
 
@@ -898,6 +900,7 @@ class TestUncompilablePatternAtReadTime(unittest.TestCase):
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("odd ran via", out.getvalue())
         self.assertIn("declared pattern read no version", out.getvalue())
+        self.assertIn("CAUSE: pattern has no capturing group", out.getvalue())
 
 
 class TestBareRunOverlayWarning(unittest.TestCase):

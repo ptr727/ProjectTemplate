@@ -1613,15 +1613,9 @@ def main(argv=()):
                     f"host-tools.json: '{name}' needs a non-empty pattern to read a version with"
                 )
             else:
-                try:
-                    compiled = re.compile(t["pattern"])
-                except re.error as e:
-                    errors.append(f"host-tools.json: '{name}' pattern does not compile ({e})")
-                else:
-                    if not compiled.groups:
-                        errors.append(
-                            f"host-tools.json: '{name}' pattern has no capturing group to read the version from"
-                        )
+                problem = scripts_module("host_gate").pattern_problem(t["pattern"])
+                if problem is not None:
+                    errors.append(f"host-tools.json: '{name}' {problem}")
             probes = t.get("probes")
             # The emptiness of each argument is read as well as its type, so this says what it claims and agrees with the gate's own check.
             # An empty argument passes a type test and produces a probe that cannot execute.

@@ -119,15 +119,11 @@ def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str
         if out is None:
             continue
         answered.append(" ".join(argv))
-        try:
-            compiled = re.compile(tool["pattern"])
-        except re.error:
+        if pattern_problem(tool["pattern"]) is not None:
             # A pattern that does not compile is a broken declaration, and the gate reports rather than raising.
             # A local entry is caught by field_problems and the hub one by spec/validate.py, so this is the backstop for neither having run.
             return "unreadable", None, " ".join(argv)
-        if not compiled.groups:
-            return "unreadable", None, " ".join(argv)
-        m = compiled.search(out)
+        m = re.search(tool["pattern"], out)
         if m:
             return "read", m.group(1), " ".join(argv)
     if not answered:
@@ -138,6 +134,20 @@ def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str
 
 
 REQUIRED_FIELDS = ("name", "probes", "pattern", "minimum", "why")
+
+
+def pattern_problem(pattern: str) -> str | None:
+    """Why `pattern` cannot read a version, or None where it compiles and captures one.
+
+    The overlay check, the read-time backstop, and spec/validate.py all ask this, so the three cannot disagree.
+    """
+    try:
+        compiled = re.compile(pattern)
+    except re.error as e:
+        return f"pattern does not compile ({e})"
+    if not compiled.groups:
+        return "pattern has no capturing group to read the version from"
+    return None
 
 
 def field_problems(entry: dict) -> list[str]:
@@ -212,13 +222,9 @@ def field_problems(entry: dict) -> list[str]:
         if not isinstance(pattern, str) or not pattern:
             problems.append("pattern must be a non-empty string")
         else:
-            try:
-                compiled = re.compile(pattern)
-            except re.error as e:
-                problems.append(f"pattern does not compile ({e})")
-            else:
-                if not compiled.groups:
-                    problems.append("pattern has no capturing group to read the version from")
+            problem = pattern_problem(pattern)
+            if problem is not None:
+                problems.append(problem)
     return problems
 
 
@@ -605,8 +611,11 @@ def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
 
         if status == "unreadable" or version is None:
             # Not a host failure, since the tool answered and the declaration failed to read it, so the remedy is in the declaration.
+            reason = pattern_problem(tool["pattern"])
             issues.append(
                 f"{name} ran via `{how}` but its declared pattern read no version from the output, so its floor was not applied"
+                + (f"\nCAUSE: {reason}" if reason else "")
+                + f"\nREMEDY: fix the pattern of {name} in the host-tools.json that declares it, then re-run"
             )
             continue
 
