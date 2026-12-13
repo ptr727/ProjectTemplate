@@ -1,7 +1,8 @@
 name: Merge bot task
 
 # The fleet merge-bot, hosted here once and reached by every repo through a thin pull_request_target caller pinned to a hub commit.
-# Auto-merges in-repo bot PRs (Dependabot, the App's codegen and version-bump PRs): enable on opened/reopened, disable on a maintainer push.
+# Merges in-repo bot PRs (Dependabot, the App's codegen and version-bump PRs) on opened/reopened, and disables auto-merge on a maintainer push.
+# Arms auto-merge where the base's rules require status checks, else waits for the head's checks and merges directly, per WORKFLOW.md D8.1.
 # Answers auto_merge_disabled on such a PR: re-arms once, or fails, since GitHub can disable auto-merge with every check green.
 # Deletes the head on closed when the caller sets delete-branch to true.
 # - Merge method by base: develop = squash, main = merge, since each base's ruleset allows only that form.
@@ -90,7 +91,7 @@ jobs:
           client-id: ${{ secrets.CODEGEN_APP_CLIENT_ID }}
           private-key: ${{ secrets.CODEGEN_APP_PRIVATE_KEY }}
 
-      # Auto-merge every tier, semver-major included: the required checks are the gate, not the bump magnitude.
+      # Merge every tier, semver-major included: the head's checks are the gate, not the bump magnitude.
       # The merge-app job aliases this step's script and env, so both jobs run one step.
       - name: Merge pull request step
         run: &merge-run |
@@ -207,7 +208,7 @@ jobs:
   merge-app:
     name: Merge App pull request job
     runs-on: ubuntu-latest
-    # App PRs from this repo, arming on opened or reopened so the disable job stays sticky.
+    # App PRs from this repo, merging only on opened or reopened so the disable job stays sticky.
     # On auto_merge_disabled it only resolves the rule, so the re-arm job never arms a head the rules leave unmerged.
     # Which head and base pairs merge is data: the built-in codegen and upstream-version pairs plus the caller's rules.
     if: >-
@@ -427,7 +428,7 @@ jobs:
     name: Disable auto-merge on maintainer push job
     runs-on: ubuntu-latest
     # Fires when a maintainer pushes to a bot's branch, meaning a synchronize whose actor is not the bot.
-    # It disables auto-merge so the maintainer's commits do not merge with the bot's, and the maintainer re-enables it manually.
+    # It disables auto-merge so the maintainer's commits do not merge with the bot's.
     # The disable call is idempotent.
     if: >-
       github.event.action == 'synchronize' &&
