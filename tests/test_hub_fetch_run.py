@@ -500,6 +500,8 @@ class InterruptExitTests(unittest.TestCase):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         hub.received.clear()
         self.addCleanup(hub.received.clear)
+        hub.held.clear()
+        self.addCleanup(hub.held.clear)
 
     def interrupted(self, stdout: tuple[str, ...], stderr: tuple[str, ...]) -> list[str]:
         """Run main as interrupted, with the named actions failing on each stream."""
@@ -525,6 +527,29 @@ class InterruptExitTests(unittest.TestCase):
             with self.subTest(name):
                 log = self.interrupted(stdout, stderr)
                 self.assertEqual(order, list(dict.fromkeys(log)))
+
+    def test_a_signal_as_the_child_starts_still_stops_it(self) -> None:
+        """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
+
+        The stand-in `Popen` takes the signal once it has a child to return. Raised there, the
+        signal would unwind with no `child` to stop, and the `uv run` it started would run on.
+        """
+        child = mock.Mock()
+
+        def start(cmd: list[str], env: dict[str, str]) -> mock.Mock:
+            hub.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(hub, "fetch_all", return_value={"scripts/x.py": b""}),
+            mock.patch.object(hub.shutil, "which", return_value="uv"),
+            mock.patch.object(hub.subprocess, "Popen", side_effect=start),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertIs(signal.SIGTERM, hub.run(["scripts/x.py"]))
+        child.terminate.assert_called_once_with()
+        self.assertNotIn(mock.call(), child.wait.call_args_list, "main waited on a stopped run")
+        self.assertEqual([], hub.held)
 
     def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
         """Call reraise where the signal does not end this process, returning what it called.
@@ -758,6 +783,38 @@ class LintTaskTests(unittest.TestCase):
                 if "command" in task:
                     with self.subTest(snippet=name, task=label):
                         self.assertNotEqual(task["command"], "docker")
+
+
+RUFF_PINS = ROOT / ".github" / "actions" / "python-tool-pins" / "requirements.txt"
+
+
+@unittest.skipUnless(shutil.which("uvx"), "the check runs ruff through uvx")
+class CarriedFormatTests(unittest.TestCase):
+    """The carried helper is a fixed point of ruff's default format and import sort.
+
+    A carrier's editor formats it on save with no `--extend-exclude`, and a carrier with no root
+    ruff config formats it with ruff's defaults. Any change there drifts it from this byte-locked
+    copy. The hub's own `ruff format --check` holds it at this repository's line length too.
+    """
+
+    def ruff(self, *args: str) -> subprocess.CompletedProcess[str]:
+        ruff = ["uvx", "--with-requirements", str(RUFF_PINS), "ruff"]
+        return subprocess.run(
+            [*ruff, *args, "--isolated", str(SNIPPET)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=False,
+        )
+
+    def test_default_format_leaves_the_helper_unchanged(self) -> None:
+        result = self.ruff("format", "--diff")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_default_import_sort_leaves_the_helper_unchanged(self) -> None:
+        result = self.ruff("check", "--select", "I")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 class FetchedWrapperTests(unittest.TestCase):
