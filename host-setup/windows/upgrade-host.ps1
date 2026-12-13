@@ -35,7 +35,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 # The processes that mean Docker Desktop is up, and the reason each is here rather than the obvious alternative, is in Assert-DockerStopped.
 $DOCKER_PROCESSES = @('Docker Desktop', 'com.docker.backend', 'com.docker.build')
 
-# How long the PowerShell helper waits for every PowerShell 7 window to close before it gives up and changes nothing.
+# How long each of the PowerShell helper's waits for PowerShell 7 windows to close lasts before it gives up.
+# A wait that ends the run early leaves the MSI installed, and the MSIX may already sit beside it.
 $HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
 

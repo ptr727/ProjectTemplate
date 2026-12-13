@@ -62,7 +62,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -182,7 +182,6 @@ function Start-HelperProcess {
     $script:HELPERS.Add(($Arguments -join ' '))
 }
 function Read-HelperOutcome { return $script:case.helperOutcome }
-$HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
 function Assert-DockerStopped { }
 function Invoke-WslUpdate { $script:LINES.Add('wsl update') }
@@ -1323,6 +1322,10 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn(f'-ProductCode "{self.CODE}"', line)
         self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
         self.assertIn("-WaitSeconds 900", line)
+        self.assertIn(
+            "up to 15 minutes at a time for the PowerShell 7 windows to close",
+            "\n".join(result["lines"]),
+        )
         text = "\n".join(result["lines"])
         self.assertIn(
             "Will hand to the PowerShell helper after the other actions: Microsoft.PowerShell", text
