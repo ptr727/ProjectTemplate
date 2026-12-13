@@ -141,16 +141,25 @@ def declares_husky_net(top: Path) -> bool:
 
 
 def run_step(command: list[str], label: str, top: Path) -> None:
-    """Run one framework command from the top level, stopping it if this script is interrupted."""
+    """Run one framework command from the top level, stopping it if this script is interrupted.
+
+    A signal held while the step started outranks a failure to start it.
+    """
     say(f"running {label}.")
+    child: subprocess.Popen[bytes] | None = None
     try:
-        child = subprocess.Popen(command, cwd=top)
-    except OSError as exc:
-        raise Refusal(f"could not run {label}: {exc}") from exc
-    try:
+        held.append(True)
+        try:
+            child = subprocess.Popen(command, cwd=top)
+        except OSError as exc:
+            raise Refusal(f"could not run {label}: {exc}") from exc
+        finally:
+            held.clear()
+            if received:
+                raise KeyboardInterrupt
         status = child.wait()
     finally:
-        if child.poll() is None:
+        if child is not None and child.poll() is None:
             child.terminate()
             try:
                 child.wait(timeout=STOP_SECONDS)
@@ -284,6 +293,7 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+held: list[bool] = []
 received: list[int] = []
 
 
@@ -292,17 +302,22 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
     A later signal is passed over, since it would cut the unwinding short.
     A later signal's handler can start inside this one, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run_step` raises it once the child is set.
+    A raise before `child` is set would lose a step already started, and nothing would stop it.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def run(argv: list[str]) -> int | signal.Signals:
     """Run main, returning its status, or the signal that interrupted it once its cleanup ran.
 
     A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
     """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
@@ -311,20 +326,26 @@ def run(argv: list[str]) -> int | signal.Signals:
         return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[-1] if received else signal.SIGINT)
-        print(f"{PROG}: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"{PROG}: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":

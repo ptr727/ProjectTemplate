@@ -68,6 +68,7 @@ $SELECTED = @()
 $NOTES = @()
 $NOTE_TEXTS = @()
 $FAILED = @()
+$HELD = @()
 $CHANGED = @()
 $EXPLICIT = $null
 
@@ -237,8 +238,7 @@ function Invoke-Utf8Run {
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
-    # Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-CanPrompt)) {
         die 'Not a terminal and -Yes was not given, refusing to change the host unattended'
     }
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
@@ -573,8 +573,11 @@ function Get-InstallRoot {
 # A process is matched by the probe's name only where no tree could be read.
 # This is because once a tree is read, a same-named process running from somewhere else holds nothing the installer replaces.
 # An example is py.exe beside an upgraded Python line.
+# PortableOnly narrows the answer to a tool whose tree is one winget unpacked into its own package directory.
+# That is the only install a running process holds shut before the installer starts, since an installer-based package handles files in use itself.
+# So a tool outside WinGet\Packages, and one whose tree could not be read, has no holder under that switch.
 function Get-ToolHolder {
-    param([Parameter(Mandatory)][string]$Probe, [string]$Executable)
+    param([Parameter(Mandatory)][string]$Probe, [string]$Executable, [switch]$PortableOnly)
     $source = $Executable
     if (-not $source) {
         $command = Get-Command $Probe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -586,8 +589,18 @@ function Get-ToolHolder {
         if ($resolved) { $item = $resolved }
     }
     $root = if ($item) { Get-InstallRoot -Path $item.FullName }
+    if ($PortableOnly -and ($null -eq $root -or $root -notmatch '(?i)\\WinGet\\Packages\\')) { return , @() }
     if ($root) {
-        $holders = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) })
+        # A portable command started through its Links shim reports the shim as its path.
+        # So the shim is followed to the file it names.
+        $holders = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+                $path = [string]$_.Path
+                if ($path -match '(?i)\\WinGet\\Links\\') {
+                    $shim = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+                    if ($shim -and $shim.LinkTarget) { $path = [string]($shim.LinkTarget | Select-Object -First 1) }
+                }
+                $path -and $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)
+            })
     } else {
         $holders = @(Get-Process -Name $Probe -ErrorAction SilentlyContinue)
     }
@@ -638,6 +651,38 @@ function Write-InstallFailure {
     foreach ($process in $running) { info "  $($process.ProcessName) (process $($process.Id))" }
     info 'Close them, or stop them with the command below, then run this again:'
     info "  Stop-Process -Id $($running.Id -join ', ')"
+}
+
+# The name of the process that started this one, or unknown where it has exited.
+# A parent that started after its child is a process id reused since, so it is not the parent.
+# Both start times come from the process table, since the process object hides some from an unelevated run.
+function Get-ParentProcessName {
+    param([Parameter(Mandatory)][int]$ProcessId)
+    $child = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if (-not $child) { return 'unknown' }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($child.ParentProcessId)" -ErrorAction SilentlyContinue
+    if (-not $parent -or $parent.CreationDate -gt $child.CreationDate) { return 'unknown' }
+    return [IO.Path]::GetFileNameWithoutExtension($parent.Name)
+}
+
+# Holds a portable tool back where a process runs from its package directory, before winget is asked to replace it.
+# Windows will not replace a file a running process holds, so winget would fail on it every run and then remove nothing.
+# Nothing is stopped here, since a process is the operator's to end.
+# A held tool is listed apart from a failed one, because the run did not try it and the fix is the operator's.
+# The answer is true where the tool is held back.
+function Test-ToolHeldBack {
+    param([Parameter(Mandatory)][string]$ToolName, [Parameter(Mandatory)][string]$Probe)
+    $holders = Get-ToolHolder -Probe $Probe -PortableOnly
+    if ($holders.Count -eq 0) { return $false }
+    $flag = switch ($script:MODE) { 'upgrade' { '-Upgrade' } 'reinstall' { '-Reinstall' } default { '-Install' } }
+    warn "$ToolName held back, a process runs from its portable install and Windows cannot replace a file a running process holds"
+    foreach ($process in $holders) { info "  $($process.ProcessName) (process $($process.Id)), started by $(Get-ParentProcessName -ProcessId $process.Id)" }
+    info 'Stop them, then run this again:'
+    info "  Stop-Process -Id $($holders.Id -join ', ')"
+    $extra = "$(if ($script:WANT_SCOPE) { " -Scope $($script:WANT_SCOPE)" })$(if ($script:WITH_OPTIONAL) { ' -Optional' })$(if ($script:REPO) { " -Repo '$($script:REPO)'" })$(if ($script:DRY_RUN) { ' -DryRun' })"
+    info "  install-tools.ps1 $flag $ToolName$extra"
+    $script:HELD += $ToolName
+    return $true
 }
 
 # --- Tools ---
@@ -1413,12 +1458,12 @@ function Enter-DockerMaintenance {
         # Nothing can answer that prompt without a person at the console.
         # So a run with neither elevation nor a person would hang rather than fail.
         # That is what -Yes is supposed to rule out, not walk into unattended.
-        if (-not $script:ELEVATED -and (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected)) {
+        if (-not $script:ELEVATED -and -not (Test-CanPrompt)) {
             # Built rather than a fixed string.
             # This is because whether this refusal itself restarts Docker Desktop depends on whether $result.Stopped is set.
             # It is also because a run that found Docker Desktop already stopped restarts nothing for the remedy below to run into.
             $restartNote = if ($result.Stopped) { ' This refusal also restarts Docker Desktop, to leave the host as it found it, so it may already be running again by the time this is read.' } else { '' }
-            warn "wsl --update needs administrator and raises its own prompt, which nothing can answer unattended; it would hang rather than fail, so this refuses to start it. Run interactively once so the prompt has someone to answer, or quit Docker Desktop yourself and run host-setup\windows\upgrade-host.ps1 -Wsl, which refuses on its own while Docker Desktop is running.$restartNote"
+            warn "wsl --update needs administrator and raises its own prompt, which nothing can answer unattended; it would hang rather than fail, so this refuses to start it. Run install-tools.ps1 $(switch ($script:MODE) { 'reinstall' { '-Reinstall' } 'install' { '-Install' } default { '-Upgrade' } }) docker from an interactive session so the prompt has someone to answer, or quit Docker Desktop yourself and run host-setup\windows\upgrade-host.ps1 -Wsl, which refuses on its own while Docker Desktop is running.$restartNote"
             if ($result.Stopped) { Start-DockerDesktop | Out-Null; $result.Stopped = $false }
             $result.Proceed = $false
             return $result
@@ -1547,7 +1592,7 @@ function Enable-DeveloperMode {
 # What Developer Mode being off costs, written once for every note about it.
 function Get-DeveloperModeAdvice {
     param([Parameter(Mandatory)][string]$Reason)
-    return "Developer Mode is off, and $Reason. While it is off, winget cannot link a portable package into WinGet\Links, so it adds the package's own folder to the user Path instead and Path grows with each one. Turn it on in Settings, under System and For developers, or run this interactively once."
+    return "Developer Mode is off, and $Reason. While it is off, winget cannot link a portable package into WinGet\Links, so it adds the package's own folder to the user Path instead and Path grows with each one. Turn it on in Settings, under System and For developers, or run install-tools.ps1 -Upgrade (or -Install) from an interactive session, which turns it on behind one administrator prompt."
 }
 
 # --- Actions ---
@@ -1591,7 +1636,7 @@ function Add-DeveloperModeNote {
     $state = Get-DeveloperMode
     if ($state -eq $true) { return }
     if ($null -eq $state) { note 'developer-mode' 'Developer Mode could not be read'; return }
-    note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'a run that installs turns it on behind one administrator prompt')
+    note 'developer-mode' (Get-DeveloperModeAdvice -Reason 'this report changes nothing')
 }
 
 function Show-Report {
@@ -1688,6 +1733,8 @@ function Invoke-ToolApply {
         } else {
             $where = if ($state.Scope.Count -gt 0) { " installed $($state.Scope -join ' and ') wide" } else { '' }
             $again = if ($target -eq $state.Package) { 'install it again' } else { "install $target instead" }
+            # Before the removal, since a reinstall that is held back after it would leave the tool removed.
+            if (Test-ToolHeldBack -ToolName $ToolName -Probe $record.Probe) { return }
             if (-not (confirm "Remove $($state.Package) at $($state.Rows -join ', ')$where and $($again)?")) {
                 die 'Declined'
             }
@@ -1724,6 +1771,9 @@ function Invoke-ToolApply {
         log "${ToolName}: winget lists $($state.Rows -join ', ') and no version comparison is possible, -Upgrade or -Reinstall acts on it"
         return
     }
+
+    # A reinstall asked for this above, before it removed anything.
+    if ($script:MODE -ne 'reinstall' -and (Test-ToolHeldBack -ToolName $ToolName -Probe $record.Probe)) { return }
 
     # Reached only once real work is about to happen: every "leave it alone" status above already returned.
     # That is deliberate here, not incidental.
@@ -1834,6 +1884,10 @@ function Invoke-Apply {
         log ''
         log 'Notes:'
         foreach ($entry in $script:NOTES) { info $entry }
+    }
+
+    if ($script:HELD.Count -gt 0) {
+        log "Held back (in use): $($script:HELD -join ' ')"
     }
 
     if ($script:FAILED.Count -gt 0) {

@@ -39,6 +39,8 @@ $DOCKER_PROCESSES = @('Docker Desktop', 'com.docker.backend', 'com.docker.build'
 # A wait that ends the run early leaves the MSI installed, and the MSIX may already sit beside it.
 $HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
+# Ids the upgrade loop upgraded in this run, which the re-link step leaves alone.
+$UPGRADED_IDS = @()
 
 # Where a package that winget will not move is actually upgraded from.
 # One line per package rather than a rule, because the answer is the application's own and nothing about it can be worked out from winget.
@@ -113,11 +115,13 @@ handed to a Windows PowerShell 5.1 helper, started last in a window of its own. 
 for PowerShell 7 windows to close lasts up to 15 minutes. From an MSI install the helper first
 installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
 It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
-remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
-MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
+remove the MSI by its product code. After the install it waits up to 60 seconds for the MSIX to
+register. Where an MSIX at or above the offered version is already registered, even with no
+winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
+step leaves the MSI installed. From an MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
-Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, changing
-nothing. -DryRun prints the plan and starts no helper.
+Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
+it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
 
 A portable package that winget installed while Developer Mode was off sits on the user Path as its own
 folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each such package at the
@@ -189,11 +193,16 @@ function run {
     return $LASTEXITCODE
 }
 
+# Whether a person is at the console to answer a prompt, the same check install-tools.ps1 makes.
+# Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
+function Test-CanPrompt {
+    return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
+}
+
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
-    # Both are checked because a scheduled task reports one and not the other, and either alone misses a case.
-    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+    if (-not (Test-CanPrompt)) {
         die 'Not a terminal and -Yes was not given, refusing to change the host unattended'
     }
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
@@ -489,6 +498,21 @@ function Get-PathEntryKey {
     return $key
 }
 
+# The folder an entry names, as a full path with no trailing separator or dot segment.
+# It is what an entry is compared with a package folder by.
+# Variables are expanded by the caller.
+# GetFullPath resolves dot segments where this host reads a drive letter as one.
+# An entry it cannot resolve keeps its own text.
+# The removal never uses this, since it removes the entry exactly as written.
+function Get-NormalizedFolder {
+    param([Parameter(Mandatory)][string]$Target)
+    $text = $Target
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]'\') {
+        try { $text = [IO.Path]::GetFullPath($Target) } catch { $text = $Target }
+    }
+    return (Get-PathEntryKey -Target $text).TrimEnd('\')
+}
+
 # Whether a directory is there, missing, a file instead, or could not be read.
 # Only a not-found answer is missing.
 # Anything else, such as a drive that is not ready or a share that refuses, is unreadable.
@@ -617,7 +641,7 @@ function Test-KeepFile {
 # Otherwise a script naming the program by that name finds nothing to run.
 function Test-LinkedPackageEntry {
     param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @(), [string]$Scope = 'User')
-    $folder = $Target.TrimEnd('\')
+    $folder = Get-NormalizedFolder -Target $Target
     foreach ($location in (Get-PackageLocation)) {
         if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         if ($Scope -eq 'Machine' -and $location.Scope -ne 'machine') { continue }
@@ -836,6 +860,9 @@ function Show-Status {
     }
 
     log "PowerShell: $($PSVersionTable.PSVersion), installed as $(Get-PowerShellInstallKind)"
+    $powershellRow = @($upgradable.Ready | Where-Object { $_.Id -ceq 'Microsoft.PowerShell' }) | Select-Object -First 1
+    $finishRow = if ((Get-PowerShellInstallKind) -eq 'msi') { Get-MsiFinishRow -Row $powershellRow }
+    if ($finishRow -and -not (Get-HandoffRefusal -Row $finishRow)) { log 'PowerShell: MSI and MSIX both installed; the next run finishes the move' }
     Show-HelperOutcome
 
     $wslVersion = Get-WslVersion
@@ -920,6 +947,9 @@ function Invoke-PackageUpgrade {
     # PowerShell is the pwsh running this script, so winget cannot replace it here and a helper does it after this run ends.
     $handoff = @($ready | Where-Object { $_.Id -ceq 'Microsoft.PowerShell' })
     $ready = @($ready | Where-Object { $_.Id -cne 'Microsoft.PowerShell' })
+    # A half-done move is finished even where winget lists no upgrade, so the row is made here rather than read.
+    $finish = Get-MsiFinishRow -Row $(if ($handoff.Count -gt 0) { $handoff[0] })
+    if ($finish) { $handoff = @($finish) }
 
     $upgraded = @()
     $failed = @()
@@ -936,7 +966,7 @@ function Invoke-PackageUpgrade {
             $arguments = @('upgrade', '--id', $row.Id, '--exact', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
             if ($row.Source) { $arguments += '--source', $row.Source }
             $code = run -Command 'winget' -Arguments $arguments
-            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
+            if ($code -eq 0) { $upgraded += $row.Id; $script:UPGRADED_IDS += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
         }
     }
 
@@ -1036,6 +1066,63 @@ function Get-MsiProductCode {
     return $null
 }
 
+# A version text as four parts, so 7.7.1 and 7.7.1.0 compare equal, or nothing where it does not parse.
+function ConvertTo-ComparableVersion {
+    param([string]$Text)
+    try { $v = [version](($Text -split '[-+]')[0]) } catch { return $null }
+    return New-Object version $v.Major, $v.Minor, ([Math]::Max($v.Build, 0)), ([Math]::Max($v.Revision, 0))
+}
+
+# The version of the registered Microsoft.PowerShell MSIX, as text, or nothing where none is registered or it cannot be read.
+function Get-MsixRegisteredVersion {
+    try { $package = Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction Stop | Sort-Object Version -Descending | Select-Object -First 1 } catch { return $null }
+    if (-not $package) { return $null }
+    return [string]$package.Version
+}
+
+# Whether winget holds a pin on the package, where a failed read counts as pinned so that it fails closed.
+function Test-PackagePinned {
+    param([string]$Id)
+    $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String)
+    return ($LASTEXITCODE -ne 0 -or $text.Contains($Id))
+}
+
+function Get-RunningPowerShellVersion { return $PSVersionTable.PSVersion.ToString() }
+
+# The row that finishes a half-done move, or nothing where the running PowerShell is not the MSI build or no MSIX is ahead of it.
+# A move is half done when the MSI build runs and an MSIX is registered at or above the offered version.
+# Where winget offers nothing, it is half done when the MSIX is above the running MSI.
+# Winget then correlates the package to the MSIX and lists no upgrade.
+# Row is the upgrade row for Microsoft.PowerShell, or nothing where winget lists none.
+function Get-MsiFinishRow {
+    param($Row)
+    if ((Get-PowerShellInstallKind) -ne 'msi') { return $null }
+    # Without a product code the helper could not remove the MSI, so a window would open on every run for nothing.
+    if (-not (Get-MsiProductCode)) { return $null }
+    # A pin is checked on both paths, since winget lists no upgrade for a pinned package and a gating pin can still permit an offer.
+    if (Test-PackagePinned -Id 'Microsoft.PowerShell') { return $null }
+    $registered = Get-MsixRegisteredVersion
+    $msix = ConvertTo-ComparableVersion -Text $registered
+    if ($null -eq $msix) { return $null }
+    if ($Row) {
+        $offered = ConvertTo-ComparableVersion -Text $Row.Available
+        if ($Row.Available -notmatch '^\d+(\.\d+){1,3}$' -or $null -eq $offered -or $msix -lt $offered) { return $null }
+        # An offer below 7.7.0 is an MSI the MSIX would not match, so it is left to the refusal that names it.
+        if ($offered -lt (New-Object version 7, 7, 0, 0)) { return $null }
+        $from = $Row.Version
+        $target = $Row.Available
+    } else {
+        # An MSIX below 7.7.0 is not one winget ships, so it is not the other half of a move this script started.
+        if ($msix -lt (New-Object version 7, 7, 0, 0)) { return $null }
+        $running = Get-RunningPowerShellVersion
+        $comparable = ConvertTo-ComparableVersion -Text $running
+        if ($null -eq $comparable -or $msix -le $comparable) { return $null }
+        $from = $running
+        $target = $registered
+    }
+    return @{ Id = 'Microsoft.PowerShell'; Version = $from; Available = $target; Source = 'winget'; Finish = $true; Registered = $registered }
+}
+
 # The helper's text, which has to run under Windows PowerShell 5.1 and so holds only what that version has.
 # Its steps are functions and the entry is guarded, so a test can load it and replace the host-touching ones.
 function Get-HelperScriptText {
@@ -1104,7 +1191,7 @@ function Wait-PwshExit {
     $announced = $false
     while (@(Get-PwshProcess -Scope $Scope).Count -gt 0) {
         if ((Get-Date) -ge $deadline) { return $false }
-        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this finish, then close them all.'; $announced = $true }
+        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this, and any bootstrap or menu run around it, finish, then close them all.'; $announced = $true }
         Start-Sleep -Seconds 3
     }
     return $true
@@ -1159,7 +1246,9 @@ function Find-StaleSetting {
     )
     foreach ($file in $candidates) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
-        if (Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet) { $file }
+        $readError = $null
+        $named = Select-String -LiteralPath $file -SimpleMatch -Pattern 'Program Files\PowerShell\7', 'Program Files\\PowerShell\\7' -Quiet -ErrorAction SilentlyContinue -ErrorVariable readError
+        if ($readError) { "$file (could not be read, so it was not checked)" } elseif ($named) { $file }
     }
 }
 
@@ -1168,14 +1257,42 @@ function Write-StaleSetting {
     $script:State.settings = $files
     Save-State
     if ($files.Count -eq 0) { return }
-    Write-Host 'These settings files still name the MSI install under Program Files. They are listed only, and nothing was changed:'
+    Write-Host 'These settings files still name the MSI install under Program Files, or could not be read to check. They are listed only, and nothing was changed:'
     foreach ($file in $files) { Write-Host "  $file" }
 }
 
+# The registered package once an install or upgrade has returned, waited for because winget can return while the registration is still finishing.
+# It reads the package up to 31 times, 2 seconds apart, until the package reports a version that parses and reaches the target.
+# The last package read is returned where the bound runs out, so the caller can record the version actually observed.
+function Wait-MsixRegistered {
+    $package = $null
+    for ($attempt = 0; $attempt -le 30; $attempt++) {
+        $package = Get-MsixPackage
+        if ($package -and (-not $script:TargetVersion -or (Test-MsixCurrent -Package $package))) { return $package }
+        if ($attempt -lt 30) { Start-Sleep -Seconds 2 }
+    }
+    return $package
+}
+
+# Why the registered package is not usable after the wait, keeping a version that cannot be read apart from one that is older.
+function Format-MsixShortfall {
+    param($Package, [switch]$Waited)
+    $within = if ($Waited) { ' within 60 seconds' } else { '' }
+    if (-not $Package) { return "no MSIX package was registered$within" }
+    $text = [string]$Package.Version
+    if ($null -eq (ConvertTo-FullVersion -Text $text)) { return "the registered MSIX reported the version '$text', which could not be read as a version$within" }
+    return "the registered MSIX is $text, which is still older than $($script:TargetVersion)"
+}
+
+# Finish mode never installs, because the MSIX is already registered at the target and only the MSI is left to remove.
 function Invoke-MsiToMsix {
+    param([switch]$Finish)
     $package = Get-MsixPackage
     if ($package -and (Test-MsixCurrent -Package $package)) {
-        Add-Step 'The MSIX build is already installed at the version winget offers, so only the MSI is left to remove'
+        Add-Step 'The MSIX build is already installed at the target version, so only the MSI is left to remove'
+    } elseif ($Finish) {
+        Set-Outcome 'failed' "$(Format-MsixShortfall -Package $package), so nothing was installed and the MSI was left in place"
+        return
     } else {
         if ($package) {
             # An older MSIX is replaced in place, and Windows will not replace files a running process holds.
@@ -1190,8 +1307,8 @@ function Invoke-MsiToMsix {
         $installArguments += '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent'
         $code = Invoke-Winget -Arguments $installArguments
         if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
-        $package = Get-MsixPackage
-        if ($package -and $script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but the registered MSIX is still older than $($script:TargetVersion), so the MSI was left in place"; return }
+        $package = Wait-MsixRegistered
+        if ($script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but $(Format-MsixShortfall -Package $package -Waited), so the MSI was left in place"; return }
     }
     if (-not $package) { Set-Outcome 'failed' 'winget reported success but no MSIX package is registered, so the MSI was left in place'; return }
     Add-Step 'Checking that the MSIX PowerShell starts'
@@ -1231,11 +1348,12 @@ function Invoke-MsixToMsix {
         Set-Outcome 'failed' "winget upgrade exited $(Format-Code -Code $code)$hint"
         return
     }
+    # The registration is waited for first, because the probe reads the pwsh the registration is still replacing.
+    $package = Wait-MsixRegistered
+    if ($script:TargetVersion -and -not ($package -and (Test-MsixCurrent -Package $package))) { Set-Outcome 'partial' "winget upgrade succeeded, but $(Format-MsixShortfall -Package $package -Waited), so the result is unverified"; return }
     $version = Get-MsixPowerShellVersion
     # A zero exit with no working pwsh is not an upgrade to report as one.
     if ($version -notmatch '^\d') { Set-Outcome 'partial' 'winget upgrade succeeded, but the MSIX pwsh did not start and report a version, so the result is unverified'; return }
-    $package = Get-MsixPackage
-    if ($script:TargetVersion -and -not ($package -and (Test-MsixCurrent -Package $package))) { Set-Outcome 'partial' "winget upgrade succeeded, but the registered MSIX is still older than $($script:TargetVersion), so the result is unverified"; return }
     $script:State.version = $version
     Set-Outcome 'upgraded' "PowerShell upgraded to $version"
 }
@@ -1245,6 +1363,7 @@ function Invoke-HelperMain {
         Save-State
         switch ($script:Mode) {
             'MsiToMsix' { Invoke-MsiToMsix }
+            'FinishMsiMove' { Invoke-MsiToMsix -Finish }
             'MsixToMsix' { Invoke-MsixToMsix }
             default { Set-Outcome 'failed' "unknown mode '$($script:Mode)'" }
         }
@@ -1298,7 +1417,7 @@ function Show-HelperOutcome {
     }
     $settings = @($outcome.settings)
     if ($settings.Count -gt 0) {
-        info 'Settings files that still name Program Files\PowerShell\7, listed and not changed:'
+        info 'Settings files that still name Program Files\PowerShell\7, or could not be read to check, listed and not changed:'
         foreach ($file in $settings) { info "  $file" }
     }
 }
@@ -1324,7 +1443,7 @@ function Invoke-PowerShellHandoff {
     $script:PENDING_HANDOFF = @()
     foreach ($row in $pending) {
         $result = Start-PowerShellHelper -Row $row
-        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
+        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one.' }
     }
 }
 
@@ -1356,11 +1475,12 @@ function Get-HandoffRefusal {
     if ($kind -eq 'msi' -and (Get-SessionUserMatch) -eq 'other') {
         return "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
     }
-    if ($kind -eq 'msi' -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
+    $finish = $Row.ContainsKey('Finish') -and $Row.Finish
+    if ($kind -eq 'msi' -and -not $finish -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
         return "$($Row.Id) is not moved, because the version winget offers, '$($Row.Available)', cannot be compared with the one the helper installs."
     }
     # Winget's package is MSIX-only from 7.7.0, so an earlier offer is an MSI that the MSIX install would not match.
-    if ($kind -eq 'msi') {
+    if ($kind -eq 'msi' -and -not $finish) {
         $offered = if (($Row.Available -split '\.').Count -lt 3) { "$($Row.Available).0" } else { $Row.Available }
         if ([version]$offered -lt [version]'7.7.0') {
             return "$($Row.Id) is left alone, because the version winget offers, $($Row.Available), is below 7.7.0, which is the first build winget ships as an MSIX. This MSI install is not moved to an MSIX it would not match."
@@ -1383,12 +1503,16 @@ function Start-PowerShellHelper {
         return 'skipped'
     }
     $kind = Get-PowerShellInstallKind
-    $mode = if ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
+    $finish = $Row.ContainsKey('Finish') -and $Row.Finish
+    $mode = if ($finish) { 'FinishMsiMove' } elseif ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
     $productCode = if ($kind -eq 'msi') { Get-MsiProductCode } else { $null }
     $waitSeconds = $script:HELPER_WAIT_SECONDS
     step 'Handing PowerShell to a helper'
     info "$($Row.Id)  $($Row.Version) -> $($Row.Available)"
-    if ($kind -eq 'msi') {
+    if ($finish) {
+        info "The MSI build runs and the MSIX build $($Row.Registered) is already registered. The helper skips the install, checks that the MSIX starts, waits for the MSI's pwsh processes to exit, checks it again, and only then removes the MSI."
+        if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
+    } elseif ($kind -eq 'msi') {
         info 'This PowerShell is the MSI build, and winget now carries an MSIX build. The helper installs the MSIX, checks that it starts, and only then removes the MSI.'
         if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
     } else {
@@ -1420,16 +1544,20 @@ function Start-PowerShellHelper {
 
 # --- Re-linking ---
 
+# The registry key and value that turn Developer Mode on, the same pair install-tools.ps1 writes.
+$DEVELOPER_MODE_KEY = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+$DEVELOPER_MODE_VALUE = 'AllowDevelopmentWithoutDevLicense'
+
 # Whether Developer Mode is on, as true or false, and null where the value could not be read.
 # A missing value is off.
 # With it on, winget creates a portable package's shortcut in WinGet\Links without administrator.
 # Install-tools.ps1 is what turns it on, since this script never writes the registry outside Path.
 function Get-DeveloperMode {
     try {
-        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock')
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($script:DEVELOPER_MODE_KEY.Substring(5))
         if ($null -eq $key) { return $false }
         try {
-            return ($key.GetValue('AllowDevelopmentWithoutDevLicense', 0) -eq 1)
+            return ($key.GetValue($script:DEVELOPER_MODE_VALUE, 0) -eq 1)
         } finally {
             $key.Dispose()
         }
@@ -1564,6 +1692,55 @@ function Get-InstalledVersion {
     return $null
 }
 
+# Whether a portable package's install folder still holds what winget put there, by comparing it with a fresh download of the same version.
+# State is clean, modified with the relative paths that differ, or unknown with the reason it could not be told.
+# Every failure is unknown, so a package that could not be checked is never reinstalled over.
+# A file only in the install folder was added by the user and does not count.
+# A zip is extracted and each file is compared at its own relative path.
+# Any other installer type is not compared, since a single program may be installed under another name and no file of it can be matched.
+# Every temporary directory is removed in the finally block.
+function Test-PackageModified {
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Folder)
+    $root = Join-Path ([IO.Path]::GetTempPath()) "upgrade-host-check-$([guid]::NewGuid().ToString('N'))"
+    try {
+        $download = Join-Path $root 'download'
+        $extract = Join-Path $root 'package'
+        New-Item -ItemType Directory -Path $download -Force | Out-Null
+        $null = & winget download --id $Id --exact --version $Version --source winget --scope user --skip-dependencies --download-directory $download --disable-interactivity --accept-source-agreements --accept-package-agreements 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { return @{ State = 'unknown'; Files = @(); Reason = "winget download exited $(Format-ExitCode -Code $LASTEXITCODE)" } }
+        $installers = @(Get-ChildItem -LiteralPath $download -File | Where-Object { $_.Extension -ine '.yaml' })
+        if ($installers.Count -ne 1) { return @{ State = 'unknown'; Files = @(); Reason = "the download held $($installers.Count) installer files, so there is no one to compare" } }
+        $installer = $installers[0]
+        $differing = @()
+        if ($installer.Extension -ieq '.zip') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($installer.FullName, $extract)
+            $compared = 0
+            # Hidden files are listed too, since a changed hidden settings file is still a change.
+            # The prefix is read back from the file system, since a short temp path is listed under its long names.
+            $base = (Get-Item -LiteralPath $extract).FullName
+            foreach ($file in @(Get-ChildItem -LiteralPath $extract -File -Recurse -Force)) {
+                $relative = $file.FullName.Substring($base.Length).TrimStart('\', '/')
+                $installed = Join-Path $Folder $relative
+                if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { continue }
+                $compared++
+                if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash) { $differing += $relative }
+            }
+            if ($compared -eq 0) { return @{ State = 'unknown'; Files = @(); Reason = 'no file of the package is also in the install folder, so nothing could be compared' } }
+        } else {
+            return @{ State = 'unknown'; Files = @(); Reason = "the installer is a $($installer.Extension) file rather than a zip, which is not one that can be compared" }
+        }
+        if ($differing.Count -gt 0) { return @{ State = 'modified'; Files = $differing; Reason = '' } }
+        return @{ State = 'clean'; Files = @(); Reason = '' }
+    } catch {
+        return @{ State = 'unknown'; Files = @(); Reason = "the comparison failed: $($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $root) {
+            try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop } catch { warn "The temporary directory $root could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
+
 # Reinstalls each portable package that sits on Path as a folder, so winget creates the shortcut it could not before Developer Mode was on.
 # The reinstall is winget install --force at the version already installed, and the three parts of that command are each deliberate.
 #   - Install rather than upgrade, because an upgrade of the version already installed finds nothing to do.
@@ -1576,11 +1753,19 @@ function Invoke-PackageRelink {
     $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
     $unreadable = @($all | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
-    $candidates = @($all | Where-Object { $_.Linked -eq $false })
+    $unlinkedNow = @($all | Where-Object { $_.Linked -eq $false })
+    # A package this run just upgraded was installed by the same installer under the same Developer Mode state, so a reinstall gains nothing.
+    $upgradedHere = @($unlinkedNow | Where-Object { $_.Id -in $script:UPGRADED_IDS })
+    $candidates = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
+    if ($upgradedHere.Count -gt 0) {
+        $names = ($upgradedHere | ForEach-Object { $_.Id }) -join ', '
+        if ($script:DRY_RUN) { info "Upgraded in this dry run, so not re-linked, and a folder may stay on Path: $names" } else { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $names" }
+        if ((Get-DeveloperMode) -ne $true) { info 'Developer Mode is not on, which also leaves a portable package unlinked. Run install-tools.ps1 -Install, which turns it on.' }
+    }
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
-        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
+        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1 -Install, which turns it on.'
         return
     }
     $relinked = @()
@@ -1590,6 +1775,9 @@ function Invoke-PackageRelink {
     $unlinked = @()
     $unverified = @()
     $wrongType = @()
+    $modified = @()
+    $unchecked = @()
+    if ($script:DRY_RUN) { info 'Before each reinstall, the package is downloaded and compared with its install folder, and a modified one is skipped. Nothing is downloaded in a dry run.' }
     $locations = Get-PackageLocation
     $prefix = "$($locations[0].Packages)\"
     foreach ($candidate in $candidates) {
@@ -1602,6 +1790,12 @@ function Invoke-PackageRelink {
         # A manifest that also offers another installer type could then put a second, non-portable copy beside this one.
         $type = Get-InstallerType -Id $candidate.Id -Version $version
         if ($type -notin @('portable', 'zip')) { $wrongType += "$($candidate.Id) ($(if ($type) { $type } else { 'type unknown' }))"; continue }
+        # --force overrides winget's own guard against replacing a portable install whose files changed, so the check is made here first.
+        if (-not $script:DRY_RUN) {
+            $check = Test-PackageModified -Id $candidate.Id -Version $version -Folder "$($prefix)$($candidate.Folder)"
+            if ($check.State -eq 'modified') { $modified += @{ Id = $candidate.Id; Version = $version; Files = @($check.Files) }; continue }
+            if ($check.State -ne 'clean') { $unchecked += "$($candidate.Id) ($($check.Reason))"; continue }
+        }
         # The scope is named because every candidate is a user copy, and a winget setting preferring machine scope would otherwise install a second one.
         $code = run -Command 'winget' -Arguments @('install', '--id', $candidate.Id, '--exact', '--source', 'winget', '--scope', 'user', '--version', $version, '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
         if ($code -ne 0) { $failed += @{ Id = $candidate.Id; Code = $code }; continue }
@@ -1625,6 +1819,15 @@ function Invoke-PackageRelink {
     if ($unverified.Count -gt 0) { info "Reinstalled, but the WinGet\Links directory could not be read to confirm a link: $($unverified -join ', ')" }
     if ($wrongType.Count -gt 0) { info "Left alone (installer type is not portable or zip, or could not be read): $($wrongType -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
+    if ($unchecked.Count -gt 0) { info "Left alone (whether its files were modified could not be checked): $($unchecked -join '; ')" }
+    if ($modified.Count -gt 0) {
+        info "Not reinstalled, $($modified.Count) package(s) modified since winget installed it, so a reinstall would overwrite its changed files:"
+        foreach ($package in $modified) {
+            info "  $($package.Id)"
+            info "    Changed: $($package.Files -join ', ')"
+            info "    To reinstall anyway: winget install --id $($package.Id) --exact --source winget --scope user --force --version $($package.Version)"
+        }
+    }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }
     if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove the Path entries these no longer need.' }

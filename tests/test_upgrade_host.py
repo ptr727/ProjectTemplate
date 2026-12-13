@@ -10,6 +10,8 @@ Run as `python3 tests/test_upgrade_host.py`, or under `python3 -m unittest disco
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import shutil
@@ -17,9 +19,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
+
+from host_capability import RUNNING_AS_ROOT
 
 ROOT = Path(__file__).resolve().parent.parent
 UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
@@ -27,6 +32,7 @@ UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
 FUNCTIONS = (
     "Get-PathEntryTarget",
     "Get-PathEntryKey",
+    "Get-NormalizedFolder",
     "Get-PathEntryState",
     "Get-PathCleanup",
     "Get-PathWriteScope",
@@ -52,6 +58,8 @@ FUNCTIONS = (
     "Test-HelperAlive",
     "Invoke-Upgrade",
     "Show-HelperOutcome",
+    "ConvertTo-ComparableVersion",
+    "Get-MsiFinishRow",
 )
 
 HARNESS = r"""
@@ -64,7 +72,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -132,7 +140,29 @@ if ($wanted -notcontains 'run') {
         return 0
     }
 }
-function winget { $script:case.wingetText; $global:LASTEXITCODE = 0 }
+$DOWNLOADS = [Collections.Generic.List[string]]::new()
+function winget {
+    if ($args[0] -eq 'download') {
+        $script:DOWNLOADS.Add(($args -join ' '))
+        $directory = $args[[array]::IndexOf($args, '--download-directory') + 1]
+        $global:LASTEXITCODE = [int]$script:case.downloadCode
+        if ($global:LASTEXITCODE -eq 0) {
+            foreach ($name in $script:case.downloadFiles.Keys) { [IO.File]::WriteAllBytes((Join-Path $directory $name), [Convert]::FromBase64String($script:case.downloadFiles[$name])) }
+        }
+        return
+    }
+    $script:case.wingetText; $global:LASTEXITCODE = 0
+}
+if ($wanted -notcontains 'Test-PackageModified') {
+    function Test-PackageModified {
+        param([string]$Id, [string]$Version, [string]$Folder)
+        $script:CHECKS.Add("$Id $Version $Folder")
+        if ($script:case.modified.ContainsKey($Id)) { return @{ State = 'modified'; Files = @($script:case.modified[$Id]); Reason = '' } }
+        if ($script:case.uncheckable.ContainsKey($Id)) { return @{ State = 'unknown'; Files = @(); Reason = $script:case.uncheckable[$Id] } }
+        return @{ State = 'clean'; Files = @(); Reason = '' }
+    }
+}
+$CHECKS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-DeveloperMode') {
     function Get-DeveloperMode { return $script:case.developerMode }
 }
@@ -172,6 +202,9 @@ function Get-LinkEntryList {
 }
 $HELPERS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-PowerShellInstallKind') { function Get-PowerShellInstallKind { return $script:case.psKind } }
+function Test-PackagePinned { return [bool]$script:case.pinned }
+function Get-MsixRegisteredVersion { return $script:case.msixRegistered }
+function Get-RunningPowerShellVersion { return $script:case.runningVersion }
 if ($wanted -notcontains 'Get-MsiProductCode') { function Get-MsiProductCode { return $script:case.productCode } }
 if ($case.registry) {
     function Get-ChildItem {
@@ -185,7 +218,12 @@ if ($case.registry) {
     }
 }
 $REMOVED = [Collections.Generic.List[string]]::new()
-function Remove-Item { param($LiteralPath, [switch]$Force, $ErrorAction) $script:REMOVED.Add($LiteralPath) }
+function Remove-Item {
+    param($LiteralPath, [switch]$Force, [switch]$Recurse, $ErrorAction)
+    $script:REMOVED.Add($LiteralPath)
+    # Only a directory this script made in the real temp directory is deleted, so the other cases touch nothing.
+    if ($LiteralPath -like '*upgrade-host-check-*' -and (Test-Path -LiteralPath $LiteralPath)) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse -Force }
+}
 function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
 function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
 function Start-HelperProcess {
@@ -229,8 +267,10 @@ try {
         'candidates' { $found = Get-RelinkCandidate }
         'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
+        'upgraderelink' { Invoke-PackageUpgrade; Invoke-PackageRelink }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
+        'check' { $found = Test-PackageModified -Id 'Vendor.One' -Version '1.0' -Folder $case.folderPath }
         default { & $case.action }
     }
 } catch {
@@ -244,10 +284,12 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode', 'check') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
+    downloads  = $DOWNLOADS
+    checks     = $CHECKS
 } | ConvertTo-Json -Depth 6
 """
 
@@ -290,11 +332,19 @@ def drive(
         "versions": options.get("versions", {}),
         "folders": options.get("folders", {}),
         "types": options.get("types", {}),
+        "modified": options.get("modified", {}),
+        "uncheckable": options.get("uncheckable", {}),
+        "downloadCode": options.get("download_code", 0),
+        "downloadFiles": options.get("download_files", {}),
+        "folderPath": options.get("folder_path", ""),
         "links": options.get("links", {}),
         "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
         "psKind": options.get("ps_kind", "msix"),
         "productCode": options.get("product_code"),
+        "msixRegistered": options.get("msix_registered"),
+        "pinned": options.get("pinned", False),
+        "runningVersion": options.get("running_version", "7.6.1"),
         "helperFails": options.get("helper_fails", False),
         "helperOutcome": options.get("helper_outcome"),
         "liveProcess": options.get("live_process"),
@@ -1042,7 +1092,8 @@ class TestPackageRelink(unittest.TestCase):
         }
         return drive(
             action,
-            user=self.user_path(options.pop("links_on_path", True)),
+            user=options.pop("path_override", None)
+            or self.user_path(options.pop("links_on_path", True)),
             directories=directories,
             environment={**self.ENVIRONMENT, **options.pop("environment", {})},
             **options,
@@ -1061,6 +1112,56 @@ class TestPackageRelink(unittest.TestCase):
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertTrue(linked["Vendor.One"])
         self.assertFalse(linked["Vendor.Two"])
+
+    def test_a_modified_package_is_not_reinstalled_and_is_listed_apart(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            folders={self.ONE: ["one.exe"], f"{self.TWO}\\bin": ["two.exe"], self.THREE: ["t.exe"]},
+            versions={"Vendor.One": "1.2.3", "Vendor.Two": "2.0", "Vendor.Three": "3.1"},
+            modified={"Vendor.One": ["config.ini", "plugins\\a.dll"]},
+        )
+        commands = "\n".join(result["commands"])
+        self.assertNotIn("Vendor.One", commands)
+        self.assertIn("Vendor.Two", commands)
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "modified since winget installed it, so a reinstall would overwrite its changed files",
+            text,
+        )
+        self.assertIn("Changed: config.ini, plugins\\a.dll", text)
+        self.assertIn(
+            "winget install --id Vendor.One --exact --source winget --scope user --force --version 1.2.3",
+            text,
+        )
+        self.assertEqual(len(result["checks"]), 3)
+
+    def test_a_package_that_could_not_be_checked_is_skipped_with_the_reason(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            uncheckable={
+                "Vendor.One": "winget download exited 0x00000001",
+                "Vendor.Two": "x",
+                "Vendor.Three": "x",
+            },
+        )
+        self.assertEqual(result["commands"], [])
+        self.assertIn("Vendor.One (winget download exited 0x00000001)", "\n".join(result["lines"]))
+
+    def test_a_dry_run_downloads_and_checks_nothing_and_says_the_check_comes_first(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            dry_run=True,
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            modified={"Vendor.One": ["config.ini"]},
+        )
+        self.assertEqual(result["checks"], [])
+        self.assertEqual(result["downloads"], [])
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIn(
+            "Before each reinstall, the package is downloaded and compared",
+            "\n".join(result["lines"]),
+        )
 
     def test_each_unlinked_package_is_reinstalled_in_place_at_its_installed_version(self) -> None:
         result = self.drive(
@@ -1160,6 +1261,45 @@ class TestPackageRelink(unittest.TestCase):
         )["found"]
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
+
+    def test_a_package_upgraded_in_this_run_is_not_reinstalled_to_relink_it(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            versions={"Vendor.One": "1.1", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+        )
+        upgrades = [c for c in result["commands"] if c.startswith("winget upgrade")]
+        installs = [c for c in result["commands"] if c.startswith("winget install")]
+        self.assertEqual(len(upgrades), 1)
+        self.assertIn("--id Vendor.One ", upgrades[0])
+        self.assertEqual([c for c in installs if "--id Vendor.One " in c], [])
+        self.assertEqual(len(installs), 2)
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Upgraded but still not linked (a manifest may keep its folder on Path by design): Vendor.One",
+            text,
+        )
+
+    def test_an_upgraded_package_with_developer_mode_off_names_that_cause(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            developer_mode=False,
+            folders={},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded but still not linked", text)
+        self.assertIn("Run install-tools.ps1 -Install, which turns it on", text)
+
+    def test_a_dry_run_does_not_claim_a_package_was_upgraded_but_not_linked(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            dry_run=True,
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded in this dry run, so not re-linked", text)
+        self.assertNotIn("Upgraded but still not linked", text)
 
     def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
         for state in (False, None):
@@ -1282,6 +1422,25 @@ class TestPackageRelink(unittest.TestCase):
             seen = json.loads(result.stdout)
             self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
             self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
+
+    def test_an_entry_with_a_trailing_dot_segment_or_separator_is_judged_as_its_folder(
+        self,
+    ) -> None:
+        folders = {self.ONE: ["one.exe"]}
+        links = {"one.exe": f"{self.ONE}\\one.exe"}
+        for suffix in ("\\.", "\\", "\\.\\", "\\\\."):
+            with self.subTest(suffix=suffix):
+                entry = f"{self.ONE}{suffix}"
+                plan = self.drive(
+                    "plan",
+                    folders=folders,
+                    links=links,
+                    directories_override={entry: "present"},
+                    path_override=f"{entry};{LINKS}",
+                )["plan"]
+                # The entry is removed exactly as it was written.
+                self.assertEqual([found for found, _ in removed(plan, "User")], [entry])
+                self.assertEqual(plan["User"]["Value"], LINKS)
 
     def test_a_link_under_another_name_does_not_make_the_entry_redundant(self) -> None:
         folders = {self.ONE: ["tool-windows-amd64.exe"]}
@@ -1451,7 +1610,10 @@ class TestPowerShellHandoff(unittest.TestCase):
         )
         self.assertIn("-TargetVersion 7.7.1", line)
         self.assertLess(text.index("Upgraded: 1"), text.index("Handing PowerShell to a helper"))
-        self.assertIn("Close every PowerShell 7 window, including this one", text)
+        self.assertIn(
+            "Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one",
+            text,
+        )
         self.assertIn("Upgraded: 1  Vendor.Tool", text)
 
     def test_an_msi_host_is_handed_off_only_for_an_offer_of_7_7_0_or_later(self) -> None:
@@ -1489,6 +1651,83 @@ class TestPowerShellHandoff(unittest.TestCase):
             "Would hand to the PowerShell helper after the other actions: Microsoft.PowerShell",
             text,
         )
+
+    def finish_run(self, rows: list[dict[str, str]], **options: Any) -> dict[str, Any]:
+        options.setdefault("ps_kind", "msi")
+        options.setdefault("product_code", self.CODE)
+        return drive("upgradeflow", upgradable=upgradable(rows), **options)
+
+    def test_a_half_done_move_is_finished_with_no_upgrade_row_from_winget(self) -> None:
+        result = self.finish_run([], msix_registered="7.7.1.0")
+        self.assertEqual(len(result["helpers"]), 1)
+        line = result["helpers"][0]
+        self.assertIn("-Mode FinishMsiMove", line)
+        self.assertIn("-TargetVersion 7.7.1.0", line)
+        self.assertIn(f'-ProductCode "{self.CODE}"', line)
+        self.assertEqual(result["commands"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("skips the install", text)
+        self.assertIn("Will hand to the PowerShell helper after the other actions", text)
+
+    def test_a_half_done_move_is_finished_where_the_msix_reaches_the_offered_version(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertIn("-Mode FinishMsiMove", result["helpers"][0])
+        self.assertIn("-TargetVersion 7.7.1 ", result["helpers"][0] + " ")
+
+    def test_an_offer_below_7_7_0_is_left_alone_even_with_an_msix_registered(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.5.0", "7.6.9")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("is left alone", "\n".join(result["lines"]))
+
+    def test_a_pinned_package_with_an_offer_row_is_not_finished(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0", pinned=True)
+        self.assertNotIn("FinishMsiMove", "\n".join(result["helpers"]))
+
+    def test_an_msix_below_the_offered_version_is_a_normal_move(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.8.0")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertIn("-Mode MsiToMsix", result["helpers"][0])
+
+    def test_no_finish_without_an_msi_host_or_a_registered_msix_ahead_of_it(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "msix host": {"ps_kind": "msix", "msix_registered": "7.7.1.0"},
+            "no msix": {"msix_registered": None},
+            "unreadable msix version": {"msix_registered": ""},
+            "msix not ahead of the msi": {"msix_registered": "7.6.1.0"},
+            "no product code": {"msix_registered": "7.7.1.0", "product_code": None},
+            "pinned package": {"msix_registered": "7.7.1.0", "pinned": True},
+            "msix below 7.7.0": {"msix_registered": "7.6.2.0", "running_version": "7.4.0"},
+        }
+        for label, options in cases.items():
+            with self.subTest(label=label):
+                result = self.finish_run([], **options)
+                self.assertEqual(result["helpers"], [])
+
+    def test_a_finish_dry_run_prints_the_plan_and_starts_nothing(self) -> None:
+        result = self.finish_run([], msix_registered="7.7.1.0", dry_run=True)
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("[dry run] powershell.exe", text)
+        self.assertIn("-Mode FinishMsiMove", text)
+
+    def test_status_reports_a_half_done_move(self) -> None:
+        for msix, reported in (("7.7.1.0", True), (None, False)):
+            with self.subTest(msix=msix):
+                result = drive(
+                    "Show-Status",
+                    ps_kind="msi",
+                    msix_registered=msix,
+                    product_code=self.CODE,
+                    upgradable=upgradable([]),
+                )
+                text = "\n".join(result["lines"])
+                self.assertEqual(
+                    "MSI and MSIX both installed; the next run finishes the move" in text,
+                    reported,
+                )
 
     def test_the_install_kind_follows_where_pwsh_runs_from(self) -> None:
         env = {"ProgramFiles": "C:\\Program Files"}
@@ -1609,7 +1848,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertEqual(result["helpers"], [])
         text = "\n".join(result["lines"])
         self.assertIn("was not installed by winget as an MSI or an MSIX", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertNotIn("Will hand to the PowerShell helper", text)
         self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
 
@@ -1639,7 +1878,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         result = self.run_upgrade(ps_kind="msix", helper_fails=True)
         text = "\n".join(result["lines"])
         self.assertIn("WARNING: The PowerShell helper did not start: no powershell.exe", text)
-        self.assertNotIn("Close every PowerShell 7 window", text)
+        self.assertNotIn("close every PowerShell 7 window, including this one", text)
         self.assertEqual(result["removed"], ["C:\\temp\\upgrade-host-pwsh-test.ps1"])
 
     def test_powershell_alone_does_not_say_nothing_to_upgrade(self) -> None:
@@ -1689,6 +1928,107 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertEqual(drive("Show-HelperOutcome")["lines"], [])
 
 
+def zip_text(files: dict[str, str]) -> str:
+    """A zip of the named text files, as the base64 the harness writes into a download."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def text64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive upgrade-host.ps1's own functions")
+class TestPackageModified(unittest.TestCase):
+    """Comparing a portable package's install folder with a fresh download of the same version."""
+
+    def check(
+        self,
+        installed: dict[str, str],
+        files: dict[str, str] | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory, "package")
+            for name, text in installed.items():
+                target = folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+            folder.mkdir(parents=True, exist_ok=True)
+            return drive(
+                "check",
+                real=["Test-PackageModified", "Format-ExitCode"],
+                folder_path=str(folder),
+                download_files=files if files is not None else {},
+                **options,
+            )
+
+    def zipped(self, files: dict[str, str]) -> dict[str, str]:
+        return {"Vendor.One_1.0_zip_en-US.zip": zip_text(files), "Vendor.One_1.0.yaml": text64("x")}
+
+    def test_identical_files_are_clean_and_a_user_added_file_does_not_count(self) -> None:
+        packaged = {"tool.exe": "program", "data/a.dat": "data"}
+        result = self.check(
+            {**packaged, "settings.ini": "mine", "plugins/extra.dll": "mine"},
+            self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
+        )
+        self.assertEqual(result["found"]["State"], "clean")
+
+    def test_a_changed_file_is_modified_and_named_by_its_relative_path(self) -> None:
+        result = self.check(
+            {"tool.exe": "program", "data/a.dat": "edited"},
+            self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
+        )
+        self.assertEqual(result["found"]["State"], "modified")
+        self.assertEqual(result["found"]["Files"], [os.sep.join(["data", "a.dat"])])
+
+    def test_a_changed_hidden_file_is_modified(self) -> None:
+        result = self.check(
+            {"tool.exe": "program", ".hidden.cfg": "edited"},
+            self.zipped({"tool.exe": "program", ".hidden.cfg": "packaged"}),
+        )
+        self.assertEqual(result["found"]["State"], "modified")
+        self.assertEqual(result["found"]["Files"], [".hidden.cfg"])
+
+    def test_a_failed_download_is_unknown_and_the_temp_directory_is_removed(self) -> None:
+        result = self.check({"tool.exe": "program"}, download_code=1)
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("winget download exited", result["found"]["Reason"])
+        self.assertEqual(len(result["downloads"]), 1)
+        self.assertIn(
+            "--version 1.0 --source winget --scope user --skip-dependencies --download-directory",
+            result["downloads"][0],
+        )
+        self.assertIn("--disable-interactivity --accept-source-agreements", result["downloads"][0])
+        self.assertTrue(result["removed"])
+        self.assertFalse(Path(result["removed"][0]).exists())
+
+    def test_a_package_sharing_no_file_with_the_folder_is_unknown(self) -> None:
+        result = self.check({"other.exe": "x"}, self.zipped({"tool.exe": "program"}))
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("nothing could be compared", result["found"]["Reason"])
+
+    def test_an_unreadable_zip_is_unknown_and_the_temp_directory_is_removed(self) -> None:
+        result = self.check({"tool.exe": "x"}, {"Vendor.One_1.0.zip": text64("not a zip")})
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("comparison failed", result["found"]["Reason"])
+        self.assertFalse(Path(result["removed"][0]).exists())
+
+    def test_a_single_program_is_not_comparable_and_so_is_unknown(self) -> None:
+        result = self.check(
+            {"tool.exe": "program"}, {"Vendor.One_1.0_portable.exe": text64("program")}
+        )
+        self.assertEqual(result["found"]["State"], "unknown")
+        self.assertIn("rather than a zip", result["found"]["Reason"])
+
+    def test_an_installer_that_cannot_be_compared_is_unknown(self) -> None:
+        result = self.check({"tool.exe": "x"}, {"Vendor.One_1.0.msi": text64("x")})
+        self.assertEqual(result["found"]["State"], "unknown")
+
+
 HELPER_HARNESS = r"""
 param([string]$Helper, [string]$Cases)
 $ErrorActionPreference = 'Stop'
@@ -1704,10 +2044,21 @@ function Invoke-Winget {
     if ($property) { return [int]$property.Value }
     return 0
 }
+if ($case.appxSequence) {
+    $APPX_READS = 0
+    function Get-AppxPackage {
+        param($Name, $ErrorAction)
+        $sequence = @($script:case.appxSequence)
+        $entry = $sequence[[Math]::Min($script:APPX_READS, $sequence.Count - 1)]
+        $script:APPX_READS++
+        if ($null -ne $entry) { [pscustomobject]@{ Version = [string]$entry } }
+    }
+} else {
 function Get-MsixPackage {
     if ($script:case.noPackage) { return $null }
     if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
     return $null
+}
 }
 $PROBED = 0
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { $script:PROBED++; if ($script:PROBED -gt 1 -and $script:case.msixVersionLater -ne $null) { return [string]$script:case.msixVersionLater } return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
@@ -1720,8 +2071,9 @@ if ($case.unreadablePath) {
         if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
     }
 }
-function Start-Sleep { param($Seconds) }
-function Find-StaleSetting { @($script:case.stale) }
+$SLEEPS = 0
+function Start-Sleep { param($Seconds) $script:SLEEPS++ }
+if ($case.settingsDirectory) { $env:LOCALAPPDATA = $case.settingsDirectory; $env:APPDATA = $case.settingsDirectory } else { function Find-StaleSetting { @($script:case.stale) } }
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
@@ -1729,7 +2081,7 @@ $script:WaitSeconds = 0
 $script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
-[ordered]@{ calls = @($CALLS); probes = @($PROBES); state = $state } | ConvertTo-Json -Depth 6
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; state = $state } | ConvertTo-Json -Depth 6
 """
 
 MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
@@ -1751,10 +2103,22 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "packageVersionAfter": options.get("package_version_after", ""),
         "targetVersion": options.get("target_version", "7.7.1.0"),
         "unreadablePath": options.get("unreadable_path", False),
+        "appxSequence": options.get("appx_sequence"),
         "aliasDirectory": "",
+        "settingsDirectory": "",
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
+        if options.get("setting"):
+            profile = Path(directory, "profile")
+            setting = Path(profile, "Code", "User", "settings.json")
+            setting.parent.mkdir(parents=True)
+            setting.write_text(
+                '{"path": "C:\\\\Program Files\\\\PowerShell\\\\7"}', encoding="utf-8"
+            )
+            if options["setting"] == "unreadable":
+                setting.chmod(0)
+            case["settingsDirectory"] = str(profile)
         if options.get("real_probe"):
             alias = Path(directory, "alias", "Microsoft", "WindowsApps")
             alias.mkdir(parents=True)
@@ -1823,6 +2187,26 @@ class TestPowerShellHelper(unittest.TestCase):
     def verbs(self, result: dict[str, Any]) -> list[str]:
         return [call.split()[0] for call in result["calls"]]
 
+    @unittest.skipIf(
+        os.name == "nt" or RUNNING_AS_ROOT, "needs a file mode that denies this user a read"
+    )
+    def test_an_unreadable_settings_file_leaves_a_finished_move_reported_as_moved(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", setting="unreadable")
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(
+            settings[0].endswith("settings.json (could not be read, so it was not checked)"),
+            settings,
+        )
+
+    def test_a_settings_file_naming_the_msi_is_listed_after_a_move(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", setting="readable")
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        settings = result["state"]["settings"]
+        self.assertEqual(len(settings), 1, settings)
+        self.assertTrue(settings[0].endswith("settings.json"), settings)
+
     def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
         result = run_helper("pwsh", "MsiToMsix")
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
@@ -1861,6 +2245,50 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertEqual(result["probes"], ["msix", "msi"])
+
+    def test_a_registration_that_lags_the_install_is_waited_for(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", appx_sequence=[None, "", "7.7.1.0"])
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["sleeps"], 1)
+
+    def test_a_wait_that_runs_out_records_the_version_it_observed(self) -> None:
+        cases = {
+            "not-a-version": ("could not be read as a version", "older"),
+            "7.6.1.0": ("is still older than", "could not be read"),
+        }
+        for observed, (present, absent) in cases.items():
+            with self.subTest(observed=observed):
+                result = run_helper("pwsh", "MsiToMsix", appx_sequence=[None, observed])
+                self.assertEqual(self.verbs(result), ["install"])
+                self.assertEqual(result["state"]["outcome"], "failed")
+                self.assertIn(observed, result["state"]["detail"])
+                self.assertIn(present, result["state"]["detail"])
+                self.assertNotIn(absent, result["state"]["detail"])
+                self.assertEqual(result["sleeps"], 30)
+
+    def test_an_msix_upgrade_waits_for_the_registration_before_it_probes(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", appx_sequence=["7.6.1.0", "7.7.1.0"])
+        self.assertEqual(result["state"]["outcome"], "upgraded")
+        self.assertEqual(result["sleeps"], 1)
+
+    def test_the_finish_mode_never_installs_and_removes_the_msi(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True)
+        self.assertEqual(self.verbs(result), ["uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["probes"], ["msi"])
+
+    def test_the_finish_mode_with_no_current_msix_installs_nothing(self) -> None:
+        for options in ({"no_package": True}, {"preinstalled": True, "package_version": "7.4.0.0"}):
+            with self.subTest(options=options):
+                result = run_helper("pwsh", "FinishMsiMove", **options)
+                self.assertEqual(result["calls"], [])
+                self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_the_finish_mode_keeps_the_msi_while_its_processes_run(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True, stuck=["msi"])
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "partial")
 
     def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
         result = run_helper(

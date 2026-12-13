@@ -24,6 +24,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Self
@@ -491,26 +492,18 @@ class Stream:
         self.act("flush")
 
 
-class InterruptExitTests(unittest.TestCase):
-    """The interrupt line's writes and the exit after them, driven in this process."""
+class InterruptExitCases:
+    """The interrupt line's writes and the exit after them, for a script loaded as `self.module`.
 
-    def setUp(self) -> None:
-        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
-        hub.received.clear()
-        self.addCleanup(hub.received.clear)
+    A test class mixes this in beside `unittest.TestCase`, and patches its script's Windows switch in `windows`.
+    """
 
-    def interrupted(self, stdout: tuple[str, ...], stderr: tuple[str, ...]) -> list[str]:
-        """Run main as interrupted, with the named actions failing on each stream."""
-        log: list[str] = []
-        with (
-            mock.patch.object(hub, "main", side_effect=KeyboardInterrupt),
-            mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-            mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-        ):
-            self.assertIs(signal.SIGINT, hub.run([]))
-        return log
+    module: ModuleType
+    assertEqual: Callable[..., None]
+    subTest: Callable[..., contextlib.AbstractContextManager[None]]
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        raise NotImplementedError
 
     def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
         """Standard output is flushed first, so a merged log shows the line after the last output."""
@@ -522,42 +515,88 @@ class InterruptExitTests(unittest.TestCase):
             "both are dead pipes": (("flush",), ("write", "flush")),
         }
         for name, (stdout, stderr) in cases.items():
-            with self.subTest(name):
-                log = self.interrupted(stdout, stderr)
+            log: list[str] = []
+            with (
+                self.subTest(name),
+                mock.patch.object(self.module, "main", side_effect=KeyboardInterrupt),
+                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+            ):
+                self.assertEqual(signal.SIGINT, self.module.run([]))
                 self.assertEqual(order, list(dict.fromkeys(log)))
 
-    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
+    def leave(self, windows: bool, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
         """Call reraise where the signal does not end this process, returning what it called.
 
         That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
         """
         with (
-            mock.patch.object(sys, "platform", platform),
+            self.windows(windows),
             mock.patch.object(signal, "signal") as handler,
             mock.patch.object(os, "kill") as kill,
             mock.patch.object(os, "_exit", side_effect=Exited) as leave,
             mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
-            self.assertRaises(Exited),
+            contextlib.suppress(Exited),
         ):
-            hub.reraise(signum)
+            self.module.reraise(signum)
         leave.assert_called_once()
         return kill, handler, leave.call_args.args[0]
 
     def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
         """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=sig.name):
-                kill, handler, status = self.leave("linux", sig)
-                handler.assert_called_once_with(sig, signal.SIG_DFL)
-                kill.assert_called_once_with(os.getpid(), sig)
-                self.assertEqual(128 + sig, status)
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                kill, handler, status = self.leave(False, signum)
+                handler.assert_called_once_with(signum, signal.SIG_DFL)
+                kill.assert_called_once_with(os.getpid(), signum)
+                self.assertEqual(128 + signum, status)
 
     def test_windows_leaves_through_os_exit_with_130(self) -> None:
         """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
-        kill, handler, status = self.leave("win32", signal.SIGINT)
+        kill, handler, status = self.leave(True, signal.SIGINT)
         kill.assert_not_called()
         handler.assert_not_called()
         self.assertEqual(130, status)
+
+
+class InterruptExitTests(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        hub.received.clear()
+        self.addCleanup(hub.received.clear)
+        hub.held.clear()
+        self.addCleanup(hub.held.clear)
+        self.module = hub
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
+
+    def test_a_signal_as_the_child_starts_still_stops_it(self) -> None:
+        """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
+
+        The stand-in `Popen` takes the signal once it has a child to return. Raised there, the
+        signal would unwind with no `child` to stop, and the `uv run` it started would run on.
+        """
+        child = mock.Mock()
+
+        def start(cmd: list[str], env: dict[str, str]) -> mock.Mock:
+            hub.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(hub, "fetch_all", return_value={"scripts/x.py": b""}),
+            mock.patch.object(hub.shutil, "which", return_value="uv"),
+            mock.patch.object(hub.subprocess, "Popen", side_effect=start),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertIs(signal.SIGTERM, hub.run(["scripts/x.py"]))
+        child.terminate.assert_called_once_with()
+        self.assertNotIn(mock.call(), child.wait.call_args_list, "main waited on a stopped run")
+        self.assertEqual([], hub.held)
 
 
 STOPPED_CHILD = """
@@ -758,6 +797,38 @@ class LintTaskTests(unittest.TestCase):
                 if "command" in task:
                     with self.subTest(snippet=name, task=label):
                         self.assertNotEqual(task["command"], "docker")
+
+
+RUFF_PINS = ROOT / ".github" / "actions" / "python-tool-pins" / "requirements.txt"
+
+
+@unittest.skipUnless(shutil.which("uvx"), "the check runs ruff through uvx")
+class CarriedFormatTests(unittest.TestCase):
+    """The carried helper is a fixed point of ruff's default format and import sort.
+
+    A carrier's editor formats it on save with no `--extend-exclude`, and a carrier with no root
+    ruff config formats it with ruff's defaults. Any change there drifts it from this byte-locked
+    copy. The hub's own `ruff format --check` holds it at this repository's line length too.
+    """
+
+    def ruff(self, *args: str) -> subprocess.CompletedProcess[str]:
+        ruff = ["uvx", "--with-requirements", str(RUFF_PINS), "ruff"]
+        return subprocess.run(
+            [*ruff, *args, "--isolated", str(SNIPPET)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=False,
+        )
+
+    def test_default_format_leaves_the_helper_unchanged(self) -> None:
+        result = self.ruff("format", "--diff")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_default_import_sort_leaves_the_helper_unchanged(self) -> None:
+        result = self.ruff("check", "--select", "I")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 class FetchedWrapperTests(unittest.TestCase):

@@ -78,6 +78,7 @@ TEMP_PREFIX = ".secrets-sync-"
 HASH_SHOWN = 8
 RUN_KEY = os.urandom(32)
 STDERR_CAP = 2000
+STOP_SECONDS = 10
 IS_WINDOWS = sys.platform == "win32"
 WRITERS = frozenset({"push", "pull", "archive", "selftest"})
 
@@ -115,24 +116,51 @@ def run_op(
     An attached call inherits the terminal's stdin and stderr, which is how `op signin` prompts.
     One that does not capture inherits stdout too, for a command whose prompts are its output.
     The child is stopped in `finally`, so an interrupt never leaves it running.
+    It is killed if it outlasts SIGTERM, since the handler passes over any later signal.
+    A signal held while the child started outranks a failure to start it.
+    A call made while an interrupt already unwinds, such as the signout, raises no second one.
     """
+    unwinding = bool(received)
+    child: subprocess.Popen[bytes] | None = None
     try:
-        child = subprocess.Popen(
-            ["op", *argv],
-            stdin=None if attached else subprocess.DEVNULL,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=None if attached else subprocess.PIPE,
-            env=dict(env),
-        )
-    except OSError as exc:
-        raise Execution(f"could not run op: {exc.strerror or type(exc).__name__}") from exc
-    try:
+        held.append(True)
+        try:
+            child = subprocess.Popen(
+                ["op", *argv],
+                stdin=None if attached else subprocess.DEVNULL,
+                stdout=subprocess.PIPE if capture else None,
+                stderr=None if attached else subprocess.PIPE,
+                env=dict(env),
+            )
+        except OSError as exc:
+            raise Execution(f"could not run op: {exc.strerror or type(exc).__name__}") from exc
+        finally:
+            held.clear()
+            if received and not unwinding:
+                raise KeyboardInterrupt
         out, err = child.communicate()
     finally:
-        if child.poll() is None:
+        if child is not None and child.poll() is None:
             child.terminate()
-            child.wait()
+            try:
+                child.wait(timeout=STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
     return Outcome(child.returncode, out or b"", err or b"")
+
+
+def note(line: str, stream: typing.TextIO | None = None) -> None:
+    """Write one line to `stream`, stderr by default, where a dead pipe never raises.
+
+    These lines also run as an interrupt unwinds, and the signal may have ended the reader of `2>&1 | tee log` too.
+    A write raising there would replace the interrupt and skip the cleanup after it, such as the signout.
+    """
+    target = sys.stderr if stream is None else stream
+    with contextlib.suppress(OSError):
+        target.write(f"{line}\n")
+    with contextlib.suppress(OSError):
+        target.flush()
 
 
 def report_stderr(err: bytes) -> None:
@@ -140,10 +168,10 @@ def report_stderr(err: bytes) -> None:
     detail = err.decode("utf-8", errors="replace").strip()
     if not detail:
         return
-    sys.stderr.write(detail[:STDERR_CAP])
+    shown = detail[:STDERR_CAP]
     if len(detail) > STDERR_CAP:
-        sys.stderr.write(f" ... {len(detail) - STDERR_CAP} more character(s) not shown")
-    sys.stderr.write("\n")
+        shown += f" ... {len(detail) - STDERR_CAP} more character(s) not shown"
+    note(shown)
 
 
 class Op:
@@ -169,8 +197,7 @@ class Op:
 
     def probe(self, args: Sequence[str]) -> Outcome:
         """One call whose failure is an answer rather than an error, such as `whoami`."""
-        sys.stderr.write(f"op {' '.join(args[:2])}\n")
-        sys.stderr.flush()
+        note(f"op {' '.join(args[:2])}")
         return run_op(self.argv(args), self.env(), attached=False)
 
     def call(self, args: Sequence[str], *, write: bool = False, detail: str = "") -> bytes:
@@ -178,8 +205,7 @@ class Op:
         if write and self.dry_run:
             print(f"  would run: op {shlex.join(argv)}")
             return b""
-        sys.stderr.write(f"op {' '.join(args[:2])}{f' {detail}' if detail else ''}\n")
-        sys.stderr.flush()
+        note(f"op {' '.join(args[:2])}{f' {detail}' if detail else ''}")
         result = run_op(argv, self.env(), attached=False)
         if result.returncode != 0:
             report_stderr(result.stderr)
@@ -295,12 +321,12 @@ def session(op: Op) -> Iterator[None]:
 
 def signout(op: Op) -> None:
     """Sign out a session this run created, reporting a failure rather than hiding it."""
-    sys.stderr.write("op signout\n")
+    note("op signout")
     result = run_op(op.argv(["signout"]), op.env(), attached=False)
     if result.returncode != 0:
         report_stderr(result.stderr)
-        sys.stderr.write(
-            f"warning: op signout failed rc={result.returncode}, so the session stays valid until it idles out\n"
+        note(
+            f"warning: op signout failed rc={result.returncode}, so the session stays valid until it idles out"
         )
 
 
@@ -1114,9 +1140,9 @@ def push_one(op: Op, vault: Vault, plan: Plan, fresh: bool) -> None:
             created = "<new item>" if op.dry_run else listed(op, vault, plan.title, "the write").id
             write_fields(op, vault, created, plan)
         except BaseException:
-            sys.stderr.write(
+            note(
                 f"warning: {plan.title} may hold its content without its {SYNC_SECTION} fields,"
-                " so once op answers, push it again by name with --mode\n"
+                " so once op answers, push it again by name with --mode"
             )
             raise
         if not op.dry_run:
@@ -1133,9 +1159,9 @@ def push_one(op: Op, vault: Vault, plan: Plan, fresh: bool) -> None:
         write_fields(op, vault, plan.item.id, plan)
     except BaseException:
         if plan.action == "update":
-            sys.stderr.write(
+            note(
                 f"warning: {plan.title} may hold its new content without its new {SYNC_SECTION}"
-                " fields, so once op answers, push it again by name with --overwrite-newer\n"
+                " fields, so once op answers, push it again by name with --overwrite-newer"
             )
         raise
     if not op.dry_run:
@@ -1512,9 +1538,7 @@ def cmd_selftest(a: argparse.Namespace, op: Op) -> int:
             try:
                 vault = find_vault(list_vaults(op), bucket)
             except BaseException:
-                sys.stderr.write(
-                    f"warning: {name} could not be listed, so delete it by hand if it exists\n"
-                )
+                note(f"warning: {name} could not be listed, so delete it by hand if it exists")
                 raise
         if vault is None:
             raise Execution(f"{name} is not listed after op vault create")
@@ -1525,12 +1549,12 @@ def cmd_selftest(a: argparse.Namespace, op: Op) -> int:
             if deleted.returncode != 0:
                 left_behind = True
                 report_stderr(deleted.stderr)
-                sys.stderr.write(
-                    f"warning: op vault delete failed rc={deleted.returncode}, so delete {name} by hand\n"
+                note(
+                    f"warning: op vault delete failed rc={deleted.returncode}, so delete {name} by hand"
                 )
         for result in results:
             verdict = {True: "holds", False: "FAILS", None: "measured"}[result.holds]
-            print(f"  {verdict:<9} {result.name}: {result.detail}")
+            note(f"  {verdict:<9} {result.name}: {result.detail}", sys.stdout)
         shutil.rmtree(scratch)
     if left_behind:
         return 2
@@ -1654,20 +1678,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
 
-def run(argv: Sequence[str]) -> int | signal.Signals:
-    """`main`, or the signal that interrupted it once every `finally` has released what it held."""
-    received: list[int] = []
+held: list[bool] = []
+received: list[int] = []
 
-    def on_signal(signum: int, frame: FrameType | None) -> None:
-        """Unwind on the first signal, passing over a later one that would cut the cleanup short.
 
-        A later signal can start inside this handler, so a call from this frame returns too.
-        """
-        if received or (frame is not None and frame.f_code is on_signal.__code__):
-            return
-        received.append(signum)
+def on_signal(signum: int, frame: FrameType | None) -> None:
+    """Unwind on the first signal, passing over a later one that would cut the cleanup short.
+
+    A later signal can start inside this handler, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run_op` raises it once the child is set.
+    A raise before `child` is set would lose an `op` already started, and nothing would stop it.
+    """
+    if received or (frame is not None and frame.f_code is on_signal.__code__):
+        return
+    received.append(signum)
+    if not held:
         raise KeyboardInterrupt
 
+
+def run(argv: Sequence[str]) -> int | signal.Signals:
+    """`main`, or the signal that interrupted it once every `finally` has released what it held.
+
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
+    """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, on_signal)
@@ -1675,20 +1709,26 @@ def run(argv: Sequence[str]) -> int | signal.Signals:
         return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        print(f"secrets_sync: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"secrets_sync: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
+    """
     if IS_WINDOWS:
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":
