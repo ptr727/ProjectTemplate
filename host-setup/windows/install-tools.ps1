@@ -1464,7 +1464,7 @@ function Enter-DockerMaintenance {
             # This is because whether this refusal itself restarts Docker Desktop depends on whether $result.Stopped is set.
             # It is also because a run that found Docker Desktop already stopped restarts nothing for the remedy below to run into.
             $restartNote = if ($result.Stopped) { ' This refusal also restarts Docker Desktop, to leave the host as it found it, so it may already be running again by the time this is read.' } else { '' }
-            warn "wsl --update needs administrator and raises its own prompt, which nothing can answer unattended; it would hang rather than fail, so this refuses to start it. Run install-tools.ps1 -Upgrade docker from an interactive session so the prompt has someone to answer, or quit Docker Desktop yourself and run host-setup\windows\upgrade-host.ps1 -Wsl, which refuses on its own while Docker Desktop is running.$restartNote"
+            warn "wsl --update needs administrator and raises its own prompt, which nothing can answer unattended; it would hang rather than fail, so this refuses to start it. Run install-tools.ps1 $(switch ($script:MODE) { 'reinstall' { '-Reinstall' } 'install' { '-Install' } default { '-Upgrade' } }) docker from an interactive session so the prompt has someone to answer, or quit Docker Desktop yourself and run host-setup\windows\upgrade-host.ps1 -Wsl, which refuses on its own while Docker Desktop is running.$restartNote"
             if ($result.Stopped) { Start-DockerDesktop | Out-Null; $result.Stopped = $false }
             $result.Proceed = $false
             return $result
