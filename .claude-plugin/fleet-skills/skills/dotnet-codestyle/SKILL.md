@@ -195,7 +195,10 @@ single-targeted projects:
 It is suppressed nowhere else: not with `[SuppressMessage]`, not in an `.editorconfig`, not on the
 lowest target framework, and never with `#pragma`. Each of those either silences the lowest build
 too or hides the suppression from the drift rule below. The
-lowest build keeps enforcing the rule over the same source, so no coverage is lost. When the lowest
+lowest build keeps enforcing a syntax rule over the source it compiles. Code only a higher target
+compiles, such as an `#if NET11_0_OR_GREATER` block, goes unchecked by the rule. So does a rule about
+an API the lowest framework lacks, which the lowest build never reports. The comment states that
+cost. When the lowest
 target framework is dropped, each conditioned suppression is re-checked against the new lowest.
 One whose fix the new lowest compiles is removed, and the same change applies that fix, such as
 IDE0028's newer form. So the code is written for the line it now builds on. A condition naming one
