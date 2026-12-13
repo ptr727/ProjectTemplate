@@ -108,10 +108,10 @@ upstream refused the download, so retry later) and 0x8A150014 (winget cannot tar
 copy by id, usually because the new version uses a different install technology).
 
 PowerShell cannot be upgraded from inside the pwsh running this script. So Microsoft.PowerShell is
-handed to a Windows PowerShell 5.1 helper, started last in a window of its own, that waits up to 15
-minutes for every PowerShell 7 window to close. From an MSI install the helper first installs
-winget's MSIX build, after waiting for and replacing an older MSIX if one is registered. It checks
-that its pwsh starts and waits for the MSI's processes to exit, as long again. Only then does it
+handed to a Windows PowerShell 5.1 helper, started last in a window of its own. Each of its waits
+for PowerShell 7 windows to close lasts up to 15 minutes. From an MSI install the helper first
+installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
+It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
 remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
 MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
@@ -1319,7 +1319,7 @@ function Start-PowerShellHelper {
     } else {
         info 'The helper waits for the PowerShell windows to close, then upgrades it.'
     }
-    info "The helper waits up to $([int]($waitSeconds / 60)) minutes for every PowerShell 7 window to close, and as long again where an older MSIX must also close."
+    info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 windows to close."
     $log = Get-HelperLogPath
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds")
     if ($Row.Available -match '^\d+(\.\d+){1,3}$') { $arguments += '-TargetVersion', $Row.Available }
