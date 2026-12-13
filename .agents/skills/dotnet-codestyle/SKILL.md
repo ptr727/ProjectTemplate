@@ -174,7 +174,8 @@ A multi-targeted project leaves `LangVersion` unset too. Each target framework t
 own default C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. A `netstandard` target in
 such a project is the exception. Its default C# version, 7.3 or 8.0, cannot compile source
 written for the lowest .NET target framework's C# version. It sets
-`LangVersion` in a `PropertyGroup` conditioned on that framework alone. The number is the C# version
+`LangVersion` in a `PropertyGroup` conditioned on that framework alone, in the project's own
+`.csproj` like the suppressions below. The number is the C# version
 of the project's lowest .NET target framework (`14` for `netstandard2.0` beside `net10.0`). Shared
 source is written for the project's lowest target framework, a `netstandard` one included, since
 that build compiles all of it. An analyzer can then ask a higher build for a fix the lowest cannot compile. That is newer
@@ -186,7 +187,7 @@ multi-targeted project's own `.csproj`, never in a `Directory.Build.props`, whic
 single-targeted projects:
 
 ```xml
-<!-- IDE0028's C# 15 collection form does not compile on net10.0, which still enforces the rule. -->
+<!-- IDE0028's C# 15 collection form does not compile on net10.0. net10.0 enforces the rule on shared source; code only net11.0 compiles goes unchecked. -->
 <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
   <NoWarn>$(NoWarn);IDE0028</NoWarn>
 </PropertyGroup>
