@@ -21,6 +21,7 @@ Usage
   uv run --no-project --script scripts/backlog_metrics.py [--owner OWNER] [--repo NAME ...]
                                                            [--days N] [--format markdown|json]
                                                            [--billing] [--stale-days N]
+                                                           [--branch-days N]
 
 It is a uv script because it imports the review gate's own readers, which parse Markdown. A copy
 of those readers here would drift from the gate and report figures the gate would not.
@@ -44,7 +45,8 @@ Exit codes
      and its history. A failed one still writes the report, names that read on stderr, and
      exits 1. Where the policy itself went unread, the report shows `error` in its place. A failed
      read of the attention lists, which `--format json` makes, writes the report too. Each
-     repository's `attention` is then `null`, one note says so, and the exit status is 1. A token
+     repository's `attention` is then `null`, one note says so, and the exit status is 1. A failed
+     read of a repository's workflow list is such a failure. A token
      that cannot read a head's check runs, as a fine-grained one cannot on a private repository,
      is not a failed read.
      The lists are read from the rollup state and Actions runs instead, and a note says so.
@@ -60,7 +62,7 @@ import os
 import signal
 import sys
 import urllib.parse
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
@@ -119,6 +121,7 @@ HEAD_FAILING = frozenset(check.lower() for check in FAILING_CHECKS)
 UNDECIDED_RUNS = frozenset({"cancelled", "skipped", "neutral"})
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 ATTENTION_RUN_LIMIT = 200
+DEFAULT_BRANCH_DAYS = 30
 LABELS = ("pre-existing", "prose", "documentation", "bug", "script", "enhancement", "decision")
 
 Items = Sequence[Mapping[str, Any]]
@@ -1207,7 +1210,28 @@ def pr_attention(pr: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[list, list]:
+def active_workflows(owner: str, name: str) -> set[str]:
+    """The database ids of the repository's workflows in state `active`.
+
+    A disabled or deleted workflow is absent, and so is one whose file is gone.
+    """
+    path = f"repos/{owner}/{name}/actions/workflows?per_page=100"
+    pages = run_gh(["api", path, "--paginate", "--slurp"])
+    return {
+        str(w.get("id"))
+        for page in pages
+        for w in page.get("workflows") or []
+        if w.get("state") == "active"
+    }
+
+
+def branch_attention(
+    branch: str,
+    runs: Items,
+    since: datetime.date,
+    active: Collection[str],
+    not_before: datetime.datetime,
+) -> tuple[list, list]:
     """The workflows whose latest completed run on `branch` failed, and those that recovered.
 
     `runs` is newest first, as `gh run list` prints it. A cancelled, skipped, or neutral run
@@ -1215,7 +1239,10 @@ def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[li
     fork's branch can share the name. So is a Copilot review run, which carries the reviewed pull
     request's head branch. A workflow is keyed by its database id, since two workflow files can
     share a display name. A workflow recovered where a run failed in the window and its latest
-    completed run did not.
+    completed run did not. A workflow whose id is not in `active` decides nothing, nor does one
+    whose latest completed run was created before `not_before`. Each entry carries that run's
+    `created_at`, so a reader sees its age inside the bound. A run with no readable date is kept,
+    since its age is then unknown rather than past the bound.
     """
     latest: dict[str, Mapping[str, Any]] = {}
     failed: dict[str, list[Mapping[str, Any]]] = {}
@@ -1231,6 +1258,9 @@ def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[li
             failed.setdefault(key, []).append(run)
     still, recovered = [], []
     for key, run in latest.items():
+        created = utc_instant(str(run.get("createdAt") or ""))
+        if key not in active or (created is not None and created < not_before):
+            continue
         workflow = str(run.get("workflowName") or "")
         in_window = failed.get(key, [])
         if run["conclusion"] in FAILING_RUNS:
@@ -1240,6 +1270,7 @@ def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[li
                     "workflow": workflow,
                     "conclusion": run["conclusion"],
                     "html_url": str(run.get("url") or ""),
+                    "created_at": str(run.get("createdAt") or ""),
                     "failed_runs_in_window": len(in_window),
                 }
             )
@@ -1249,6 +1280,7 @@ def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[li
                     "branch": branch,
                     "workflow": workflow,
                     "html_url": str(in_window[0].get("url") or ""),
+                    "created_at": str(run.get("createdAt") or ""),
                     "failed_runs_in_window": len(in_window),
                 }
             )
@@ -1256,14 +1288,20 @@ def branch_attention(branch: str, runs: Items, since: datetime.date) -> tuple[li
 
 
 def collect_attention(
-    owner: str, name: str, since: datetime.date, now: datetime.datetime, stale_days: int
+    owner: str,
+    name: str,
+    since: datetime.date,
+    now: datetime.datetime,
+    stale_days: int,
+    branch_days: int = DEFAULT_BRANCH_DAYS,
 ) -> dict[str, Any]:
     """What needs the maintainer now in one repository: failing and stale pull requests, branches.
 
     Open pull requests are read, up to `PR_CAP`, drafts counting toward it and in no list. A stale
     one has had no update for `stale_days`, to the instant, and has no failing check. The default
     branch and `develop`, where it exists, are read for two kinds of workflow. One kind's latest
-    completed run failed. The other kind failed in the window and recovered.
+    completed run failed. The other kind failed in the window and recovered. Only a workflow still
+    `active` counts, and only where its latest completed run is no older than `branch_days`.
 
     A token that cannot read the head's check detail, as a fine-grained one cannot on a private
     repository, is answered FORBIDDEN on those fields alone. That page is read again without them,
@@ -1366,10 +1404,12 @@ def collect_attention(
             if (page["pullRequests"].get("pageInfo") or {}).get("hasNextPage"):
                 result["truncated"].append(f"open pull requests cut at {PR_CAP}")
             break
+    active = active_workflows(owner, name) if branches else set()
+    run_floor = now - datetime.timedelta(days=branch_days)
     for branch in branches:
         fields = "name,workflowName,workflowDatabaseId,url,conclusion,createdAt,event"
         runs = actions_runs(owner, name, ["--branch", branch], fields, branch, result["truncated"])
-        still, recovered = branch_attention(branch, runs, since)
+        still, recovered = branch_attention(branch, runs, since, active, run_floor)
         result["failing_branches"] += still
         result["recovered_branches"] += recovered
     if lean:
@@ -1423,6 +1463,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=7,
         help="days without an update before an open pull request is stale, read for --format json",
     )
+    parser.add_argument(
+        "--branch-days",
+        type=positive_int,
+        default=DEFAULT_BRANCH_DAYS,
+        help="days a workflow's latest completed run on a branch still decides, --format json",
+    )
     return parser
 
 
@@ -1449,7 +1495,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     attention_error = ""
     if args.format == "json":
         try:
-            attention = {n: collect_attention(owner, n, start, now, args.stale_days) for n in names}
+            attention = {
+                n: collect_attention(owner, n, start, now, args.stale_days, args.branch_days)
+                for n in names
+            }
             metrics = [dataclasses.replace(m, attention=attention[m.name]) for m in metrics]
         except GhError as error:
             attention_error = str(error)
