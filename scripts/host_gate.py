@@ -139,7 +139,7 @@ REQUIRED_FIELDS = ("name", "probes", "pattern", "minimum", "why")
 def pattern_problem(pattern: str) -> str | None:
     """Why `pattern` cannot read a version, or None where it compiles and captures one.
 
-    The overlay check, the read-time backstop, and spec/validate.py all ask this, so the three cannot disagree.
+    The overlay check and the read-time backstop both ask this, so the two cannot disagree.
     """
     try:
         compiled = re.compile(pattern)
