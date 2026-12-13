@@ -37,6 +37,7 @@ import audit_develop
 import audit_environments
 import audit_hooks
 import audit_pins
+import audit_python_lines
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -2381,6 +2382,9 @@ def check_interface_concurrency(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     return concurrency_caller_findings(path, run.content[path])
+
+
+check_interface_python_versions = audit_python_lines.check
 
 
 def check_verbatim_jobs(run, path):
