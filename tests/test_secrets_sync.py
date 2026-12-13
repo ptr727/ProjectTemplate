@@ -33,7 +33,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from host_capability import RUNNING_AS_ROOT
-from test_hub_fetch_run import Exited, Stream
+from test_enable_hooks import InterruptExitCases
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -2601,14 +2601,12 @@ class TestInterrupt(unittest.TestCase):
         self.assertEqual(code, -signal.SIGTERM, err)
         self.assertIn("interrupted by SIGTERM", err)
 
-    def test_a_dead_stderr_pipe_still_ends_the_run_by_the_signal(self) -> None:
-        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+    def test_a_dead_stderr_pipe_still_signs_out_and_ends_the_run_by_the_signal(self) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails every write after it.
 
-        Unsuppressed, that write raises out of the handler, and the run exits with a status, not by the signal.
-        The session is ambient, so no signout writes to the dead pipe as the run unwinds.
+        Unsuppressed, the signout's own line raises before the signout runs, and the run exits with a status.
         """
         (self.stub_dir / "vault").write_text("Secrets alpha", encoding="utf-8")
-        (self.stub_dir / "ambient").touch()
         for signum in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum.name):
                 (self.stub_dir / "pid").unlink(missing_ok=True)
@@ -2616,9 +2614,19 @@ class TestInterrupt(unittest.TestCase):
                     signum, "pull", "--bucket", "alpha", "--yes", dead_stderr=True
                 )
                 self.assertEqual(code, -signum)
+                self.assertEqual(self.calls()[-1], "signout")
+
+    def test_a_dead_stderr_pipe_still_removes_the_selftest_vault_and_files(self) -> None:
+        (self.stub_dir / "ambient").touch()
+        code, _, _ = self.interrupted(signal.SIGINT, "selftest", dead_stderr=True)
+        self.assertEqual(code, -signal.SIGINT)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        self.assertTrue(
+            any(line.startswith("vault delete v1") for line in self.calls()), self.calls()
+        )
 
 
-class TestInterruptExit(unittest.TestCase):
+class TestInterruptExit(InterruptExitCases, unittest.TestCase):
     """The start-window hold, the interrupt line's writes, and the exit after them, driven in this process."""
 
     def setUp(self) -> None:
@@ -2628,6 +2636,10 @@ class TestInterruptExit(unittest.TestCase):
         for state in (ss.received, ss.held):
             state.clear()
             self.addCleanup(state.clear)
+        self.module = ss
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return unittest.mock.patch.object(ss, "IS_WINDOWS", on)
 
     def test_a_signal_as_op_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
@@ -2667,55 +2679,6 @@ class TestInterruptExit(unittest.TestCase):
         started.communicate.assert_not_called()
         signout.communicate.assert_called_once_with()
         self.assertEqual([], ss.held)
-
-    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
-        """Standard output is flushed first, so a merged log shows the line after the last output."""
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            with self.subTest(name):
-                log: list[str] = []
-                with (
-                    unittest.mock.patch.object(ss, "main", side_effect=KeyboardInterrupt),
-                    unittest.mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                    unittest.mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-                ):
-                    self.assertEqual(signal.SIGINT, ss.run([]))
-                self.assertEqual(order, list(dict.fromkeys(log)))
-
-    def leave(self, windows: bool, signum: signal.Signals) -> tuple[unittest.mock.Mock, int]:
-        """Call reraise where the signal does not end this process, returning `os.kill` and the `os._exit` status."""
-        with (
-            unittest.mock.patch.object(ss, "IS_WINDOWS", windows),
-            unittest.mock.patch.object(signal, "signal"),
-            unittest.mock.patch.object(os, "kill") as kill,
-            unittest.mock.patch.object(os, "_exit", side_effect=Exited) as leave,
-            unittest.mock.patch.object(
-                sys, "exit", side_effect=AssertionError("left through sys.exit")
-            ),
-            self.assertRaises(Exited),
-        ):
-            ss.reraise(signum)
-        leave.assert_called_once()
-        return kill, leave.call_args.args[0]
-
-    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
-        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum.name):
-                kill, status = self.leave(False, signum)
-                kill.assert_called_once_with(os.getpid(), signum)
-                self.assertEqual(128 + signum, status)
-
-    def test_windows_leaves_through_os_exit_with_130(self) -> None:
-        kill, status = self.leave(True, signal.SIGINT)
-        kill.assert_not_called()
-        self.assertEqual(130, status)
 
 
 if __name__ == "__main__":

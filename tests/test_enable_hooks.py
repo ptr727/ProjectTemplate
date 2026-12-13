@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType, ModuleType
 from typing import IO
@@ -414,7 +415,71 @@ def load_script() -> ModuleType:
     return module
 
 
-class TestInterruptExit(unittest.TestCase):
+class InterruptExitCases:
+    """The interrupt line's writes and the exit after them, for a script loaded as `self.module`.
+
+    A test class mixes this in beside `unittest.TestCase`, and patches its script's Windows switch in `windows`.
+    """
+
+    module: ModuleType
+    assertEqual: Callable[..., None]
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        raise NotImplementedError
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for stdout, stderr in cases.values():
+            log: list[str] = []
+            with (
+                mock.patch.object(self.module, "main", side_effect=KeyboardInterrupt),
+                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+            ):
+                self.assertEqual(signal.SIGINT, self.module.run([]))
+            self.assertEqual(order, list(dict.fromkeys(log)))
+
+    def leave(self, windows: bool, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
+        """Call reraise where the signal does not end this process, returning what it called.
+
+        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
+        """
+        with (
+            self.windows(windows),
+            mock.patch.object(signal, "signal") as handler,
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
+            contextlib.suppress(Exited),
+        ):
+            self.module.reraise(signum)
+        leave.assert_called_once()
+        return kill, handler, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            kill, handler, status = self.leave(False, signum)
+            handler.assert_called_once_with(signum, signal.SIG_DFL)
+            kill.assert_called_once_with(os.getpid(), signum)
+            self.assertEqual(128 + signum, status)
+
+    def test_windows_leaves_through_os_exit_with_130(self) -> None:
+        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
+        kill, handler, status = self.leave(True, signal.SIGINT)
+        kill.assert_not_called()
+        handler.assert_not_called()
+        self.assertEqual(130, status)
+
+
+class TestInterruptExit(InterruptExitCases, unittest.TestCase):
     """The start-window hold, the interrupt line's writes, and the exit after them, driven in this process."""
 
     def setUp(self) -> None:
@@ -422,6 +487,9 @@ class TestInterruptExit(unittest.TestCase):
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
         self.module = load_script()
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
     def test_a_signal_as_the_step_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
@@ -454,53 +522,6 @@ class TestInterruptExit(unittest.TestCase):
             mock.call(), child.wait.call_args_list, "run_step waited on a stopped step"
         )
         self.assertEqual([], self.module.held)
-
-    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
-        """Standard output is flushed first, so a merged log shows the line after the last output."""
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            with self.subTest(name):
-                log: list[str] = []
-                with (
-                    mock.patch.object(self.module, "main", side_effect=KeyboardInterrupt),
-                    mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                    mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-                ):
-                    self.assertEqual(signal.SIGINT, self.module.run([]))
-                self.assertEqual(order, list(dict.fromkeys(log)))
-
-    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, int]:
-        """Call reraise where the signal does not end this process, returning `os.kill` and the `os._exit` status."""
-        with (
-            mock.patch.object(sys, "platform", platform),
-            mock.patch.object(signal, "signal"),
-            mock.patch.object(os, "kill") as kill,
-            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
-            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
-            self.assertRaises(Exited),
-        ):
-            self.module.reraise(signum)
-        leave.assert_called_once()
-        return kill, leave.call_args.args[0]
-
-    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
-        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum.name):
-                kill, status = self.leave("linux", signum)
-                kill.assert_called_once_with(os.getpid(), signum)
-                self.assertEqual(128 + signum, status)
-
-    def test_windows_leaves_through_os_exit_with_130(self) -> None:
-        kill, status = self.leave("win32", signal.SIGINT)
-        kill.assert_not_called()
-        self.assertEqual(130, status)
 
 
 class TestFirstSignal(unittest.TestCase):
