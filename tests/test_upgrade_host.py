@@ -1985,6 +1985,14 @@ class TestPackageModified(unittest.TestCase):
         self.assertEqual(result["found"]["State"], "modified")
         self.assertEqual(result["found"]["Files"], [os.sep.join(["data", "a.dat"])])
 
+    def test_a_changed_hidden_file_is_modified(self) -> None:
+        result = self.check(
+            {"tool.exe": "program", ".hidden.cfg": "edited"},
+            self.zipped({"tool.exe": "program", ".hidden.cfg": "packaged"}),
+        )
+        self.assertEqual(result["found"]["State"], "modified")
+        self.assertEqual(result["found"]["Files"], [".hidden.cfg"])
+
     def test_a_failed_download_is_unknown_and_the_temp_directory_is_removed(self) -> None:
         result = self.check({"tool.exe": "program"}, download_code=1)
         self.assertEqual(result["found"]["State"], "unknown")

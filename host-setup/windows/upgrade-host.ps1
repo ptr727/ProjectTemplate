@@ -1716,9 +1716,10 @@ function Test-PackageModified {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($installer.FullName, $extract)
             $compared = 0
+            # Hidden files are listed too, since a changed hidden settings file is still a change.
             # The prefix is read back from the file system, since a short temp path is listed under its long names.
             $base = (Get-Item -LiteralPath $extract).FullName
-            foreach ($file in @(Get-ChildItem -LiteralPath $extract -File -Recurse)) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $extract -File -Recurse -Force)) {
                 $relative = $file.FullName.Substring($base.Length).TrimStart('\', '/')
                 $installed = Join-Path $Folder $relative
                 if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { continue }
