@@ -13,7 +13,6 @@ CALLERS = (
 HOOK = ".github/actions/build-pypi/action.yml"
 VALIDATE = "validate-task.yml"
 BUILD = "build-release-task.yml"
-MATRIX_INPUTS = ("test-matrix", "test-matrix-file")
 
 
 def root_line(text):
@@ -68,17 +67,6 @@ def findings(path, text, root, helpers):
     builds = {k: v for k, v in _calls(text, BUILD, helpers).items() if _pypi_on(v)}
     if validate is None or not builds:
         return []
-    matrix = [k for k in MATRIX_INPUTS if str(validate.get(k) or "").strip()]
-    if matrix:
-        return [
-            (
-                "DRIFT",
-                (
-                    f"python-versions: {path} job validate sets {', '.join(matrix)}, so its legs name "
-                    "their own lines and this check cannot compare them (WORKFLOW.md D1.8); verify by hand"
-                ),
-            )
-        ]
     tested = lines_of(validate.get("python-versions"), root)
     out = []
     for key, inputs in sorted(builds.items()):

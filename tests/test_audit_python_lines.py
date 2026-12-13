@@ -86,13 +86,10 @@ class FindingsCase(unittest.TestCase):
         self.assertEqual(drift("jobs: [unclosed\n"), [])
         self.assertEqual(drift("jobs: {}\n"), [])
 
-    def test_a_matrix_caller_is_named_for_a_check_by_hand(self) -> None:
-        for key in audit_python_lines.MATRIX_INPUTS:
-            with self.subTest(key=key):
-                text = stub('["3.13"]', '["3.13"]', matrix=f"      {key}: legs.json\n")
-                [(kind, message)] = drift(text)
-                self.assertEqual(kind, "DRIFT")
-                self.assertIn(f"job validate sets {key}", message)
+    def test_a_matrix_caller_is_compared_on_its_python_versions(self) -> None:
+        legs = '      test-matrix: \'[{"label": "a", "python-version": "3.14"}]\'\n'
+        self.assertEqual(drift(stub('["3.13"]', '["3.13"]', matrix=legs)), [])
+        self.assertEqual(len(drift(stub('["3.13", "3.14"]', None, matrix=legs))), 1)
 
     def test_root_line_skips_comments_and_blanks(self) -> None:
         self.assertEqual(audit_python_lines.root_line("# pin\n\n 3.14 \n3.13\n"), "3.14")

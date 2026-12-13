@@ -1327,10 +1327,7 @@ def check_interface(path, contract, text):
 
 
 # The callers whose validate job may declare validate-task.yml's `python-directories` input, per WORKFLOW.md.
-PYTHON_DIRECTORIES_CALLERS = (
-    ".github/workflows/test-pull-request.yml",
-    ".github/workflows/publish-release.yml",
-)
+PYTHON_DIRECTORIES_CALLERS = audit_python_lines.CALLERS
 
 
 def normalize_declared_python_directory(line):
