@@ -343,8 +343,8 @@ def report_verdict(pr: dict) -> int:
     a verdict naming no counted finding until its key is. A title breaking its contract's mechanical
     part prints its line on any head. It is an exit beside a head review, until a retitle. `merge`
     refuses it on any head. A partial reading's reason prints on one line, since a break in it could
-    open a line `route()` reads as a status line. `one_line` is imported where it is used, since
-    `pr_review_digest` imports this module at its top.
+    open a line `route()` reads as a status line. It is collapsed here rather than through
+    `pr_review_digest.one_line`, since that module imports this one.
     """
     if titled := title_status(pr):
         print(titled)
@@ -352,9 +352,7 @@ def report_verdict(pr: dict) -> int:
         return 0
     state, why = coverage(pr)
     if state == "partial":
-        from pr_review_digest import one_line
-
-        why = one_line(why)
+        why = " ".join(why.split())
         if why.startswith(CARRIED_PARTIAL):
             print(
                 f"status=COVERAGE_IS_PARTIAL the head reads as partial because {why}, so part of "
