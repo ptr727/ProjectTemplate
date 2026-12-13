@@ -67,6 +67,11 @@ env:
       echo "::error::Reading $what failed three times, $READ_API_CONSEQUENCE"
       exit 1
     }
+    # Every step that arms auto-merge asks this first, since an armed merge on a base requiring no checks skips the D8.1 wait.
+    base_requires_checks() {
+      read_api "the base branch rules" "" gh api --paginate "repos/$REPO/rules/branches/$BASE_REF" --jq '.[].type'
+      grep -Fxq required_status_checks <<<"$out"
+    }
 
 jobs:
 
@@ -125,8 +130,7 @@ jobs:
             fi
           }
 
-          read_api "the base branch rules" "" gh api --paginate "repos/$REPO/rules/branches/$BASE_REF" --jq '.[].type'
-          if grep -Fxq required_status_checks <<<"$out"; then
+          if base_requires_checks; then
             gh pr merge --auto "$MERGE_METHOD" --match-head-commit "$HEAD_SHA" "$PR_URL"
             exit 0
           fi
@@ -404,8 +408,7 @@ jobs:
           fi
           echo "::warning::Auto-merge was disabled under the App, re-arming once the base settles: $reason"
           settle_base
-          read_api "the base branch rules" "" gh api --paginate "repos/$REPO/rules/branches/$BASE_REF" --jq '.[].type'
-          if ! grep -Fxq required_status_checks <<<"$out"; then
+          if ! base_requires_checks; then
             echo "::error::The $BASE_REF rules require no status checks, so auto-merge is not re-armed, since gh would merge without waiting for the head's checks: $reason"
             exit 1
           fi
