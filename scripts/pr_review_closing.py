@@ -191,6 +191,7 @@ def report(pr: dict, code: int) -> int:
     """Print a held closing set's status line, and return `code`, 50 in place of a 0.
 
     Printed after the verdict's own lines, so a code that verdict already holds keeps its meaning.
+    `wait` returns a non-zero verdict before it reads the checks, so a 50 here comes first there.
     The hold reads on any head, since a body edit owes no review. An unread set's reason is
     collapsed onto its one line. A break in it would open a line a reader takes as a status.
     """
