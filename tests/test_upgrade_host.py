@@ -694,7 +694,7 @@ class TestPackageUpgrade(unittest.TestCase):
         ]
         found = drive(
             "holder",
-            real=["Get-PortableHolder"],
+            real=["Get-PortableHolder", "Get-LinkItemTarget"],
             holder_id="Vendor.Tool",
             environment=self.ENVIRONMENT,
             processes=processes,
@@ -725,7 +725,7 @@ class TestPackageUpgrade(unittest.TestCase):
                 self.skipTest("this host cannot create a symbolic link")
             found = drive(
                 "holder",
-                real=["Get-PortableHolder"],
+                real=["Get-PortableHolder", "Get-LinkItemTarget"],
                 holder_id="Vendor.Tool",
                 environment={"LOCALAPPDATA": str(local)},
                 processes=[{"ProcessName": "tool", "Id": 30, "Path": str(links / "tool.exe")}],
