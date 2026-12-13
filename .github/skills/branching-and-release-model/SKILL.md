@@ -74,8 +74,12 @@ rather than guessing from the repo's contents.
   feature PR body or a direct-push commit carries no closing keyword. It names the issues it fixes,
   where it names them, in the inert `Closes on promotion: #N, #M` line. The promotion PR's body
   carries one closing keyword per issue those lines name. In an operational repository that line
-  is required, as "Operational repositories (the complete delta)" below sets. That delta also lets
-  a rollback's `Reopens on promotion:` line take an issue out of the promotion body. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
+  is required, as "Operational repositories (the complete delta)" below sets. A change that undoes
+  a fix not yet on `main` names that fix's issues in one `Reopens on promotion:` line, written
+  where a `Closes on promotion:` line would go. A rollback committed as an ordinary change is one.
+  The line is required because a rollback often carries no revert marker for the range to show.
+  The promotion body takes no closing keyword for an issue that line names, unless a later change
+  names it on a `Closes on promotion:` line. Closing by hand is the ordinary route wherever the keyword cannot fire. Cases include a
   promotion that already merged without it, or completed work with no promotion imminent. Closing by hand is
   not a repair for a botched promotion. Cite the squash SHA and re-read that commit before closing.
 - **A closing keyword fires inside a sentence that negates it.** GitHub matches the keyword and
@@ -89,9 +93,11 @@ rather than guessing from the repo's contents.
   `gh pr view "<number>" --repo "<owner>/<repo>" --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`
   prints with the intended set. Then scan the range's commit messages, since a keyword there closes
   its issue at the promotion merge too:
-  `git log --format=%B origin/main..origin/develop | grep -n -i -E '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+[[:alnum:]_./:-]*(#|/issues/)[0-9]'`,
+  `log="$(git log --format=%B origin/main..origin/develop)" && printf '%s\n' "$log" | grep -n -i -E '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+[[:alnum:]_./:-]*(#|/issues/)[0-9]'`,
   run after `git fetch origin`. Each line it prints is a closure the promotion merge makes
-  whatever its body says. Name any unintended one in the promotion PR's ready report.
+  whatever its body says. Name any unintended one in the promotion PR's ready report. An exit
+  status of 1 means no closure. Any other failure means the range was never scanned, so stop and
+  report it rather than clearing the promotion.
 - **Neither ruleset requires branches to be up to date before merging.** The reasons differ on
   each branch (a graph-based check that would fail every release on `main`, a check that stalls
   bot auto-merge on `develop`). Detail: `references/branch-protection-and-promotion.md`.
@@ -172,12 +178,6 @@ stays the same:
   from its body, never from its commits. The words `on promotion:` keep GitHub from reading the line as a closing keyword. The promotion
   PR carrying the change puts a closing keyword in its own body for each issue the line names, per the
   closing-keyword bullet above. Its body takes no closing keyword for a change without the line.
-  A change that undoes a fix not yet on `main` names that fix's issues in one
-  `Reopens on promotion:` line, written where a `Closes on promotion:` line would go. A rollback
-  committed as an ordinary change is one. The line is required because a rollback often carries
-  no revert marker for the range to show. The promotion body takes no closing keyword for an issue
-  that line names. Where the range names one issue on both lines, the line of the latest change
-  naming it decides.
 - **A PR into `develop` stays available, and CI runs on it, reported but not required.** Dropping
   the requirement permits the direct push. It does not withdraw the pull request, so a change worth
   reviewing takes one and both paths into `develop` are legitimate.
