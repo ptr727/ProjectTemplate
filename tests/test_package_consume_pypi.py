@@ -17,11 +17,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 import yaml
-from test_hub_fetch_run import InterruptExitCases, Stream
+from test_hub_fetch_run import InterruptExitCases
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".github/actions/package-consume-pypi")
@@ -61,7 +63,7 @@ class TopLevelNamesTests(unittest.TestCase):
         self.assertEqual(pcp.top_level_names(["contoso_widget\\core.py"]), ["contoso_widget"])
 
     def test_a_directory_counts_only_with_a_module_file_below_it(self) -> None:
-        """A force-included data directory would import as a namespace package with no file."""
+        """A force-included data directory provides no module, so its name is not probed."""
         files = [
             "docs/index.rst",
             "licenses/LICENSE.txt",
@@ -157,7 +159,7 @@ class ProjectTests(unittest.TestCase):
             (project / "uv.lock").write_text("", encoding="utf-8")
             done = mock.Mock(returncode=0, stdout="", stderr="")
             with (
-                mock.patch.object(pcp.subprocess, "run", return_value=done) as runner,
+                mock.patch.object(pcp, "run", return_value=done) as runner,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 arguments = pcp.export_requirements(project, project / "r.txt", {})
@@ -172,7 +174,7 @@ class ProjectTests(unittest.TestCase):
             (project / "uv.lock").write_text("", encoding="utf-8")
             done = mock.Mock(returncode=2, stdout="", stderr="")
             with (
-                mock.patch.object(pcp.subprocess, "run", return_value=done),
+                mock.patch.object(pcp, "run", return_value=done),
                 contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaises(OSError),
             ):
@@ -411,9 +413,42 @@ class InterruptTests(unittest.TestCase):
             self.assertEqual(pcp.entry([]), 15)
         self.assertIn("interrupted by SIGTERM", err.getvalue())
 
+    def test_a_signal_as_the_child_starts_still_stops_it(self) -> None:
+        """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it."""
+        child = mock.Mock()
+        child.poll.return_value = None
+        self.addCleanup(pcp.held.clear)
+
+        def start(*_args: object, **_kwargs: object) -> mock.Mock:
+            pcp.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(pcp.subprocess, "Popen", side_effect=start),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            pcp.run(["uv", "venv"], Path.cwd(), {})
+        child.terminate.assert_called_once_with()
+        child.communicate.assert_not_called()
+        self.assertEqual([signal.SIGTERM], pcp.received)
+        self.assertEqual([], pcp.held)
+
+
+def entry_as_run() -> ModuleType:
+    """This script as the shared cases call it, with `entry` as `run`, since its own `run` runs a command."""
+    shim = ModuleType("package_consume_pypi_entry")
+
+    def run(argv: Sequence[str]) -> int:
+        with mock.patch.object(pcp, "main", shim.main):
+            return pcp.entry(argv)
+
+    vars(shim).update(main=pcp.main, run=run, reraise=pcp.reraise)
+    return shim
+
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
-    """The interrupt line's writes and the exit after them, with `entry` in place of `run`."""
+    """The interrupt line's writes and the exit after them, driven in this process."""
 
     def setUp(self) -> None:
         """Put back this suite's own handlers, since `entry` installs its handler for both signals."""
@@ -421,33 +456,10 @@ class InterruptExitTests(InterruptExitCases, unittest.TestCase):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         pcp.received.clear()
         self.addCleanup(pcp.received.clear)
-        self.module = pcp
+        self.module = entry_as_run()
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
         return mock.patch.object(sys, "platform", "win32" if on else "linux")
-
-    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
-        """Standard output is flushed first, so a merged log shows the line after the last output.
-
-        This script's `run` runs a command, so the entry point here is `entry`.
-        """
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            log: list[str] = []
-            with (
-                self.subTest(name),
-                mock.patch.object(pcp, "main", side_effect=KeyboardInterrupt),
-                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-            ):
-                self.assertEqual(signal.SIGINT, pcp.entry([]))
-                self.assertEqual(order, list(dict.fromkeys(log)))
 
 
 class WiringTests(unittest.TestCase):

@@ -31,6 +31,7 @@ from pathlib import Path
 from types import FrameType
 
 COMMAND_TIMEOUT_SECONDS = 900
+STOP_SECONDS = 10
 # The pytest rootdir is the project, so its own pythonpath setting would put the source tree back on sys.path.
 # The cache goes to the work folder rather than off, so a caller's addopts naming a cache option still parses.
 PYTEST_ARGUMENTS = ("--import-mode=importlib", "-o", "pythonpath=")
@@ -104,7 +105,8 @@ def top_level_names(files: Sequence[str]) -> list[str]:
     """The importable top-level names an installed distribution's file list provides, in order.
 
     A directory counts only where a module file sits somewhere below it. A data directory, such as
-    a force-included `docs/`, would import as a namespace package with no file, and fail its row.
+    a force-included `docs/`, provides no module. Probing its name would import whatever else holds
+    that name first, such as a standard library package, and fail the location row.
     """
     names: list[str] = []
     modules: set[str] = set()
@@ -208,19 +210,39 @@ class Report:
 def run(
     command: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command captured, stopping it if it times out or this script is interrupted.
+
+    A signal held while the command started outranks a failure to start it.
+    """
     print("$ " + " ".join(command))
-    result = subprocess.run(
-        list(command),
-        cwd=cwd,
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=COMMAND_TIMEOUT_SECONDS,
-    )
-    print(neutralize(result.stdout + result.stderr), end="")
-    return result
+    child: subprocess.Popen[str] | None = None
+    try:
+        held.append(True)
+        try:
+            child = subprocess.Popen(
+                list(command),
+                cwd=cwd,
+                env=dict(env),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            held.clear()
+            if received:
+                raise KeyboardInterrupt
+        stdout, stderr = child.communicate(timeout=COMMAND_TIMEOUT_SECONDS)
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+    print(neutralize(stdout + stderr), end="")
+    return subprocess.CompletedProcess(list(command), child.returncode, stdout, stderr)
 
 
 def clean_environment() -> dict[str, str]:
@@ -419,6 +441,7 @@ def main(argv: Sequence[str] = ()) -> int:
     return check(project, version, lines, Path(work_dir).resolve())
 
 
+held: list[bool] = []
 received: list[int] = []
 
 
@@ -427,11 +450,13 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
     A later signal is passed over, since it would cut the unwinding short.
     A later signal can start inside this handler, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run` raises it once the child is set.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def interrupted() -> int:
