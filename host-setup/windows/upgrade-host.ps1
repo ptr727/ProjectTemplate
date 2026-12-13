@@ -113,8 +113,10 @@ handed to a Windows PowerShell 5.1 helper, started last in a window of its own. 
 for PowerShell 7 windows to close lasts up to 15 minutes. From an MSI install the helper first
 installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
 It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
-remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
-MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
+remove the MSI by its product code. After the install it waits up to 60 seconds for the MSIX to
+register. Where an MSIX at or above the offered version is already registered, even with no
+winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
+step leaves the MSI installed. From an MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
 Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
 it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
