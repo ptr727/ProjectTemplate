@@ -2503,7 +2503,10 @@ switch ($case.action) {
     'warning' {
         $case.lengths | ForEach-Object { [ordered]@{ length = $_; warning = Get-PathLengthWarning -Length $_ } } | ConvertTo-Json -AsArray
     }
-    'text' { $definitions | Sort-Object { $_.Name } | ForEach-Object { $_.Extent.Text } }
+    'text' {
+        $definitions | Sort-Object { $_.Name } | ForEach-Object { $_.Extent.Text }
+        $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$DEVELOPER_MODE_KEY', '$DEVELOPER_MODE_VALUE') -contains $node.Left.Extent.Text }, $false) | ForEach-Object { $_.Extent.Text }
+    }
     'read' {
         $read = {
             param($hive, $subKey)
@@ -2560,10 +2563,17 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
         self.assertIn("expand to 5000 characters", rows[5000])
 
     def test_both_scripts_carry_the_same_functions(self) -> None:
-        installer = self.drive(WINDOWS_INSTALLER, "text")
+        installer = self.drive(WINDOWS_INSTALLER, "text", 0, "Get-DeveloperMode", "Test-CanPrompt")
         self.assertIn("function Get-HostPathLength", installer)
         self.assertIn("function Get-PathLengthWarning", installer)
-        self.assertEqual(installer, self.drive(WINDOWS_UPGRADER, "text"))
+        self.assertIn("function Get-DeveloperMode", installer)
+        self.assertIn("function Test-CanPrompt", installer)
+        self.assertIn("$DEVELOPER_MODE_KEY = ", installer)
+        self.assertIn("$DEVELOPER_MODE_VALUE = ", installer)
+        self.assertEqual(
+            installer,
+            self.drive(WINDOWS_UPGRADER, "text", 0, "Get-DeveloperMode", "Test-CanPrompt"),
+        )
 
     def test_the_report_files_it_as_a_note(self) -> None:
         wanted = ("Show-Report", "Add-PathLengthNote", "note", "Get-NoteText")
