@@ -1190,8 +1190,8 @@ function Invoke-MsiToMsix {
     Add-Step 'Removing the MSI'
     $code = Invoke-Winget -Arguments @('uninstall', '--product-code', $script:ProductCode, '--silent', '--disable-interactivity', '--accept-source-agreements')
     if ($code -ne 0) { Set-Outcome 'partial' "the MSIX $version works, and the MSI removal exited $(Format-Code -Code $code), so the MSI is still installed"; return }
-    $aliasDirectory = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
-    $onPath = @(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory
+    $aliasDirectory = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' } else { '' }
+    $onPath = (-not $aliasDirectory) -or (@(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory)
     $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so bootstrap.ps1 and menu.ps1 will not find it until it is added" }
     Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$note"
     Write-StaleSetting
