@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1393,6 +1394,18 @@ class TestPowerShellHandoff(unittest.TestCase):
         result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome)
         self.assertEqual(result["helpers"], [])
         self.assertIn("may still be waiting, so another is not started", "\n".join(result["lines"]))
+
+    def test_a_helper_is_still_counted_inside_its_longest_run_and_not_after_it(self) -> None:
+        for minutes, refused in ((35, True), (50, False)):
+            with self.subTest(minutes=minutes):
+                started = datetime.now() - timedelta(minutes=minutes)
+                outcome = {
+                    "started": started.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "finished": None,
+                    "outcome": "running",
+                }
+                result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome)
+                self.assertEqual(result["helpers"] == [], refused)
 
     def test_an_msi_move_is_refused_where_the_run_is_elevated_as_another_account(self) -> None:
         result = self.run_upgrade(ps_kind="msi", product_code=self.CODE, session_user="other")
