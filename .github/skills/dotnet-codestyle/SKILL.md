@@ -109,10 +109,11 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   `net11.0`), and such a project's fixed `LangVersion` moves with them. The line is the
   repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or
   lag the hub's baseline. Its move edits `global.json`, the TFM, its devcontainer image tag, and
-  any analyzer project's fixed `LangVersion` together, in that repository alone. A move that drops
-  a multi-targeted project's lowest target framework also removes the suppressions that framework
-  needed, per the paragraph on them below.
-  It also edits the repository's local .NET tool manifest where a tool lags the line.
+  any analyzer project's fixed `LangVersion` together, in that repository alone. So does a
+  multi-targeted project's `netstandard`-conditioned `LangVersion`, which follows its lowest .NET
+  target framework. A move that drops a multi-targeted project's lowest target framework also
+  removes the suppressions that framework needed, per the paragraph on them below.
+  Every line move also edits the repository's local .NET tool manifest where a tool lags the line.
   An entry with `"rollForward": false` runs its tool only on a runtime the tool was built for. So
   a tool whose newest release ships no build for the repository's line fails on a host holding
   only that line's runtime. Husky.Net and dotnet-outdated-tool have each lagged a .NET line this
@@ -159,7 +160,8 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   warning and in the report.
 
 **`LangVersion` is left unset** in every `.props` or `.targets` file the repo holds and every
-project targeting a .NET TFM. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
+project targeting a .NET TFM. A `netstandard` target's own group in a multi-targeted project is
+an exception, stated below. The SDK's own targets derive it, which is the point. The C# version then follows the TFM (`net10.0` gives C# 14 under any SDK). Never set it
 anywhere to `latest`, `latestMajor`, or `preview`, and never set `EnablePreviewFeatures`, which
 reaches `preview` through the SDK. Those float with the installed SDK's compiler. A newer
 SDK then has IDE0028 suggest a syntax the older SDK cannot compile (CS8652), so no single source
@@ -170,7 +172,8 @@ at C# 7.3, which `Nullable` `enable` refuses (CS8630). So it sets a fixed number
 
 A multi-targeted project leaves `LangVersion` unset too. Each target framework then compiles at its
 own default C# version, C# 14 for `net10.0` and C# 15 for `net11.0`. A `netstandard` target in
-such a project is the exception, since its default fails `Nullable` `enable` as above. It sets
+such a project is the exception. Its default C# version, 7.3 or 8.0, cannot compile source
+written for the lowest .NET target framework's C# version. It sets
 `LangVersion` in a `PropertyGroup` conditioned on that framework alone. The number is the C# version
 of the project's lowest .NET target framework (`14` for `netstandard2.0` beside `net10.0`). Shared
 source is written for the project's lowest target framework, a `netstandard` one included, since
@@ -273,17 +276,17 @@ The .NET mechanics, narrowest first:
   )]
   ```
 
+- **Framework-scoped**, in a multi-targeted project only: a `NoWarn` in a `PropertyGroup`
+  conditioned on a target framework other than the project's lowest. It is for an analyzer whose
+  fix the lowest target framework cannot compile, and "Central build and package configuration"
+  states the rule. It is the only rung for such a rule, since every other rung also silences the
+  lowest build, which must keep enforcing it.
 - **Project-scoped** (e.g. a test project): a `dotnet_diagnostic.<RULE>.severity` entry in that
   project's own `.editorconfig`, with a comment explaining why.
 - **Repo-wide**: a `dotnet_diagnostic.<RULE>.severity` entry in the root `.editorconfig`, only
   when the rule is genuinely not applicable to any project. Relaxing a batch of `CA*` rules (or
   `dotnet_analyzer_diagnostic.severity`) to push a brownfield port through the build is exactly
   what this forbids.
-- **Framework-scoped**, in a multi-targeted project only: a `NoWarn` in a `PropertyGroup`
-  conditioned on a target framework other than the project's lowest. It is for an analyzer whose
-  fix the lowest target framework cannot compile, and "Central build and package configuration"
-  states the rule. It is the only rung for such a rule, since every rung above also silences the
-  lowest build, which must keep enforcing it.
 
 A code-style option in the root `.editorconfig` takes a `dotnet_diagnostic.<RULE>.severity = warning`
 entry for each rule it configures. An option alone leaves its rule at the default severity, often
