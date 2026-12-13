@@ -15,7 +15,7 @@ The repository selects the .NET 11 line, since `ProcessStartInfo.StartDetached` 
 
 ## The Lifetime Owner
 
-`Exit` is the one exit decision. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no signal recorded, a later signal is not cancelled, so it takes its default action. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
+`Exit` is the one exit decision. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no fault and no signal recorded, a later signal is not cancelled, so it takes its default action. After a fault, a later signal is recorded and the fault still decides the exit. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
 
 ```csharp
 using System.Runtime.InteropServices;
@@ -32,7 +32,7 @@ internal sealed partial class Lifetime
 {
     public const int ErrorExitCode = 1;
 
-    // Exit stores this when it finds no signal, so a signal after that is left to its default action.
+    // Exit stores this when it finds no fault or signal, so a later signal keeps its default action.
     private const int ExitDecided = -1;
 
     private readonly CancellationTokenSource _stop = new();
@@ -79,11 +79,11 @@ internal sealed partial class Lifetime
     public int Exit(int exitCode)
     {
         _cleanupDone.Set();
-        int number = Interlocked.CompareExchange(ref _signalNumber, ExitDecided, 0);
         if (Volatile.Read(ref _fault) is not null)
         {
             return ErrorExitCode;
         }
+        int number = Interlocked.CompareExchange(ref _signalNumber, ExitDecided, 0);
         if (number == 0)
         {
             return exitCode;
