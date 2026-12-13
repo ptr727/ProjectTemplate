@@ -2527,8 +2527,9 @@ class TestInterrupt(unittest.TestCase):
     ) -> tuple[int, str, str]:
         """Signal the run once the stub `op` blocks, returning its status and both streams.
 
-        With `dead_stderr`, the reader of its stderr closes just before the signal, so every interrupt write fails.
-        The run writes a line per `op` call to stderr, so a reader already gone would end it before the call.
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C ends `tee` too.
+        Every write the run makes as the interrupt unwinds then meets the dead pipe.
+        The signin line writes to stderr unsuppressed, so a reader gone from the start would end a signed-in run early.
         """
         reader, stderr_target = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
         try:
