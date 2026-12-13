@@ -33,7 +33,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from host_capability import RUNNING_AS_ROOT
-from test_enable_hooks import InterruptExitCases
+from test_hub_fetch_run import InterruptExitCases
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))

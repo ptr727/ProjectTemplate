@@ -21,7 +21,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
 from pathlib import Path
 from types import FrameType, ModuleType
 from typing import IO
@@ -31,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "enable_hooks.py"
 sys.path.insert(0, str(ROOT / "spec"))
 import git_env
-from test_hub_fetch_run import Exited, Stream
+from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 RECORD = """\
@@ -413,73 +412,6 @@ def load_script() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-class InterruptExitCases:
-    """The interrupt line's writes and the exit after them, for a script loaded as `self.module`.
-
-    A test class mixes this in beside `unittest.TestCase`, and patches its script's Windows switch in `windows`.
-    """
-
-    module: ModuleType
-    assertEqual: Callable[..., None]
-    subTest: Callable[..., contextlib.AbstractContextManager[None]]
-
-    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
-        raise NotImplementedError
-
-    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
-        """Standard output is flushed first, so a merged log shows the line after the last output."""
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            log: list[str] = []
-            with (
-                self.subTest(name),
-                mock.patch.object(self.module, "main", side_effect=KeyboardInterrupt),
-                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-            ):
-                self.assertEqual(signal.SIGINT, self.module.run([]))
-                self.assertEqual(order, list(dict.fromkeys(log)))
-
-    def leave(self, windows: bool, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
-        """Call reraise where the signal does not end this process, returning what it called.
-
-        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
-        """
-        with (
-            self.windows(windows),
-            mock.patch.object(signal, "signal") as handler,
-            mock.patch.object(os, "kill") as kill,
-            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
-            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
-            contextlib.suppress(Exited),
-        ):
-            self.module.reraise(signum)
-        leave.assert_called_once()
-        return kill, handler, leave.call_args.args[0]
-
-    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
-        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum.name):
-                kill, handler, status = self.leave(False, signum)
-                handler.assert_called_once_with(signum, signal.SIG_DFL)
-                kill.assert_called_once_with(os.getpid(), signum)
-                self.assertEqual(128 + signum, status)
-
-    def test_windows_leaves_through_os_exit_with_130(self) -> None:
-        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
-        kill, handler, status = self.leave(True, signal.SIGINT)
-        kill.assert_not_called()
-        handler.assert_not_called()
-        self.assertEqual(130, status)
 
 
 class TestInterruptExit(InterruptExitCases, unittest.TestCase):
