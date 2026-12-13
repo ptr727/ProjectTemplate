@@ -79,11 +79,11 @@ internal sealed partial class Lifetime
     public int Exit(int exitCode)
     {
         _cleanupDone.Set();
+        int number = Interlocked.CompareExchange(ref _signalNumber, ExitDecided, 0);
         if (Volatile.Read(ref _fault) is not null)
         {
             return ErrorExitCode;
         }
-        int number = Interlocked.CompareExchange(ref _signalNumber, ExitDecided, 0);
         if (number == 0)
         {
             return exitCode;
