@@ -112,10 +112,11 @@ copy by id, usually because the new version uses a different install technology)
 
 PowerShell cannot be upgraded from inside the pwsh running this script. So Microsoft.PowerShell is
 handed to a Windows PowerShell 5.1 helper, started last in a window of its own. Each of its waits
-for PowerShell 7 windows to close lasts up to 15 minutes. From an MSI install the helper first
+for PowerShell 7 processes to exit lasts up to 15 minutes. Its window names each process it waits
+on, with the process that started it, and offers to stop them. From an MSI install the helper first
 installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
 It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
-remove the MSI by its product code. After the install it waits up to 60 seconds for the MSIX to
+remove the MSI by its product code, through msiexec. After the install it waits up to 60 seconds for the MSIX to
 register. Where an MSIX at or above the offered version is already registered, even with no
 winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
 step leaves the MSI installed. From an MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
@@ -1140,6 +1141,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:State = [ordered]@{ started = (Get-Date).ToString('s'); finished = $null; mode = $Mode; outcome = 'running'; pid = $PID; version = ''; detail = ''; steps = @(); settings = @() }
+$script:Blockers = @()
 
 function Save-State {
     if (-not $script:LogPath) { return }
@@ -1185,16 +1187,133 @@ function Get-PwshProcess {
     }
 }
 
+# Whether a process with this id runs, and when it started, where Started is null if the start time cannot be read.
+function Get-ProcessStartTime {
+    param([int]$Id)
+    $process = Get-Process -Id $Id -ErrorAction SilentlyContinue
+    if (-not $process) { return [pscustomobject]@{ Found = $false; Started = $null } }
+    $started = $null
+    try { $started = [datetime]$process.StartTime } catch { $started = $null }
+    return [pscustomobject]@{ Found = $true; Started = $started }
+}
+
+# The process that started this one and the command line it runs, each empty where it cannot be read.
+function Get-ProcessOrigin {
+    param([int]$Id)
+    $parent = ''
+    $command = ''
+    try {
+        $entry = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $Id" -ErrorAction Stop
+        if ($entry) {
+            $command = [string]$entry.CommandLine
+            $parentId = [int]$entry.ParentProcessId
+            $owner = Get-Process -Id $parentId -ErrorAction SilentlyContinue
+            $parent = if ($owner) { "$($owner.ProcessName) (pid $parentId)" } else { "pid $parentId, which has exited" }
+        }
+    } catch {
+        $parent = ''
+    }
+    return [pscustomobject]@{ Parent = $parent; Command = $command }
+}
+
+# Each process the wait is blocked on, with what an operator needs to find it, since one with no window cannot be closed as a window.
+function Get-PwshBlocker {
+    param([string]$Scope)
+    foreach ($process in @(Get-PwshProcess -Scope $Scope)) {
+        $id = [int]$process.Id
+        $origin = Get-ProcessOrigin -Id $id
+        [pscustomobject]@{ Id = $id; Started = (Get-ProcessStartTime -Id $id).Started; Parent = $origin.Parent; Command = $origin.Command }
+    }
+}
+
+function Format-PwshBlocker {
+    param($Blocker)
+    $parts = @("pwsh $($Blocker.Id)")
+    if ($Blocker.Started) { $parts += "started $($Blocker.Started.ToString('HH:mm:ss'))" }
+    $parts += if ($Blocker.Parent) { "by $($Blocker.Parent)" } else { 'by a process that could not be read' }
+    $line = $parts -join ', '
+    $command = ([string]$Blocker.Command).Trim()
+    if ($command.Length -gt 120) { $command = $command.Substring(0, 117) + '...' }
+    if ($command) { $line += ": $command" }
+    return $line
+}
+
+# The processes still blocking a wait that ran out, for the outcome, so the next run's report names them.
+function Get-BlockerNote {
+    $blockers = @($script:Blockers)
+    if ($blockers.Count -eq 0) { return '' }
+    return ': ' + (@($blockers | ForEach-Object { Format-PwshBlocker -Blocker $_ }) -join '; ')
+}
+
+# Whether a person is at this window to answer, the same check upgrade-host.ps1 makes.
+function Test-HelperInteractive {
+    try { return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) } catch { return $false }
+}
+
+# Whether Y was pressed since the last read, where every waiting key is read so an old one does not act later.
+function Read-StopRequest {
+    $requested = $false
+    try {
+        while ([Console]::KeyAvailable) {
+            if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Y) { $requested = $true }
+        }
+    } catch {
+        return $false
+    }
+    return $requested
+}
+
+function Show-PwshBlocker {
+    param([object[]]$Blocker, [switch]$Offer, [datetime]$Deadline)
+    Write-Host 'Waiting for these PowerShell 7 processes to exit:'
+    foreach ($entry in $Blocker) { Write-Host "  $(Format-PwshBlocker -Blocker $entry)" }
+    Write-Host 'Let the upgrade-host run that started this, and any bootstrap or menu run around it, finish first.'
+    Write-Host 'A process with no window, such as one a terminal multiplexer or an editor keeps, ends only when the program that started it ends or the process is stopped.'
+    $until = $Deadline.ToString('HH:mm')
+    if ($Offer) {
+        Write-Host "Press Y to stop the processes listed above now, which loses anything unsaved in them. Otherwise close them yourself, and the helper waits until $until."
+    } else {
+        Write-Host "Close them, and the helper waits until $until."
+    }
+}
+
+# Stops each listed process the operator chose to stop, where its start time proves the id still names the process that was listed.
+function Stop-PwshBlocker {
+    param([object[]]$Blocker)
+    foreach ($entry in $Blocker) {
+        $now = Get-ProcessStartTime -Id $entry.Id
+        if (-not $now.Found) { Write-Host "  pwsh $($entry.Id) has already exited."; continue }
+        if ($null -eq $entry.Started -or $null -eq $now.Started) { Write-Host "  pwsh $($entry.Id) was not stopped, because its start time could not be read and a reused process id could not be told apart. Close it yourself."; continue }
+        if ($now.Started -ne $entry.Started) { Write-Host "  pwsh $($entry.Id) was not stopped, because that id now names a different process."; continue }
+        try {
+            Stop-Process -Id $entry.Id -Force -ErrorAction Stop
+            Add-Step "Stopped pwsh $($entry.Id) at the operator's request"
+        } catch {
+            Write-Host "  pwsh $($entry.Id) could not be stopped: $($_.Exception.Message)"
+        }
+    }
+}
+
 function Wait-PwshExit {
     param([string]$Scope, [int]$Seconds)
     $deadline = (Get-Date).AddSeconds($Seconds)
-    $announced = $false
-    while (@(Get-PwshProcess -Scope $Scope).Count -gt 0) {
+    $offer = Test-HelperInteractive
+    $shown = ''
+    $script:Blockers = @()
+    while ($true) {
+        $blockers = @(Get-PwshBlocker -Scope $Scope)
+        $script:Blockers = $blockers
+        if ($blockers.Count -eq 0) { return $true }
         if ((Get-Date) -ge $deadline) { return $false }
-        if (-not $announced) { Write-Host 'Waiting for every PowerShell 7 window to close. Let the upgrade-host run that started this, and any bootstrap or menu run around it, finish, then close them all.'; $announced = $true }
+        # The list is shown again only when it changes, so a long wait does not scroll it away.
+        $key = (@($blockers | ForEach-Object { $_.Id } | Sort-Object) -join ',')
+        if ($key -ne $shown) { Show-PwshBlocker -Blocker $blockers -Offer:$offer -Deadline $deadline; $shown = $key }
+        if ($offer -and (Read-StopRequest)) {
+            Stop-PwshBlocker -Blocker $blockers
+            $shown = ''
+        }
         Start-Sleep -Seconds 3
     }
-    return $true
 }
 
 function Invoke-Winget {
@@ -1202,6 +1321,41 @@ function Invoke-Winget {
     Write-Host "winget $($Arguments -join ' ')"
     & $script:Winget @Arguments | Out-Host
     return $LASTEXITCODE
+}
+
+# Removes the MSI through msiexec, the uninstall Windows registered for it, and returns msiexec's exit code.
+# winget uninstall --product-code finds no package once winget correlates the MSI to the MSIX's id, and exits 0x8A150014.
+# /passive lets Windows Installer raise the administrator prompt, where /qn would fail without one.
+# The product code goes in as one unquoted argument, since msiexec reads a quoted code as an unknown product.
+# Restart Manager is turned off, so Windows Installer never closes a process the helper did not list and the operator did not stop.
+# A file still in use is then replaced at the next restart, and msiexec exits 3010.
+function Get-MsiUninstallArgument {
+    param([string]$ProductCode)
+    return @('/x', $ProductCode, '/passive', '/norestart', 'MSIRESTARTMANAGERCONTROL=Disable')
+}
+
+function Invoke-MsiUninstall {
+    param([string]$ProductCode)
+    $arguments = Get-MsiUninstallArgument -ProductCode $ProductCode
+    Write-Host "msiexec.exe $($arguments -join ' ')"
+    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList $arguments -Wait -PassThru
+    return $process.ExitCode
+}
+
+# Whether Windows still lists the MSI under its product code.
+function Test-MsiRegistered {
+    param([string]$ProductCode)
+    return (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
+}
+
+function Get-MsiexecReason {
+    param([int]$Code)
+    switch ($Code) {
+        0 { return 'msiexec exited 0 but the MSI is still registered' }
+        1602 { return 'the removal was cancelled, or its administrator prompt was declined, so run host-upgrade again to retry' }
+        1618 { return 'another installation was running, so run host-upgrade again once it finishes' }
+        default { return "msiexec exited $Code" }
+    }
 }
 
 function Get-MsixPackage {
@@ -1297,7 +1451,7 @@ function Invoke-MsiToMsix {
         if ($package) {
             # An older MSIX is replaced in place, and Windows will not replace files a running process holds.
             Add-Step 'Waiting for the older MSIX PowerShell processes to exit'
-            if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "an older MSIX pwsh was still running after $($script:WaitSeconds) seconds, and the MSI was left untouched"; return }
+            if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "an older MSIX pwsh was still running after $($script:WaitSeconds) seconds, and the MSI was left untouched$(Get-BlockerNote)"; return }
         }
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
         # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
@@ -1318,7 +1472,7 @@ function Invoke-MsiToMsix {
     Write-Host "The MSIX PowerShell starts and reports $version."
     if (-not $script:ProductCode) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its product code was not found"; return }
     Add-Step 'Waiting for the MSI PowerShell processes to exit'
-    if (-not (Wait-PwshExit -Scope 'msi' -Seconds $script:WaitSeconds)) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its pwsh processes were still running after $($script:WaitSeconds) seconds"; return }
+    if (-not (Wait-PwshExit -Scope 'msi' -Seconds $script:WaitSeconds)) { Set-Outcome 'partial' "the MSIX $version works, and the MSI was left in place because its pwsh processes were still running after $($script:WaitSeconds) seconds$(Get-BlockerNote)"; return }
     # The MSIX can stop working while the wait above runs, so it is probed again and the MSI stays unless it still starts.
     $recheck = Get-MsixPowerShellVersion
     if ($recheck -notmatch '^\d') { Set-Outcome 'partial' "the MSIX pwsh no longer starts, so the MSI was left in place"; return }
@@ -1329,18 +1483,20 @@ function Invoke-MsiToMsix {
     $wanted = ConvertTo-FullVersion -Text $script:TargetVersion
     if ($wanted -and $parsed -lt $wanted) { Set-Outcome 'partial' "the MSIX pwsh reports $recheck, which is below $($script:TargetVersion), so the MSI was left in place"; return }
     Add-Step 'Removing the MSI'
-    $code = Invoke-Winget -Arguments @('uninstall', '--product-code', $script:ProductCode, '--silent', '--disable-interactivity', '--accept-source-agreements')
-    if ($code -ne 0) { Set-Outcome 'partial' "the MSIX $version works, and the MSI removal exited $(Format-Code -Code $code), so the MSI is still installed"; return }
+    $code = Invoke-MsiUninstall -ProductCode $script:ProductCode
+    # Whether the MSI is still registered decides the outcome, and the exit code only explains a removal that did not happen.
+    if (Test-MsiRegistered -ProductCode $script:ProductCode) { Set-Outcome 'partial' "the MSIX $version works, and the MSI is still installed, because $(Get-MsiexecReason -Code $code)"; return }
+    $restart = if ($code -eq 3010 -or $code -eq 1641) { '. Windows asks for a restart to finish removing the MSI' } else { '' }
     $aliasDirectory = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' } else { '' }
     $onPath = (-not $aliasDirectory) -or (@(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory)
     $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so bootstrap.ps1 and menu.ps1 will not find it until it is added" }
-    Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$note"
+    Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$restart$note"
     Write-StaleSetting
 }
 
 function Invoke-MsixToMsix {
     Add-Step 'Waiting for the MSIX PowerShell processes to exit'
-    if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "pwsh processes were still running after $($script:WaitSeconds) seconds, and nothing was changed"; return }
+    if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "pwsh processes were still running after $($script:WaitSeconds) seconds, and nothing was changed$(Get-BlockerNote)"; return }
     Add-Step 'Upgrading PowerShell'
     $code = Invoke-Winget -Arguments @('upgrade', '--id', $script:Id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
     if ($code -ne 0) {
@@ -1443,7 +1599,7 @@ function Invoke-PowerShellHandoff {
     $script:PENDING_HANDOFF = @()
     foreach ($row in $pending) {
         $result = Start-PowerShellHelper -Row $row
-        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one.' }
+        if ($result -eq 'launched') { info 'The PowerShell helper is waiting. Once this run and any bootstrap or menu run that started it have ended, close every PowerShell 7 window, including this one. The helper window lists any PowerShell 7 process it still waits on, a windowless one included, and offers to stop them.' }
     }
 }
 
@@ -1518,7 +1674,7 @@ function Start-PowerShellHelper {
     } else {
         info 'The helper waits for the PowerShell windows to close, then upgrades it.'
     }
-    info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 windows to close."
+    info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 processes to exit, and its window names each one it waits on."
     $log = Get-HelperLogPath
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds")
     if ($Row.Available -match '^\d+(\.\d+){1,3}$') { $arguments += '-TargetVersion', $Row.Available }
