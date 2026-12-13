@@ -120,14 +120,15 @@ def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str
             continue
         answered.append(" ".join(argv))
         try:
-            m = re.search(tool["pattern"], out)
+            compiled = re.compile(tool["pattern"])
         except re.error:
             # A pattern that does not compile is a broken declaration, and the gate reports rather than raising.
             # A local entry is caught by field_problems and the hub one by spec/validate.py, so this is the backstop for neither having run.
             return "unreadable", None, " ".join(argv)
+        if not compiled.groups:
+            return "unreadable", None, " ".join(argv)
+        m = compiled.search(out)
         if m:
-            if not m.re.groups:
-                return "unreadable", None, " ".join(argv)
             return "read", m.group(1), " ".join(argv)
     if not answered:
         return "absent", None, None

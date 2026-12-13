@@ -231,6 +231,7 @@ class TestUnenterableRepo(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.locked = Path(tmp.name, "locked")
         self.locked.mkdir()
+        self.resolved = self.locked.resolve()
         self.locked.chmod(0)
         self.addCleanup(self.locked.chmod, 0o700)
         self.spec = Path(tmp.name, "host-tools.json")
@@ -248,7 +249,7 @@ class TestUnenterableRepo(unittest.TestCase):
         code, out, err = self.run_main(["--repo", str(self.locked), "--no-local"])
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
-        self.assertIn(f"cannot enter --repo {self.locked}", err)
+        self.assertIn(f"cannot enter --repo {self.resolved}", err)
         self.assertIn("then re-run", err)
 
     def test_the_overlay_read_is_refused_too_rather_than_raising(self):
@@ -871,6 +872,12 @@ class TestUncompilablePatternAtReadTime(unittest.TestCase):
 
     def test_a_pattern_with_no_capturing_group_reports_unreadable_rather_than_raising(self):
         entry = tool("odd", pattern="v", probes=[[sys.executable, "-c", 'print("v1.0")']])
+        status, version, _ = host_gate.read_tool(entry)
+        self.assertEqual((status, version), ("unreadable", None))
+
+    def test_a_pattern_with_no_capturing_group_is_unreadable_even_where_it_matches_nothing(self):
+        """Otherwise it reads as unmatched, whose finding points at installing a tool rather than at the declaration."""
+        entry = tool("odd", pattern="absent", probes=[[sys.executable, "-c", 'print("v1.0")']])
         status, version, _ = host_gate.read_tool(entry)
         self.assertEqual((status, version), ("unreadable", None))
 
