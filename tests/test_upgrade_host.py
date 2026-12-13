@@ -186,7 +186,7 @@ function Read-HelperOutcome { if ($script:case.helperOutcome) { return [pscustom
 function Get-Process {
     param($Id, $ErrorAction)
     $live = $script:case.liveProcess
-    if ($live -and $Id -eq $live.id) { [pscustomobject]@{ ProcessName = $live.name; StartTime = [datetime]$live.start } }
+    if ($live -and $Id -eq $live.id) { [pscustomobject]@{ ProcessName = $live.name; StartTime = $(if ($live.start) { [datetime]$live.start }) } }
 }
 $PENDING_HANDOFF = @()
 function Assert-DockerStopped { }
@@ -1420,6 +1420,10 @@ class TestPowerShellHandoff(unittest.TestCase):
                 {**base, "pid": 4242},
                 {"id": 4242, "name": "pwsh", "start": stamp},
             ),
+            "pid of a process whose start time cannot be read": (
+                {**base, "pid": 4242},
+                {"id": 4242, "name": "powershell", "start": None},
+            ),
             "pid reused later by a Windows PowerShell": (
                 {**base, "pid": 4242},
                 {"id": 4242, "name": "powershell", "start": "2999-01-01T00:00:00"},
@@ -1676,6 +1680,7 @@ class TestPowerShellHelper(unittest.TestCase):
     def test_an_msi_host_installs_the_msix_first_and_removes_the_msi_last(self) -> None:
         result = run_helper("pwsh", "MsiToMsix")
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertGreater(result["state"]["pid"], 0)
         self.assertIn("--id Microsoft.PowerShell --exact --source winget", result["calls"][0])
         self.assertIn(f"--product-code {MSI_CODE}", result["calls"][1])
         self.assertEqual(result["state"]["outcome"], "moved")

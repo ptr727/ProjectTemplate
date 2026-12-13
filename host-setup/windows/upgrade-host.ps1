@@ -1286,6 +1286,8 @@ function Test-HelperAlive {
     if ($null -eq $ProcessId) { return $false }
     $process = Get-Process -Id ([int]$ProcessId) -ErrorAction SilentlyContinue
     if (-not $process -or $process.ProcessName -ne 'powershell') { return $false }
+    # A start time that cannot be read, as for a process of another account, proves nothing, so it is not taken to be the helper.
+    if ($null -eq $process.StartTime) { return $false }
     return ($process.StartTime -le $Started.AddMinutes(1))
 }
 
