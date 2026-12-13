@@ -1970,20 +1970,20 @@ class TestPackageModified(unittest.TestCase):
         return {"Vendor.One_1.0_zip_en-US.zip": zip_text(files), "Vendor.One_1.0.yaml": text64("x")}
 
     def test_identical_files_are_clean_and_a_user_added_file_does_not_count(self) -> None:
-        packaged = {"tool.exe": "program", "data\\a.dat": "data"}
+        packaged = {"tool.exe": "program", "data/a.dat": "data"}
         result = self.check(
-            {**packaged, "settings.ini": "mine", "plugins\\extra.dll": "mine"},
+            {**packaged, "settings.ini": "mine", "plugins/extra.dll": "mine"},
             self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
         )
         self.assertEqual(result["found"]["State"], "clean")
 
     def test_a_changed_file_is_modified_and_named_by_its_relative_path(self) -> None:
         result = self.check(
-            {"tool.exe": "program", "data\\a.dat": "edited"},
+            {"tool.exe": "program", "data/a.dat": "edited"},
             self.zipped({"tool.exe": "program", "data/a.dat": "data"}),
         )
         self.assertEqual(result["found"]["State"], "modified")
-        self.assertEqual(result["found"]["Files"], ["data\\a.dat"])
+        self.assertEqual(result["found"]["Files"], [os.sep.join(["data", "a.dat"])])
 
     def test_a_failed_download_is_unknown_and_the_temp_directory_is_removed(self) -> None:
         result = self.check({"tool.exe": "program"}, download_code=1)
