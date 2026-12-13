@@ -81,7 +81,7 @@ Each wait in the helper lasts up to 15 minutes for the PowerShell 7 windows to c
 
 The MSIX is registered for one user, and the MSI served every account. So after a move, other accounts and services that call `Program Files\PowerShell\7\pwsh.exe` by path no longer find it. A PowerShell that is neither, such as a zip extract, is left alone and said so.
 
-The helper writes its outcome to `%LOCALAPPDATA%\upgrade-host\powershell-helper.json`. `-Status` reports it without starting an upgrade, and so does an upgrade run in `packages` or `all` mode. `-Wsl` and `-CleanPath` do not read it. A move also says where the MSIX `pwsh` is reached, since `bootstrap.ps1` and `menu.ps1` find it only when `%LOCALAPPDATA%\Microsoft\WindowsApps` is on `Path`. After a move the helper lists Windows Terminal and VS Code settings files that still name `Program Files\PowerShell\7`. It only lists them and changes nothing.
+The helper writes its outcome to `%LOCALAPPDATA%\upgrade-host\powershell-helper.json`. `-Status` reports it without starting an upgrade, and so does an upgrade run in `packages` or `all` mode. `-Wsl` and `-CleanPath` do not read it. A move also says where the MSIX `pwsh` is reached, since `bootstrap.ps1` and `menu.ps1` find it only when `%LOCALAPPDATA%\Microsoft\WindowsApps` is on `Path`. After a move the helper lists Windows Terminal and VS Code settings files that still name `Program Files\PowerShell\7`. A file it could not read is listed too, marked as not checked. It only lists them and changes nothing.
 
 A row winget lists as upgradable whose exact-id upgrade returns `0x8A150014` gets a hint. Winget cannot target the installed copy by id, usually because the new version uses a different install technology. Run `winget show --id "<Id>"` to check.
 

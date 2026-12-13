@@ -116,8 +116,8 @@ It checks that its pwsh starts and waits for the MSI's processes to exit. Only t
 remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
 MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
-Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, changing
-nothing. -DryRun prints the plan and starts no helper.
+Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
+it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
 
 A portable package that winget installed while Developer Mode was off sits on the user Path as its own
 folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each such package at the
@@ -1305,7 +1305,7 @@ function Show-HelperOutcome {
     }
     $settings = @($outcome.settings)
     if ($settings.Count -gt 0) {
-        info 'Settings files that still name Program Files\PowerShell\7, listed and not changed:'
+        info 'Settings files that still name Program Files\PowerShell\7, or could not be read to check, listed and not changed:'
         foreach ($file in $settings) { info "  $file" }
     }
 }
