@@ -39,6 +39,8 @@ $DOCKER_PROCESSES = @('Docker Desktop', 'com.docker.backend', 'com.docker.build'
 # A wait that ends the run early leaves the MSI installed, and the MSIX may already sit beside it.
 $HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
+# Ids the upgrade loop upgraded in this run, which the re-link step leaves alone.
+$UPGRADED_IDS = @()
 
 # Where a package that winget will not move is actually upgraded from.
 # One line per package rather than a rule, because the answer is the application's own and nothing about it can be worked out from winget.
@@ -494,6 +496,21 @@ function Get-PathEntryKey {
     return $key
 }
 
+# The folder an entry names, as a full path with no trailing separator or dot segment.
+# It is what an entry is compared with a package folder by.
+# Variables are expanded by the caller.
+# GetFullPath resolves dot segments where this host reads a drive letter as one.
+# An entry it cannot resolve keeps its own text.
+# The removal never uses this, since it removes the entry exactly as written.
+function Get-NormalizedFolder {
+    param([Parameter(Mandatory)][string]$Target)
+    $text = $Target
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]'\') {
+        try { $text = [IO.Path]::GetFullPath($Target) } catch { $text = $Target }
+    }
+    return (Get-PathEntryKey -Target $text).TrimEnd('\')
+}
+
 # Whether a directory is there, missing, a file instead, or could not be read.
 # Only a not-found answer is missing.
 # Anything else, such as a drive that is not ready or a share that refuses, is unreadable.
@@ -622,7 +639,7 @@ function Test-KeepFile {
 # Otherwise a script naming the program by that name finds nothing to run.
 function Test-LinkedPackageEntry {
     param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @(), [string]$Scope = 'User')
-    $folder = $Target.TrimEnd('\')
+    $folder = Get-NormalizedFolder -Target $Target
     foreach ($location in (Get-PackageLocation)) {
         if (-not $folder.StartsWith("$($location.Packages)\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         if ($Scope -eq 'Machine' -and $location.Scope -ne 'machine') { continue }
@@ -941,7 +958,7 @@ function Invoke-PackageUpgrade {
             $arguments = @('upgrade', '--id', $row.Id, '--exact', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
             if ($row.Source) { $arguments += '--source', $row.Source }
             $code = run -Command 'winget' -Arguments $arguments
-            if ($code -eq 0) { $upgraded += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
+            if ($code -eq 0) { $upgraded += $row.Id; $script:UPGRADED_IDS += $row.Id } else { $failed += @{ Id = $row.Id; Code = $code; Source = $row.Source } }
         }
     }
 
@@ -1587,11 +1604,19 @@ function Invoke-PackageRelink {
     $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
     $unreadable = @($all | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
-    $candidates = @($all | Where-Object { $_.Linked -eq $false })
+    $unlinkedNow = @($all | Where-Object { $_.Linked -eq $false })
+    # A package this run just upgraded was installed by the same installer under the same Developer Mode state, so a reinstall gains nothing.
+    $upgradedHere = @($unlinkedNow | Where-Object { $_.Id -in $script:UPGRADED_IDS })
+    $candidates = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
+    if ($upgradedHere.Count -gt 0) {
+        $names = ($upgradedHere | ForEach-Object { $_.Id }) -join ', '
+        if ($script:DRY_RUN) { info "Upgraded in this dry run, so not re-linked, and a folder may stay on Path: $names" } else { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $names" }
+        if ((Get-DeveloperMode) -ne $true) { info 'Developer Mode is not on, which also leaves a portable package unlinked. Run install-tools.ps1 -Install, which turns it on.' }
+    }
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
-        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1, which turns it on.'
+        info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1 -Install, which turns it on.'
         return
     }
     $relinked = @()

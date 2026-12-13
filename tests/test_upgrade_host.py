@@ -29,6 +29,7 @@ UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
 FUNCTIONS = (
     "Get-PathEntryTarget",
     "Get-PathEntryKey",
+    "Get-NormalizedFolder",
     "Get-PathEntryState",
     "Get-PathCleanup",
     "Get-PathWriteScope",
@@ -66,7 +67,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -231,6 +232,7 @@ try {
         'candidates' { $found = Get-RelinkCandidate }
         'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
+        'upgraderelink' { Invoke-PackageUpgrade; Invoke-PackageRelink }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
         default { & $case.action }
@@ -1044,7 +1046,8 @@ class TestPackageRelink(unittest.TestCase):
         }
         return drive(
             action,
-            user=self.user_path(options.pop("links_on_path", True)),
+            user=options.pop("path_override", None)
+            or self.user_path(options.pop("links_on_path", True)),
             directories=directories,
             environment={**self.ENVIRONMENT, **options.pop("environment", {})},
             **options,
@@ -1162,6 +1165,45 @@ class TestPackageRelink(unittest.TestCase):
         )["found"]
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
+
+    def test_a_package_upgraded_in_this_run_is_not_reinstalled_to_relink_it(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            versions={"Vendor.One": "1.1", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+        )
+        upgrades = [c for c in result["commands"] if c.startswith("winget upgrade")]
+        installs = [c for c in result["commands"] if c.startswith("winget install")]
+        self.assertEqual(len(upgrades), 1)
+        self.assertIn("--id Vendor.One ", upgrades[0])
+        self.assertEqual([c for c in installs if "--id Vendor.One " in c], [])
+        self.assertEqual(len(installs), 2)
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Upgraded but still not linked (a manifest may keep its folder on Path by design): Vendor.One",
+            text,
+        )
+
+    def test_an_upgraded_package_with_developer_mode_off_names_that_cause(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            developer_mode=False,
+            folders={},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded but still not linked", text)
+        self.assertIn("Run install-tools.ps1 -Install, which turns it on", text)
+
+    def test_a_dry_run_does_not_claim_a_package_was_upgraded_but_not_linked(self) -> None:
+        result = self.drive(
+            "upgraderelink",
+            upgradable=upgradable([row("Vendor.One", "1.0", "1.1")]),
+            dry_run=True,
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Upgraded in this dry run, so not re-linked", text)
+        self.assertNotIn("Upgraded but still not linked", text)
 
     def test_nothing_is_relinked_while_developer_mode_is_off(self) -> None:
         for state in (False, None):
@@ -1284,6 +1326,25 @@ class TestPackageRelink(unittest.TestCase):
             seen = json.loads(result.stdout)
             self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
             self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
+
+    def test_an_entry_with_a_trailing_dot_segment_or_separator_is_judged_as_its_folder(
+        self,
+    ) -> None:
+        folders = {self.ONE: ["one.exe"]}
+        links = {"one.exe": f"{self.ONE}\\one.exe"}
+        for suffix in ("\\.", "\\", "\\.\\", "\\\\."):
+            with self.subTest(suffix=suffix):
+                entry = f"{self.ONE}{suffix}"
+                plan = self.drive(
+                    "plan",
+                    folders=folders,
+                    links=links,
+                    directories_override={entry: "present"},
+                    path_override=f"{entry};{LINKS}",
+                )["plan"]
+                # The entry is removed exactly as it was written.
+                self.assertEqual([found for found, _ in removed(plan, "User")], [entry])
+                self.assertEqual(plan["User"]["Value"], LINKS)
 
     def test_a_link_under_another_name_does_not_make_the_entry_redundant(self) -> None:
         folders = {self.ONE: ["tool-windows-amd64.exe"]}
