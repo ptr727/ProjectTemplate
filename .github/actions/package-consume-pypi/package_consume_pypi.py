@@ -37,6 +37,7 @@ PYTEST_ARGUMENTS = ("--import-mode=importlib", "-o", "pythonpath=")
 # Pytest's exit code for a run that collected nothing.
 PYTEST_NO_TESTS = 5
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MODULE_SUFFIXES = (".py", ".pyc", ".so", ".pyd")
 
 # Run inside the environment under test, with `-I` so neither the current directory nor PYTHONPATH reaches it.
 FILES_PROBE = """import importlib.metadata as md, json, sys
@@ -100,8 +101,13 @@ def parse_versions(raw: str) -> list[str]:
 
 
 def top_level_names(files: Sequence[str]) -> list[str]:
-    """The importable top-level names an installed distribution's file list provides, in order."""
+    """The importable top-level names an installed distribution's file list provides, in order.
+
+    A directory counts only where a module file sits somewhere below it. A data directory, such as
+    a force-included `docs/`, would import as a namespace package with no file, and fail its row.
+    """
     names: list[str] = []
+    modules: set[str] = set()
     for entry in files:
         parts = [p for p in entry.replace("\\", "/").split("/") if p]
         if not parts or parts[0] == ".." or "__pycache__" in parts:
@@ -112,14 +118,18 @@ def top_level_names(files: Sequence[str]) -> list[str]:
         # A single-file module or an extension module carries its suffix after the first dot.
         if len(parts) == 1:
             # A data file at the wheel root, such as a force-included LICENSE, is not importable.
-            if not head.endswith((".py", ".pyc", ".so", ".pyd")):
+            if not head.endswith(MODULE_SUFFIXES):
                 continue
             name = head.split(".", 1)[0]
         else:
             name = head
-        if IDENTIFIER.fullmatch(name) and name not in names:
+        if not IDENTIFIER.fullmatch(name):
+            continue
+        if name not in names:
             names.append(name)
-    return names
+        if parts[-1].endswith(MODULE_SUFFIXES):
+            modules.add(name)
+    return [name for name in names if name in modules]
 
 
 def is_under(path: str, roots: Sequence[str]) -> bool:
@@ -425,22 +435,32 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
 
 def interrupted() -> int:
-    """Name the recorded signal, and return it as the status the caller re-raises."""
+    """Name the recorded signal, and return it as the status the caller re-raises.
+
+    Each write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
+    """
     signum = signal.Signals(received[0] if received else signal.SIGINT)
-    print(f"{Path(__file__).name}: interrupted by {signum.name}.", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
+    with contextlib.suppress(OSError):
+        print(f"{Path(__file__).name}: interrupted by {signum.name}.", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        sys.stderr.flush()
     return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `interrupted` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 def entry(argv: Sequence[str]) -> int:
