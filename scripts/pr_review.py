@@ -1743,7 +1743,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     print(out)
     print(f"waited={int(time.monotonic() - start)}s")
     if checks_hold and not reviewed_head(final):
-        return side.checks_status(checks_hold)
+        return promotion.verdict(final, side.checks_status(checks_hold))
     # A stuck required check decides the code only once the review itself is sound.
     held = held and holds(final)
     covered = held and local_cover(final)

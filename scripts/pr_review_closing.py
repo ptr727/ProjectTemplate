@@ -208,8 +208,8 @@ def report(pr: dict, code: int) -> int:
     else:
         names = ", ".join(f"#{n} (from {source})" for n, source in closing.missing)
         print(
-            f"status={MISSING} the range's `Closes on promotion:` lines name {names}, net of "
-            "`Reopens on promotion:`, and the body states a closing keyword for none of them, so "
+            f"status={MISSING} the body states no closing keyword for {names}, each of which a "
+            "`Closes on promotion:` line in the range names, net of `Reopens on promotion:`, so "
             f"the merge would leave each open with its fix on {pr.get('baseRefName')}. Add a "
             "closing keyword per issue to the body, which clears this on the next read with no "
             "push. Where the body states one and GitHub links no such issue, as for a number "

@@ -160,7 +160,7 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
      title is corrected, and not after. A `status=CLOSING_KEYWORDS_MISSING` hold is another until
      the body states each issue it names. Where the body states one and GitHub links no such
      issue, that hold goes to the maintainer, as its line says. A `status=CLOSING_SET_UNREAD`
-     hold is another until a re-read reads the range whole. Where every re-read still reads it,
+     hold is another until a re-read reads the range whole. Where every re-read still prints it,
      it goes to the maintainer, as its line says.
 
    The merge then runs with `--match-head-commit` set to the head those were checked on. The

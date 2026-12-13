@@ -355,6 +355,17 @@ class TestGate(fixtures.GqlCase):
                 self.assertEqual(0, code)
                 self.assertNotIn("CLOSING_", out)
 
+    def test_wait_prints_the_hold_beside_a_checks_hold_and_keeps_its_code(self) -> None:
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        with (
+            mock.patch.object(pr_review.side, "holds_for_checks", return_value=True),
+            mock.patch.object(pr_review.side, "await_green", return_value="FAILURE"),
+        ):
+            code, out = self.run_main(promotion(reviews={"nodes": []}), page(line), command="wait")
+        self.assertEqual(40, code, out)
+        self.assertIn("status=CHECKS_BEFORE_REVIEW ", out)
+        self.assertIn(f"status={closing.MISSING} ", out)
+
     def test_a_feature_pull_request_is_never_read(self) -> None:
         code, out = self.run_main(fixtures.payload([fixtures.review()]))
         self.assertEqual(0, code)
