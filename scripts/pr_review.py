@@ -81,8 +81,9 @@ Subcommands
            each fix under `TITLE NOT CONVENTIONAL`. It is over 72 characters, ends in a period, or
            holds a capitalized bind word inside it. It exits 50 where a Copilot round covers the
            head and its coverage does not read partial. A retitle clears it, and `merge` refuses
-           it on any head.
-           Dependabot's reads `title=exempt`.
+           it on any head. Dependabot's reads `title=exempt`. 50 is also a promotion whose body
+           lacks a closing keyword for an issue its range's `Closes on promotion:` lines name, or
+           whose range is unread, on any head, as `pr_review_closing.py` states.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body the reader failed
            on (`PARTIAL` instead where an earlier round states partial coverage), `table` where a
@@ -114,10 +115,9 @@ Subcommands
            review exclusions, `YES` for any other refusal. Under `ERROR`, a `RUN LOG READING` line
            names the reading taken. It is transient where the run log names a fetch failure while
            the refusal's one re-request is still `owed` or `pending`. It is possible quota once
-           that re-request is `sent` with no round answering it. A second error refusal in a row,
-           `spent`, reads possible quota too. Both hold although the log still names a fetch
-           failure. Else it is possible quota.
-           `status` exits 0 over a refusal, and `wait` gives it 41.
+           that re-request is `sent` with no round answering it. A second error refusal in a
+           row, `spent`, reads possible quota too. Both hold although the log still names a fetch
+           failure. Else it is possible quota. `status` exits 0 over a refusal, `wait` 41.
            `unresolved` counts every open thread whoever opened it, its breakdown attributing the
            known logins. Both `threads=` and `unresolved=` read one 100-thread page, a trailing
            `+` and a `THREADS TRUNCATED` block naming a cut page. `suppressed=`,
@@ -1528,7 +1528,7 @@ def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = N
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
-    return report_verdict(pr)
+    return promotion.verdict(pr, report_verdict(pr))
 
 
 def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = True) -> int:
@@ -1743,13 +1743,13 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     print(out)
     print(f"waited={int(time.monotonic() - start)}s")
     if checks_hold and not reviewed_head(final):
-        return side.checks_status(checks_hold)
+        return promotion.verdict(final, side.checks_status(checks_hold))
     # A stuck required check decides the code only once the review itself is sound.
     held = held and holds(final)
     covered = held and local_cover(final)
     halted = None if a.ignore_quota_signal else stopping_refusal(final)
     if covered or (not halted and head_review_done(final, a.min_rounds)):
-        verdict = report_verdict(final)
+        verdict = promotion.verdict(final, report_verdict(final))
         if verdict == 50 and checks_settling(checks, now, a.check_grace, a.check_stall):
             print(
                 "note: a check on this head has not concluded, and this wait returns 50 at once "
@@ -2188,12 +2188,12 @@ if __name__ == "__main__":
         sys.exit(main())
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        print(f"pr_review.py: interrupted by {signum.name}.", file=sys.stderr)
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+        note = f"pr_review.py: interrupted by {signum.name}."
+    for write in (sys.stdout.flush, lambda: print(note, file=sys.stderr), sys.stderr.flush):
+        with contextlib.suppress(OSError):
+            write()
     if os.name == "nt":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
