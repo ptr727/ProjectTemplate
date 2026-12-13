@@ -32,6 +32,7 @@ import pr_cleanup
 import pr_review as core
 import pr_review_answers as answers
 from pr_review_checks import UNFINISHED, check_nodes, checks_settling
+from pr_review_digest import one_line
 
 GATE_TIMEOUT = 60
 MERGE_TIMEOUT = 120
@@ -120,10 +121,10 @@ def pending(owner: str, repo: str, num: int) -> str:
     try:
         nodes = check_nodes(core.gql(core.Q_HELD, owner, repo, num))
     except SystemExit as exc:
-        return f"pending=UNREAD the checks read did not answer: {exc}"
+        return one_line(f"pending=UNREAD the checks read did not answer: {exc}")
     now = datetime.now(UTC)
     found = checks_settling(nodes, now, core.CHECK_GRACE, core.CHECK_STALL, UNFINISHED)
-    return f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}"
+    return one_line(f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}")
 
 
 def merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | None) -> int:
@@ -137,7 +138,8 @@ def merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | None) 
         code = gated_merge(owner, repo, num, cleanup, checkout) if refused is None else refused
     text = tee.text.getvalue()
     route = answers.route(code, cleanup, text)
-    if refused is None and route in ("redrive", "maintainer") and "status=MERGED " not in text:
+    merged = any(ln.startswith("status=MERGED ") for ln in text.splitlines())
+    if refused is None and route in ("redrive", "maintainer") and not merged:
         print(pending(owner, repo, num))
     print(f"next={route}")
     return code
@@ -157,10 +159,10 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
             pr_cleanup.cleanup_primary(checkout, target)
         pr = ready(owner, repo, num)
     except pr_cleanup.CleanupRefused as exc:
-        print(f"status={exc.status} nothing was merged: {exc}")
+        print(one_line(f"status={exc.status} nothing was merged: {exc}"))
         return 1
     except pr_cleanup.CleanupUnread as exc:
-        print(f"status=UNREAD nothing was merged: {exc}")
+        print(one_line(f"status=UNREAD nothing was merged: {exc}"))
         return 2
     if pr is None:
         return 1
@@ -170,7 +172,9 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
         after = ready(owner, repo, num) if code == 0 else None
         read_head, unmet = unmet_items(owner, repo, num) if after is not None else (head, [])
     except (SystemExit, pr_cleanup.CleanupUnread) as exc:
-        print(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
+        print(
+            one_line(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
+        )
         return 2
     if code != 0:
         print(f"note: nothing was merged, since the Merge Gate read above exited {code}")
@@ -184,7 +188,7 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
         )
         return 1
     for status, why in unmet:
-        print(f"status={status} nothing was merged into {target} #{num}: {why}")
+        print(one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
     if unmet:
         return 1
     answered = merge_call(target, num, head)
@@ -197,8 +201,11 @@ def gated_merge(owner: str, repo: str, num: int, cleanup: bool, checkout: str | 
         )
     except pr_cleanup.CleanupUnread as exc:
         print(
-            f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and reading "
-            f"it back did not answer, so the merge may have happened on the server: {exc}"
+            one_line(
+                f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and "
+                f"reading it back did not answer, so the merge may have happened on the server: "
+                f"{exc}"
+            )
         )
         return 2
     state = landed.get("state")

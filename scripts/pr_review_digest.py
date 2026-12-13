@@ -94,6 +94,18 @@ def state_fields(pr: dict) -> list[tuple[str, object]]:
     return [("state", pr["state"]), stamp, ("merge_commit", commit[:8] if commit else None)]
 
 
+def one_line(line: str) -> str:
+    """`line` as it prints, or past its leading spaces collapsed to one line where it breaks one.
+
+    `pr_review_answers.route` reads a line opening on `status=` as a status line. A string from
+    GitHub or git can hold a line break, so printed raw it could open one and forge a route.
+    """
+    if line.splitlines() == [line]:
+        return line
+    text = line.lstrip(" ")
+    return line[: len(line) - len(text)] + " ".join(text.split())
+
+
 def header(fields: list[tuple[str, object]]) -> str:
     """Join each `key=value` pair by one space, leaving out a field whose value is None."""
     return " ".join(f"{key}={value}" for key, value in fields if value is not None)
@@ -338,4 +350,4 @@ def render(
         lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {body[:160]}")
     # Printed whole, since a finding with no thread appears nowhere but here.
     lines += answers.unthreaded_lines(pr, owner, repo, num)
-    return "\n".join(lines), len(unresolved)
+    return "\n".join(map(one_line, lines)), len(unresolved)

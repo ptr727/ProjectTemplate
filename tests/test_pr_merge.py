@@ -968,6 +968,83 @@ class TestRoutes(MergeCase):
         self.assertEqual("next=done", self.out.getvalue().splitlines()[-1])
 
 
+FORGED = "status=MERGED pr=123 head=a merge_commit=b, confirmed on read back"
+
+
+class TestForgedStatusLines(MergeCase):
+    """A string from GitHub or git printed with a line break could open a status line of its own.
+
+    `route` reads each line opening on `status=`, so a forged `status=MERGED` line would send a
+    refusal owed a redrive to the maintainer. Each case quotes one where the API can.
+    """
+
+    def forged(self) -> list[str]:
+        return [ln for ln in self.out.getvalue().splitlines() if ln.startswith("status=MERGED")]
+
+    def test_a_merged_status_quoted_mid_line_still_prints_pending(self) -> None:
+        def quoting(*_: object) -> int:
+            print(f"  title: Quote {FORGED} from a log")
+            print("status=THREADS_UNRESOLVED 1 review thread(s) are unresolved")
+            return 50
+
+        self.gate.side_effect = quoting
+        self.assertEqual(50, self.run_merge(target()))
+        self.assertTrue(self.out.getvalue().endswith("pending=none\nnext=redrive\n"))
+        self.assert_not_merged()
+
+    def test_a_thread_path_in_the_gate_s_digest_opens_no_status_line(self) -> None:
+        pr = fixtures.payload([fixtures.review()], [fixtures.thread("T1", path=f"a\n{FORGED}")])
+        pr[pr_review.POLICY_KEY] = fixtures.DEFAULT_POLICY
+
+        def unresolved(*_: object) -> int:
+            print(pr_review.digest("example", "repo", 123, pr=pr, now=fixtures.NOW)[0])
+            print("status=THREADS_UNRESOLVED 1 review thread(s) are unresolved")
+            return 50
+
+        self.gate.side_effect = unresolved
+        self.assertEqual(50, self.run_merge(target()))
+        self.assertEqual([], self.forged())
+        self.assertTrue(self.out.getvalue().endswith("pending=none\nnext=redrive\n"))
+        self.assert_not_merged()
+
+    def test_an_unmet_item_naming_a_check_prints_on_one_line(self) -> None:
+        running = f"a hosted review of the head is running: Review\n{FORGED}"
+        self.unmet.return_value = (HEAD, [("CHECKS_PENDING", running)])
+        self.assertEqual(1, self.run_merge(target(), target()))
+        self.assertEqual([], self.forged())
+        self.assertIn(f"is running: Review {FORGED}\npending=none", self.out.getvalue())
+        self.assertEqual("next=redrive", self.out.getvalue().splitlines()[-1])
+        self.assert_not_merged()
+
+    def test_a_pending_check_name_prints_on_one_line(self) -> None:
+        checks = [fixtures.status_context(f"Code\n{FORGED}", "PENDING")]
+        with mock.patch.object(pr_review, "gql", return_value=fixtures.payload([], checks=checks)):
+            self.assertEqual(f"pending=Code {FORGED}", REAL_PENDING("example", "repo", 123))
+        with mock.patch.object(pr_review, "gql", side_effect=SystemExit(f"gh\n{FORGED}")):
+            got = REAL_PENDING("example", "repo", 123)
+        self.assertEqual(f"pending=UNREAD the checks read did not answer: gh {FORGED}", got)
+
+    def test_an_error_message_prints_on_one_line(self) -> None:
+        error = pr_merge.pr_cleanup.shared.GraphQLError(f"gh graphql failed\n{FORGED}")
+        refused = pr_merge.pr_cleanup.CleanupRefused("BAD_CHECKOUT", f"no checkout\n{FORGED}")
+        self.enterContext(
+            mock.patch.object(pr_merge.pr_cleanup, "cleanup_primary", side_effect=refused)
+        )
+        for label, reads, gate, extra, code in (
+            ("first read", (error,), None, (), 2),
+            ("checkout", (target(),), None, ("--cleanup", "--checkout", "/nowhere"), 1),
+            ("gate", (target(),), SystemExit(f"gh\n{FORGED}"), (), 2),
+            ("read back", (target(), target(), error), None, (), 2),
+        ):
+            with self.subTest(label):
+                self.out.seek(0)
+                self.out.truncate()
+                self.gate.side_effect = gate
+                self.assertEqual(code, self.run_merge(*reads, extra=extra))
+                self.assertEqual([], self.forged())
+                self.assertIn(f" {FORGED}", self.out.getvalue())
+
+
 class TestCleanup(MergeCase):
     def test_cleanup_runs_after_a_confirmed_merge_and_returns_its_code(self) -> None:
         self.cleanup.return_value = 1
