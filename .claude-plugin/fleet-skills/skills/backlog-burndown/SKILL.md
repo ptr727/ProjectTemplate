@@ -846,7 +846,8 @@ range calls for. Checking the whole set rather than only this amendment's own li
 restores a line another session's write dropped.
 A `Reopens on promotion:` line can land in the range during the freeze. Where it names an issue the body holds a `Fixes` line for, put that line to the maintainer
 rather than editing it. A seat cannot tell that line from one added by hand for a change that left
-its own line out.
+its own line out. An away run puts it as a `decision` issue per "Parking Instead of Asking", which
+holds the promotion per "Promoting".
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where no
