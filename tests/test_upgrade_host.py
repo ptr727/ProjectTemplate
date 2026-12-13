@@ -48,6 +48,7 @@ FUNCTIONS = (
     "Start-PowerShellHelper",
     "Invoke-PowerShellHandoff",
     "Get-HandoffRefusal",
+    "Test-HelperAlive",
     "Invoke-Upgrade",
     "Show-HelperOutcome",
 )
@@ -181,7 +182,12 @@ function Start-HelperProcess {
     if ($script:case.helperFails) { throw 'no powershell.exe' }
     $script:HELPERS.Add(($Arguments -join ' '))
 }
-function Read-HelperOutcome { return $script:case.helperOutcome }
+function Read-HelperOutcome { if ($script:case.helperOutcome) { return [pscustomobject]$script:case.helperOutcome } return $null }
+function Get-Process {
+    param($Id, $ErrorAction)
+    $live = $script:case.liveProcess
+    if ($live -and $Id -eq $live.id) { [pscustomobject]@{ ProcessName = $live.name; StartTime = [datetime]$live.start } }
+}
 $PENDING_HANDOFF = @()
 function Assert-DockerStopped { }
 function Invoke-WslUpdate { $script:LINES.Add('wsl update') }
@@ -278,6 +284,7 @@ def drive(
         "productCode": options.get("product_code"),
         "helperFails": options.get("helper_fails", False),
         "helperOutcome": options.get("helper_outcome"),
+        "liveProcess": options.get("live_process"),
         "registry": options.get("registry"),
         "mode": options.get("mode", ""),
         "relinkThrows": options.get("relink_throws", False),
@@ -1392,23 +1399,36 @@ class TestPowerShellHandoff(unittest.TestCase):
                 result = drive("productcode", real=["Get-MsiProductCode"], registry=registry)
                 self.assertEqual(result["found"], expected)
 
-    def test_a_helper_still_waiting_is_not_started_twice(self) -> None:
-        outcome = {"started": "2999-01-01T00:00:00", "finished": None, "outcome": "running"}
-        result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome)
+    def test_a_helper_that_is_still_alive_is_not_started_twice_however_long_it_has_run(
+        self,
+    ) -> None:
+        started = datetime.now() - timedelta(hours=3)
+        stamp = started.strftime("%Y-%m-%dT%H:%M:%S")
+        outcome = {"started": stamp, "finished": None, "outcome": "running", "pid": 4242}
+        live = {"id": 4242, "name": "powershell", "start": stamp}
+        result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome, live_process=live)
         self.assertEqual(result["helpers"], [])
-        self.assertIn("may still be waiting, so another is not started", "\n".join(result["lines"]))
+        self.assertIn("is still running, so another is not started", "\n".join(result["lines"]))
 
-    def test_a_helper_is_still_counted_inside_its_longest_run_and_not_after_it(self) -> None:
-        for minutes, refused in ((35, True), (50, False)):
-            with self.subTest(minutes=minutes):
-                started = datetime.now() - timedelta(minutes=minutes)
-                outcome = {
-                    "started": started.strftime("%Y-%m-%dT%H:%M:%S"),
-                    "finished": None,
-                    "outcome": "running",
-                }
-                result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome)
-                self.assertEqual(result["helpers"] == [], refused)
+    def test_a_running_log_whose_helper_is_gone_does_not_block_a_new_one(self) -> None:
+        stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        base = {"started": stamp, "finished": None, "outcome": "running"}
+        cases = {
+            "no such process": ({**base, "pid": 4242}, None),
+            "no pid recorded": (base, {"id": 4242, "name": "powershell", "start": stamp}),
+            "pid reused by another program": (
+                {**base, "pid": 4242},
+                {"id": 4242, "name": "pwsh", "start": stamp},
+            ),
+            "pid reused later by a Windows PowerShell": (
+                {**base, "pid": 4242},
+                {"id": 4242, "name": "powershell", "start": "2999-01-01T00:00:00"},
+            ),
+        }
+        for label, (outcome, live) in cases.items():
+            with self.subTest(label=label):
+                result = self.run_upgrade(ps_kind="msix", helper_outcome=outcome, live_process=live)
+                self.assertEqual(len(result["helpers"]), 1)
 
     def test_an_msi_move_is_refused_where_the_run_is_elevated_as_another_account(self) -> None:
         result = self.run_upgrade(ps_kind="msi", product_code=self.CODE, session_user="other")

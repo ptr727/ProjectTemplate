@@ -1042,7 +1042,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$script:State = [ordered]@{ started = (Get-Date).ToString('s'); finished = $null; mode = $Mode; outcome = 'running'; version = ''; detail = ''; steps = @(); settings = @() }
+$script:State = [ordered]@{ started = (Get-Date).ToString('s'); finished = $null; mode = $Mode; outcome = 'running'; pid = $PID; version = ''; detail = ''; steps = @(); settings = @() }
 
 function Save-State {
     if (-not $script:LogPath) { return }
@@ -1279,6 +1279,16 @@ function Invoke-PowerShellHandoff {
     }
 }
 
+# Whether the helper that wrote a running log is still alive, by its process id.
+# A process that is a Windows PowerShell started no later than the log says is taken to be it, since an id can be reused.
+function Test-HelperAlive {
+    param($ProcessId, [datetime]$Started)
+    if ($null -eq $ProcessId) { return $false }
+    $process = Get-Process -Id ([int]$ProcessId) -ErrorAction SilentlyContinue
+    if (-not $process -or $process.ProcessName -ne 'powershell') { return $false }
+    return ($process.StartTime -le $Started.AddMinutes(1))
+}
+
 # Why a PowerShell row is not handed to the helper, or nothing where it can be.
 function Get-HandoffRefusal {
     param([Parameter(Mandatory)][hashtable]$Row)
@@ -1293,8 +1303,8 @@ function Get-HandoffRefusal {
         return "$($Row.Id) is not moved, because the version winget offers, '$($Row.Available)', cannot be compared with the one the helper installs."
     }
     $last = Read-HelperOutcome
-    if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and ([datetime]$last.started) -gt (Get-Date).AddSeconds(-3 * $script:HELPER_WAIT_SECONDS)) {
-        return "A helper started at $(([datetime]$last.started).ToString('s')) may still be waiting, so another is not started. Close the PowerShell windows, or wait for it to give up."
+    if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and (Test-HelperAlive -ProcessId $(if ($last.PSObject.Properties['pid']) { $last.pid }) -Started ([datetime]$last.started))) {
+        return "A helper started at $(([datetime]$last.started).ToString('s')) is still running, so another is not started. Close the PowerShell windows, answer any prompt in its window, or wait for it to end."
     }
     return $null
 }
