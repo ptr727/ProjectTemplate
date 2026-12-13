@@ -278,7 +278,7 @@ from pr_review_checks import (
     held_checks_open,
 )
 from pr_review_copilot import has_prose
-from pr_review_digest import digest_refusal, render, run_log_reading
+from pr_review_digest import digest_refusal, one_line, render, run_log_reading
 from pr_review_hold import grace_note, grace_open, pending_line
 from pr_review_payload import POLICY_KEY, page_files, page_reviews
 from pr_review_rounds import (
@@ -739,7 +739,7 @@ def transient_state(owner: str, repo: str, num: int, pr: dict, node: dict) -> tu
     parts are empty where the refusal is no error refusal or its log names no transient failure.
     The request read is kept on `pr`, so the digest and the exit read one answer.
     """
-    line = transient_error(owner, repo, node) if possible_quota(node) else ""
+    line = one_line(transient_error(owner, repo, node)) if possible_quota(node) else ""
     if not line:
         return "", ""
     revs = reviewer_nodes(pr, "reviews")
@@ -1773,7 +1773,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         if covered and (
             held_checks_open(final, checks, *windows) or grace_open(final, checks, now)
         ):
-            print(pending_line(final, checks, *windows))
+            print(one_line(pending_line(final, checks, *windows)))
             return 30
         # The rollup carries checks no ruleset requires, and CLEAN proves no gate is outstanding.
         gates = [n.get("name") or "unnamed" for n, _ in stuck if n.get("required")]
