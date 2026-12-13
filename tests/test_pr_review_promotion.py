@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_answers
+import pr_review_closing as closing
 import pr_review_promotion as promotion
 import test_pr_review as fixtures
 
@@ -62,8 +63,10 @@ def landed(
 
 
 def page(*nodes: dict, head: str = HEAD, total: int | None = None) -> dict:
+    """One page of the promotion's commits, which both walks read, its body closing nothing."""
     return {
         "headRefOid": head,
+        "closingIssuesReferences": {"totalCount": 0, "nodes": []},
         "commits": {
             "totalCount": len(nodes) if total is None else total,
             "pageInfo": {"hasNextPage": False},
@@ -163,16 +166,36 @@ class TestReadBumps(unittest.TestCase):
         self.assertIn("#12's file list runs past a page", got.why)
 
 
+def pager(*pages: dict) -> mock.MagicMock:
+    """A `follow` that pages `pages` afresh for each walk, the bumps' and the closing set's."""
+    return mock.MagicMock(side_effect=lambda *_: iter(pages))
+
+
+def walks(follow: mock.MagicMock) -> list[str]:
+    """The query each walk `follow` was asked for, in order."""
+    return [c.args[0] for c in follow.call_args_list]
+
+
 class TestAttach(unittest.TestCase):
     def follow(self, *pages: dict) -> mock.MagicMock:
-        return mock.MagicMock(return_value=iter(pages))
+        return pager(*pages)
+
+    def assert_no_bump_walk(self, follow: mock.MagicMock) -> None:
+        self.assertEqual([closing.Q_RANGE], walks(follow))
 
     def test_a_promotion_reading_none_is_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         follow = self.follow(page(landed(BUMP, ["uv.lock"])))
         self.assertIs(pr, promotion.attach(pr, "o", "r", 7, follow))
-        follow.assert_called_once_with(promotion.Q_CONSTITUENTS, "o", "r", 7, "commits")
+        self.assertEqual(
+            [
+                mock.call(promotion.Q_CONSTITUENTS, "o", "r", 7, "commits"),
+                mock.call(closing.Q_RANGE, "o", "r", 7, "commits"),
+            ],
+            follow.call_args_list,
+        )
         self.assertEqual(frozenset({"uv.lock"}), pr[promotion.BUMPS_KEY].paths)
+        self.assertEqual(closing.Closing(), pr[closing.CLOSING_KEY])
 
     def test_nothing_is_walked_off_a_promotion(self) -> None:
         for change in ({"headRefName": "feature/x"}, {"baseRefName": "develop"}):
@@ -182,39 +205,40 @@ class TestAttach(unittest.TestCase):
                 promotion.attach(pr, "o", "r", 7, follow)
                 follow.assert_not_called()
                 self.assertNotIn(promotion.BUMPS_KEY, pr)
+                self.assertNotIn(closing.CLOSING_KEY, pr)
 
     def test_a_covered_head_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"], table=["uv.lock"])
         follow = self.follow()
         promotion.attach(pr, "o", "r", 7, follow)
-        follow.assert_not_called()
+        self.assert_no_bump_walk(follow)
 
     def test_a_head_with_no_round_is_not_walked(self) -> None:
         pr = {**promotion_pr(["uv.lock"]), "reviews": {"nodes": [], "pageInfo": {}}}
         follow = self.follow()
         promotion.attach(pr, "o", "r", 7, follow)
-        follow.assert_not_called()
+        self.assert_no_bump_walk(follow)
 
     def test_a_truncated_review_history_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["reviews"]["pageInfo"]["hasPreviousPage"] = True
         follow = self.follow()
         promotion.attach(pr, "o", "r", 7, follow)
-        follow.assert_not_called()
+        self.assert_no_bump_walk(follow)
 
     def test_an_unread_file_list_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["files"]["unread"] = "the head moved while the list was paged"
         follow = self.follow()
         promotion.attach(pr, "o", "r", 7, follow)
-        follow.assert_not_called()
+        self.assert_no_bump_walk(follow)
 
     def test_a_cut_file_list_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["files"]["pageInfo"]["hasNextPage"] = True
         follow = self.follow()
         promotion.attach(pr, "o", "r", 7, follow)
-        follow.assert_not_called()
+        self.assert_no_bump_walk(follow)
 
     def test_a_head_that_moved_while_paging_counts_nothing(self) -> None:
         pr = promotion_pr(["uv.lock"])
@@ -244,7 +268,7 @@ class TestDigestReading(fixtures.GqlCase):
 
     def status(self, pr: dict, *pages: dict) -> int:
         self.answer(pr)
-        with mock.patch.object(pr_review, "follow", return_value=iter(pages)):
+        with mock.patch.object(pr_review, "follow", pager(*pages)):
             return pr_review.main(["status", "7", "--repo", "o/r"])
 
     def setUp(self) -> None:

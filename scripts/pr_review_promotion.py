@@ -6,6 +6,10 @@ request as covered where it changed only manifests and lockfiles and merged into
 bump. This module reads the promotion's commits back to the pull requests that landed them. Each
 path that only such bumps changed is then taken out of what a round's file table has to meet.
 
+It is also where the gate reaches `pr_review_closing.py`, which holds a promotion whose body leaves
+out an issue its range's `Closes on promotion:` lines name. `attach` reads that set beside the bumps,
+and `verdict` adds its hold to the exit `status` and `wait` return.
+
 The manifests are what the fleet's Dependabot ecosystems name as a manifest or a lockfile. A
 workflow or a Dockerfile is also bumped, and is left out on purpose, since either runs as written.
 """
@@ -16,12 +20,13 @@ import re
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
+import pr_review_closing as closing
 import pr_review_rounds as rounds
 from pr_review_checks import head_commit
+from pr_review_closing import DEVELOP, landing
 from pr_review_payload import default_branch
 
 BUMPS_KEY = "_dependabotBumps"
-DEVELOP = "develop"
 DEPENDABOT = "dependabot"
 MANIFEST = re.compile(
     r"pyproject\.toml|uv\.lock|requirements[^/]*\.txt|Directory\.Packages\.props"
@@ -72,18 +77,6 @@ def green_bump(landed: dict, paths: set[str]) -> bool:
     )
 
 
-def landing(node: dict) -> dict | None:
-    """The pull request that landed this commit on `develop`, None where none did."""
-    commit = node.get("commit") or {}
-    associated = (commit.get("associatedPullRequests") or {}).get("nodes") or []
-    oid = rounds.commit_oid(node)
-    for candidate in associated:
-        merged = (candidate.get("mergeCommit") or {}).get("oid")
-        if merged == oid and candidate.get("baseRefName") == DEVELOP:
-            return candidate
-    return None
-
-
 def read_bumps(commits: list[dict]) -> Bumps:
     """The paths only green bumps changed across `commits`, each read to its landing pull request.
 
@@ -126,32 +119,46 @@ def eligible(pr: dict) -> bool:
     )
 
 
-def attach(
+def constituents(
     pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
-) -> dict:
-    """Attach the bumps a promotion reading `none` carries, under `BUMPS_KEY`, and return `pr`.
+) -> Bumps:
+    """The bumps a promotion's commits show, or why none can be counted.
 
     `follow` pages a connection and ends the run on a failed read, which here costs only the walk.
-    Only a head otherwise reading `none` costs the walk. A head moved while the list was
-    paged reads as no bumps at all, not a partial answer, as does a list GitHub cut short.
+    A head moved while the list was paged reads as no bumps at all, not a partial answer, as does
+    a list GitHub cut short.
     """
-    if not eligible(pr):
-        return pr
     commits: list[dict] = []
     total = 0
     try:
         for page in follow(Q_CONSTITUENTS, owner, repo, num, "commits"):
             if page.get("headRefOid") != pr.get("headRefOid"):
-                pr[BUMPS_KEY] = Bumps(why="the head moved while its commits were paged")
-                return pr
+                return Bumps(why="the head moved while its commits were paged")
             commits.extend(page["commits"]["nodes"])
             total = page["commits"].get("totalCount") or 0
     except SystemExit as exc:
-        pr[BUMPS_KEY] = Bumps(why=f"its commits could not be read: {exc}")
-        return pr
-    cut = total != len(commits)
-    pr[BUMPS_KEY] = Bumps(why="the commit list is cut short") if cut else read_bumps(commits)
-    return pr
+        return Bumps(why=f"its commits could not be read: {exc}")
+    return (
+        Bumps(why="the commit list is cut short") if total != len(commits) else read_bumps(commits)
+    )
+
+
+def attach(
+    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
+) -> dict:
+    """Attach a promotion's bumps under `BUMPS_KEY` and its closing set beside them, and return `pr`.
+
+    Only a head otherwise reading `none` costs the bumps' walk. Every open promotion costs the
+    closing set's, which `pr_review_closing.attach` states.
+    """
+    if eligible(pr):
+        pr[BUMPS_KEY] = constituents(pr, owner, repo, num, follow)
+    return closing.attach(pr, owner, repo, num, follow)
+
+
+def verdict(pr: dict, code: int) -> int:
+    """The exit `status` and `wait` return: `code`, with a promotion's closing-set hold beside it."""
+    return closing.report(pr, code)
 
 
 def coverage(pr: dict) -> tuple[str, str]:

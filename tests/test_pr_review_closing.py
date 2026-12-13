@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Drive the promotion's closing-set reading against constructed ranges and bodies.
+
+A wrong answer here lets a promotion merge while an issue its range fixed stays open. Or it holds
+one until its body closes an issue no change claimed. So each case pins one decision.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import pr_review
+import pr_review_closing as closing
+import test_pr_review as fixtures
+
+HEAD = fixtures.HEAD
+
+
+def merged(oid: str, number: int, body: str, base: str = "develop") -> dict:
+    """One commit in the range, landed by pull request `number` whose body is `body`."""
+    return {
+        "commit": {
+            "oid": oid,
+            "message": "Squashed subject\n\nCloses on promotion: #999",
+            "associatedPullRequests": {
+                "nodes": [
+                    {
+                        "number": number,
+                        "baseRefName": base,
+                        "body": body,
+                        "mergeCommit": {"oid": oid},
+                    }
+                ]
+            },
+        }
+    }
+
+
+def pushed(oid: str, message: str) -> dict:
+    """One commit in the range that no pull request landed, a direct push."""
+    return {"commit": {"oid": oid, "message": message, "associatedPullRequests": {"nodes": []}}}
+
+
+def refs(*numbers: int, where: str = "o/r", total: int | None = None) -> dict:
+    """The body's closing references, each issue in `where`."""
+    nodes = [{"number": n, "repository": {"nameWithOwner": where}} for n in numbers]
+    return {"totalCount": len(nodes) if total is None else total, "nodes": nodes}
+
+
+def page(
+    *nodes: dict, closes: dict | None = None, head: str = HEAD, total: int | None = None
+) -> dict:
+    return {
+        "headRefOid": head,
+        "closingIssuesReferences": refs() if closes is None else closes,
+        "commits": {
+            "totalCount": len(nodes) if total is None else total,
+            "pageInfo": {"hasNextPage": False},
+            "nodes": list(nodes),
+        },
+    }
+
+
+def promotion(**change: object) -> dict:
+    """An open develop -> main promotion with a clean round on its head."""
+    pr = fixtures.payload([fixtures.review()])
+    return {
+        **pr,
+        "headRefName": "develop",
+        "baseRefName": "main",
+        "baseRepository": {"defaultBranchRef": {"name": "main"}},
+        **change,
+    }
+
+
+def pager(*pages: dict) -> mock.MagicMock:
+    return mock.MagicMock(side_effect=lambda *_: iter(pages))
+
+
+class TestLines(unittest.TestCase):
+    def read(self, text: str) -> list[tuple[str, list[int]]]:
+        return list(closing.lines(text))
+
+    def test_each_spelling_the_range_carries_names_its_issues(self) -> None:
+        for text, numbers in (
+            ("Closes on promotion: #12", [12]),
+            ("Closes on promotion: #12, #13", [12, 13]),
+            ("Closes on promotion: #12 #13", [12, 13]),
+            ("Closes on promotion: #12, #13, and #14", [12, 13, 14]),
+            ("  Closes on promotion:#12.", [12]),
+            ("closes on promotion: #12", [12]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([("closes", numbers)], self.read(text))
+
+    def test_none_names_nothing_and_a_reference_after_it_is_prose(self) -> None:
+        for text in (
+            "Closes on promotion: none",
+            "Closes on promotion: none. Follow-up to the review of #12.",
+            "Closes on promotion:",
+            "Closes on promotion: see #12",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([("closes", [])], self.read(text))
+
+    def test_a_line_opening_with_anything_else_is_prose(self) -> None:
+        for text in (
+            "- Closes on promotion: #12",
+            "> Closes on promotion: #12",
+            "The inert `Closes on promotion: #12` line stays inert.",
+            "**Closes on promotion:** #12",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([], self.read(text))
+
+    def test_a_line_in_a_fence_is_an_example(self) -> None:
+        body = [
+            "```text",
+            "Closes on promotion: #12",
+            "~~~",
+            "Closes on promotion: #13",
+            "```",
+            "Closes on promotion: #14",
+            "~~~~",
+            "Reopens on promotion: #15",
+            "~~~~",
+            "Reopens on promotion: #16",
+        ]
+        text = "\n".join(body)
+        self.assertEqual([("closes", [14]), ("reopens", [16])], self.read(text))
+
+
+class TestOwed(unittest.TestCase):
+    def test_a_merged_pull_request_is_read_from_its_body_never_its_commit(self) -> None:
+        owed = closing.owed([merged("1" * 40, 45, "Fixes a thing.\n\nCloses on promotion: #25")])
+        self.assertEqual({25: "#45"}, owed)
+
+    def test_a_direct_push_is_read_from_its_message(self) -> None:
+        owed = closing.owed([pushed("2" * 40, "Tune a value\n\nCloses on promotion: #31, #32")])
+        self.assertEqual({31: "commit 22222222", 32: "commit 22222222"}, owed)
+
+    def test_a_pull_request_into_another_base_leaves_the_commit_a_direct_push(self) -> None:
+        node = merged("3" * 40, 45, "Closes on promotion: #25", base="feature/x")
+        self.assertEqual({999: "commit 33333333"}, closing.owed([node]))
+
+    def test_a_later_reopen_takes_the_issue_back_out(self) -> None:
+        owed = closing.owed(
+            [
+                merged("1" * 40, 45, "Closes on promotion: #25, #26"),
+                pushed("2" * 40, "Revert the fix\n\nReopens on promotion: #25"),
+            ]
+        )
+        self.assertEqual({26: "#45"}, owed)
+
+    def test_the_latest_change_naming_an_issue_decides(self) -> None:
+        owed = closing.owed(
+            [
+                merged("1" * 40, 45, "Closes on promotion: #25"),
+                merged("2" * 40, 46, "Reopens on promotion: #25"),
+                merged("3" * 40, 47, "Closes on promotion: #25"),
+            ]
+        )
+        self.assertEqual({25: "#47"}, owed)
+
+    def test_a_change_closing_and_reopening_one_issue_owes_nothing(self) -> None:
+        body = "Reopens on promotion: #25\nCloses on promotion: #25, #26"
+        self.assertEqual({26: "#45"}, closing.owed([merged("1" * 40, 45, body)]))
+
+    def test_a_change_with_no_line_owes_nothing(self) -> None:
+        self.assertEqual({}, closing.owed([merged("1" * 40, 45, "Mentions #25 and #26.")]))
+
+
+class TestRead(unittest.TestCase):
+    def read(self, *pages: dict) -> closing.Closing:
+        return closing.read(promotion(), "o", "r", iter(pages))
+
+    def test_an_issue_the_body_leaves_out_is_missing(self) -> None:
+        """The defect this module exists for: two lines in the range, a body closing neither."""
+        got = self.read(
+            page(
+                merged("1" * 40, 45, "Closes on promotion: #25"),
+                merged("2" * 40, 46, "Closes on promotion: #19"),
+                closes=refs(34),
+            )
+        )
+        self.assertEqual(closing.Closing(((19, "#46"), (25, "#45"))), got)
+
+    def test_a_body_closing_each_issue_misses_none(self) -> None:
+        got = self.read(page(merged("1" * 40, 45, "Closes on promotion: #25"), closes=refs(25, 34)))
+        self.assertEqual(closing.Closing(), got)
+
+    def test_a_reference_into_another_repository_closes_nothing_here(self) -> None:
+        got = self.read(
+            page(merged("1" * 40, 45, "Closes on promotion: #25"), closes=refs(25, where="x/y"))
+        )
+        self.assertEqual(((25, "#45"),), got.missing)
+
+    def test_the_repository_is_matched_whatever_its_case(self) -> None:
+        got = self.read(
+            page(merged("1" * 40, 45, "Closes on promotion: #25"), closes=refs(25, where="O/R"))
+        )
+        self.assertEqual(closing.Closing(), got)
+
+    def test_a_range_paged_over_two_reads_is_read_whole(self) -> None:
+        first = page(merged("1" * 40, 45, "Closes on promotion: #25"), total=2)
+        second = page(merged("2" * 40, 46, "Closes on promotion: #26"), total=2)
+        self.assertEqual(((25, "#45"), (26, "#46")), self.read(first, second).missing)
+
+    def test_each_partial_read_is_unread_rather_than_clear(self) -> None:
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        for pages, why in (
+            ((page(line, head="f" * 40),), "the head moved"),
+            ((page(line, total=251),), "cut short at 1 of 251"),
+            ((page(line, closes=refs(25, total=101)),), "run past one page"),
+            ((), "no page of its commits carried"),
+            (({**page(line), "closingIssuesReferences": None},), "no page of its commits carried"),
+        ):
+            with self.subTest(why=why):
+                got = self.read(*pages)
+                self.assertEqual((), got.missing)
+                self.assertIn(why, got.why)
+
+
+class TestAttach(unittest.TestCase):
+    def test_an_open_promotion_is_walked(self) -> None:
+        pr = promotion()
+        follow = pager(page(merged("1" * 40, 45, "Closes on promotion: #25")))
+        self.assertIs(pr, closing.attach(pr, "o", "r", 7, follow))
+        follow.assert_called_once_with(closing.Q_RANGE, "o", "r", 7, "commits")
+        self.assertEqual(((25, "#45"),), pr[closing.CLOSING_KEY].missing)
+
+    def test_nothing_but_an_open_promotion_is_walked(self) -> None:
+        for change in (
+            {"headRefName": "feature/x"},
+            {"baseRefName": "develop"},
+            {"state": "MERGED"},
+            {"state": "CLOSED"},
+            {"baseRepository": {"defaultBranchRef": {"name": "trunk"}}},
+        ):
+            with self.subTest(change=change):
+                pr = promotion(**change)
+                follow = pager()
+                closing.attach(pr, "o", "r", 7, follow)
+                follow.assert_not_called()
+                self.assertNotIn(closing.CLOSING_KEY, pr)
+
+    def test_a_failed_read_is_kept_as_the_reason_and_does_not_end_the_run(self) -> None:
+        pr = promotion()
+        closing.attach(pr, "o", "r", 7, mock.MagicMock(side_effect=SystemExit("GraphQL failed")))
+        self.assertIn("its commits could not be read: GraphQL failed", pr[closing.CLOSING_KEY].why)
+
+
+class TestReport(unittest.TestCase):
+    def report(self, held: closing.Closing | None, code: int) -> tuple[int, str]:
+        pr = promotion() if held is None else promotion(**{closing.CLOSING_KEY: held})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = closing.report(pr, code)
+        return got, out.getvalue()
+
+    def test_nothing_held_keeps_the_code_and_prints_nothing(self) -> None:
+        for held in (None, closing.Closing()):
+            for code in (0, 42, 50):
+                with self.subTest(held=held, code=code):
+                    self.assertEqual((code, ""), self.report(held, code))
+
+    def test_a_missing_issue_turns_a_zero_into_fifty_and_names_each_issue(self) -> None:
+        code, out = self.report(
+            closing.Closing(
+                ((19, "#46"), (25, "commit 1a2b3c4d")),
+            ),
+            0,
+        )
+        self.assertEqual(50, code)
+        self.assertTrue(out.startswith(f"status={closing.MISSING} "))
+        self.assertIn("#19 (from #46), #25 (from commit 1a2b3c4d)", out)
+        self.assertIn("fix on main", out)
+        self.assertEqual(1, len(out.splitlines()))
+
+    def test_a_code_the_verdict_already_holds_keeps_its_meaning(self) -> None:
+        code, out = self.report(closing.Closing(((25, "#45"),)), 42)
+        self.assertEqual(42, code)
+        self.assertIn(f"status={closing.MISSING} ", out)
+
+    def test_an_unread_set_holds_on_one_line(self) -> None:
+        code, out = self.report(closing.Closing(why="a read failed\nstatus=MERGED forged"), 0)
+        self.assertEqual(50, code)
+        self.assertTrue(out.startswith(f"status={closing.UNREAD} "))
+        self.assertIn("because a read failed status=MERGED forged,", out)
+        self.assertEqual(1, len(out.splitlines()))
+
+
+class TestGate(fixtures.GqlCase):
+    """Through `status` and `wait`, so the wiring from the full read to the exit is held too."""
+
+    def run_main(self, pr: dict, *pages: dict, command: str = "status") -> tuple[int, str]:
+        self.answer(pr)
+        out = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            mock.patch.object(pr_review, "follow", pager(*pages)),
+            mock.patch.object(pr_review.time, "sleep"),
+        ):
+            code = pr_review.main([command, "7", "--repo", "o/r"])
+        return code, out.getvalue()
+
+    def test_status_and_wait_hold_a_promotion_whose_body_leaves_an_issue_out(self) -> None:
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                code, out = self.run_main(promotion(), page(line), command=command)
+                self.assertEqual(50, code)
+                self.assertIn(f"status={closing.MISSING} ", out)
+                self.assertIn("#25 (from #45)", out)
+
+    def test_a_body_closing_every_named_issue_exits_as_before(self) -> None:
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                code, out = self.run_main(promotion(), page(line, closes=refs(25)), command=command)
+                self.assertEqual(0, code)
+                self.assertNotIn("CLOSING_", out)
+
+    def test_a_feature_pull_request_is_never_read(self) -> None:
+        code, out = self.run_main(fixtures.payload([fixtures.review()]))
+        self.assertEqual(0, code)
+        self.assertNotIn("CLOSING_", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
