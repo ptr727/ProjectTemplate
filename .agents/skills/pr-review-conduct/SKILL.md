@@ -74,7 +74,15 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    A spent cap waives none of these here, since a Copilot round already covers the head. A head
    round whose own table names other than exactly the changed files keeps this route closed,
    since that table says what Copilot read. So does a head no Copilot round covers yet, since
-   that round is still owed.
+   that round is still owed. The maintainer adopted one exception as a standing rule. It
+   applies to a develop -> main promotion whose newest head round's own table names only
+   changed files, and not all of them. There the attested pass still covers the head,
+   `coverage=local`. It does so where each file that table leaves out was read on the develop
+   pull request that last changed it. That read is an attestation of that pull request's merged
+   head against `develop`. A Copilot table row on that head naming the file with no finding on
+   it also counts. A round on that pull request stating partial coverage withdraws the row. A file only green Dependabot bumps
+   changed, or one with no changed line, need not be named, as above. `pr_review.py` reads
+   this exception.
    `coverage=none` and `coverage=UNKNOWN` leave this item unsatisfied and decide no exit code,
    so read the field rather than the exit.
    The coverage this item requires is Copilot's, the attested local pass above, or that green
