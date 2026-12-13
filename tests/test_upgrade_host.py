@@ -52,6 +52,8 @@ FUNCTIONS = (
     "Test-HelperAlive",
     "Invoke-Upgrade",
     "Show-HelperOutcome",
+    "ConvertTo-ComparableVersion",
+    "Get-MsiFinishRow",
 )
 
 HARNESS = r"""
@@ -172,6 +174,9 @@ function Get-LinkEntryList {
 }
 $HELPERS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-PowerShellInstallKind') { function Get-PowerShellInstallKind { return $script:case.psKind } }
+function Test-PackagePinned { return [bool]$script:case.pinned }
+function Get-MsixRegisteredVersion { return $script:case.msixRegistered }
+function Get-RunningPowerShellVersion { return $script:case.runningVersion }
 if ($wanted -notcontains 'Get-MsiProductCode') { function Get-MsiProductCode { return $script:case.productCode } }
 if ($case.registry) {
     function Get-ChildItem {
@@ -295,6 +300,9 @@ def drive(
         "linksAfter": options.get("links_after", {}),
         "psKind": options.get("ps_kind", "msix"),
         "productCode": options.get("product_code"),
+        "msixRegistered": options.get("msix_registered"),
+        "pinned": options.get("pinned", False),
+        "runningVersion": options.get("running_version", "7.6.1"),
         "helperFails": options.get("helper_fails", False),
         "helperOutcome": options.get("helper_outcome"),
         "liveProcess": options.get("live_process"),
@@ -1490,6 +1498,77 @@ class TestPowerShellHandoff(unittest.TestCase):
             text,
         )
 
+    def finish_run(self, rows: list[dict[str, str]], **options: Any) -> dict[str, Any]:
+        options.setdefault("ps_kind", "msi")
+        options.setdefault("product_code", self.CODE)
+        return drive("upgradeflow", upgradable=upgradable(rows), **options)
+
+    def test_a_half_done_move_is_finished_with_no_upgrade_row_from_winget(self) -> None:
+        result = self.finish_run([], msix_registered="7.7.1.0")
+        self.assertEqual(len(result["helpers"]), 1)
+        line = result["helpers"][0]
+        self.assertIn("-Mode FinishMsiMove", line)
+        self.assertIn("-TargetVersion 7.7.1.0", line)
+        self.assertIn(f'-ProductCode "{self.CODE}"', line)
+        self.assertEqual(result["commands"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("skips the install", text)
+        self.assertIn("Will hand to the PowerShell helper after the other actions", text)
+
+    def test_a_half_done_move_is_finished_where_the_msix_reaches_the_offered_version(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertIn("-Mode FinishMsiMove", result["helpers"][0])
+        self.assertIn("-TargetVersion 7.7.1 ", result["helpers"][0] + " ")
+
+    def test_an_offer_below_7_7_0_is_left_alone_even_with_an_msix_registered(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.5.0", "7.6.9")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertEqual(result["helpers"], [])
+        self.assertIn("is left alone", "\n".join(result["lines"]))
+
+    def test_an_msix_below_the_offered_version_is_a_normal_move(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.8.0")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0")
+        self.assertIn("-Mode MsiToMsix", result["helpers"][0])
+
+    def test_no_finish_without_an_msi_host_or_a_registered_msix_ahead_of_it(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "msix host": {"ps_kind": "msix", "msix_registered": "7.7.1.0"},
+            "no msix": {"msix_registered": None},
+            "unreadable msix version": {"msix_registered": ""},
+            "msix not ahead of the msi": {"msix_registered": "7.6.1.0"},
+            "no product code": {"msix_registered": "7.7.1.0", "product_code": None},
+            "pinned package": {"msix_registered": "7.7.1.0", "pinned": True},
+        }
+        for label, options in cases.items():
+            with self.subTest(label=label):
+                result = self.finish_run([], **options)
+                self.assertEqual(result["helpers"], [])
+
+    def test_a_finish_dry_run_prints_the_plan_and_starts_nothing(self) -> None:
+        result = self.finish_run([], msix_registered="7.7.1.0", dry_run=True)
+        self.assertEqual(result["helpers"], [])
+        text = "\n".join(result["lines"])
+        self.assertIn("[dry run] powershell.exe", text)
+        self.assertIn("-Mode FinishMsiMove", text)
+
+    def test_status_reports_a_half_done_move(self) -> None:
+        for msix, reported in (("7.7.1.0", True), (None, False)):
+            with self.subTest(msix=msix):
+                result = drive(
+                    "Show-Status",
+                    ps_kind="msi",
+                    msix_registered=msix,
+                    product_code=self.CODE,
+                    upgradable=upgradable([]),
+                )
+                text = "\n".join(result["lines"])
+                self.assertEqual(
+                    "MSI and MSIX both installed; the next run finishes the move" in text,
+                    reported,
+                )
+
     def test_the_install_kind_follows_where_pwsh_runs_from(self) -> None:
         env = {"ProgramFiles": "C:\\Program Files"}
         kinds = {
@@ -1704,10 +1783,21 @@ function Invoke-Winget {
     if ($property) { return [int]$property.Value }
     return 0
 }
+if ($case.appxSequence) {
+    $APPX_READS = 0
+    function Get-AppxPackage {
+        param($Name, $ErrorAction)
+        $sequence = @($script:case.appxSequence)
+        $entry = $sequence[[Math]::Min($script:APPX_READS, $sequence.Count - 1)]
+        $script:APPX_READS++
+        if ($null -ne $entry) { [pscustomobject]@{ Version = [string]$entry } }
+    }
+} else {
 function Get-MsixPackage {
     if ($script:case.noPackage) { return $null }
     if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
     return $null
+}
 }
 $PROBED = 0
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { $script:PROBED++; if ($script:PROBED -gt 1 -and $script:case.msixVersionLater -ne $null) { return [string]$script:case.msixVersionLater } return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
@@ -1720,7 +1810,8 @@ if ($case.unreadablePath) {
         if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
     }
 }
-function Start-Sleep { param($Seconds) }
+$SLEEPS = 0
+function Start-Sleep { param($Seconds) $script:SLEEPS++ }
 function Find-StaleSetting { @($script:case.stale) }
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
@@ -1729,7 +1820,7 @@ $script:WaitSeconds = 0
 $script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
-[ordered]@{ calls = @($CALLS); probes = @($PROBES); state = $state } | ConvertTo-Json -Depth 6
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; state = $state } | ConvertTo-Json -Depth 6
 """
 
 MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
@@ -1751,6 +1842,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "packageVersionAfter": options.get("package_version_after", ""),
         "targetVersion": options.get("target_version", "7.7.1.0"),
         "unreadablePath": options.get("unreadable_path", False),
+        "appxSequence": options.get("appx_sequence"),
         "aliasDirectory": "",
     }
     with tempfile.TemporaryDirectory() as directory:
@@ -1861,6 +1953,50 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertEqual(result["probes"], ["msix", "msi"])
+
+    def test_a_registration_that_lags_the_install_is_waited_for(self) -> None:
+        result = run_helper("pwsh", "MsiToMsix", appx_sequence=[None, "", "7.7.1.0"])
+        self.assertEqual(self.verbs(result), ["install", "uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["sleeps"], 1)
+
+    def test_a_wait_that_runs_out_records_the_version_it_observed(self) -> None:
+        cases = {
+            "not-a-version": ("could not be read as a version", "older"),
+            "7.6.1.0": ("is still older than", "could not be read"),
+        }
+        for observed, (present, absent) in cases.items():
+            with self.subTest(observed=observed):
+                result = run_helper("pwsh", "MsiToMsix", appx_sequence=[None, observed])
+                self.assertEqual(self.verbs(result), ["install"])
+                self.assertEqual(result["state"]["outcome"], "failed")
+                self.assertIn(observed, result["state"]["detail"])
+                self.assertIn(present, result["state"]["detail"])
+                self.assertNotIn(absent, result["state"]["detail"])
+                self.assertEqual(result["sleeps"], 30)
+
+    def test_an_msix_upgrade_waits_for_the_registration_before_it_probes(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", appx_sequence=["7.6.1.0", "7.7.1.0"])
+        self.assertEqual(result["state"]["outcome"], "upgraded")
+        self.assertEqual(result["sleeps"], 1)
+
+    def test_the_finish_mode_never_installs_and_removes_the_msi(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True)
+        self.assertEqual(self.verbs(result), ["uninstall"])
+        self.assertEqual(result["state"]["outcome"], "moved")
+        self.assertEqual(result["probes"], ["msi"])
+
+    def test_the_finish_mode_with_no_current_msix_installs_nothing(self) -> None:
+        for options in ({"no_package": True}, {"preinstalled": True, "package_version": "7.4.0.0"}):
+            with self.subTest(options=options):
+                result = run_helper("pwsh", "FinishMsiMove", **options)
+                self.assertEqual(result["calls"], [])
+                self.assertEqual(result["state"]["outcome"], "failed")
+
+    def test_the_finish_mode_keeps_the_msi_while_its_processes_run(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True, stuck=["msi"])
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["state"]["outcome"], "partial")
 
     def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
         result = run_helper(
