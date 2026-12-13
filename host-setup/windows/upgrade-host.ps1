@@ -115,8 +115,10 @@ handed to a Windows PowerShell 5.1 helper, started last in a window of its own. 
 for PowerShell 7 windows to close lasts up to 15 minutes. From an MSI install the helper first
 installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
 It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
-remove the MSI by its product code. A failure at any step leaves the MSI installed. From an
-MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
+remove the MSI by its product code. After the install it waits up to 60 seconds for the MSIX to
+register. Where an MSIX at or above the offered version is already registered, even with no
+winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
+step leaves the MSI installed. From an MSIX install it upgrades in place once the windows are closed. The helper records its outcome in
 a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
 Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
 it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
@@ -858,6 +860,9 @@ function Show-Status {
     }
 
     log "PowerShell: $($PSVersionTable.PSVersion), installed as $(Get-PowerShellInstallKind)"
+    $powershellRow = @($upgradable.Ready | Where-Object { $_.Id -ceq 'Microsoft.PowerShell' }) | Select-Object -First 1
+    $finishRow = if ((Get-PowerShellInstallKind) -eq 'msi') { Get-MsiFinishRow -Row $powershellRow }
+    if ($finishRow -and -not (Get-HandoffRefusal -Row $finishRow)) { log 'PowerShell: MSI and MSIX both installed; the next run finishes the move' }
     Show-HelperOutcome
 
     $wslVersion = Get-WslVersion
@@ -942,6 +947,9 @@ function Invoke-PackageUpgrade {
     # PowerShell is the pwsh running this script, so winget cannot replace it here and a helper does it after this run ends.
     $handoff = @($ready | Where-Object { $_.Id -ceq 'Microsoft.PowerShell' })
     $ready = @($ready | Where-Object { $_.Id -cne 'Microsoft.PowerShell' })
+    # A half-done move is finished even where winget lists no upgrade, so the row is made here rather than read.
+    $finish = Get-MsiFinishRow -Row $(if ($handoff.Count -gt 0) { $handoff[0] })
+    if ($finish) { $handoff = @($finish) }
 
     $upgraded = @()
     $failed = @()
@@ -1056,6 +1064,63 @@ function Get-MsiProductCode {
     }
     if ($found.Count -eq 1) { return $found[0] }
     return $null
+}
+
+# A version text as four parts, so 7.7.1 and 7.7.1.0 compare equal, or nothing where it does not parse.
+function ConvertTo-ComparableVersion {
+    param([string]$Text)
+    try { $v = [version](($Text -split '[-+]')[0]) } catch { return $null }
+    return New-Object version $v.Major, $v.Minor, ([Math]::Max($v.Build, 0)), ([Math]::Max($v.Revision, 0))
+}
+
+# The version of the registered Microsoft.PowerShell MSIX, as text, or nothing where none is registered or it cannot be read.
+function Get-MsixRegisteredVersion {
+    try { $package = Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction Stop | Sort-Object Version -Descending | Select-Object -First 1 } catch { return $null }
+    if (-not $package) { return $null }
+    return [string]$package.Version
+}
+
+# Whether winget holds a pin on the package, where a failed read counts as pinned so that it fails closed.
+function Test-PackagePinned {
+    param([string]$Id)
+    $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String)
+    return ($LASTEXITCODE -ne 0 -or $text.Contains($Id))
+}
+
+function Get-RunningPowerShellVersion { return $PSVersionTable.PSVersion.ToString() }
+
+# The row that finishes a half-done move, or nothing where the running PowerShell is not the MSI build or no MSIX is ahead of it.
+# A move is half done when the MSI build runs and an MSIX is registered at or above the offered version.
+# Where winget offers nothing, it is half done when the MSIX is above the running MSI.
+# Winget then correlates the package to the MSIX and lists no upgrade.
+# Row is the upgrade row for Microsoft.PowerShell, or nothing where winget lists none.
+function Get-MsiFinishRow {
+    param($Row)
+    if ((Get-PowerShellInstallKind) -ne 'msi') { return $null }
+    # Without a product code the helper could not remove the MSI, so a window would open on every run for nothing.
+    if (-not (Get-MsiProductCode)) { return $null }
+    # A pin is checked on both paths, since winget lists no upgrade for a pinned package and a gating pin can still permit an offer.
+    if (Test-PackagePinned -Id 'Microsoft.PowerShell') { return $null }
+    $registered = Get-MsixRegisteredVersion
+    $msix = ConvertTo-ComparableVersion -Text $registered
+    if ($null -eq $msix) { return $null }
+    if ($Row) {
+        $offered = ConvertTo-ComparableVersion -Text $Row.Available
+        if ($Row.Available -notmatch '^\d+(\.\d+){1,3}$' -or $null -eq $offered -or $msix -lt $offered) { return $null }
+        # An offer below 7.7.0 is an MSI the MSIX would not match, so it is left to the refusal that names it.
+        if ($offered -lt (New-Object version 7, 7, 0, 0)) { return $null }
+        $from = $Row.Version
+        $target = $Row.Available
+    } else {
+        # An MSIX below 7.7.0 is not one winget ships, so it is not the other half of a move this script started.
+        if ($msix -lt (New-Object version 7, 7, 0, 0)) { return $null }
+        $running = Get-RunningPowerShellVersion
+        $comparable = ConvertTo-ComparableVersion -Text $running
+        if ($null -eq $comparable -or $msix -le $comparable) { return $null }
+        $from = $running
+        $target = $registered
+    }
+    return @{ Id = 'Microsoft.PowerShell'; Version = $from; Available = $target; Source = 'winget'; Finish = $true; Registered = $registered }
 }
 
 # The helper's text, which has to run under Windows PowerShell 5.1 and so holds only what that version has.
@@ -1196,10 +1261,38 @@ function Write-StaleSetting {
     foreach ($file in $files) { Write-Host "  $file" }
 }
 
+# The registered package once an install or upgrade has returned, waited for because winget can return while the registration is still finishing.
+# It reads the package up to 31 times, 2 seconds apart, until the package reports a version that parses and reaches the target.
+# The last package read is returned where the bound runs out, so the caller can record the version actually observed.
+function Wait-MsixRegistered {
+    $package = $null
+    for ($attempt = 0; $attempt -le 30; $attempt++) {
+        $package = Get-MsixPackage
+        if ($package -and (-not $script:TargetVersion -or (Test-MsixCurrent -Package $package))) { return $package }
+        if ($attempt -lt 30) { Start-Sleep -Seconds 2 }
+    }
+    return $package
+}
+
+# Why the registered package is not usable after the wait, keeping a version that cannot be read apart from one that is older.
+function Format-MsixShortfall {
+    param($Package, [switch]$Waited)
+    $within = if ($Waited) { ' within 60 seconds' } else { '' }
+    if (-not $Package) { return "no MSIX package was registered$within" }
+    $text = [string]$Package.Version
+    if ($null -eq (ConvertTo-FullVersion -Text $text)) { return "the registered MSIX reported the version '$text', which could not be read as a version$within" }
+    return "the registered MSIX is $text, which is still older than $($script:TargetVersion)"
+}
+
+# Finish mode never installs, because the MSIX is already registered at the target and only the MSI is left to remove.
 function Invoke-MsiToMsix {
+    param([switch]$Finish)
     $package = Get-MsixPackage
     if ($package -and (Test-MsixCurrent -Package $package)) {
-        Add-Step 'The MSIX build is already installed at the version winget offers, so only the MSI is left to remove'
+        Add-Step 'The MSIX build is already installed at the target version, so only the MSI is left to remove'
+    } elseif ($Finish) {
+        Set-Outcome 'failed' "$(Format-MsixShortfall -Package $package), so nothing was installed and the MSI was left in place"
+        return
     } else {
         if ($package) {
             # An older MSIX is replaced in place, and Windows will not replace files a running process holds.
@@ -1214,8 +1307,8 @@ function Invoke-MsiToMsix {
         $installArguments += '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent'
         $code = Invoke-Winget -Arguments $installArguments
         if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
-        $package = Get-MsixPackage
-        if ($package -and $script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but the registered MSIX is still older than $($script:TargetVersion), so the MSI was left in place"; return }
+        $package = Wait-MsixRegistered
+        if ($script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but $(Format-MsixShortfall -Package $package -Waited), so the MSI was left in place"; return }
     }
     if (-not $package) { Set-Outcome 'failed' 'winget reported success but no MSIX package is registered, so the MSI was left in place'; return }
     Add-Step 'Checking that the MSIX PowerShell starts'
@@ -1255,11 +1348,12 @@ function Invoke-MsixToMsix {
         Set-Outcome 'failed' "winget upgrade exited $(Format-Code -Code $code)$hint"
         return
     }
+    # The registration is waited for first, because the probe reads the pwsh the registration is still replacing.
+    $package = Wait-MsixRegistered
+    if ($script:TargetVersion -and -not ($package -and (Test-MsixCurrent -Package $package))) { Set-Outcome 'partial' "winget upgrade succeeded, but $(Format-MsixShortfall -Package $package -Waited), so the result is unverified"; return }
     $version = Get-MsixPowerShellVersion
     # A zero exit with no working pwsh is not an upgrade to report as one.
     if ($version -notmatch '^\d') { Set-Outcome 'partial' 'winget upgrade succeeded, but the MSIX pwsh did not start and report a version, so the result is unverified'; return }
-    $package = Get-MsixPackage
-    if ($script:TargetVersion -and -not ($package -and (Test-MsixCurrent -Package $package))) { Set-Outcome 'partial' "winget upgrade succeeded, but the registered MSIX is still older than $($script:TargetVersion), so the result is unverified"; return }
     $script:State.version = $version
     Set-Outcome 'upgraded' "PowerShell upgraded to $version"
 }
@@ -1269,6 +1363,7 @@ function Invoke-HelperMain {
         Save-State
         switch ($script:Mode) {
             'MsiToMsix' { Invoke-MsiToMsix }
+            'FinishMsiMove' { Invoke-MsiToMsix -Finish }
             'MsixToMsix' { Invoke-MsixToMsix }
             default { Set-Outcome 'failed' "unknown mode '$($script:Mode)'" }
         }
@@ -1380,11 +1475,12 @@ function Get-HandoffRefusal {
     if ($kind -eq 'msi' -and (Get-SessionUserMatch) -eq 'other') {
         return "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
     }
-    if ($kind -eq 'msi' -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
+    $finish = $Row.ContainsKey('Finish') -and $Row.Finish
+    if ($kind -eq 'msi' -and -not $finish -and $Row.Available -notmatch '^\d+(\.\d+){1,3}$') {
         return "$($Row.Id) is not moved, because the version winget offers, '$($Row.Available)', cannot be compared with the one the helper installs."
     }
     # Winget's package is MSIX-only from 7.7.0, so an earlier offer is an MSI that the MSIX install would not match.
-    if ($kind -eq 'msi') {
+    if ($kind -eq 'msi' -and -not $finish) {
         $offered = if (($Row.Available -split '\.').Count -lt 3) { "$($Row.Available).0" } else { $Row.Available }
         if ([version]$offered -lt [version]'7.7.0') {
             return "$($Row.Id) is left alone, because the version winget offers, $($Row.Available), is below 7.7.0, which is the first build winget ships as an MSIX. This MSI install is not moved to an MSIX it would not match."
@@ -1407,12 +1503,16 @@ function Start-PowerShellHelper {
         return 'skipped'
     }
     $kind = Get-PowerShellInstallKind
-    $mode = if ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
+    $finish = $Row.ContainsKey('Finish') -and $Row.Finish
+    $mode = if ($finish) { 'FinishMsiMove' } elseif ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
     $productCode = if ($kind -eq 'msi') { Get-MsiProductCode } else { $null }
     $waitSeconds = $script:HELPER_WAIT_SECONDS
     step 'Handing PowerShell to a helper'
     info "$($Row.Id)  $($Row.Version) -> $($Row.Available)"
-    if ($kind -eq 'msi') {
+    if ($finish) {
+        info "The MSI build runs and the MSIX build $($Row.Registered) is already registered. The helper skips the install, checks that the MSIX starts, waits for the MSI's pwsh processes to exit, checks it again, and only then removes the MSI."
+        if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
+    } elseif ($kind -eq 'msi') {
         info 'This PowerShell is the MSI build, and winget now carries an MSIX build. The helper installs the MSIX, checks that it starts, and only then removes the MSI.'
         if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
     } else {
