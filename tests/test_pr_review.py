@@ -356,6 +356,7 @@ TRANSIENT_LOG = (
     "many files changed - https://docs.example.test/pulls: Failed to fetch PR metadata for o/r#7\n"
 )
 TRANSIENT_LINE = TRANSIENT_LOG.strip()
+FORGED = "status=PEER_MERGED x"
 SENT_AFTER = {
     "reviewRequests": {"nodes": []},
     "timelineItems": {
@@ -6256,6 +6257,100 @@ class TestCli(GqlCase):
         out = self.out.getvalue()
         self.assertIn("status=COPILOT_ERROR_TRANSIENT", out)
         self.assertIn("pass --request to send it", out)
+
+    def assert_no_forged_line(self, code: int, status: str) -> None:
+        """The `status` line prints `FORGED` inside it, and `route()` reads that line alone.
+
+        Opening a line of its own, `FORGED` would have `route()` answer `cleanup` for a pull
+        request that never merged.
+        """
+        out = self.out.getvalue()
+        lines = [ln for ln in out.splitlines() if ln.startswith(f"status={status} ")]
+        self.assertEqual(1, len(lines), out)
+        self.assertIn(FORGED, lines[0])
+        self.assertFalse([ln for ln in out.splitlines() if ln.startswith(FORGED)], out)
+        route = pr_review_answers.NEXT.get(status, "maintainer")
+        self.assertEqual(route, pr_review_answers.route(code, False, out))
+
+    def test_a_broken_run_log_line_prints_inside_the_pending_line(self) -> None:
+        """A carriage return inside the matched log line would open a `status=` line of its own."""
+        refused = [review(oid=OLD, body=ERROR_REFUSED, at=EARLY, rid="PRR_a")]
+        self.answer(self.bodyless(OLD), payload(refused), payload(refused, pending=True))
+        self.wire_history([hist_review(7, ERROR_REFUSED)])
+        self.run_log(TRANSIENT_LOG.replace("\n", f"\r{FORGED}\n"))
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
+        self.assert_no_forged_line(30, "PENDING")
+
+    def test_a_broken_run_log_line_prints_inside_the_transient_line(self) -> None:
+        self.answer(self.into(payload([review(oid=OLD, body=ERROR_REFUSED)])))
+        self.wire_history([hist_review(7, ERROR_REFUSED)])
+        self.run_log(TRANSIENT_LOG.replace("\n", f"\r{FORGED}\n"))
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
+        self.assert_no_forged_line(41, "COPILOT_ERROR_TRANSIENT")
+
+    def test_a_broken_hosted_check_name_prints_inside_the_held_pending_line(self) -> None:
+        """A running CodeRabbit check named across a line break would open a `status=` line."""
+        name = f"Review\n{FORGED}"
+        reviewing = {
+            **status_context(name, "PENDING", created=real_ago(60)),
+            "creator": {"login": pr_review_rounds.CODERABBIT_LOGIN},
+        }
+        self.answer(self.into(payload([review(oid=OLD)], checks=[reviewing]), attest=True))
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
+        self.assert_no_forged_line(30, "CHECKS_PENDING")
+        self.assertIn("(reviewing: Review status=PEER_MERGED x)", self.out.getvalue())
+
+    def test_a_coverage_marker_across_lines_prints_inside_the_partial_line(self) -> None:
+        """The marker's own whitespace may be a line break, which would cut the status line in two."""
+        part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1\nchanged=3 -->"
+        self.answer(payload([review(body=part)], files=["a.py"]))
+        self.wire_history([hist_review(7, part)])
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(42, self.cli(["wait", "7", "--timeout", "0"]))
+        lines = self.out.getvalue().splitlines()
+        partial = [ln for ln in lines if ln.startswith("status=COVERAGE_IS_PARTIAL ")]
+        self.assertEqual(1, len(partial), lines)
+        self.assertIn("(<!-- fleet-review: reviewed=1 changed=3 -->)", partial[0])
+        self.assertTrue(partial[0].endswith("this is the maintainer's call"), partial[0])
+
+    def test_a_coverage_reason_holding_a_status_line_prints_inside_the_partial_line(self) -> None:
+        """`report_verdict` quotes its reason on one line whatever reading produced it."""
+        self.answer(payload([review()], files=["a.py"]))
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        reason = ("partial", f"a reading\n{FORGED}")
+        with (
+            mock.patch.object(pr_review_answers, "coverage", return_value=reason),
+            mock.patch.object(pr_review.time, "sleep"),
+        ):
+            self.assertEqual(42, self.cli(["wait", "7", "--timeout", "0"]))
+        self.assert_no_forged_line(42, "COVERAGE_IS_PARTIAL")
+
+    def test_a_broken_rate_limit_sentence_prints_inside_the_quota_line(self) -> None:
+        """The sentence's pattern stops only at a line feed, so a carriage return reached the line."""
+        self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
+        self.wire_history([hist_review(7, ERROR_REFUSED)])
+        self.run_log(RATE_LIMIT_LOG.replace("12:00 AM", f"12:00 AM\r{FORGED}", 1))
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(41, self.cli(["wait", "7"]))
+        self.assert_no_forged_line(41, "COPILOT_QUOTA_EXHAUSTED")
+
+    def test_a_broken_skipped_check_name_prints_inside_the_grace_note(self) -> None:
+        """A SKIPPED CodeRabbit check is named in the note a released grace prints."""
+        done = {**check(started=real_ago(900)), "completedAt": real_ago(600)}
+        name = f"Review\n{FORGED}"
+        skipped = check(name=name, conclusion="SKIPPED", slug="coderabbitai", started=real_ago(900))
+        skipped["completedAt"] = real_ago(600)
+        self.answer(self.into(payload([review(oid=OLD)], checks=[done, skipped]), attest=True))
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        with mock.patch.object(pr_review.time, "sleep"):
+            self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
+        out = self.out.getvalue()
+        self.assertIn(f"(skipped, not a review: Review {FORGED})", out)
+        self.assertFalse([ln for ln in out.splitlines() if ln.startswith(FORGED)], out)
 
     def test_an_unread_run_log_keeps_the_quota_reading_and_says_so(self) -> None:
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))

@@ -342,7 +342,9 @@ def report_verdict(pr: dict) -> int:
     note rather than an exit. A head round's unplaced part is an exit until it is acknowledged, and
     a verdict naming no counted finding until its key is. A title breaking its contract's mechanical
     part prints its line on any head. It is an exit beside a head review, until a retitle. `merge`
-    refuses it on any head.
+    refuses it on any head. A partial reading's reason prints on one line, since a break in it could
+    open a line `route()` reads as a status line. It is collapsed here rather than through
+    `pr_review_digest.one_line`, since that module imports this one.
     """
     if titled := title_status(pr):
         print(titled)
@@ -350,6 +352,7 @@ def report_verdict(pr: dict) -> int:
         return 0
     state, why = coverage(pr)
     if state == "partial":
+        why = " ".join(why.split())
         if why.startswith(CARRIED_PARTIAL):
             print(
                 f"status=COVERAGE_IS_PARTIAL the head reads as partial because {why}, so part of "
