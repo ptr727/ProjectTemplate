@@ -2382,7 +2382,7 @@ def check_interface_concurrency(run, path):
 
 
 def check_interface_python_versions(run, path):
-    helpers = (job_nodes, code_view, _mapping, _plain)
+    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
     return audit_python_lines.check(run, path, _fidelity(run, path)[1], helpers)
 
 

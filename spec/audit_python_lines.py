@@ -13,6 +13,7 @@ CALLERS = (
 HOOK = ".github/actions/build-pypi/action.yml"
 VALIDATE = "validate-task.yml"
 BUILD = "build-release-task.yml"
+STRUCTURED = "a mapping or a sequence"
 
 
 def root_line(text):
@@ -25,8 +26,8 @@ def root_line(text):
 
 
 def lines_of(value, root):
-    """The set of lines an input selects, or its raw text where it is not a JSON array of strings."""
-    text = "" if value is None else str(value).strip()
+    """The set of lines an input's text selects, or that text where it is not a JSON array of strings."""
+    text = (value or "").strip()
     if not text:
         return frozenset() if root is None else frozenset({root})
     try:
@@ -39,20 +40,22 @@ def lines_of(value, root):
 
 
 def _calls(text, task, helpers):
-    """`{job key: with inputs}` for each job calling `task`, read through spec/audit.py's own YAML helpers."""
-    job_nodes, code_view, mapping, plain = helpers
+    """`{job key: {input: text}}` for each job calling `task`, read through spec/audit.py's own YAML helpers."""
+    job_nodes, code_view, mapping, plain, scalar_text = helpers
     out = {}
     for key, job in job_nodes(text).items():
         if task in code_view(job):
             node = mapping(job).get("with")
             inputs = None if node is None else plain(node)
-            out[key] = inputs if isinstance(inputs, dict) else {}
+            inputs = inputs if isinstance(inputs, dict) else {}
+            texts = {k: scalar_text(v) for k, v in inputs.items()}
+            out[key] = {k: STRUCTURED if v is None else v for k, v in texts.items()}
     return out
 
 
 def _pypi_on(inputs):
     """Whether a build call leaves PyPI on, the task's default, where its input is not literal false."""
-    return str(inputs.get("enable_pypi", True)).strip().lower() != "false"
+    return inputs.get("enable_pypi", "true").strip().lower() != "false"
 
 
 def _shown(lines):

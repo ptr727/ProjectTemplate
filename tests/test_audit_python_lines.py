@@ -14,7 +14,7 @@ import audit_python_lines
 
 PUBLISHER = ".github/workflows/publish-release.yml"
 HUB = "o/h/.github/workflows"
-HELPERS = (audit.job_nodes, audit.code_view, audit._mapping, audit._plain)
+HELPERS = (audit.job_nodes, audit.code_view, audit._mapping, audit._plain, audit._scalar_text)
 
 
 def stub(
@@ -77,6 +77,13 @@ class FindingsCase(unittest.TestCase):
         same = "${{ vars.PYTHON_LINES }}"
         self.assertEqual(drift(stub(same, same)), [])
         self.assertEqual(len(drift(stub(same, None))), 1)
+
+    def test_a_yaml_sequence_is_not_read_as_lines(self) -> None:
+        text = stub(None, '["3.13"]').replace(
+            "      python-versions: '[\"3.13\"]'\n", '      python-versions: ["3.13"]\n'
+        )
+        [(_, message)] = drift(text)
+        self.assertIn(repr(audit_python_lines.STRUCTURED), message)
 
     def test_other_paths_and_unparsed_text_report_nothing(self) -> None:
         text = stub('["3.13", "3.14"]', None)
