@@ -4,7 +4,7 @@
    The root `global.json` `sdk` block selects the same line (`"version": "10.0.100"`,
    `"rollForward": "latestFeature"`, `"allowPrerelease": false`). See `SKILL.md`'s "Central build
    and package configuration". `LangVersion` stays unset, so the C# version follows the TFM. A
-   `netstandard` analyzer or source-generator project is the exception, and that section says what
+   `netstandard` analyzer or source-generator project is one exception, and that section says what
    it sets. The TFM, the `sdk` major, the devcontainer image tag, and that analyzer project's fixed
    `LangVersion` move together. A multi-targeted project leaves `LangVersion` unset, outside a
    `netstandard` target's own group, which moves only with its lowest .NET target framework. That
