@@ -37,6 +37,7 @@ $DOCKER_PROCESSES = @('Docker Desktop', 'com.docker.backend', 'com.docker.build'
 
 # How long the PowerShell helper waits for every PowerShell 7 window to close before it gives up and changes nothing.
 $HELPER_WAIT_SECONDS = 900
+$HELPER_LAUNCHED = $false
 
 # Where a package that winget will not move is actually upgraded from.
 # One line per package rather than a rule, because the answer is the application's own and nothing about it can be worked out from winget.
@@ -876,11 +877,12 @@ $UNKNOWN_REASON = 'winget cannot tell an upgrade from a reinstall for these, and
 
 # The packages named as held back, left alone, or failed, so one reading shows what an upgrade did and did not do.
 function Show-UpgradeSummary {
-    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @())
+    param([string[]]$Upgraded, [object[]]$Held, [string[]]$LeftAlone, [object[]]$Failed, [string[]]$HandedOff = @(), [string[]]$NotMoved = @())
     step 'Summary'
     $verb = if ($script:DRY_RUN) { 'Would upgrade' } else { 'Upgraded' }
     info "${verb}: $($Upgraded.Count)$(if ($Upgraded.Count -gt 0) { '  ' + ($Upgraded -join ', ') })"
     if ($HandedOff.Count -gt 0) { info "$(if ($script:DRY_RUN) { 'Would hand' } else { 'Handed' }) to the PowerShell helper: $($HandedOff -join ', ')" }
+    if ($NotMoved.Count -gt 0) { info "Not moved, see above: $($NotMoved -join ', ')" }
     info "Held back (in use): $($Held.Count)$(if ($Held.Count -gt 0) { '  ' + (($Held | ForEach-Object { $_.Id }) -join ', ') })"
     info "Left alone (unknown version, shortened id or self-updating): $($LeftAlone.Count)$(if ($LeftAlone.Count -gt 0) { '  ' + ($LeftAlone -join ', ') })"
     info "Failed: $($Failed.Count)"
@@ -967,8 +969,8 @@ function Invoke-PackageUpgrade {
         foreach ($row in $upgradable.Truncated) { info $row.Id }
     }
 
-    $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) + @($upgradable.Truncated) | ForEach-Object { $_.Id }) + $notMoved
-    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff
+    $leftAlone = @(@($upgradable.Unknown) + @($upgradable.Explicit) + @($upgradable.Truncated) | ForEach-Object { $_.Id })
+    Show-UpgradeSummary -Upgraded $upgraded -Held $held -LeftAlone $leftAlone -Failed $failed -HandedOff $handedOff -NotMoved $notMoved
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not upgrade" }
 }
 
@@ -988,29 +990,28 @@ function Get-HelperLogPath {
 # How this PowerShell was installed, from where it runs: msix, msi, or other.
 # Only the first two are ones winget can move, and a zip or tool install is left to its owner.
 function Get-PowerShellInstallKind {
-    $home7 = [string]$PSHOME
+    param([string]$InstallPath = $PSHOME)
+    $home7 = [string]$InstallPath
     if ($home7 -like '*\WindowsApps\*') { return 'msix' }
-    $msiRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7'
-    if ($home7.TrimEnd('\').StartsWith($msiRoot, [StringComparison]::OrdinalIgnoreCase)) { return 'msi' }
+    $programFiles = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
+    $msiRoot = "$programFiles\PowerShell\7"
+    if ($home7.TrimEnd('\') -ieq $msiRoot) { return 'msi' }
     return 'other'
 }
 
-# The product code of the MSI that installed this PowerShell, or nothing where it cannot be told from the registry.
-# More than one PowerShell 7 MSI can be registered, so the one whose install location is this PSHOME is the match.
+# The product code of the stable PowerShell 7 MSI, or nothing where the registry does not name exactly one.
+# Its display name is matched whole, so a Preview install, which has a name of its own, is never taken for it.
 function Get-MsiProductCode {
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
     $found = @()
     foreach ($item in (Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue)) {
         $entry = Get-ItemProperty -LiteralPath $item.PSPath -ErrorAction SilentlyContinue
         if (-not $entry -or -not $entry.PSObject.Properties['WindowsInstaller'] -or $entry.WindowsInstaller -ne 1) { continue }
-        if (-not $entry.PSObject.Properties['DisplayName'] -or [string]$entry.DisplayName -notlike 'PowerShell 7*') { continue }
+        if (-not $entry.PSObject.Properties['DisplayName'] -or [string]$entry.DisplayName -notmatch '^PowerShell 7-(x64|x86|arm64)$') { continue }
         if ($item.PSChildName -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { continue }
-        $location = if ($entry.PSObject.Properties['InstallLocation']) { ([string]$entry.InstallLocation).TrimEnd('\') } else { '' }
-        $found += [pscustomobject]@{ Code = $item.PSChildName; Location = $location }
+        $found += $item.PSChildName
     }
-    $mine = @($found | Where-Object { $_.Location -and [string]$PSHOME -like "$($_.Location)*" })
-    if ($mine.Count -eq 1) { return $mine[0].Code }
-    if ($found.Count -eq 1) { return $found[0].Code }
+    if ($found.Count -eq 1) { return $found[0] }
     return $null
 }
 
@@ -1064,7 +1065,8 @@ function Get-PwshProcess {
     foreach ($process in @(Get-Process -Name pwsh -ErrorAction SilentlyContinue)) {
         $path = ''
         try { $path = [string]$process.Path } catch { $path = '' }
-        if (-not $path) { continue }
+        # A process whose path cannot be read, such as an elevated one, may be in either install, so it is waited for.
+        if (-not $path) { $process; continue }
         if ($Scope -eq 'msi' -and $path.StartsWith($msiRoot, [StringComparison]::OrdinalIgnoreCase)) { $process }
         if ($Scope -eq 'msix' -and $path -like '*\WindowsApps\Microsoft.PowerShell_*') { $process }
     }
@@ -1096,9 +1098,16 @@ function Get-MsixPackage {
 function Get-MsixPowerShellVersion {
     $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
     if (-not (Test-Path -LiteralPath $alias)) { return '' }
-    $text = & $alias -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $text) { return '' }
-    return ([string]($text | Select-Object -First 1)).Trim()
+    # Windows PowerShell 5.1 turns a native stderr line into an error under Stop, so the probe runs under Continue.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $text = & $alias -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $text) { return '' }
+        return ([string]($text | Select-Object -First 1)).Trim()
+    } finally {
+        $ErrorActionPreference = $previous
+    }
 }
 
 function Find-StaleSetting {
@@ -1125,10 +1134,16 @@ function Write-StaleSetting {
 }
 
 function Invoke-MsiToMsix {
-    Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
-    $code = Invoke-Winget -Arguments @('install', '--id', $script:Id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
-    if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
     $package = Get-MsixPackage
+    if ($package) {
+        Add-Step 'The MSIX build is already installed, so only the MSI is left to remove'
+    } else {
+        Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
+        # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
+        $code = Invoke-Winget -Arguments @('install', '--id', $script:Id, '--exact', '--source', 'winget', '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+        if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
+        $package = Get-MsixPackage
+    }
     if (-not $package) { Set-Outcome 'failed' 'winget reported success but no MSIX package is registered, so the MSI was left in place'; return }
     Add-Step 'Checking that the MSIX PowerShell starts'
     $version = Get-MsixPowerShellVersion
@@ -1197,7 +1212,9 @@ function Show-HelperOutcome {
     # ConvertFrom-Json turns an ISO timestamp into a date, which would print in the host's own format.
     $started = if ($outcome.started -is [datetime]) { $outcome.started.ToString('s') } else { [string]$outcome.started }
     step "Last PowerShell helper run, started $started"
-    if ($outcome.outcome -eq 'running' -or -not $outcome.finished) {
+    if ($outcome.outcome -eq 'unreadable') {
+        info $outcome.detail
+    } elseif ($outcome.outcome -eq 'running' -or -not $outcome.finished) {
         info 'It did not finish, so the move may be incomplete. It may still be waiting for PowerShell windows to close.'
     } else {
         info "$($outcome.outcome): $($outcome.detail)"
@@ -1233,6 +1250,15 @@ function Start-PowerShellHelper {
         info "$($Row.Id) is not moved, because this PowerShell was not installed by winget as an MSI or an MSIX. Upgrade it where it came from."
         return 'skipped'
     }
+    if ($kind -eq 'msi' -and (Get-SessionUserMatch) -eq 'other') {
+        info "$($Row.Id) is not moved from here. This run is elevated as another account, and the MSIX would be installed for that account and not for the signed-in user."
+        return 'skipped'
+    }
+    $last = Read-HelperOutcome
+    if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and ([datetime]$last.started) -gt (Get-Date).AddSeconds(-2 * $script:HELPER_WAIT_SECONDS)) {
+        info "A helper started at $(([datetime]$last.started).ToString('s')) may still be waiting, so another is not started. Close the PowerShell windows, or wait for it to give up."
+        return 'skipped'
+    }
     $mode = if ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
     $productCode = if ($kind -eq 'msi') { Get-MsiProductCode } else { $null }
     $waitSeconds = $script:HELPER_WAIT_SECONDS
@@ -1244,7 +1270,7 @@ function Start-PowerShellHelper {
     } else {
         info 'The helper waits for the PowerShell windows to close, then upgrades it.'
     }
-    info "Close every PowerShell 7 window, including this one. The helper waits up to $([int]($waitSeconds / 60)) minutes."
+    info "The helper waits up to $([int]($waitSeconds / 60)) minutes for every PowerShell 7 window to close."
     $log = Get-HelperLogPath
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds")
     if ($productCode) { $arguments += '-ProductCode', "`"$productCode`"" }
@@ -1261,6 +1287,7 @@ function Start-PowerShellHelper {
         return 'failed'
     }
     info "The helper's outcome is recorded at $log and reported by the next run."
+    $script:HELPER_LAUNCHED = $true
     return 'launched'
 }
 
@@ -1476,6 +1503,9 @@ function Invoke-Upgrade {
 
     # After the packages rather than before, because a package move is what grows Path.
     Write-PathLengthWarning
+
+    # Last, so the windows are not closed in the middle of a re-link or a WSL update.
+    if ($script:HELPER_LAUNCHED) { info 'The PowerShell helper is waiting. Close every PowerShell 7 window, including this one, once this run has ended.' }
 
     step 'Done'
 }
