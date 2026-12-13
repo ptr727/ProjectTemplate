@@ -5,7 +5,7 @@
 # Adapt the type-check hook to match this repo's own CI checker (pyright or mypy, per python-codestyle).
 # Install and enable with `uv tool install pre-commit` once, then `pre-commit install`.
 # The type checker and ruff hooks run natively, with no Docker, and via uvx by default.
-# Run via uvx, they need no project dependency, matching CI's own invocation for the lint-only profile.
+# When they run via uvx, they need no project dependency, matching CI's own invocation for the lint-only profile.
 # A repo on the build profile with a uv.lock may swap an entry for `uv run <tool>` to pin its own project version instead.
 # Every ruff entry, swapped or not, keeps `--extend-exclude ./hub_fetch_run.py --force-exclude`, per the README.
 # A pip-form repo whose root the validator's `python-directories` input declares may swap an entry for `.venv/bin/python -m <tool>` where its requirements install that tool, matching CI.
