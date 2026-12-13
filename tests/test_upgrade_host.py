@@ -1540,6 +1540,7 @@ class TestPowerShellHandoff(unittest.TestCase):
             "msix not ahead of the msi": {"msix_registered": "7.6.1.0"},
             "no product code": {"msix_registered": "7.7.1.0", "product_code": None},
             "pinned package": {"msix_registered": "7.7.1.0", "pinned": True},
+            "msix below 7.7.0": {"msix_registered": "7.6.2.0", "running_version": "7.4.0"},
         }
         for label, options in cases.items():
             with self.subTest(label=label):

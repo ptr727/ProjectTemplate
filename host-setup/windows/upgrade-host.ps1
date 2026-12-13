@@ -1056,11 +1056,11 @@ function Get-MsixRegisteredVersion {
     return [string]$package.Version
 }
 
-# Whether winget holds a pin on the package, where a failed read counts as not pinned because winget exits non-zero for no pin as well.
+# Whether winget holds a pin on the package, where a failed read counts as pinned so that it fails closed.
 function Test-PackagePinned {
     param([string]$Id)
     $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String)
-    return ($LASTEXITCODE -eq 0 -and $text.Contains($Id))
+    return ($LASTEXITCODE -ne 0 -or $text.Contains($Id))
 }
 
 function Get-RunningPowerShellVersion { return $PSVersionTable.PSVersion.ToString() }
@@ -1088,6 +1088,8 @@ function Get-MsiFinishRow {
     } else {
         # Winget lists no upgrade for a pinned package either, so a pin is what keeps the MSI from being taken for a half-done move.
         if (Test-PackagePinned -Id 'Microsoft.PowerShell') { return $null }
+        # An MSIX below 7.7.0 is not one winget ships, so it is not the other half of a move this script started.
+        if ($msix -lt (New-Object version 7, 7, 0, 0)) { return $null }
         $running = Get-RunningPowerShellVersion
         $comparable = ConvertTo-ComparableVersion -Text $running
         if ($null -eq $comparable -or $msix -le $comparable) { return $null }
