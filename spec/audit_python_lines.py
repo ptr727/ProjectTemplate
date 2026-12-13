@@ -90,7 +90,7 @@ def findings(path, text, root):
     return out
 
 
-def check(run, path):
+def check_interface_python_versions(run, path):
     """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own."""
     item = run.baseline[path][0]
     text = run.content.get(path)

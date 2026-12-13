@@ -18,6 +18,7 @@
         { "id": "interface.python-directories", "family": "interface", "description": "A caller's python-directories input matches the registry's pythonDirectories.", "spec": "registry/repos.json", "hub": true, "scope": "file" },
         { "id": "interface.workflow-model", "family": "interface", "description": "The pull request caller's workflow-model input matches the registry's workflowModel.", "spec": "registry/repos.json", "hub": true, "scope": "file" },
         { "id": "interface.concurrency", "family": "interface", "description": "The publisher's and the merge-bot's concurrency group is the one WORKFLOW.md pins.", "spec": "WORKFLOW.md", "hub": true, "scope": "file" },
+        { "id": "interface.python-versions", "family": "interface", "description": "A default-leaf PyPI caller passes validate-task.yml and build-release-task.yml the same python-versions lines.", "spec": "WORKFLOW.md", "hub": true, "scope": "file" },
         { "id": "verbatim.jobs", "family": "verbatim", "description": "Each job a contract pins verbatim matches the hub canonical.", "spec": "spec/files.json", "hub": true, "scope": "file" },
         { "id": "verbatim.file", "family": "verbatim", "description": "A verbatim file matches the hub canonical.", "spec": "spec/files.json", "hub": true, "scope": "file" },
         { "id": "sections.presence", "family": "sections", "description": "Each section a Markdown file owes is present as a heading.", "spec": "spec/files.json", "hub": true, "scope": "file" },

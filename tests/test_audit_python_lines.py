@@ -106,24 +106,29 @@ class CheckCase(unittest.TestCase):
 
     def test_default_leaf_caller_is_checked_against_its_root_line(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version"})
-        self.assertEqual(len(audit_python_lines.check(run, PUBLISHER)), 1)
+        self.assertEqual(len(audit_python_lines.check_interface_python_versions(run, PUBLISHER)), 1)
         self.assertEqual(run.reads, [".python-version"])
 
     def test_own_build_pypi_hook_is_out_of_scope(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version", audit_python_lines.HOOK})
-        self.assertEqual(audit_python_lines.check(run, PUBLISHER), [])
+        self.assertEqual(audit_python_lines.check_interface_python_versions(run, PUBLISHER), [])
 
     def test_unread_tree_or_other_fidelity_reports_nothing(self) -> None:
         run = self.run_for(set())
         run.tree = None
-        self.assertEqual(audit_python_lines.check(run, PUBLISHER), [])
+        self.assertEqual(audit_python_lines.check_interface_python_versions(run, PUBLISHER), [])
         self.assertEqual(
-            audit_python_lines.check(self.run_for({PUBLISHER}, "presence"), PUBLISHER), []
+            audit_python_lines.check_interface_python_versions(
+                self.run_for({PUBLISHER}, "presence"), PUBLISHER
+            ),
+            [],
         )
 
     def test_audit_registers_the_check(self) -> None:
         [check] = [c for c in audit.registered_checks() if c["id"] == "interface.python-versions"]
-        self.assertIs(audit.check_function(check), audit_python_lines.check)
+        self.assertIs(
+            audit.check_function(check), audit_python_lines.check_interface_python_versions
+        )
 
 
 if __name__ == "__main__":
