@@ -24,7 +24,12 @@ from types import ModuleType
 from unittest import mock
 
 from test_hub_fetch_run import InterruptExitCases
-from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
+from test_pre_commit_hook import (
+    assert_group_ended,
+    end_group,
+    wait_until_started,
+    write_executable,
+)
 from test_signal_guard import ROOT, load
 
 ACTION = ".github/actions/package-consume-nuget/package_consume_nuget.py"
@@ -106,9 +111,7 @@ class SignalMidRunTests(unittest.TestCase):
         bin_dir, temp_root, packages = scratch / "bin", scratch / "tmp", scratch / "packages"
         for each in (bin_dir, temp_root, packages):
             each.mkdir()
-        stub = bin_dir / FIRST_TOOL[relative]
-        stub.write_text(HELD_TOOL, encoding="utf-8")
-        stub.chmod(0o755)
+        write_executable(bin_dir / FIRST_TOOL[relative], HELD_TOOL)
         ready = scratch / "started"
         env = {
             **os.environ,
