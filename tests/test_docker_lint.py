@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from host_capability import requires_python_3_12, requires_symlink
+from test_hub_fetch_run import InterruptExitCases
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -76,8 +77,6 @@ class FakeRunner:
                 return subprocess.CompletedProcess(
                     command, 1, "", "connection reset\n::error::by peer\n"
                 )
-        if command[:3] == ["docker", "image", "inspect"]:
-            return subprocess.CompletedProcess(command, 0, "example@sha256:123\n", "")
         returncode = (
             self.failure
             if self.failure is not None and tuple(command[: len(self.fail_on)]) == self.fail_on
@@ -123,8 +122,6 @@ class DockerLintCase(unittest.TestCase):
         self.assertEqual(0, result)
         self.assertIn("TARGETS markdownlint: 1 file(s)", output)
         self.assertIn("PHASE pull", output)
-        self.assertIn("START inspect markdownlint (timeout 17s)", output)
-        self.assertIn("COMPLETE inspect markdownlint", output)
         self.assertIn("PHASE execution: pulls complete, repository mounts begin", output)
         self.assertIn("START lint markdownlint (1 file(s)) (timeout 17s)", output)
         self.assertIn("COMPLETE lint markdownlint (1 file(s))", output)
@@ -134,7 +131,7 @@ class DockerLintCase(unittest.TestCase):
         self.assertEqual(1, len(runner.sources))
         self.assertNotEqual(self.root, runner.sources[0])
         self.assertIn(docker_lint.docker_mount(runner.sources[0], "/workdir"), run)
-        self.assertIn("example@sha256:123", run)
+        self.assertIn(docker_lint.read_pins(MANIFEST)["markdownlint"], run)
         self.assertEqual("--", run[-2])
         self.assertEqual("README.md", run[-1])
         self.assertTrue(all(timeout == 17 for _, timeout in runner.commands))
@@ -154,6 +151,29 @@ class DockerLintCase(unittest.TestCase):
             ["docker", "pull", "--quiet", pins["shellcheck"]],
         ]
         self.assertEqual(expected, self.pulls(runner))
+
+    def test_each_container_runs_from_the_manifest_s_pin_with_no_lookup(self) -> None:
+        """The pin carries the digest, so no `docker image inspect` stands between pull and run."""
+        self.track("README.md")
+        self.track("tool.sh", "#!/bin/sh\n")
+        self.track("tool.ps1")
+        runner = FakeRunner()
+        result, output = self.invoke({"markdownlint", "shellcheck", "PSScriptAnalyzer"}, runner)
+        self.assertEqual(0, result, output)
+        pins = docker_lint.read_pins(MANIFEST)
+        pulled = [command[-1] for command in self.pulls(runner)]
+        self.assertEqual([pins["markdownlint"], pins["shellcheck"], pins["powershell"]], pulled)
+        runs = [command for command, _ in runner.commands if command[:2] == ["docker", "run"]]
+        self.assertEqual(4, len(runs), runs)
+        ran = [next(argument for argument in run if argument in pulled) for run in runs]
+        self.assertEqual([*pulled, pins["powershell"]], ran)
+        self.assertEqual(
+            [["docker", "pull"]] * 3
+            + [["docker", "run"]] * 2
+            + [["docker", "volume"]]
+            + [["docker", "run"]] * 2,
+            [command[:2] for command, _ in runner.commands],
+        )
 
     def test_the_manifest_pins_every_linter_at_a_version_tag_and_digest(self) -> None:
         """Dependabot compares a version tag, so a moving tag such as latest would never be bumped."""
@@ -639,8 +659,14 @@ class DockerLintCase(unittest.TestCase):
         shellcheck = next(linter for linter in docker_lint.LINTERS if linter.name == "shellcheck")
         self.assertEqual(["run"], docker_lint.tracked_files(self.root, shellcheck))
 
-    def interrupted(self, signum: int) -> tuple[subprocess.CompletedProcess[str], Path]:
-        """Run the real entry point with a container that hangs, then signal it mid-run."""
+    def interrupted(
+        self, signum: int, dead_stderr: bool = False
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
+        """Run the real entry point with a container that hangs, then signal it mid-run.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned stderr is empty.
+        """
         self.track("README.md")
         driver = (
             "import signal, subprocess, sys, time\n"
@@ -650,25 +676,29 @@ class DockerLintCase(unittest.TestCase):
             "    if command[:2] == ['docker', 'run']:\n"
             "        print(next(a for a in command if a.startswith('type=bind')), flush=True)\n"
             "        time.sleep(30)\n"
-            "    out = 'example@sha256:123\\n' if command[:3] == ['docker', 'image', 'inspect'] else ''\n"
-            "    return subprocess.CompletedProcess(command, 0, out, '')\n"
+            "    return subprocess.CompletedProcess(command, 0, '', '')\n"
             "real = docker_lint.lint\n"
             "docker_lint.lint = lambda root, timeout, selected: real(root, timeout, selected, hang)\n"
             f"sys.argv = ['docker_lint.py', '--root', {str(self.root)!r}, '--linter', 'markdownlint']\n"
             "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
-            "status = docker_lint.main()\n"
+            "status = docker_lint.run()\n"
             "if isinstance(status, signal.Signals):\n"
             "    docker_lint.reraise(status)\n"
             "sys.exit(status)\n"
         )
-        process = subprocess.Popen(
-            [sys.executable, "-c", driver],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", driver],
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
         try:
             assert process.stdout is not None
             mount = ""
@@ -680,13 +710,19 @@ class DockerLintCase(unittest.TestCase):
             assert source is not None
             snapshot = Path(source.group(1))
             self.assertTrue(snapshot.is_dir())
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
             process.send_signal(signum)
             out, err = process.communicate(timeout=20)
         finally:
+            if reader != -1:
+                os.close(reader)
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return subprocess.CompletedProcess(process.args, process.returncode, out, err), snapshot
+        completed = subprocess.CompletedProcess(process.args, process.returncode, out, err or "")
+        return completed, snapshot
 
     @unittest.skipIf(
         sys.platform == "win32", "Windows cannot deliver SIGINT or SIGTERM to a script"
@@ -705,6 +741,21 @@ class DockerLintCase(unittest.TestCase):
                 parent = docker_lint.snapshot_parent(self.root)
                 self.assertEqual([], sorted(parent.glob(f"{docker_lint.SNAPSHOT_PREFIX}*")))
 
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows cannot deliver SIGINT or SIGTERM to a script"
+    )
+    def test_a_dead_stderr_pipe_still_removes_the_snapshot_and_dies_by_the_signal(self) -> None:
+        """`script 2>&1 | tee` ends `tee` with the script, so the interrupt line meets a dead pipe.
+
+        The write was once unsuppressed, so it raised before the signal was re-sent.
+        The script then exited 120 rather than dying by the signal.
+        """
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                result, snapshot = self.interrupted(signum, dead_stderr=True)
+                self.assertEqual(-signum, result.returncode)
+                self.assertFalse(snapshot.exists())
+
     def test_a_later_signal_is_passed_over(self) -> None:
         received: list[int] = []
         with mock.patch.object(docker_lint, "received", received):
@@ -719,12 +770,12 @@ class DockerLintCase(unittest.TestCase):
                 signum = getattr(signal, name)
                 self.addCleanup(signal.signal, signum, signal.getsignal(signum))
 
-    def test_main_registers_one_handler_for_every_signal(self) -> None:
+    def test_run_registers_one_handler_for_every_signal(self) -> None:
         """Closing a VS Code task's terminal sends SIGHUP, which would otherwise kill at once."""
         self.restore_handlers()
         signal.signal(signal.SIGINT, signal.default_int_handler)
         with mock.patch.object(docker_lint, "lint", return_value=0) as lint:
-            self.assertEqual(0, docker_lint.main(["--root", str(self.root)]))
+            self.assertEqual(0, docker_lint.run(["--root", str(self.root)]))
         lint.assert_called_once()
         self.assertIs(docker_lint.on_signal, signal.getsignal(signal.SIGTERM))
         self.assertIs(docker_lint.on_signal, signal.getsignal(signal.SIGINT))
@@ -735,7 +786,7 @@ class DockerLintCase(unittest.TestCase):
         self.restore_handlers()
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         with mock.patch.object(docker_lint, "lint", return_value=0):
-            self.assertEqual(0, docker_lint.main(["--root", str(self.root)]))
+            self.assertEqual(0, docker_lint.run(["--root", str(self.root)]))
         self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
 
     def ended_run(self, body: str = "4242\n") -> tuple[Path, Path]:
@@ -933,6 +984,23 @@ class DockerLintCase(unittest.TestCase):
             ),
         ):
             docker_lint.run_command(command, 90)
+
+
+class InterruptExitTests(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for each signal."""
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):
+                signum = getattr(signal, name)
+                self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        docker_lint.received.clear()
+        self.addCleanup(docker_lint.received.clear)
+        self.module = docker_lint
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class StandaloneTests(unittest.TestCase):
