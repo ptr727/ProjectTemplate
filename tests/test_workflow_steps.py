@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from host_capability import bash_or_skip
+from test_release_guards import run_step_script
 from workflow_steps import job_texts, step_script, step_script_text, yaml_step, yaml_value
 
 REPO = Path(__file__).resolve().parent.parent
@@ -297,44 +298,37 @@ class SubmoduleInputCase(unittest.TestCase):
                     submodule_violations(mutated),
                 )
 
-    def run_check(self, submodules: str, token_set: str) -> subprocess.CompletedProcess[str]:
+    def run_check(self, submodules: str, token_set: str) -> tuple[int, str, str]:
+        """The step's exit status, its stdout where its workflow commands go, and its stderr."""
         script = step_script_text(job_texts(self.text)["validate"], SUBMODULE_CHECK_STEP)
         workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        step = workspace / "step.sh"
-        step.write_text(script + "\n", encoding="utf-8", newline="\n")
-        return subprocess.run(
-            [bash_or_skip(), str(step)],
-            env={**os.environ, "SUBMODULES": submodules, "TOKEN_SET": token_set},
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=60,
-        )
+        env = {"SUBMODULES": submodules, "TOKEN_SET": token_set}
+        returncode, stdout, stderr, _ = run_step_script(script, workspace, env)
+        return returncode, stdout, stderr
 
     def test_passing_neither_input_passes_silently(self) -> None:
-        result = self.run_check("", "false")
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual("", result.stdout)
+        returncode, stdout, stderr = self.run_check("", "false")
+        self.assertEqual(0, returncode, stdout + stderr)
+        self.assertEqual("", stdout)
 
     def test_each_accepted_value_passes(self) -> None:
         for submodules, token_set in (("true", "false"), ("true", "true"), ("recursive", "true")):
             with self.subTest(submodules=submodules, token_set=token_set):
-                result = self.run_check(submodules, token_set)
-                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                returncode, stdout, stderr = self.run_check(submodules, token_set)
+                self.assertEqual(0, returncode, stdout + stderr)
 
     def test_an_unrecognized_value_fails_without_echoing_it(self) -> None:
         for value in ("yes", "TRUE", "::warning::x"):
             with self.subTest(value=value):
-                result = self.run_check(value, "false")
-                self.assertEqual(1, result.returncode)
-                self.assertIn("::error::The submodules input takes true, recursive", result.stdout)
-                self.assertNotIn(value, result.stdout)
+                returncode, stdout, _ = self.run_check(value, "false")
+                self.assertEqual(1, returncode)
+                self.assertIn("::error::The submodules input takes true, recursive", stdout)
+                self.assertNotIn(value, stdout)
 
     def test_a_token_with_no_submodules_value_fails(self) -> None:
-        result = self.run_check("", "true")
-        self.assertEqual(1, result.returncode)
-        self.assertIn("::error::The SUBMODULES_TOKEN secret is passed", result.stdout)
+        returncode, stdout, _ = self.run_check("", "true")
+        self.assertEqual(1, returncode)
+        self.assertIn("::error::The SUBMODULES_TOKEN secret is passed", stdout)
 
 
 class PromotionHistoryCase(unittest.TestCase):
