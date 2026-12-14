@@ -3123,6 +3123,7 @@ def dotnet_apply_harness(
             ),
         ),
         ("$SELECTED = @('example')", "$SELECTED = @('dotnet')"),
+        ('Write-Host "EXIT $code"', "Write-Host \"CHANGED $($CHANGED -join '|')\""),
         (
             "$WITH_OPTIONAL = $false",
             f"$WITH_OPTIONAL = ${'true' if optional else 'false'}\n$WANT_TOOLS = @({names})",
@@ -3147,14 +3148,27 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         mode: str = "upgrade",
         status: str = "outdated",
         missing: tuple[str, ...] = (),
+        prefixes: tuple[str, ...] = ("INSTALL", "UPGRADE"),
     ) -> list[str]:
         result = run_pwsh_harness(
             dotnet_apply_harness(optional, want, status, missing), {"mode": mode, "holders": []}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        return [
-            line for line in result.stdout.splitlines() if line.startswith(("INSTALL", "UPGRADE"))
-        ]
+        return [line for line in result.stdout.splitlines() if line.startswith(prefixes)]
+
+    def test_a_dotnet_left_alone_records_the_older_major_it_installed(self) -> None:
+        """The summary names the optional install, so it never reads as nothing changed."""
+        self.assertEqual(
+            self.winget_calls(
+                True,
+                ["dotnet"],
+                "install",
+                "current",
+                missing=("Microsoft.DotNet.SDK.9",),
+                prefixes=("CHANGED",),
+            ),
+            ["CHANGED Microsoft.DotNet.SDK.9 - -> -"],
+        )
 
     def test_optional_with_dotnet_named_installs_the_older_major(self) -> None:
         self.assertEqual(

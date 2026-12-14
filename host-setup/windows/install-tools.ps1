@@ -1862,6 +1862,14 @@ function Invoke-ToolApply {
         }
     }
 
+    if ($leaveTool) {
+        foreach ($package in $packages) {
+            $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
+            $script:CHANGED += "$package - -> $(if ($now) { $now } else { '-' })"
+        }
+        return
+    }
+
     $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $target)
     if ($now -ne $state.Installed) {
         $before = if ($state.Installed) { $state.Installed } else { '-' }
