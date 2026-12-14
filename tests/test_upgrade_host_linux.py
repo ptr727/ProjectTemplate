@@ -38,6 +38,10 @@ for attempt in ${!fail_var:-}; do
 done
 """
 
+COMMON_OPTIONS = " -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+ROUTINE_UPDATE = "apt-get update"
+STRICT_UPDATE = "apt-get update -o APT::Update::Error-Mode=any"
+
 RECORDING_STUB = """#!/bin/bash
 printf '%s %s\\n' "$(basename "$0")" "$*" >>"$STUB_LOG"
 """
@@ -110,6 +114,14 @@ class TestPackageUpgradeRetry(unittest.TestCase):
             return []
         return self.log.read_text(encoding="utf-8").splitlines()
 
+    def update_calls(self) -> list[str]:
+        """Each `apt-get update` call, with its options and without the options every call carries."""
+        return [
+            line.removesuffix(COMMON_OPTIONS)
+            for line in self.full_calls()
+            if line.split()[:2] == ["apt-get", "update"]
+        ]
+
     def assert_retried_call_kept_its_arguments(self, subcommand: str, expected: str) -> None:
         lines = [line for line in self.full_calls() if line.split()[:2] == ["apt-get", subcommand]]
         self.assertEqual(lines, [expected, expected])
@@ -131,6 +143,7 @@ class TestPackageUpgradeRetry(unittest.TestCase):
             ],
         )
         self.assertIn("a mirror still syncing is the usual cause", result.stderr)
+        self.assertEqual(self.update_calls(), [ROUTINE_UPDATE, STRICT_UPDATE])
         self.assert_retried_call_kept_its_arguments(
             "full-upgrade",
             "apt-get full-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold",
@@ -193,6 +206,7 @@ class TestPackageUpgradeRetry(unittest.TestCase):
                 "apt-get autoclean",
             ],
         )
+        self.assertEqual(self.update_calls(), [ROUTINE_UPDATE, STRICT_UPDATE])
         self.assert_retried_call_kept_its_arguments(
             "install",
             "apt-get install -f -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold",
@@ -215,12 +229,30 @@ class TestPackageUpgradeRetry(unittest.TestCase):
                 'apt_get() { run_root apt-get "$@" "${APT_OPTS[@]}"; }',
                 'apt_get "$@" || status=$?',
                 'warn "apt-get $* failed (exit $status), a mirror still syncing is the usual cause"',
-                "apt_get update",
+                'apt_get update "${APT_UPDATE_STRICT[@]}"',
                 'apt_get "$@"',
                 "apt_get autoremove --purge",
                 "run_root apt-get autoclean",
                 "apt_get autoremove --purge",
                 "run_root apt-get autoclean",
+            ],
+        )
+
+    def test_only_the_release_upgrade_s_list_read_and_a_retry_s_own_fail_on_a_network_error(
+        self,
+    ) -> None:
+        """A routine list read keeps apt's default mode, since one unreachable third party source must not abort an upgrade."""
+        lines = [
+            line.strip()
+            for line in UPGRADER.read_text(encoding="utf-8").splitlines()
+            if line.strip().startswith("apt_retry update")
+        ]
+        self.assertEqual(
+            lines,
+            [
+                "apt_retry update",
+                "apt_retry update",
+                'apt_retry update "${APT_UPDATE_STRICT[@]}"',
             ],
         )
 
