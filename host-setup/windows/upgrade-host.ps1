@@ -1925,13 +1925,9 @@ function Save-RelinkRecord {
     $path = Get-RelinkRecordPath
     $sorted = [ordered]@{}
     foreach ($id in ($Record.Keys | Sort-Object)) { $sorted[$id] = $Record[$id] }
-    try {
-        $directory = Split-Path -Parent $path
-        if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
-        $sorted | ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
-    } catch {
-        warn "The re-link record at $path could not be written, so the next run reinstalls these packages again: $($_.Exception.Message)"
-    }
+    $directory = Split-Path -Parent $path
+    if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
+    $sorted | ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
 }
 
 # A recorded package is due again once its installed version differs from the one recorded, so a new version gets one attempt.
