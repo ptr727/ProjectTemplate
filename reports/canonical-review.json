@@ -1,5 +1,5 @@
 {
-  "note": "What full-content reviews of hub canonical content have covered, one entry per unit, holding the most recent pass. Written by scripts/canonical_review.py record, never by hand, and git keeps the history. A unit is covered while its digest here matches the content's, so an edit to the unit retires the pass. See ptr727/ProjectTemplate#1138 for why the record exists.",
+  "note": "What full-content reviews of hub canonical content have covered, one entry per unit, holding the most recent pass. Written by scripts/canonical_review.py record and prune, never by hand, and git keeps the history. A unit is covered while its digest here matches the content's, so an edit to the unit retires the pass. See ptr727/ProjectTemplate#1138 for why the record exists.",
   "passes": [
     {
       "unit": ".agents/skills/agent-conduct/SKILL.md > (preamble)",
@@ -912,14 +912,6 @@
       "findings": null,
       "hubCommit": "88053791e5c76fbc4dc753ad3f21d3c3e6c80fcf",
       "stamp": "2026-09-06T23:17:28Z"
-    },
-    {
-      "unit": "AUDIT.md > 6. Validate Settings, Rulesets, and Secrets",
-      "digest": "sha256:197ccf284f47831e61449a714e0172a5f81dbcb3c997dc4d1c2becdaa76569fd",
-      "reviewer": "agent-skill",
-      "findings": 3,
-      "hubCommit": "bf3b62954276a3a7a95a158c4565208076fb4767",
-      "stamp": "2026-09-14T16:48:42Z"
     },
     {
       "unit": "CODESTYLE.md > .NET",
