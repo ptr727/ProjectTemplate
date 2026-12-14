@@ -2661,7 +2661,7 @@ class TestPowerShellHelper(unittest.TestCase):
             interactive=True,
             stop_key=True,
         )
-        self.assertIn("Press Y", result["shown"])
+        self.assertIn("Press Y to stop the processes listed above now", result["shown"])
         self.assertEqual(result["stopped"], [41])
         self.assertIn("Stopped pwsh 41 at the operator's request", result["state"]["steps"])
         self.assertEqual(result["state"]["outcome"], "moved", result["state"])
@@ -2695,6 +2695,7 @@ class TestPowerShellHelper(unittest.TestCase):
         )
         self.assertEqual(result["stopped"], [])
         self.assertNotIn("Press Y", result["shown"])
+        self.assertNotIn("could not be confirmed", result["shown"])
         self.assertIn("Close them, and the helper waits until", result["shown"])
 
     def test_y_stops_only_a_process_whose_start_time_was_read(self) -> None:

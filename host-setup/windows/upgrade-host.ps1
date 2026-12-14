@@ -1288,9 +1288,8 @@ function Show-PwshBlocker {
     Write-Host 'Let the upgrade-host run that started this, and any bootstrap or menu run around it, finish first.'
     Write-Host 'A process with no window, such as one a terminal multiplexer or an editor keeps, ends only when the program that started it ends or the process is stopped.'
     $until = $Deadline.ToString('HH:mm')
-    $stoppable = @($Blocker | Where-Object { $_.Started }).Count
-    if ($Offer -and $stoppable -gt 0) {
-        $which = if ($stoppable -eq $Blocker.Count) { 'the processes listed above' } else { 'the processes listed above that show a start time' }
+    if ($Offer) {
+        $which = if (@($Blocker | Where-Object { $_.Started }).Count -eq $Blocker.Count) { 'the processes listed above' } else { 'the processes listed above that show a start time' }
         Write-Host "Press Y to stop $which now, which loses anything unsaved in them. Otherwise close them yourself, and the helper waits until $until."
     } else {
         Write-Host "Close them, and the helper waits until $until."
