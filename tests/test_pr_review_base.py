@@ -48,8 +48,7 @@ class TestMoved(unittest.TestCase):
         self.assertTrue(line.startswith(f"note: {base.MOVED} develop moved from "), line)
         self.assertIn(f"from {RAN[:12]} to {NOW[:12]}", line)
         self.assertIn(f"`git log --oneline {RAN[:12]}..{NOW[:12]}`", line)
-        self.assertIn("one pull request at a time", line)
-        self.assertIn("decides no exit code", line)
+        self.assertIn("decides no exit code and holds no merge", line)
 
     def test_a_target_that_did_not_move_prints_nothing(self) -> None:
         self.assertIsNone(base.moved(targeted(RAN, RAN)))

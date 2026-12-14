@@ -13,8 +13,8 @@ failing, with no conflict to warn of it. The merge state reads clean throughout,
 fleet's rulesets do not require a branch to be up to date with its target.
 
 The line is an advisory. It decides no exit code and holds no merge. What answers it is the
-driving skills' rule that merges into one branch go one at a time. The next pull request's
-`status` is read again after each merge, which puts the line in front of whoever merges next. A
+driving skills' rule that merges into one branch go one at a time. A pull request's `status` is
+read again immediately before its merge, which puts the line in front of whoever merges it. A
 push to the head clears it, since the push moves `baseRefOid` to the target's head at that time.
 """
 
@@ -50,9 +50,8 @@ def moved_line(pr: dict) -> str:
     return (
         f"note: {MOVED} {branch} moved from {ran} to {now} after this head's checks ran, so no "
         "check ran this change beside what merged in between, and a change there can break it "
-        f"with no file conflict. `git log --oneline {ran}..{now}` lists what merged. Merge into "
-        "one branch one pull request at a time, reading the next one's `status` again after each "
-        "merge. This note decides no exit code"
+        f"with no file conflict. `git log --oneline {ran}..{now}` lists what merged. This note "
+        "decides no exit code and holds no merge"
     )
 
 
