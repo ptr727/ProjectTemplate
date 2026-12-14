@@ -150,4 +150,7 @@ entry-point workflow and matrix only the branches that ship the version (a CI-on
 state file, as the `scheduled-upstream-pin` publishing model requires, a `main` pin bump is that
 publish. Otherwise it waits for the next scheduled or dispatched publish. A tracker whose bump needs a human decision instead of auto-merge sets
 `auto-merge: false`. That prefixes the head so no merge-bot rule matches it. An example is a
-tracker that snapshots a package list to review rather than a version to adopt outright.
+tracker that snapshots a package list to review rather than a version to adopt outright. A second
+tracker in a repository already running one passes its own `state-file` and a `hook-input` value
+the shared `resolve-upstream` hook branches on. `docs/reusable-workflows.md` "Adopting the
+Type-Specific Tasks" in the hub gives the full shape.
