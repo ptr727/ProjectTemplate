@@ -3622,6 +3622,112 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
         )
 
 
+POWERSHELL_RESOLVE_PWSH_HARNESS = r"""
+param([string]$Script)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+$definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-Pwsh' }, $true)
+. ([scriptblock]::Create($definition.Extent.Text))
+# Each variable the function reads is set here, after start-up, rather than handed down in the environment.
+# Windows sets ProgramFiles afresh for every process it starts, and pwsh 7 puts its own folder on Path as it starts.
+# Windows PowerShell 5.1, which runs this function for real, does neither to Path.
+$env:PATH = $env:FIXTURE_PATH
+$env:ProgramFiles = $env:FIXTURE_PROGRAM_FILES
+Remove-Item -LiteralPath 'Env:ProgramFiles(x86)' -ErrorAction SilentlyContinue
+if ($env:FIXTURE_LOCAL) { $env:LOCALAPPDATA = $env:FIXTURE_LOCAL } else { Remove-Item -LiteralPath Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+$found = Resolve-Pwsh
+if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellResolvePwsh(unittest.TestCase):
+    """`Resolve-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function against a scratch host.
+
+    The harness sets Path to only an empty directory, so `Get-Command pwsh` finds nothing. Every case
+    therefore reads the fallback candidates. An empty file stands in for the MSIX build's alias, and
+    `Test-Path` sees it just as it sees the real reparse point.
+    """
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.empty_path = self.work / "path"
+        self.empty_path.mkdir()
+        self.program_files = self.work / "program-files"
+        self.program_files.mkdir()
+        self.local = self.work / "local"
+        self.alias = self.local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+        self.harness = self.work / "harness.ps1"
+        self.harness.write_text(POWERSHELL_RESOLVE_PWSH_HARNESS, encoding="utf-8")
+
+    def resolve(self, script: Path, local: Path | None) -> str:
+        """The harness's one line of output for `script`, with LOCALAPPDATA at `local` or unset where it is None."""
+        result = subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(self.harness),
+                "-Script",
+                str(script),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            env={
+                **os.environ,
+                "FIXTURE_PATH": str(self.empty_path),
+                "FIXTURE_PROGRAM_FILES": str(self.program_files),
+                "FIXTURE_LOCAL": "" if local is None else str(local),
+            },
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def assert_found(self, output: str, expected: Path) -> None:
+        """Compares the found path with separators made alike, since pwsh off Windows keeps the backslashes it joined."""
+        self.assertTrue(output.startswith("FOUND="), output)
+        self.assertEqual(output.removeprefix("FOUND=").replace("\\", "/"), expected.as_posix())
+
+    def make_alias(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        self.alias.write_bytes(b"")
+
+    def test_the_msix_alias_is_found_when_the_path_omits_it(self) -> None:
+        self.make_alias()
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script, self.local), self.alias)
+
+    def test_a_program_files_install_is_still_found_before_the_alias(self) -> None:
+        self.make_alias()
+        installed = self.program_files / "PowerShell" / "7" / "pwsh.exe"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"")
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script, self.local), installed)
+
+    def test_an_alias_folder_without_pwsh_finds_nothing(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(self.resolve(script, self.local), "NONE")
+
+    def test_an_unset_local_app_data_finds_nothing_rather_than_failing(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(self.resolve(script, None), "NONE")
+
+
 class TestHarness(unittest.TestCase):
     def test_this_module_collects_a_plausible_number_of_cases(self) -> None:
         """A module whose cases fail to load still reports OK, which is a pass proving nothing."""
