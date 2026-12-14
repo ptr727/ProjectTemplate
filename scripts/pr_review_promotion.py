@@ -174,14 +174,13 @@ def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
 
 
 def read_on(dev: dict, path: str) -> bool:
-    """Whether a develop pull request's merged head is attested, or a round there tables `path` clean.
-
-    Clean is a round whose table names `path` and which names no finding at all, inline or listed."""
+    """Whether `dev`'s merged head is attested, or a round there tables `path` and names no finding."""
     return rounds.attested(dev) or (
         not rounds.partial_on_record(dev)
         and any(
             any(adapter.row_names(e, path) for e in found.table or ())
-            and not (found.listed or found.open or (n.get("comments") or {}).get("totalCount"))
+            and not (found.listed or (n.get("comments") or {}).get("totalCount"))
+            and all(v == 0 for v in found.counts.values())
             for n, found in ((n, rounds.reading(n)) for n in rounds.head_reviews(dev))
         )
     )

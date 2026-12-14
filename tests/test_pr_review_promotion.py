@@ -457,6 +457,14 @@ class TestOmittedReads(fixtures.GqlCase):
         pr, follow = self.two({12: develop({**tabled(["b.py"]), "comments": {"totalCount": 1}})})
         self.assertIn("coverage=none ", self.status(pr, follow))
 
+    def test_a_round_with_only_a_suppressed_finding_reads_none(self) -> None:
+        body = fixtures.summarized(["b.py"], covers="") + (
+            "\n<details>\n<summary>Comments suppressed due to low confidence (1)</summary>\n\n"
+            "One nit.\n</details>\n"
+        )
+        pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
     def test_a_newer_head_table_naming_nothing_leaves_every_file_out(self) -> None:
         pr, follow = self.two({11: develop(), 12: develop(comments=(attesting(),))})
         empty = fixtures.summarized([], covers="")
