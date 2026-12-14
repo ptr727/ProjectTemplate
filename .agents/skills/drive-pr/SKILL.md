@@ -127,7 +127,15 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    promotion in step 6. `wait` sends each request the repository's review policy asks for, so
    the drive never asks whether a reviewer starts on its own.
 4. Run this step's merge and post-merge `cleanup` only on the go-ahead "What Invoking This Skill
-   Authorizes" states. Merge the feature PR into
+   Authorizes" states. Before the merge, read whether a develop -> main promotion is open, with
+   `gh pr list --repo "<owner>/<repo>" --base main --head develop --state open --json number --jq '.[].number'`.
+   The merge moves such a promotion's head, which restarts its review and makes a ready report
+   on it stale. Where one is open and another session drives it, tell that session before merging,
+   where this seat can send it a message. Then wait for its answer, and merge on an answer of merge
+   now. A hold, or no answer within the wait's own bound, ends the drive at the ready feature PR.
+   Report it as held behind that promotion, naming its number. Where no session driving it can be
+   reached, merge, and say in the merge report that the promotion's head moved, naming its number.
+   Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
    primary clone. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. Spell every `scripts/pr_review.py` call this skill prints as `pr-review-conduct`
