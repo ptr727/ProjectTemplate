@@ -3092,9 +3092,15 @@ Write-Host "EXIT $code"
 """
 
 
-def dotnet_apply_harness(optional: bool, want: list[str]) -> str:
-    """`HELD_BACK_HARNESS` applying an outdated dotnet whose optional set is one older major."""
+def dotnet_apply_harness(
+    optional: bool, want: list[str], status: str = "outdated", missing: tuple[str, ...] = ()
+) -> str:
+    """`HELD_BACK_HARNESS` applying a dotnet at `status` whose optional set is one older major.
+
+    winget lists every package as installed but the ids in `missing`.
+    """
     names = ", ".join(f"'{name}'" for name in want)
+    absent = ", ".join(f"'{name}'" for name in missing)
     harness = HELD_BACK_HARNESS
     for old, new in (
         (
@@ -3107,6 +3113,14 @@ def dotnet_apply_harness(optional: bool, want: list[str]) -> str:
         (
             "@{ Package = 'Example.Cli'; Installed",
             "@{ Package = 'Microsoft.DotNet.SDK.10'; Installed",
+        ),
+        ("Status = 'outdated' }", f"Status = '{status}' }}"),
+        (
+            "function Get-WingetInstalled { param([string]$Id) return '1.1' }",
+            (
+                "function Get-WingetInstalled { param([string]$Id)"
+                f" if (@({absent}) -contains $Id) {{ return , @() }} return , @('1.1') }}"
+            ),
         ),
         ("$SELECTED = @('example')", "$SELECTED = @('dotnet')"),
         (
@@ -3126,9 +3140,16 @@ def dotnet_apply_harness(optional: bool, want: list[str]) -> str:
 class TestWindowsDotnetOptionalSet(unittest.TestCase):
     """The older dotnet majors join an apply only under -Optional with dotnet named, as on Linux."""
 
-    def winget_calls(self, optional: bool, want: list[str]) -> list[str]:
+    def winget_calls(
+        self,
+        optional: bool,
+        want: list[str],
+        mode: str = "upgrade",
+        status: str = "outdated",
+        missing: tuple[str, ...] = (),
+    ) -> list[str]:
         result = run_pwsh_harness(
-            dotnet_apply_harness(optional, want), {"mode": "upgrade", "holders": []}
+            dotnet_apply_harness(optional, want, status, missing), {"mode": mode, "holders": []}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return [
@@ -3147,6 +3168,26 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
                 self.assertEqual(
                     self.winget_calls(optional, want), ["UPGRADE Microsoft.DotNet.SDK.10"]
                 )
+
+    def test_a_dotnet_left_alone_still_gets_a_missing_older_major(self) -> None:
+        """A current dotnet, or an outdated one under -Install, still takes the optional set it lacks."""
+        for mode, status in (
+            ("install", "current"),
+            ("upgrade", "current"),
+            ("install", "outdated"),
+        ):
+            with self.subTest(mode=mode, status=status):
+                self.assertEqual(
+                    self.winget_calls(
+                        True, ["dotnet"], mode, status, missing=("Microsoft.DotNet.SDK.9",)
+                    ),
+                    ["INSTALL Microsoft.DotNet.SDK.9"],
+                )
+
+    def test_a_dotnet_left_alone_with_its_older_major_installed_runs_nothing(self) -> None:
+        for optional, want in ((True, ["dotnet"]), (True, []), (False, ["dotnet"])):
+            with self.subTest(optional=optional, want=want):
+                self.assertEqual(self.winget_calls(optional, want, "install", "current"), [])
 
 
 @unittest.skipUnless(
