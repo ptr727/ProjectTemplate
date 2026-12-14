@@ -87,7 +87,7 @@ def token_findings(
     findings: list[tuple[str, str]] = [
         (
             "PENDING",
-            f"interface: {path} job '{job}' is pending adoption: no job calls the hub task '{task}', and renaming a job does not adopt it",
+            f"interface: {path} job '{job}' is pending adoption: no job calls the hub's copy of '{task}', and renaming a job does not adopt it",
         )
         for job, task in pending.items()
     ]

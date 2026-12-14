@@ -755,7 +755,7 @@ def pending(job: str, task: str) -> tuple[str, str]:
     """The PENDING finding check_interface gives a job in the file `wf` whose hub task no job calls."""
     return (
         "PENDING",
-        f"interface: wf job '{job}' is pending adoption: no job calls the hub task '{task}', and renaming a job does not adopt it",
+        f"interface: wf job '{job}' is pending adoption: no job calls the hub's copy of '{task}', and renaming a job does not adopt it",
     )
 
 
