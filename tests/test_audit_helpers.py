@@ -6460,13 +6460,13 @@ class DependabotPythonCase(unittest.TestCase):
     DEPS = '[project]\nname = "x"\ndependencies = ["requests>=2"]\n'
 
     @staticmethod
-    def declared(*entries: tuple[str, str]) -> dict[str, list[str]]:
+    def declared(*entries: tuple[str, str]) -> Any:
         updates = "".join(f"  - package-ecosystem: {e}\n    directory: '{d}'\n" for e, d in entries)
-        return audit_dependabot.declared_directories(audit.yaml.safe_load(f"updates:\n{updates}"))
+        return audit.yaml.safe_load(f"updates:\n{updates}")
 
     @staticmethod
-    def findings(declared: dict[str, list[str]], files: dict[str, str]) -> list[str]:
-        return [text for _, text in audit_dependabot.python_findings(declared, files, files.get)]
+    def findings(doc: Any, files: dict[str, str], *exempt: list[str]) -> list[str]:
+        return [text for _, text in audit_dependabot.python_findings(doc, files, files.get, exempt)]
 
     def test_a_requirements_file_implies_pip_for_its_directory(self) -> None:
         files = {"requirements-dev.txt": "pytest>=8\n", "README.md": ""}
@@ -6531,13 +6531,12 @@ class DependabotPythonCase(unittest.TestCase):
         doc = audit.yaml.safe_load(
             "updates:\n  - package-ecosystem: pip\n    directories: ['/', '/actions/*']\n"
         )
-        declared = audit_dependabot.declared_directories(doc)
         files = {
             "actions/pins/requirements.txt": "",
             "requirements.txt": "",
             "a/b/requirements.txt": "",
         }
-        got = self.findings(declared, files)
+        got = self.findings(doc, files)
         self.assertEqual(len(got), 1)
         self.assertIn("directory /a/b though a/b/requirements.txt", got[0])
 
@@ -6553,6 +6552,66 @@ class DependabotPythonCase(unittest.TestCase):
                 got = audit_dependabot.python_findings({}, files, files.get)
                 self.assertEqual(len(got), 1)
                 self.assertIn("pyproject.toml could not be read as TOML", got[0][1])
+
+    def test_a_finding_names_the_driftnote_that_would_accept_it(self) -> None:
+        got = self.findings({}, {"tests/requirements.txt": ""})
+        self.assertEqual(len(got), 1)
+        self.assertIn("record a driftNote naming (dependabot.ecosystems) with `/tests`", got[0])
+
+    def test_a_named_directory_is_exempt_and_no_other(self) -> None:
+        files = {"tests/requirements.txt": "", "tools/requirements.txt": ""}
+        for spans in (["/tests"], ["tests"], ["/tests/"]):
+            with self.subTest(spans):
+                got = self.findings({}, files, spans)
+                self.assertEqual(len(got), 1)
+                self.assertIn("directory /tools though tools/requirements.txt", got[0])
+        self.assertEqual(self.findings({}, {"requirements.txt": ""}, ["/"]), [])
+
+    def test_an_exemption_the_check_does_not_report_is_stale(self) -> None:
+        files = {"tests/requirements.txt": ""}
+        for doc, spans, stale in (
+            ({}, ["/tests", "/gone"], "/gone"),
+            (self.declared(("pip", "/tests")), ["/tests"], "/tests"),
+        ):
+            with self.subTest(spans):
+                got = self.findings(doc, files, spans)
+                self.assertEqual(len(got), 1)
+                self.assertIn("exempts 1 directory(ies) this check does not report", got[0])
+                self.assertTrue(got[0].endswith(f"none: {stale}"), got[0])
+
+    @staticmethod
+    def check(notes: list[str], *paths: str) -> list[tuple[str, str]]:
+        """The check over a tree of `paths`, a dependabot.yml declaring none, and a registry entry carrying `notes`."""
+        run = audit.Run({"name": "Widget", "driftNotes": notes}, {}, "o/r", "main", {}, None, None)
+        run.head = {"commit": {"sha": "c0ffee"}}
+        run.blobs = {path: ("b", "100644") for path in paths}
+        empty = {"encoding": "base64", "content": base64.b64encode(b"updates: []\n").decode()}
+
+        def gh(path: str, ok404: bool = False) -> Any:
+            return empty if path.endswith("dependabot.yml?ref=c0ffee") else None
+
+        with mock.patch.object(audit, "gh", gh):
+            return audit.check_dependabot_ecosystems(run)
+
+    def test_a_registry_driftnote_suppresses_its_directory(self) -> None:
+        self.assertEqual(len(self.check([], "tests/requirements.txt")), 1)
+        note = "(dependabot.ecosystems) `/tests` mirrors inline pins, so it takes no entry."
+        self.assertEqual(self.check([note], "tests/requirements.txt"), [])
+        unrelated = self.check(["A `/tests` note naming no check."], "tests/requirements.txt")
+        self.assertEqual(unrelated, self.check([], "tests/requirements.txt"))
+
+    def test_a_driftnote_naming_no_directory_clears_nothing(self) -> None:
+        got = self.check(["(dependabot.ecosystems) by decision."], "tests/requirements.txt")
+        self.assertEqual(len(got), 2)
+        self.assertIn("names no directory as a code span, so it clears nothing", got[0][1])
+        self.assertIn("pip ecosystem not declared for directory /tests", got[1][1])
+
+    def test_the_note_is_a_suppression_on_every_repository(self) -> None:
+        for types in (["docs"], ["python"], []):
+            with self.subTest(types):
+                entry = {"types": types, "driftNotes": ["(dependabot.ecosystems) `/tests`."]}
+                self.assertTrue(audit.is_suppression_id(entry, "dependabot.ecosystems"))
+                self.assertEqual(audit.driftnote_findings(entry, {"types": {}}, 0), [])
 
     def test_the_check_reads_python_manifests_from_the_listed_tree_at_its_head(self) -> None:
         run = audit.Run({"name": "Widget"}, {}, "o/r", "main", {}, None, None)

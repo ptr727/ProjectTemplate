@@ -29,7 +29,10 @@
                     }
                 }
             },
-            "driftNotes": ["Governance hub, which audits its own rules against itself."]
+            "driftNotes": [
+                "Governance hub, which audits its own rules against itself.",
+                "(dependabot.ecosystems) `/tests` takes no pip entry, by the 2026-11-26 decision on #4459. tests/requirements.txt mirrors the exact pins in the scripts' PEP 723 inline blocks, which no Dependabot ecosystem reads, and PinTests in tests/test_backlog_metrics.py fails any bump of it made alone."
+            ]
         },
         {
             "name": "Utilities",
