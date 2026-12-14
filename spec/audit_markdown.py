@@ -1,7 +1,5 @@
 """The audit's Markdown reading and its README checks, read with markdown-it-py."""
 
-import functools
-import importlib.util
 import itertools
 import json
 import pathlib
@@ -15,15 +13,6 @@ import markdown_it
 import validate
 from fidelity_text import extract_section, normalize, section_key, strip_sections
 
-TOC_CORE = (
-    pathlib.Path(__file__).resolve().parents[1]
-    / ".github"
-    / "actions"
-    / "prose-gate"
-    / "markdown_toc.py"
-)
-
-
 VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
 
 WORKSPACE_FRAGMENTS = (
@@ -34,13 +23,9 @@ WORKSPACE_FRAGMENTS = (
 )
 
 
-@functools.cache
 def toc_core():
-    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate."""
-    spec = importlib.util.spec_from_file_location("markdown_toc_core", TOC_CORE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """The action-owned Table of Contents module, as `fidelity_text` loads it, so the audit holds one copy."""
+    return fidelity_text.toc_core()
 
 
 def toc_findings(path, text, levels):
