@@ -10,7 +10,9 @@ feature-branch PR, which the SKILL.md summary covers.
 
 From a hub checkout at `main`, create **exactly two rulesets named `develop` and `main`** from the
 hub's `repo-config/*.json` payloads. Use a hub checkout at `develop` instead
-while the repository's registry entry has merged there but not yet reached `main`. Run
+while the repository's registry entry has merged there but not yet reached `main`.
+Fast-forward the checked-out branch with `git pull --ff-only`, since a fetch leaves an existing
+local branch where it was. Run
 `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) from that checkout. The names
 are load-bearing because governance content and workflows reference them. The registry
 `workflowModel` selects the `develop` payload for a registered repository. `apply` refuses a
