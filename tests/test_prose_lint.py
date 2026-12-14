@@ -38,7 +38,7 @@ from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import wait_until_started
-from workflow_steps import step_script, yaml_step, yaml_value
+from workflow_steps import job_texts, step_script, yaml_step, yaml_value
 
 try:
     import resource  # POSIX only, absent on Windows entirely rather than merely restricted
@@ -2864,6 +2864,31 @@ class TestCommentAddedRule(BaitCase):
                 code, output, log, _ = run_comments_label_step(None, payload)
                 self.assertEqual(("0", f"labeled={payload}"), (code, output), log)
                 self.assertIn("could not be read live", log)
+
+    def test_the_lint_job_and_every_caller_here_grant_the_live_read(self) -> None:
+        """A private repository serves the label read only to a token holding this scope.
+
+        The lint job's own `permissions:` narrows the caller's grant, so it declares the scope too.
+        A callee job naming a scope its caller withholds fails at startup, so each caller grants it.
+        """
+        workflow = VALIDATE_TASK_WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(
+            "read", yaml_value(workflow, "jobs", "lint", "permissions", "pull-requests")
+        )
+        callers = []
+        for directory in (
+            VALIDATE_TASK_WORKFLOW.parent,
+            REPO / "catalog" / "snippets" / "workflows",
+        ):
+            for path in sorted(directory.glob("*.yml")):
+                for job, text in job_texts(path.read_text(encoding="utf-8")).items():
+                    if "/validate-task.yml" in (yaml_value(text, job, "uses") or ""):
+                        callers.append(f"{path.relative_to(REPO).as_posix()}:{job}")
+                        with self.subTest(caller=callers[-1]):
+                            self.assertEqual(
+                                "read", yaml_value(text, job, "permissions", "pull-requests")
+                            )
+        self.assertGreaterEqual(len(callers), 5, callers)
 
 
 class TestSentenceSplitRule(BaitCase):
