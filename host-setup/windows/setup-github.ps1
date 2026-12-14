@@ -8,7 +8,7 @@
 # GitHub refuses an authentication key in use on another account, and the signing add follows only an authentication add that took.
 # Logging gh in stays interactive and is never run from here.
 # Where gh cannot register the key, the script stops at each registration and prints the key to paste and where to paste it.
-# That covers no gh login, a login missing the scopes, a key that belongs to another account, and a host identity answering as another account.
+# That covers no gh login, a login missing the scopes, and a host identity answering as another account.
 # The script checks afterwards that the registration took.
 # It reads gh's own key lists where gh listed or added the signing key this run and the host also answers as gh's account.
 # It reads the keys GitHub publishes for the account otherwise.
@@ -133,9 +133,9 @@ account, and the signing key is added only after the authentication key took. Lo
 never run for you, and
 gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key adds the scopes. Where gh
 cannot register the key, -Configure stops at each registration and prints what to paste. That
-covers no login, missing scopes, a key on another account, and a host identity answering as an
-account other than gh's, whose warning names both. Each registration is checked, so a run says
-whether it took rather than assuming it.
+covers no login, missing scopes, and a host identity answering as an account other than gh's,
+whose warning names both. Each registration is checked, so a run says whether it took rather
+than assuming it.
 
 Two host settings are reported and never written, because both need administrator and rewriting a
 working host is worse than naming what to change: the ssh-agent service, and the key file's ACL.
@@ -352,7 +352,9 @@ function Resolve-GitHubUser {
 function Test-KeyRegistered {
     param([ValidateSet('auth', 'signing')][string]$Kind)
     $body = Get-KeyBody
-    if (-not $body -or -not $script:GITHUB_USER) { return 'unknown' }
+    if (-not $script:GITHUB_USER) { return 'unknown' }
+    # A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
+    if (-not $body -or $script:GITHUB_USER -like '*/*') { return 'missing' }
     # The comment field is not part of what GitHub publishes, so only the type and the key itself are compared.
     $wanted = (($body -split '\s+') | Select-Object -First 2) -join ' '
     try {

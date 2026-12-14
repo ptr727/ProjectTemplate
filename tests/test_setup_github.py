@@ -744,6 +744,7 @@ ssh() {
 fetch() {
     [[ ${PUBLIC_ERROR:-no} == no ]] || return 1
     case "$1" in
+    https://github.com/*/*.keys | */users/*/*/ssh_signing_keys) return 22 ;;
     *.keys) [[ $PUBLIC_AUTH == no ]] || printf '%s\n' "$PUB" ;;
     */ssh_signing_keys)
         if [[ $PUBLIC_SIGNING == yes ]]; then
@@ -1050,6 +1051,23 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertNotIn(AUTH_PASTE, result.stdout)
         self.assertNotIn("registered nowhere", result.stderr)
 
+    def test_a_dry_run_without_a_key_beside_another_identity_says_so_rather_than_unreachable(
+        self,
+    ) -> None:
+        result, _ = self.register(
+            account="", general=ACCOUNT, key=False, dry_run=True, then=REPORTS
+        )
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("nothing to paste", result.stdout)
+        self.assertNotIn("could not be reached", result.stderr)
+
+    def test_a_deploy_key_identity_gets_the_paste_rather_than_unreachable(self) -> None:
+        result, _ = self.register(account="", general=DEPLOY_KEY, then=REPORTS)
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn(AUTH_PASTE, result.stdout)
+        self.assertIn(SIGNING_PASTE, result.stdout)
+        self.assertNotIn("could not be reached", result.stderr)
+
     def test_the_managed_key_s_account_is_preferred_over_the_host_s_identity(self) -> None:
         result, adds = self.register(
             managed=ACCOUNT,
@@ -1148,6 +1166,7 @@ function warn { param([string]$Message) Write-Host "WARNING: $Message" }
 function Invoke-RestMethod {
     param([string]$Uri, [int]$TimeoutSec)
     if ($script:Case.publicError) { throw 'constructed network failure' }
+    if ($Uri -like 'https://github.com/*/*.keys' -or $Uri -like '*/users/*/*/ssh_signing_keys') { throw 'constructed not found' }
     if ($Uri -like '*ssh_signing_keys') {
         # The real cmdlet writes a JSON array as one object, so the stub does too. A function's plain return would enumerate it.
         if ($script:Case.publicSigning) { Write-Output -NoEnumerate @([pscustomobject]@{ key = $script:Case.pub }); return }
@@ -1334,6 +1353,17 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 auth=True,
             ),
             windows_register_case("config-only-host", general=ACCOUNT, reports=True),
+            windows_register_case(
+                "dry-run-no-key-other-identity",
+                account="",
+                general=ACCOUNT,
+                dry_run=True,
+                no_key=True,
+                reports=True,
+            ),
+            windows_register_case(
+                "deploy-key-identity", account="", general=DEPLOY_KEY, reports=True
+            ),
             windows_register_case(
                 "other-identity-published", account="", general=ACCOUNT, public_auth=True, auth=True
             ),
@@ -1606,6 +1636,19 @@ class TestWindowsKeyRegistration(unittest.TestCase):
     def test_a_host_identity_answering_as_the_gh_account_is_registered(self) -> None:
         self.assertEqual(len(self.adds("host-same")), 2)
         self.assertNotIn("ssh identity answers as", self.output("host-same"))
+
+    def test_a_dry_run_without_a_key_beside_another_identity_says_so_rather_than_unreachable(
+        self,
+    ) -> None:
+        output = self.output("dry-run-no-key-other-identity")
+        self.assertIn("nothing to paste", output)
+        self.assertNotIn("could not be reached", output)
+
+    def test_a_deploy_key_identity_gets_the_paste_rather_than_unreachable(self) -> None:
+        output = self.output("deploy-key-identity")
+        self.assertIn(AUTH_PASTE, output)
+        self.assertIn(SIGNING_PASTE, output)
+        self.assertNotIn("could not be reached", output)
 
     def test_the_managed_key_s_account_is_preferred_over_the_host_s_identity(self) -> None:
         self.assertEqual(self.adds("managed-preferred-resolve"), [])

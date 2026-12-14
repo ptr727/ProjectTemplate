@@ -10,7 +10,7 @@
 # GitHub refuses an authentication key in use on another account, and the signing add follows only an authentication add that took.
 # Logging gh in stays interactive and is never run from here.
 # Where gh cannot register the key, the script stops at each registration and prints the key to paste and where to paste it.
-# That covers no gh login, a login missing the scopes, a key that belongs to another account, and a host identity answering as another account.
+# That covers no gh login, a login missing the scopes, and a host identity answering as another account.
 # The script checks afterwards that the registration took.
 # It reads gh's own key lists where gh listed or added the signing key this run and the host also answers as gh's account.
 # It reads the keys GitHub publishes for the account otherwise.
@@ -149,9 +149,9 @@ account, and the signing key is added only after the authentication key took. Lo
 never run for you, and
 gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key adds the scopes. Where gh
 cannot register the key, --configure stops at each registration and prints what to paste. That
-covers no login, missing scopes, a key on another account, and a host identity answering as an
-account other than gh's, whose warning names both. Each registration is checked, so a run says
-whether it took rather than assuming it.
+covers no login, missing scopes, and a host identity answering as an account other than gh's,
+whose warning names both. Each registration is checked, so a run says whether it took rather
+than assuming it.
 
 Exit status 64 means an argument was refused, so nothing was changed. No other failure exits 64.
 EOF
@@ -359,6 +359,9 @@ resolve_github_user() {
     return 0
 }
 
+# A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
+published_list_applies() { [[ -f $KEY.pub && $GITHUB_USER != */* ]]; }
+
 # GitHub publishes both key lists for an account.
 # So a registration can be checked from the host without a token and without the browser that made it.
 # Each fetch is captured before it is searched rather than piped into the search.
@@ -369,6 +372,7 @@ resolve_github_user() {
 # A momentary failure to reach GitHub reported as "not registered" sends the reader to register a key that is already there.
 github_auth_key_registered() {
     local body keys
+    published_list_applies || return 1
     body=$(key_body) || return 2
     keys=$(fetch "https://github.com/$GITHUB_USER.keys") || return 2
     grep -qxF "$body" <<<"$keys"
@@ -376,6 +380,7 @@ github_auth_key_registered() {
 
 github_signing_key_registered() {
     local body payload matches keys rc=0
+    published_list_applies || return 1
     body=$(key_body) || return 2
     payload=$(fetch "https://api.github.com/users/$GITHUB_USER/ssh_signing_keys") || return 2
 
