@@ -392,9 +392,11 @@ def drive(
         if result.returncode != 0:
             raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
         output: dict[str, Any] = json.loads(result.stdout)
-        output["record"] = (
-            json.loads(record.read_text(encoding="utf-8-sig")) if record.exists() else None
-        )
+        stored = record.read_text(encoding="utf-8-sig") if record.exists() else None
+        try:
+            output["record"] = None if stored is None else json.loads(stored)
+        except json.JSONDecodeError:
+            output["record"] = stored
     return output
 
 
@@ -1751,6 +1753,18 @@ class TestPackageRelink(unittest.TestCase):
             "which -Packages leaves alone until a new version or until its entry is removed from ",
             text,
         )
+
+    def test_status_warns_once_where_the_record_cannot_be_read(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record="not json",
+        )
+        warned = [
+            line for line in result["lines"] if line.startswith("WARNING: The re-link record at ")
+        ]
+        self.assertEqual(len(warned), 1)
+        self.assertEqual(result["record"], "not json")
 
     def test_status_names_no_reinstall_where_every_unlinked_package_is_recorded(self) -> None:
         result = self.drive(
