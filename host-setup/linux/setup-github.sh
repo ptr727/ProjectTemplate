@@ -324,6 +324,8 @@ greeting_user() {
     printf '%s' "$1" | sed -n 's/^Hi \([^!]*\)!.*/\1/p'
 }
 
+deploy_key_greeting() { [[ $1 == */* ]]; }
+
 # The same question asked of the managed key alone.
 # The ssh client offers the default identity files and an agent's keys besides whatever is named.
 # So a host carrying another account's key authenticates as that account, and every check below would then be asking about the wrong one.
@@ -360,7 +362,7 @@ resolve_github_user() {
 }
 
 # A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
-published_list_applies() { [[ -f $KEY.pub && $GITHUB_USER != */* ]]; }
+published_list_applies() { [[ -f $KEY.pub ]] && ! deploy_key_greeting "$GITHUB_USER"; }
 
 # GitHub publishes both key lists for an account.
 # So a registration can be checked from the host without a token and without the browser that made it.
@@ -513,7 +515,7 @@ gh_registration_allowed() {
     probe_general_user
     general="$GENERAL_USER"
     # A deploy key greets as owner/repository, which names no account, so it is not an identity to compare.
-    [[ $general == */* ]] && general=""
+    deploy_key_greeting "$general" && general=""
     if [[ -n $general && $general != "$account" ]]; then
         warn "gh is logged in as $account, while this host's ssh identity answers as $general, so the key was not registered through gh. Log gh in as the intended account and re-run, or use the paste the checks below print for any registration still missing."
         return 1

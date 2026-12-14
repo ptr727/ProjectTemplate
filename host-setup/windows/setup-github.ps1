@@ -311,6 +311,11 @@ function Get-SshGreeting {
     return (& ssh @options -T 'git@github.com' 2>&1 | Out-String)
 }
 
+function Test-DeployKeyGreeting {
+    param([string]$Greeting)
+    return $Greeting -like '*/*'
+}
+
 function Get-GreetingUser {
     param([string]$Greeting)
     if ($Greeting -match '(?m)^Hi ([^!]+)!') { return $Matches[1] }
@@ -354,7 +359,7 @@ function Test-KeyRegistered {
     $body = Get-KeyBody
     if (-not $script:GITHUB_USER) { return 'unknown' }
     # A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
-    if (-not $body -or $script:GITHUB_USER -like '*/*') { return 'missing' }
+    if (-not $body -or (Test-DeployKeyGreeting $script:GITHUB_USER)) { return 'missing' }
     # The comment field is not part of what GitHub publishes, so only the type and the key itself are compared.
     $wanted = (($body -split '\s+') | Select-Object -First 2) -join ' '
     try {
@@ -704,7 +709,7 @@ function Test-GhRegistrationAllowed {
     # A host with no identity GitHub accepts names no account here, so it is unaffected.
     $general = Get-GeneralUser
     # A deploy key greets as owner/repository, which names no account, so it is not an identity to compare.
-    if ($general -like '*/*') { $general = '' }
+    if (Test-DeployKeyGreeting $general) { $general = '' }
     if ($general -and $general -ne $Account) {
         warn "gh is logged in as $Account, while this host's ssh identity answers as $general, so the key was not registered through gh. Log gh in as the intended account and re-run, or use the paste the checks below print for any registration still missing."
         return $false

@@ -1156,6 +1156,7 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Get-GhAccount",
     "Get-SshGreeting",
     "Get-GreetingUser",
+    "Test-DeployKeyGreeting",
     "Get-GeneralUser",
     "Resolve-GitHubUser",
     "Invoke-GhOnGitHubCom",
