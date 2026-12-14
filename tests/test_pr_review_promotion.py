@@ -353,5 +353,181 @@ class TestDigestReading(fixtures.GqlCase):
         self.assertNotIn("Dependabot", out)
 
 
+OTHER = "e" * 40
+
+
+def attesting(head: str = TIP, base: str = "develop") -> dict:
+    """An owner's attestation of `head` against `base`, as `pr_review.py attest` posts it."""
+    body = f"Attested.\n\n<!-- fleet-local-review: head={head} base={base} findings=0 -->"
+    return {"author": {"login": "m"}, "authorAssociation": "OWNER", "body": body}
+
+
+def develop(*reviews: dict, comments: tuple[dict, ...] = ()) -> dict:
+    """A merged develop pull request as `Q_DEVELOP` reads it, its merged head at `TIP`."""
+    return {
+        "headRefOid": TIP,
+        "baseRefName": "develop",
+        "comments": {"nodes": list(comments)},
+        "reviews": {"pageInfo": {"hasNextPage": False}, "nodes": list(reviews)},
+    }
+
+
+def tabled(paths: list[str], covers: str = "", oid: str = TIP) -> dict:
+    """A Copilot round on `oid` whose file table names `paths`, stating `covers`."""
+    return fixtures.review(oid=oid, body=fixtures.summarized(paths, covers=covers))
+
+
+def routed(commits: dict, pulls: dict[int, dict | BaseException]) -> mock.MagicMock:
+    """A `follow` that pages `commits` for each walk and `pulls[n]` for develop pull request `n`."""
+
+    def follow(query: str, owner: str, repo: str, num: int, *_: object) -> object:
+        if query != promotion.Q_DEVELOP:
+            return iter([commits])
+        if isinstance(found := pulls[num], BaseException):
+            raise found
+        return iter([found])
+
+    return mock.MagicMock(side_effect=follow)
+
+
+def subset(paths: list[str], table: list[str], attest: bool = True) -> dict:
+    """A promotion whose head round's table names `table` of `paths`, attested against main."""
+    return fixtures.into(promotion_pr(paths, table=table), base="main", attest=attest)
+
+
+class TestOmittedReads(fixtures.GqlCase):
+    """A head table naming some changed files, with the rest read on their develop pull requests."""
+
+    def status(self, pr: dict, follow: mock.MagicMock) -> str:
+        self.answer(pr)
+        with (
+            mock.patch.object(pr_review, "follow", follow),
+            mock.patch("sys.stdout", new_callable=fixtures.io.StringIO) as out,
+        ):
+            self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
+        return out.getvalue()
+
+    def two(self, pulls: dict[int, dict | BaseException]) -> tuple[dict, mock.MagicMock]:
+        """`a.py` landed by the first pull request and named in the table, `b.py` by the second."""
+        commits = page(
+            landed(FEATURE, ["a.py"], login="m"), landed(OTHER, ["b.py"], login="m", number=12)
+        )
+        return subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls)
+
+    def test_a_left_out_file_attested_on_its_pull_request_reads_local(self) -> None:
+        pr, follow = self.two({12: develop(comments=(attesting(),))})
+        out = self.status(pr, follow)
+        self.assertIn("coverage=local ", out)
+        self.assertIn("the 1 file(s) it leaves out were read where last changed (#12)", out)
+        self.assertNotIn("Merge Gate item 2 is unmet", out)
+        reads = [c.args[3] for c in follow.call_args_list if c.args[0] == promotion.Q_DEVELOP]
+        self.assertEqual([12], reads)
+
+    def test_a_table_row_on_the_merged_head_reads_local(self) -> None:
+        pr, follow = self.two({12: develop(tabled(["b.py"]))})
+        self.assertIn("coverage=local ", self.status(pr, follow))
+
+    def test_a_row_on_an_earlier_head_of_that_pull_request_reads_none(self) -> None:
+        pr, follow = self.two({12: develop(tabled(["b.py"], oid=OTHER))})
+        out = self.status(pr, follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#12, which last changed b.py, shows no read of it", out)
+
+    def test_an_attestation_of_another_head_or_base_reads_none(self) -> None:
+        for comment in (attesting(head=OTHER), attesting(base="main")):
+            with self.subTest(body=comment["body"]):
+                pr, follow = self.two({12: develop(comments=(comment,))})
+                self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_partial_round_on_that_pull_request_reads_none(self) -> None:
+        partial = tabled(["b.py"], covers="<!-- fleet-review: reviewed=1 changed=2 -->", oid=OTHER)
+        pr, follow = self.two({12: develop(partial, tabled(["b.py"]))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_row_carrying_a_finding_on_the_file_reads_none(self) -> None:
+        body = fixtures.summarized(["b.py"], covers="").replace(
+            "| File | Description |\n| ---- | ----------- |\n| `b.py` | Prose about the change. |",
+            "| File | Review notes |\n|---|---|\n| `b.py` | **[P1]** Guard the empty input. |",
+        )
+        self.assertIn("**[P1]**", body)
+        pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_round_with_an_inline_finding_reads_none(self) -> None:
+        pr, follow = self.two({12: develop({**tabled(["b.py"]), "comments": {"totalCount": 1}})})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_flagging_round_counting_no_finding_reads_none(self) -> None:
+        body = fixtures.overview_v2(
+            open_count="0 open findings", entries=0, covers="", paths=("b.py",)
+        )
+        self.assertEqual("flagging", promotion.rounds.reading({"body": body}).verdict)
+        pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_round_with_only_a_suppressed_finding_reads_none(self) -> None:
+        body = fixtures.summarized(["b.py"], covers="") + (
+            "\n<details>\n<summary>Comments suppressed due to low confidence (1)</summary>\n\n"
+            "One nit.\n</details>\n"
+        )
+        pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_newer_head_table_naming_nothing_leaves_every_file_out(self) -> None:
+        pr, follow = self.two({11: develop(), 12: develop(comments=(attesting(),))})
+        empty = fixtures.summarized([], covers="")
+        pr["reviews"]["nodes"].append(fixtures.review(body=empty, at=fixtures.LATE, rid="PRR_two"))
+        out = self.status(pr, follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#11, which last changed a.py, shows no read of it", out)
+
+    def test_the_last_pull_request_to_change_a_file_decides(self) -> None:
+        commits = page(
+            landed(FEATURE, ["a.py", "b.py"], login="m"),
+            landed(OTHER, ["b.py"], login="m", number=12),
+        )
+        pulls: dict[int, dict | BaseException] = {11: develop(comments=(attesting(),))}
+        pulls[12] = develop()
+        out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#12, which last changed b.py", out)
+
+    def test_a_failed_read_reads_none_and_does_not_end_the_run(self) -> None:
+        pr, follow = self.two({12: SystemExit("GraphQL request failed")})
+        out = self.status(pr, follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#12, which last changed b.py, could not be read", out)
+
+    def test_an_unattested_promotion_reads_none_and_reads_no_pull_request(self) -> None:
+        commits = page(
+            landed(FEATURE, ["a.py"], login="m"), landed(OTHER, ["b.py"], login="m", number=12)
+        )
+        follow = routed(commits, {12: develop(comments=(attesting(),))})
+        pr = subset(["a.py", "b.py"], ["a.py"], attest=False)
+        self.assertIn("coverage=none ", self.status(pr, follow))
+        self.assertNotIn(promotion.Q_DEVELOP, walks(follow))
+
+    def test_a_table_naming_an_unchanged_path_reads_none_and_reads_no_pull_request(self) -> None:
+        commits = page(
+            landed(FEATURE, ["a.py"], login="m"), landed(OTHER, ["b.py"], login="m", number=12)
+        )
+        follow = routed(commits, {12: develop(comments=(attesting(),))})
+        pr = subset(["a.py", "b.py"], ["a.py", "c.py"])
+        self.assertIn("coverage=none ", self.status(pr, follow))
+        self.assertNotIn(promotion.Q_DEVELOP, walks(follow))
+
+    def test_a_green_bump_beside_a_left_out_file_reads_local_with_its_note(self) -> None:
+        commits = page(
+            landed(BUMP, ["uv.lock"]),
+            landed(FEATURE, ["a.py"], login="m", number=12),
+            landed(OTHER, ["b.py"], login="m", number=13),
+        )
+        follow = routed(commits, {13: develop(comments=(attesting(),))})
+        out = self.status(subset(["a.py", "b.py", "uv.lock"], ["a.py"]), follow)
+        self.assertIn("coverage=local ", out)
+        self.assertIn("with 1 changed only by green Dependabot bumps (#11) left out, and", out)
+        self.assertIn("the 1 file(s) it leaves out were read where last changed (#13)", out)
+
+
 if __name__ == "__main__":
     unittest.main()
