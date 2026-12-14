@@ -986,6 +986,15 @@ class TestLinuxKeyRegistration(unittest.TestCase):
                 self.assertNotIn(AUTH_PASTE, result.stdout)
                 self.assertNotIn(SIGNING_PASTE, result.stdout)
 
+    def test_a_configured_host_answering_as_another_identity_gets_no_authentication_paste(
+        self,
+    ) -> None:
+        result, adds = self.register(registered="auth signing", general=SECOND, then=REPORTS)
+        self.assertEqual(adds, [])
+        self.assertIn("rc=0", result.stdout)
+        self.assertNotIn(HOST_MISMATCH, result.stderr)
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+
     def test_a_listing_without_the_signing_scope_asks_the_public_list(self) -> None:
         result, adds = self.register(
             registered="auth signing", hide_signing=True, public_signing=True
@@ -1415,6 +1424,12 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 reports=True,
             ),
             windows_register_case(
+                "configured-other-identity",
+                registered=["authentication", "signing"],
+                general=SECOND,
+                reports=True,
+            ),
+            windows_register_case(
                 "configured-config-only-host",
                 registered=["authentication", "signing"],
                 general=ACCOUNT,
@@ -1613,6 +1628,14 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 self.assertIn("The signing key is registered", output)
                 self.assertNotIn(AUTH_PASTE, output)
                 self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_a_configured_host_answering_as_another_identity_gets_no_authentication_paste(
+        self,
+    ) -> None:
+        self.assertEqual(self.adds("configured-other-identity"), [])
+        output = self.output("configured-other-identity")
+        self.assertNotIn(HOST_MISMATCH, output)
+        self.assertNotIn(AUTH_PASTE, output)
 
     def test_the_host_s_own_probe_is_asked_again_only_after_an_authentication_add(self) -> None:
         for name, probes in (
