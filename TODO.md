@@ -182,7 +182,7 @@ The hosted gates, release chain, Docker core, and type-specific tasks are implem
   - **Checked** - `main` at `74ef727` on 2026-08-18, where the hosted workflow family is promoted.
   - **Open** - The incomplete downstream adoption items recorded in the rollout document.
 
-- **Decide the three merge-bot inputs the design leaves open.** The `delete-branch` default, the Dependabot semver-major filter two repos carry, and a `requiredHubUses` audit contract.
+- **Decide the two merge-bot inputs the design leaves open.** The `delete-branch` default and the Dependabot semver-major filter two repos carry.
   - **Blocked by** - Nothing, and each is a maintainer call rather than a finding.
   - **Issue** - None filed.
   - **Checked** - `develop` at `7c67328` on 2026-08-15, against the 16 downstream copies read for the design.
