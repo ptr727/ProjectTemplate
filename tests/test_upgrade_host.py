@@ -52,6 +52,9 @@ FUNCTIONS = (
     "Get-LinkTargetList",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
+    "Read-RelinkRecord",
+    "Save-RelinkRecord",
+    "Split-RelinkCandidate",
     "Start-PowerShellHelper",
     "Invoke-PowerShellHandoff",
     "Get-HandoffRefusal",
@@ -225,6 +228,7 @@ function Remove-Item {
     if ($LiteralPath -like '*upgrade-host-check-*' -and (Test-Path -LiteralPath $LiteralPath)) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse -Force }
 }
 function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
+function Get-RelinkRecordPath { return $script:case.recordPath }
 function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
 function Start-HelperProcess {
     param([string[]]$Arguments)
@@ -353,6 +357,14 @@ def drive(
         "relinkThrows": options.get("relink_throws", False),
     }
     with tempfile.TemporaryDirectory() as directory:
+        record = Path(directory, "state", "relink-no-link.json")
+        case["recordPath"] = str(record)
+        if "record" in options:
+            record.parent.mkdir()
+            stored = options["record"]
+            record.write_text(
+                stored if isinstance(stored, str) else json.dumps(stored), encoding="utf-8"
+            )
         harness = Path(directory, "harness.ps1")
         harness.write_text(HARNESS, encoding="utf-8")
         data = Path(directory, "case.json")
@@ -375,9 +387,12 @@ def drive(
             check=False,
             timeout=120,
         )
-    if result.returncode != 0:
-        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
-    output: dict[str, Any] = json.loads(result.stdout)
+        if result.returncode != 0:
+            raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+        output: dict[str, Any] = json.loads(result.stdout)
+        output["record"] = (
+            json.loads(record.read_text(encoding="utf-8-sig")) if record.exists() else None
+        )
     return output
 
 
@@ -1248,7 +1263,76 @@ class TestPackageRelink(unittest.TestCase):
         text = "\n".join(result["lines"])
         self.assertIn("Re-linked: 0", text)
         self.assertIn("Reinstalled but still not linked (a manifest may keep", text)
-        self.assertIn("by design): Vendor.One, Vendor.Two, Vendor.Three", text)
+        self.assertIn(
+            "so not reinstalled again at this version: Vendor.One, Vendor.Two, Vendor.Three", text
+        )
+        self.assertEqual(
+            result["record"], {"Vendor.One": "1.0", "Vendor.Three": "1.0", "Vendor.Two": "1.0"}
+        )
+
+    def test_a_package_recorded_at_its_installed_version_is_not_reinstalled(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Three ", result["commands"][0])
+        self.assertEqual(len(result["checks"]), 1)
+        self.assertIn(
+            "Not re-linked (a reinstall at the installed version left its folder on Path before, "
+            "and a new version gets one more attempt): Vendor.One, Vendor.Two",
+            "\n".join(result["lines"]),
+        )
+        self.assertEqual(
+            result["record"], {"Vendor.One": "1.0", "Vendor.Three": "3.0", "Vendor.Two": "2.0"}
+        )
+
+    def test_a_new_version_of_a_recorded_package_gets_one_more_reinstall(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn(
+            "--id Vendor.One --exact --source winget --scope user --version 1.1",
+            result["commands"][0],
+        )
+        self.assertEqual(result["record"]["Vendor.One"], "1.1")
+
+    def test_a_reinstall_that_links_drops_the_package_from_the_record(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            links_after={"one": f"{self.ONE}\\one.exe"},
+        )
+        self.assertIn("Re-linked: 1  Vendor.One", "\n".join(result["lines"]))
+        self.assertEqual(result["record"], {"Vendor.Three": "3.0", "Vendor.Two": "2.0"})
+
+    def test_a_dry_run_writes_no_record(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            dry_run=True,
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIsNone(result["record"])
+
+    def test_a_record_that_cannot_be_read_is_an_empty_one(self) -> None:
+        for stored in ("not json", "[1, 2]", '{"Vendor.One": 1}'):
+            with self.subTest(stored=stored):
+                result = self.drive(
+                    "Invoke-PackageRelink",
+                    versions={"Vendor.One": "1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    record=stored,
+                )
+                self.assertEqual(len(result["commands"]), 3)
+                self.assertEqual(
+                    result["record"],
+                    {"Vendor.One": "1", "Vendor.Three": "3.0", "Vendor.Two": "2.0"},
+                )
 
     def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
         found = self.drive(
@@ -1566,6 +1650,20 @@ class TestPackageRelink(unittest.TestCase):
         )
         self.assertIn(
             "Redundant : 1 Path entry whose programs all have a WinGet\\Links shortcut", text
+        )
+
+    def test_status_counts_a_recorded_package_apart_from_one_still_due(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.1"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn("Re-link   : 2 portable package(s) on Path as a folder with no link", text)
+        self.assertIn(
+            "Re-link   : 1 portable package(s) on Path as a folder that a reinstall at the installed "
+            "version left unlinked, which -Packages leaves alone until a new version",
+            text,
         )
 
     def test_status_says_a_relink_waits_for_developer_mode(self) -> None:

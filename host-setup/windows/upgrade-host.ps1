@@ -129,7 +129,8 @@ folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each
 version it already has, which makes winget create its shortcut in WinGet\Links, and holds back one
 with a process running from it. Install-tools.ps1 turns Developer Mode on. With it off, nothing is
 re-linked and -Status says so. The reinstall is winget install --force at the installed version, which
-replaces the files in place and removes nothing first.
+replaces the files in place and removes nothing first. A package that a reinstall still leaves on Path
+as a folder is recorded, and is not reinstalled again until a new version of it is installed.
 
 Some packages report a version winget cannot move, because the application updates itself and the
 version it was installed at is the one recorded. Those are listed apart and left alone, and the
@@ -882,10 +883,12 @@ function Show-Status {
     $developerMode = Get-DeveloperMode
     log "Dev Mode  : $(if ($null -eq $developerMode) { 'could not be read' } elseif ($developerMode) { 'on' } else { 'off, so winget puts a portable package on Path as a folder rather than linking it' })"
     $candidates = @((Get-RelinkCandidate) | ForEach-Object { $_ })
-    $relink = @($candidates | Where-Object { $_.Linked -eq $false })
+    $split = Split-RelinkCandidate -Candidates @($candidates | Where-Object { $_.Linked -eq $false }) -Record (Read-RelinkRecord)
+    $relink = @($split.Due)
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
     if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link' } elseif ($relink.Count -gt 0) { ', which -Packages reinstalls, and a reinstall may still leave no link' })" }
+    if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) portable package(s) on Path as a folder that a reinstall at the installed version left unlinked, which -Packages leaves alone until a new version" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
@@ -1894,6 +1897,54 @@ function Test-PackageModified {
     }
 }
 
+function Get-RelinkRecordPath {
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
+    return (Join-Path $base 'upgrade-host\relink-no-link.json')
+}
+
+# A record that is missing or cannot be read is an empty one, which costs at most one more reinstall per package.
+function Read-RelinkRecord {
+    $record = @{}
+    $path = Get-RelinkRecordPath
+    if (-not (Test-Path -LiteralPath $path)) { return $record }
+    try {
+        $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+    } catch {
+        return $record
+    }
+    if ($data -isnot [pscustomobject]) { return $record }
+    foreach ($property in $data.PSObject.Properties) {
+        if ($property.Value -is [string]) { $record[$property.Name] = $property.Value }
+    }
+    return $record
+}
+
+function Save-RelinkRecord {
+    param([hashtable]$Record)
+    $path = Get-RelinkRecordPath
+    $sorted = [ordered]@{}
+    foreach ($id in ($Record.Keys | Sort-Object)) { $sorted[$id] = $Record[$id] }
+    try {
+        $directory = Split-Path -Parent $path
+        if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
+        $sorted | ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
+    } catch {
+        warn "The re-link record at $path could not be written, so the next run reinstalls these packages again: $($_.Exception.Message)"
+    }
+}
+
+# A recorded package is due again once its installed version differs from the one recorded, so a new version gets one attempt.
+# Only a recorded package has its version read here, and one whose version cannot be read is due, so the re-link reports why.
+function Split-RelinkCandidate {
+    param([object[]]$Candidates, [hashtable]$Record)
+    $due = @()
+    $recorded = @()
+    foreach ($candidate in $Candidates) {
+        if ($Record.ContainsKey($candidate.Id) -and (Get-InstalledVersion -Id $candidate.Id) -ceq $Record[$candidate.Id]) { $recorded += $candidate } else { $due += $candidate }
+    }
+    return @{ Due = $due; Recorded = $recorded }
+}
+
 # Reinstalls each portable package that sits on Path as a folder, so winget creates the shortcut it could not before Developer Mode was on.
 # The reinstall is winget install --force at the version already installed, and the three parts of that command are each deliberate.
 #   - Install rather than upgrade, because an upgrade of the version already installed finds nothing to do.
@@ -1902,6 +1953,8 @@ function Test-PackageModified {
 #   - --version, because --force also ignores a pin, and this must never move a package that was pinned.
 # A package with a process running from it is held back on the same rule as an upgrade.
 # A package whose installed version cannot be read is left alone, since the command would then name no version.
+# A reinstall that still leaves no link is recorded at its version, and that version is not reinstalled again.
+# A manifest may keep its folder on Path by design, so another reinstall at the same version gains nothing.
 function Invoke-PackageRelink {
     $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
     $unreadable = @($all | Where-Object { $null -eq $_.Linked })
@@ -1915,6 +1968,10 @@ function Invoke-PackageRelink {
         if ($script:DRY_RUN) { info "Upgraded in this dry run, so not re-linked, and a folder may stay on Path: $names" } else { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $names" }
         if ((Get-DeveloperMode) -ne $true) { info 'Developer Mode is not on, which also leaves a portable package unlinked. Run install-tools.ps1 -Install, which turns it on.' }
     }
+    $record = Read-RelinkRecord
+    $split = Split-RelinkCandidate -Candidates $candidates -Record $record
+    $candidates = @($split.Due)
+    if ($split.Recorded.Count -gt 0) { info "Not re-linked (a reinstall at the installed version left its folder on Path before, and a new version gets one more attempt): $(($split.Recorded | ForEach-Object { $_.Id }) -join ', ')" }
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
@@ -1956,10 +2013,12 @@ function Invoke-PackageRelink {
         if (-not $script:DRY_RUN) {
             $linked = Test-PackageLinked -Root "$($prefix)$($candidate.Folder)"
             if ($null -eq $linked) { $unverified += $candidate.Id; continue }
-            if (-not $linked) { $unlinked += $candidate.Id; continue }
+            if (-not $linked) { $unlinked += $candidate.Id; $record[$candidate.Id] = $version; continue }
+            $record.Remove($candidate.Id)
         }
         $relinked += $candidate.Id
     }
+    if (-not $script:DRY_RUN -and ($unlinked.Count -gt 0 -or $relinked.Count -gt 0)) { Save-RelinkRecord -Record $record }
     $verb = if ($script:DRY_RUN) { 'Would re-link' } else { 'Re-linked' }
     info "${verb}: $($relinked.Count)$(if ($relinked.Count -gt 0) { '  ' + ($relinked -join ', ') })"
     info "Held back (in use): $($held.Count)"
@@ -1968,7 +2027,7 @@ function Invoke-PackageRelink {
         foreach ($holder in $package.Holders) { info "    $($holder.Name) (process $($holder.Id)), started by $($holder.Parent)" }
         info '    Stop them and run this again.'
     }
-    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design): $($unlinked -join ', ')" }
+    if ($unlinked.Count -gt 0) { info "Reinstalled but still not linked (a manifest may keep its folder on Path by design), so not reinstalled again at this version: $($unlinked -join ', ')" }
     if ($unverified.Count -gt 0) { info "Reinstalled, but the WinGet\Links directory could not be read to confirm a link: $($unverified -join ', ')" }
     if ($wrongType.Count -gt 0) { info "Left alone (installer type is not portable or zip, or could not be read): $($wrongType -join ', ')" }
     if ($unread.Count -gt 0) { info "Left alone (installed version could not be read): $($unread -join ', ')" }
