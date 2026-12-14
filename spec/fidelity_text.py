@@ -254,7 +254,7 @@ def heading_slug(text):
     """The anchor GitHub derives from a heading's text, read as the Table of Contents tooling reads it.
 
     The markup is reduced to its plain text first, so an anchor read here is the anchor a generated list links to.
-    A full reference link is the exception, since its label resolves only against the document's own definitions.
+    Markup that resolves against the document's reference definitions, such as a reference link or image, is the exception.
     """
     core = toc_core()
     return core.slug_base(core.reduce_heading(text, {})[1])
