@@ -1,6 +1,6 @@
 # Audit: `<repo>`
 
-- **Audited branch:** main (`<sha>`)
+- **Audited branch:** `<branch>` (`<sha>`), `main` unless a standup's first report per AUDIT.md section 8
 - **Types:** `<from registry, or resolved>`
 - **Verdict:** operational | not operational
 - **Date:** `<YYYY-MM-DD>`
