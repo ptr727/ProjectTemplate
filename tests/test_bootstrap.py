@@ -3622,18 +3622,56 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
         )
 
 
-POWERSHELL_RESOLVE_PWSH_HARNESS = r"""
-param([string]$Script)
+POWERSHELL_FUNCTION_HARNESS = r"""
+param([string]$Script, [string]$Functions, [string]$BodyFile)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
-$definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-Pwsh' }, $true)
-. ([scriptblock]::Create($definition.Extent.Text))
-# Each variable the function reads is set here, after start-up, rather than handed down in the environment.
-# Windows sets ProgramFiles afresh for every process it starts, and pwsh 7 puts its own folder on Path as it starts.
-# Windows PowerShell 5.1, which runs this function for real, does neither to Path.
+$wanted = $Functions -split ','
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+. ([scriptblock]::Create((Get-Content -Raw -LiteralPath $BodyFile)))
+"""
+
+
+def run_powershell_functions(
+    work: Path, script: Path, functions: list[str], body: str, env: dict[str, str] | None = None
+) -> str:
+    """The trimmed output of `body`, run in pwsh after `script`'s named functions are loaded on their own."""
+    harness = work / "harness.ps1"
+    harness.write_text(POWERSHELL_FUNCTION_HARNESS, encoding="utf-8")
+    body_file = work / "body.ps1"
+    body_file.write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(harness),
+            "-Script",
+            str(script),
+            "-Functions",
+            ",".join(functions),
+            "-BodyFile",
+            str(body_file),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env={**os.environ, **(env or {})},
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+    return result.stdout.strip()
+
+
+RESOLVE_PWSH_BODY = r"""
 $env:PATH = $env:FIXTURE_PATH
 $env:ProgramFiles = $env:FIXTURE_PROGRAM_FILES
 Remove-Item -LiteralPath 'Env:ProgramFiles(x86)' -ErrorAction SilentlyContinue
@@ -3649,9 +3687,14 @@ if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
 class TestPowerShellResolvePwsh(unittest.TestCase):
     """`Resolve-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function against a scratch host.
 
-    The harness sets Path to only an empty directory, so `Get-Command pwsh` finds nothing. Every case
+    The body sets Path to only an empty directory, so `Get-Command pwsh` finds nothing. Every case
     therefore reads the fallback candidates. An empty file stands in for the MSIX build's alias, and
     `Test-Path` sees it just as it sees the real reparse point.
+
+    Each variable the function reads is set inside pwsh after start-up, not handed down in the
+    environment. Windows sets ProgramFiles afresh for every process it starts. Pwsh 7 also puts
+    its own folder on Path as it starts, where Windows PowerShell 5.1, which runs this function
+    for real, does not.
     """
 
     def setUp(self) -> None:
@@ -3662,35 +3705,20 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
         self.program_files.mkdir()
         self.local = self.work / "local"
         self.alias = self.local / "Microsoft" / "WindowsApps" / "pwsh.exe"
-        self.harness = self.work / "harness.ps1"
-        self.harness.write_text(POWERSHELL_RESOLVE_PWSH_HARNESS, encoding="utf-8")
 
     def resolve(self, script: Path) -> str:
-        """The harness's one line of output for `script`."""
-        result = subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.harness),
-                "-Script",
-                str(script),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+        """The body's one line of output for `script`."""
+        return run_powershell_functions(
+            self.work,
+            script,
+            ["Resolve-Pwsh"],
+            RESOLVE_PWSH_BODY,
             env={
-                **os.environ,
                 "FIXTURE_PATH": str(self.empty_path),
                 "FIXTURE_PROGRAM_FILES": str(self.program_files),
                 "FIXTURE_LOCAL": str(self.local),
             },
-            timeout=60,
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
 
     def assert_found(self, output: str, expected: Path) -> None:
         """Compares the found path with separators made alike, since pwsh off Windows keeps the backslashes it joined."""
@@ -3723,26 +3751,20 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
                 self.assertEqual(self.resolve(script), "NONE")
 
 
-POWERSHELL_INSTALL_PWSH_HARNESS = r"""
-param([string]$Script, [int]$FoundOnCheck, [int]$WingetExit)
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-$tokens = $null
-$errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
-$definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Install-Pwsh' }, $true)
-. ([scriptblock]::Create($definition.Extent.Text))
+INSTALL_PWSH_BODY = r"""
+$foundOnCheck = [int]$env:FIXTURE_FOUND_ON_CHECK
+$wingetExit = [int]$env:FIXTURE_WINGET_EXIT
 $script:CHECKS = 0
 $script:SLEPT = 0
 $script:NOW = [datetime]'2026-01-01T00:00:00'
 function step { param([string]$Message) }
 function die { param([string]$Message) throw "DIE $Message" }
-function winget { $global:LASTEXITCODE = $WingetExit }
+function winget { $global:LASTEXITCODE = $wingetExit }
 function Get-Date { $script:NOW }
 function Start-Sleep { param([int]$Seconds) $script:SLEPT += $Seconds; $script:NOW = $script:NOW.AddSeconds($Seconds) }
 function Resolve-Pwsh {
     $script:CHECKS++
-    if ($FoundOnCheck -gt 0 -and $script:CHECKS -ge $FoundOnCheck) { return 'C:\found\pwsh.exe' }
+    if ($foundOnCheck -gt 0 -and $script:CHECKS -ge $foundOnCheck) { return 'C:\found\pwsh.exe' }
     return $null
 }
 try { $found = Install-Pwsh; $outcome = "FOUND=$found" } catch { $outcome = "$_" }
@@ -3761,32 +3783,18 @@ class TestPowerShellInstallPwsh(unittest.TestCase):
     """
 
     def install(self, script: Path, found_on_check: int, winget_exit: int = 0) -> str:
-        """The harness's one line for `script`, with pwsh found on that check, or never where it is 0."""
+        """The body's one line for `script`, with pwsh found on that check, or never where it is 0."""
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        harness = work / "harness.ps1"
-        harness.write_text(POWERSHELL_INSTALL_PWSH_HARNESS, encoding="utf-8")
-        result = subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(harness),
-                "-Script",
-                str(script),
-                "-FoundOnCheck",
-                str(found_on_check),
-                "-WingetExit",
-                str(winget_exit),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=60,
+        return run_powershell_functions(
+            work,
+            script,
+            ["Install-Pwsh"],
+            INSTALL_PWSH_BODY,
+            env={
+                "FIXTURE_FOUND_ON_CHECK": str(found_on_check),
+                "FIXTURE_WINGET_EXIT": str(winget_exit),
+            },
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
 
     def test_a_pwsh_that_registers_after_winget_returns_is_waited_for(self) -> None:
         for script in (BOOTSTRAP_PS, MENU_PS):
