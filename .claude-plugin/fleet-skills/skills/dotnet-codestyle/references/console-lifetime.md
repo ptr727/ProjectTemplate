@@ -211,7 +211,7 @@ internal sealed partial class Lifetime
 
 ## The Entry Point
 
-The logger is created after the lifetime owner, so a signal before then logs to Serilog's silent default rather than failing. The skeleton keeps `Program.Main` rather than top-level statements, because the CA1031 `SuppressMessage` attribute needs `Main` as its target. IDE0210 then reports nothing on it. A callback off the main flow, such as a `FileSystemWatcher` event handler, wraps its body in a catch-all that calls `lifetime.Fault(exception)`.
+The logger is created after the lifetime owner, so a signal before then logs to Serilog's silent default rather than failing. The skeleton keeps `Program.Main` rather than top-level statements, because the CA1031 `SuppressMessage` attribute needs `Main` as its target. IDE0210 then reports nothing on it. A callback off the main flow, such as a `FileSystemWatcher` event handler, wraps its body in a catch-all that calls `lifetime.Fault(exception)`. Ahead of it, `catch (OperationCanceledException) when (lifetime.StopRequested)` returns quietly. A stop then ends the callback without recording a fault, which `Exit` would put ahead of the signal.
 
 ```csharp
 using System.CommandLine;

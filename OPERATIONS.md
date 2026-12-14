@@ -79,7 +79,7 @@ Findings are a point-in-time snapshot read live over the API. Re-run before acti
 
 ### Apply or verify repository configuration
 
-Run these commands from a hub checkout at `main`. A repo whose registry entry has merged to `develop` but not yet reached `main` runs them from a hub checkout at `develop` instead. The payloads, registry, and script are hub-hosted.
+Run these commands from a hub checkout at `main`. A repo whose registry entry has merged to `develop` but not yet reached `main` runs them from a hub checkout at `develop` instead. Fast-forward the checked-out branch with `git pull --ff-only`, since a fetch leaves an existing local branch where it was. The payloads, registry, and script are hub-hosted.
 
 ```sh
 repo-config/configure.sh check "<owner>/<repo>" release  # substitute operational for an operational repo

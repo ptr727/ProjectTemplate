@@ -152,8 +152,7 @@ Subcommands
            - Once one is pending.
            - Under a refusal or quota reading below, since a request into a reached limit spends
              quota and returns the same refusal.
-           An error refusal whose run log
-           names a transient fetch failure is owed one re-request, unless the round before it was
+           An error refusal whose run log names a transient fetch failure is owed one re-request, unless the round before it was
            an error refusal too. A re-request already made after the refusal is never sent again.
            A held head names it under COPILOT_ERROR_TRANSIENT instead. The auto-request is also skipped on a pull
            request the review policy hands to an attested local pass, by default one into a
@@ -168,6 +167,7 @@ Subcommands
            found no longer open, on the first read or on any poll, is neither requested nor polled further. `wait` then prints its digest and exits
            as `status` does, so a 0 there says nothing about review coverage, and `state=` says why.
            No poll sleeps past --timeout. The digest prints after the reads that follow it. A SIGINT or SIGTERM prints one line naming it and re-raises that signal, exiting 130 on Windows instead.
+           Every exit printing the digest also prints a held title's and a promotion's closing-set status lines, which leave a non-zero code as it is.
            Exit 0 = review present, or on a held head an attested local pass whose checks no longer
            hold the poll, with no thread open where the pull request is open. Exit 0 on a review
            present polls the checks only for an after-checks CodeRabbit or Qodo still to ask, so it does not prove the required checks ran. On an open attested held head whose commit the payload carries,
@@ -185,8 +185,7 @@ Subcommands
            them, the last unless that reviewer's newest output is a rate limit since it began.
            Where the rollup holds a type this cannot read, a BLOCKED hold's note says an unmet
            required check may sit in its unread part. It is also a round past --min-rounds not
-           yet landed. It is also checks the review policy waits on still running,
-           `status=CHECKS_BEFORE_REVIEW`.
+           yet landed. It is also checks the review policy waits on still running, `status=CHECKS_BEFORE_REVIEW`.
            40 = no Copilot review covers the head, in any of these cases:
            - The reviewer answered outside a formal review.
            - The request returned success and recorded nothing on the pull request.
@@ -279,7 +278,7 @@ from pr_review_checks import (
 )
 from pr_review_copilot import has_prose
 from pr_review_digest import digest_refusal, one_line, render, run_log_reading
-from pr_review_hold import grace_note, grace_open, pending_line
+from pr_review_hold import exit_holds, grace_note, grace_open, pending_line
 from pr_review_payload import POLICY_KEY, page_files, page_reviews
 from pr_review_rounds import (
     ACK_MARKER,
@@ -1742,8 +1741,9 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     )
     print(out)
     print(f"waited={int(time.monotonic() - start)}s")
+    through_holds = functools.partial(exit_holds, final)
     if checks_hold and not reviewed_head(final):
-        return promotion.verdict(final, side.checks_status(checks_hold))
+        return through_holds(side.checks_status(checks_hold))
     # A stuck required check decides the code only once the review itself is sound.
     held = held and holds(final)
     covered = held and local_cover(final)
@@ -1815,14 +1815,14 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "transient fetch failure. Its one re-request is pending with no round by the timeout, "
             f"so run wait again: {line}"
         )
-        return 30
+        return through_holds(30)
     if state == "owed" and held:
         print(
             "status=COPILOT_ERROR_TRANSIENT the newest Copilot review is an error refusal whose "
             "run log names a transient fetch failure, which one re-request clears. This wait "
             f"sent none, so pass --request to send it: {line}"
         )
-        return 41
+        return through_holds(41)
     if state == "owed":
         refusal = None
     if refusal and quota_refusal(refusal):
@@ -1833,7 +1833,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "request or a re-request clears, so proceed on the coverage the other reviewers "
             "already gave this pull request rather than waiting on Copilot again"
         )
-        return 41
+        return through_holds(41)
     if refusal and (limit := confirmed_quota(owner, repo, refusal)):
         print(
             "status=COPILOT_QUOTA_EXHAUSTED the newest Copilot review on this pull request says "
@@ -1842,7 +1842,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "--ignore-quota-signal, and proceed meanwhile on the coverage the other reviewers "
             "already gave"
         )
-        return 41
+        return through_holds(41)
     if refusal and possible_quota(refusal):
         why = {
             "sent": "Its run log names a transient fetch failure, and its one re-request was "
@@ -1861,7 +1861,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "already gave, and hand the state to the maintainer, who can pass "
             "--ignore-quota-signal once the limit is believed to have reset"
         )
-        return 41
+        return through_holds(41)
     excluded = refusal is not None and excluded_refusal(refusal)
     if excluded and reviewer_requested(final):
         refusal, excluded = None, False
@@ -1873,7 +1873,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "the local strict review, record it, push, and run `pr_review.py attest` from the "
             "checkout, or pass --request to ask Copilot for a round instead"
         )
-        return 49
+        return through_holds(49)
     if excluded:
         print(
             "status=REVIEW_EXCLUDED_FILES_ONLY the review carrying the head says it reviewed no "
@@ -1884,7 +1884,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "and the whole review history is in view, and `wait` without --request reads it. "
             "Otherwise hand it to the maintainer"
         )
-        return 41
+        return through_holds(41)
     if refusal:
         print(
             "status=REVIEW_IS_A_REFUSAL the review carrying the head says it did not review, "
@@ -1892,14 +1892,14 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "since a file-count refusal is cleared by splitting the pull request, and "
             "re-requesting this head clears nothing"
         )
-        return 41
+        return through_holds(41)
     if answered_outside_review(final):
         print(
             "status=ANSWERED_OUTSIDE_REVIEW no Copilot review covers this head, and the reviewer "
             "answered without reviewing, so read the comment above and decide, since where it "
             "declines or names a limit no review follows and re-requesting does not clear it"
         )
-        return 40
+        return through_holds(40)
     if recorded is False:
         print(
             "status=REQUEST_NOT_RECORDED no Copilot review covers this head, and the review "
@@ -1907,14 +1907,14 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "event. The likely cause is an exhausted Copilot allowance on the requesting account, "
             "which is the maintainer's to restore, so hand it to the maintainer"
         )
-        return 40
+        return through_holds(40)
     if reviewer_login_drift(final):
         print(
             "status=REVIEWER_LOGIN_DRIFT no Copilot review covers this head under the login every "
             "query filters on, and the digest notes the login the reviewer now writes as. The "
             f"remedy is a change to the login this script reads, on {HUB}"
         )
-        return 40
+        return through_holds(40)
     # Ranked last, being inferred from elsewhere in the repository rather than read here.
     if signal and (standing := standing_quota(history, final, a.number)):
         number, hist_refusal = standing
@@ -1927,7 +1927,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "the other reviewers already gave this pull request, or pass --ignore-quota-signal "
             "to poll this pull request's own head for the full --timeout"
         )
-        return 41
+        return through_holds(41)
     if head_review_done(final, rounds_before):
         rounds = len(reviewer_nodes(final, "reviews"))
         print(
@@ -1938,9 +1938,9 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "the re-request, so one above it waits for the round after the one the re-request "
             "was for"
         )
-        return 30
+        return through_holds(30)
     print("status=PENDING")
-    return 30
+    return through_holds(30)
 
 
 COMMANDS = ("attest", "claims", "cleanup", "comment", "merge", "status", "reply", "wait")

@@ -336,15 +336,21 @@ owns formatting and IDE0055 stays `none`.
    ```
 
 5. **Exceptions**: do not swallow exceptions. Either log and rethrow them or translate them.
-   Translate a fault into a domain-specific exception. A library lets a cancellation of its
+   Translate a failure into a domain-specific exception. A library lets a cancellation of its
    caller's token propagate as `OperationCanceledException` and never translates it. Application
    code lets it propagate too, except at a boundary that returns an outcome, such as the child-tool
    runner. That boundary catches it only `when` a stop or kill token from the lifetime owner is
    cancelled. It returns a domain result such as a cancelled outcome. A cancellation the filter does
-   not match still propagates. A catch at the last frame an exception can reach logs or reports it
-   and does not rethrow, since nothing above it can. Such frames are the entry point's catches, a
-   signal handler, and the unhandled-exception handler's guards. A callback reporting a fault is
-   one too. See "Interrupts in .NET" and "Unhandled Exceptions in .NET".
+   not match still propagates. A caller of such a boundary stops on a cancelled outcome or checks
+   the stop token before its next call. A stop then starts no further work. A catch at the last
+   frame an exception can reach logs or reports a failure and does not rethrow. Each such frame has
+   its own reason. The entry point's catches turn an exception into the error exit status. A signal
+   handler's catch-all keeps an exception from ending the process. The unhandled-exception
+   handler's guard keeps a failed kill from skipping the log flush. A callback off the main flow
+   reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
+   cancellation is not a failure, so the callback catches an `OperationCanceledException` `when` the
+   stop token is cancelled and returns quietly. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
+   `references/console-lifetime.md`, which shows or describes each frame.
 
 ## Code patterns
 
@@ -404,7 +410,7 @@ This applies to every shell and Python script and to every .NET console app, whi
 - **On Windows, the console close and shutdown handlers wait for cleanup, since the process ends when each handler returns.** A console close reaches the app as SIGHUP, and a system shutdown reaches it as SIGTERM. The SIGHUP handler and the SIGTERM handler there each cancel the stop token and the kill token. Each then waits, for less than 5 seconds, until `Main` signals that cleanup finished.
 - **System.CommandLine handles neither signals nor exceptions.** The app sets `ProcessTerminationTimeout` to null and `EnableDefaultExceptionHandler` to false. Each action takes `(ParseResult, CancellationToken)`, and `InvokeAsync` receives the stop token. `Main` holds one `try`, and its `finally` flushes the log. The library's own handler exists only for an asynchronous action. It returns after its timeout while the action still runs, and it reports a cooperative cancel as exit 1.
 - **Cancellation is a parameter end to end.** Every call that can wait takes the token it honors as a parameter. No static accessor reads a token, and no call blocks on a task. A static accessor hides which token a call honors, and a blocked thread cannot see the stop.
-- **A fault is its own stop reason.** A callback off the main flow, such as a file watcher or a timer, catches its exception and reports a fault to the owner. An exception that escapes such a callback is unhandled, so the process aborts instead of cleaning up. Any stop, a fault included, arms the kill bound once, and a later stop does not move it. The exit follows the recorded reason: a fault first, then a signal, then the result. A fault exits with the app's error status, never 0 and never a signal status.
+- **A fault is its own stop reason.** A callback off the main flow, such as a file watcher or a timer, catches its exception and reports a fault to the owner. It ends quietly instead on a cancellation caught `when` the owner's stop token is cancelled. Reported as a fault, that cancellation would end a signal stop with the error status rather than the signal. An exception that escapes such a callback is unhandled, so the process aborts instead of cleaning up. Any stop, a fault included, arms the kill bound once, and a later stop does not move it. The exit follows the recorded reason: a fault first, then a signal, then the result. A fault exits with the app's error status, never 0 and never a signal status.
 - **One function runs every child tool.** On Unix it starts the child in a session of its own with `ProcessStartInfo.StartDetached`, and every standard stream is redirected. A terminal's signal then reaches only the app, which stops the child once. A child left in the app's process group receives the signal twice, the terminal's and the app's. `KillOnParentExit` is set where the platform supports it, so a child does not outlive an app that is killed. The stop token is the graceful stop, and the kill token is the forceful one. Where a stop was requested, the tool run is cancelled, and any other signal death is a tool failure. These start options need the .NET 11 line, so an app that runs child tools selects that line or a later one. On Windows `StartDetached` stays unset, since the graceful stop attaches to the child's console.
 - **What a child starts and leaves behind, such as a container, is named and removed in the stop path.** Stopping the child does not stop what it started outside its own process tree. The removal runs under a short bound of its own and takes neither token. It runs after the tools stop, so its bound and the kill bound together fit inside the container stop grace. With a 10-second grace and a 5-second kill bound, a removal bound such as 3 seconds fits. A stop can cancel the stop token and the kill token before the removal starts. A third stop or a kill of the app abandons the removal.
 - **A child inherits an ignored SIGINT, so the kill bound is what ends it there.** A non-interactive shell starts a background job with SIGINT ignored, and the app's children inherit that. The app's SIGINT registration then never fires, and a SIGTERM still stops the app.
