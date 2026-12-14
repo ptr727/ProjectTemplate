@@ -72,7 +72,7 @@ Workflow artifacts are an **intra-run handoff** only. Durable copies live on the
 
 ### Fast PR Feedback
 
-PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. Smoke builds compile/lint/test but upload nothing and push nothing. One required aggregator gates the merge. See D1.
+PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. Smoke builds compile/lint/test but upload nothing and push nothing. One aggregator gates the merge wherever a ruleset requires it. See D1.
 
 ```mermaid
 flowchart TD
@@ -104,7 +104,7 @@ Choose a model by asking these questions in order, and take the first that answe
 2. Is it an image whose dependency bumps can wait for a weekly rebuild? Choose `scheduled`.
 3. Does every code or dependency change to its shipped inputs have to ship, as for a package or a library asset consumers take by version? Choose `bot-push`.
 
-`dispatch-only` is then the model of a project that ships only on demand. A source-only repository, a Home Assistant integration, and every operational repository take it.
+`dispatch-only` is then the model of a project that ships only on demand. A source-only repository declaring no build-target type, a Home Assistant integration, and every operational repository take it.
 
 A `bot-push` publisher decides what is code-affecting through its `on.push.paths` list. The list is inclusion-only, and a path joins it when it starts affecting the shipped output. So an Actions bump matches no path and publishes nothing. One imprecision is an open question rather than a requirement. `Directory.Packages.props` and `uv.lock` also pin test-only dependencies, so a test-only bump republishes.
 

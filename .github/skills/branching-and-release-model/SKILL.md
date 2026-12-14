@@ -123,7 +123,7 @@ rather than guessing from the repo's contents.
   `main`/`develop` (a human-initiated release) under every publishing model. What else publishes
   is the model the registry `releaseTrigger` declares, and `WORKFLOW.md` "Release Model" tables
   every model with how to choose one. `dispatch-only` publishes on nothing else, and a source-only repo
-  takes it. `scheduled` also publishes on a weekly `main` schedule. `scheduled-upstream-pin` adds a
+  declaring no build-target type takes it. `scheduled` also publishes on a weekly `main` schedule. `scheduled-upstream-pin` adds a
   bot push of the upstream pin file. `bot-push` publishes on a **code-affecting bot push to `main`**
   instead of a schedule. A push is gated on `github.actor`, so a human merge/promotion skips it.
 - **The changes-detection job is a required check that must succeed, not just not fail.** A
