@@ -100,8 +100,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    or the prose gate refuses it. A repository lacking the label can refuse that create, which is
    why the check above comes first. A label added after the create is missing from the
    opened event's payload. Where the lint log lacks "Read the pull request's labels live", that
-   payload decides. A private repository's log always lacks it until the lint job holds
-   `pull-requests: read`. A label given at the create is still missed there now and then, so read
+   payload decides. A private repository's log lacks it unless its validate caller grants
+   `pull-requests: read` to a lint job declaring that scope. A label given at the create is still
+   missed there now and then, so read
    the first lint run. Where a later push first writes a comment line, add the label with
    `gh pr edit` before that push, so the push's event carries it. Where the log reads the labels
    live, a rerun of the failed job picks up a label added late. Otherwise a rerun replays the

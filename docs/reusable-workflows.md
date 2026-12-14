@@ -74,7 +74,7 @@ Every hub task declares the secrets it needs by name under `on.workflow_call.sec
 
 A hub task declares no job-level `permissions:` where every write goes through the App token, and the caller sets `permissions: {}`. A called workflow can only keep or reduce the caller's grant. A callee job naming a scope the caller did not grant fails at startup even when its `if:` is false. Declaring nothing in the callee is therefore the shape that cannot fail against any caller, and it gives `GITHUB_TOKEN` no scope. A task whose job genuinely writes with `GITHUB_TOKEN`, such as a release upload, declares that scope in the callee job. It also documents it in the stub's comment so the caller grants it.
 
-A caller of `validate-task.yml` grants `pull-requests: read` beside `contents: read`, for the lint job's live read of a pull request's labels. GitHub serves that read with no grant only on a public repository. The lint job does not declare the scope yet, so on a private repository the read still falls back to the event payload. A stub carries the grant before its pin reaches a task whose lint job declares the scope. A callee job naming an ungranted scope fails at startup.
+A caller of `validate-task.yml` grants `pull-requests: read` beside `contents: read`, for the lint job's live read of a pull request's labels. GitHub serves that read with no grant only on a public repository. The lint job declares the scope too, since a job's own `permissions:` block narrows the caller's grant to what it names. A callee job naming an ungranted scope fails at startup. So a stub carries the grant before its pin reaches a task whose lint job declares the scope.
 
 ### The Hub Is Its Own First Consumer
 
