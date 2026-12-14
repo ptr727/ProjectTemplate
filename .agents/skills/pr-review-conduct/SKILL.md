@@ -79,10 +79,10 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    changed files, and not all of them. There the attested pass still covers the head,
    `coverage=local`. It does so where each file that table leaves out was read on the develop
    pull request that last changed it. That read is an attestation of that pull request's merged
-   head against `develop`. A Copilot table row on that head naming the file with no finding on
-   it also counts. A round on that pull request stating partial coverage withdraws the row. A file only green Dependabot bumps
-   changed, or one with no changed line, need not be named, as above. `pr_review.py` reads
-   this exception.
+   head against `develop`. A Copilot round on that head whose table names the file also counts,
+   where that round names no finding at all. A round on that pull request stating partial
+   coverage withdraws it. A file only green Dependabot bumps changed, or one with no changed
+   line, need not be named, as above. `pr_review.py` reads this exception.
    `coverage=none` and `coverage=UNKNOWN` leave this item unsatisfied and decide no exit code,
    so read the field rather than the exit.
    The coverage this item requires is Copilot's, the attested local pass above, or that green

@@ -85,18 +85,18 @@ Subcommands
            lacks a closing keyword for an issue its range's `Closes on promotion:` lines name, or
            whose range is unread, on any head, as `pr_review_closing.py` states.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
-           states it, `UNKNOWN` for a statement or body this cannot read (`PARTIAL` instead beside
-           an earlier partial round), `table` where a round covering the head names exactly the
-           changed files in its own file table, a file with no changed line GitHub counts left out
-           where unnamed, `carried:table` where the newest round carrying a table does, `local`
-           where an attested local pass covers a head the review policy hands to one, by default
-           off the default, or a head owed a Copilot round that one covers, none stating coverage
-           or carrying a table and no table standing in, or a promotion whose head table names only
-           some changed files, each one left out read on the develop pull request last changing it,
-           `dependabot` where only green Dependabot bumps changed a promotion's files or a table
-           names the rest, and `none` otherwise. A table stands in only where no round on record
-           states partial coverage and the whole review history is in view. `none` decides no exit
-           code and prints a note, since Merge Gate item 2 in pr-review-conduct reads this field.
+           states it, `UNKNOWN` for a statement this cannot believe or a body it failed on (`PARTIAL`
+           beside an earlier partial round), `table` where a round covering the head names exactly
+           the changed files in its own table, one added, modified, renamed, or deleted with no
+           changed line GitHub counts left out where unnamed, `carried:table` where the newest round
+           carrying a table does, `local` where an attested local pass covers a head the review
+           policy hands to one, by default off the default, or a head owed a Copilot round that one
+           covers, none stating coverage or carrying a table and no table standing in, or a
+           promotion whose head table omits only files each read on the develop pull request last
+           changing it, `dependabot` where only green Dependabot bumps changed a promotion's files
+           or a table names the rest, and `none` otherwise. A table stands in only where no round on
+           record states partial coverage and the whole review history is in view. `none` decides
+           no exit code and prints a note, since pr-review-conduct's Merge Gate item 2 reads it.
            A promotion re-reviews content its feature pull requests already carried, so the hosted
            review runs once per change, at the promotion. On a pull request into any other branch
            the attested local pass covers every head, `review_on_head=local` where no Copilot

@@ -53,7 +53,7 @@ query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid baseRefName
     comments(last:100){ nodes{ author{login} authorAssociation body isMinimized } }
     reviews(first:100, after:$after){ pageInfo{ hasNextPage endCursor }
-      nodes{ author{login} commit{oid} submittedAt body } } }}}
+      nodes{ author{login} commit{oid} submittedAt body comments{ totalCount } } } }}}
 """
 
 
@@ -160,7 +160,7 @@ def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
 
     Empty where the head has no attestation, a refusal, no table, or a row naming no changed path."""
     refusal = rounds.refusing_review(pr)
-    tabled = [n for n in rounds.head_reviews(pr) if rounds.reading(n).table]
+    tabled = [n for n in rounds.head_reviews(pr) if rounds.reading(n).table is not None]
     if not (tabled and rounds.attested(pr)) or (refusal and not rounds.excluded_refusal(refusal)):
         return ()
     nodes = [n for n in (pr.get("files") or {}).get("nodes") or [] if n.get("path") not in gone]
@@ -174,15 +174,15 @@ def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
 
 
 def read_on(dev: dict, path: str) -> bool:
-    """Whether a merged develop pull request shows `path` read at its merged head.
+    """Whether a develop pull request's merged head is attested, or a round there tables `path` clean.
 
-    By its attestation of that head, or a head table row naming it, no finding or partial round."""
+    Clean is a round whose table names `path` and which names no finding at all, inline or listed."""
     return rounds.attested(dev) or (
         not rounds.partial_on_record(dev)
         and any(
             any(adapter.row_names(e, path) for e in found.table or ())
-            and not any(path in (*i.paths, *(s[0] for s in i.spans)) for i in found.listed_items)
-            for found in map(rounds.reading, rounds.head_reviews(dev))
+            and not (found.listed or found.open or (n.get("comments") or {}).get("totalCount"))
+            for n, found in ((n, rounds.reading(n)) for n in rounds.head_reviews(dev))
         )
     )
 
@@ -193,10 +193,10 @@ def develop_reads(
     """Whether the pull request last changing each file in `left` read it, one read each, and why."""
     by: dict[int, list[str]] = {}
     for path in left:
-        by.setdefault(last.get(path, 0), []).append(path)
+        if path not in last:
+            return False, f"no pull request in the promotion's commits changed {path}"
+        by.setdefault(last[path], []).append(path)
     for number, paths in sorted(by.items()):
-        if not number:
-            return False, f"no pull request in the promotion's commits changed {paths[0]}"
         try:
             pages = list(follow(Q_DEVELOP, owner, repo, number, "reviews"))
             nodes = [n for page in pages for n in page["reviews"]["nodes"]]

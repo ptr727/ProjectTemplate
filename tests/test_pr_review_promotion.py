@@ -453,6 +453,18 @@ class TestOmittedReads(fixtures.GqlCase):
         pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
         self.assertIn("coverage=none ", self.status(pr, follow))
 
+    def test_a_round_with_an_inline_finding_reads_none(self) -> None:
+        pr, follow = self.two({12: develop({**tabled(["b.py"]), "comments": {"totalCount": 1}})})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
+    def test_a_newer_head_table_naming_nothing_leaves_every_file_out(self) -> None:
+        pr, follow = self.two({11: develop(), 12: develop(comments=(attesting(),))})
+        empty = fixtures.summarized([], covers="")
+        pr["reviews"]["nodes"].append(fixtures.review(body=empty, at=fixtures.LATE, rid="PRR_two"))
+        out = self.status(pr, follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#11, which last changed a.py, shows no read of it", out)
+
     def test_the_last_pull_request_to_change_a_file_decides(self) -> None:
         commits = page(
             landed(FEATURE, ["a.py", "b.py"], login="m"),
