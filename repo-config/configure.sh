@@ -1810,7 +1810,7 @@ cmd_secrets_only() {
     echo "Applying the secrets only to $repo (model: $model)"
     apply_secrets "$HOME/.secrets" "The secrets listed above were not set on $repo."
     # In a standup a check fails at this point, so the line names the full apply rather than check.
-    echo "Secrets applied to $repo, and no other group ran. Run the full '$0 apply${repo_arg:+ $repo} --checkout \"<feature-checkout>\"' where STANDUP.md section 4 places it."
+    echo "Secrets applied to $repo, and no other group ran. Run the full '$0 apply${repo_arg:+ $repo} --checkout "'"<feature-checkout>"'"' where STANDUP.md section 4 places it."
 }
 
 case "$cmd" in

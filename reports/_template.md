@@ -1,6 +1,7 @@
 # Audit: `<repo>`
 
-- **Audited branch:** `<branch>` (`<sha>`), `main` unless a standup's first report per AUDIT.md section 8
+- **Audited branch:** `<branch>` (`<sha>`), `main` unless a standup's first report per AUDIT.md section 8, which then states the re-audit at `main` it owes
+- **Run stamp:** `<the audit run line spec/audit.py printed, naming any branch override>`
 - **Types:** `<from registry, or resolved>`
 - **Verdict:** operational | not operational
 - **Date:** `<YYYY-MM-DD>`
