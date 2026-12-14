@@ -744,6 +744,79 @@ class CheckInterfaceCase(unittest.TestCase):
                     self.assertIn(want, message)
 
 
+LOCAL_PUBLISHER = (
+    "jobs:\n"
+    "  version:\n    runs-on: ubuntu-latest\n    steps: []\n"
+    "  ship:\n    needs: [version]\n    runs-on: ubuntu-latest\n    steps: []\n"
+)
+
+
+def pending(job: str, task: str) -> tuple[str, str]:
+    """The PENDING finding check_interface gives a job in the file `wf` whose hub task no job calls."""
+    return (
+        "PENDING",
+        f"interface: wf job '{job}' is pending adoption: no job calls the hub task '{task}', and renaming a job does not adopt it",
+    )
+
+
+class PendingAdoptionCase(unittest.TestCase):
+    """A job whose hub task no job calls is pending adoption rather than drift, and a rename never adopts it."""
+
+    def test_a_job_graph_of_its_own_is_pending_for_each_task(self) -> None:
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, LOCAL_PUBLISHER),
+            [
+                pending("plan", "publish-plan-task.yml"),
+                pending("validate", "validate-task.yml"),
+                pending("publish", "build-release-task.yml"),
+            ],
+        )
+
+    def test_a_job_renamed_to_the_key_stays_pending(self) -> None:
+        renamed = LOCAL_PUBLISHER.replace("  ship:", "  publish:").replace(
+            "    needs: [version]\n",
+            "    needs: [version]\n    if: needs.validate.result == 'success'\n",
+        )
+        got = audit.check_interface("wf", PUBLISH_CONTRACT, renamed)
+        self.assertIn(pending("publish", "build-release-task.yml"), got)
+        self.assertEqual({kind for kind, _ in got}, {"PENDING"})
+
+    def test_a_task_named_outside_a_uses_call_is_not_adopted(self) -> None:
+        call = (
+            "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n"
+        )
+        named = PUBLISH_STUB.replace(
+            call, "    runs-on: ubuntu-latest\n    env:\n      TASK: build-release-task.yml\n"
+        )
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, named),
+            [pending("publish", "build-release-task.yml")],
+        )
+
+    def test_a_task_called_under_another_key_is_drift_not_pending(self) -> None:
+        """The contrast case: the task is adopted, so the missing key is drift, beside a pending job."""
+        moved = PUBLISH_STUB.replace("  publish:\n", "  release:\n").replace(
+            "./.github/workflows/validate-task.yml", "./.github/workflows/lint.yml"
+        )
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, moved),
+            [
+                pending("validate", "validate-task.yml"),
+                ("DRIFT", "interface: wf missing required job 'publish'"),
+            ],
+        )
+
+    def test_the_issue_lists_pending_adoption_apart_from_drift(self) -> None:
+        found = [("DRIFT", "verbatim: Y differs"), pending("publish", "build-release-task.yml")]
+        title, body = audit.render_issue({"name": "Widget"}, found, "main", "c0ffee", "now", "hub")
+        self.assertIn("(2 detected findings)", title)
+        section = body.index("## Pending adoption")
+        self.assertGreater(section, body.index("## Converge"))
+        self.assertIn(f"- {found[1][1]}\n", body[section:])
+        self.assertNotIn("pending adoption:", body[:section])
+        self.assertLess(section, body.rindex(audit.MANUAL_HEADING))
+
+
 def manifest_unit(path: str) -> dict[str, Any]:
     """The unit spec/files.json declares at `path`."""
     spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))

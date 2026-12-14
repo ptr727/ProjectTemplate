@@ -195,6 +195,7 @@ Per dimension, record `operational | not-operational | N/A`, each with a letter 
 
 - letter miss but intent satisfied -> **drift finding** (equivalent outcome in a non-standard form, worth fixing, not a break).
 - letter and intent both miss -> **defect** (not operational).
+- a hub task the contract names and no job calls yet -> **pending adoption** (`PENDING` in [`spec/audit.py`][audit-runner]), apart from drift and not a defect. A job renamed to the contract's key adopts nothing, so only calling the task clears it.
 
 A repo is **operational** only if every applicable check passes. A single applicable defect makes it not operational, regardless of how clean the rest looks. N/A items are excluded, never counted as failures.
 

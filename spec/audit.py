@@ -7,7 +7,7 @@
 
 Compares each cataloged registry repo against the ground truth in this repo and never modifies a target.
 Findings are DEFECT, LETTER (a required file is absent, intent unverified), DRIFT (non-breaking divergence),
-ADVISORY (reported, never counted), and ERROR (a gh call failed).
+ADVISORY (reported, never counted), and ERROR (a gh call failed). PENDING is a hub task no job calls yet.
 It exits non-zero when any repo has a DEFECT, LETTER, or ERROR finding.
 
 Usage: uv run --no-project --script spec/audit.py [RepoName ...] [--branch REF]
@@ -1280,15 +1280,12 @@ def posts_check(text, name, branch):
 
 
 def check_interface(path, contract, text):
-    """DRIFT where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
+    """DRIFT or PENDING where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
     root, parsed = _yaml(text, compose=True)
     if not parsed:
         return [("DRIFT", f"interface: {path} does not parse as YAML, so its contract is unread")]
     findings = []
     jobs = _mapping(_mapping(root).get("jobs"))
-    for k in contract.get("requiredJobKeys", []):
-        if k not in jobs:
-            findings.append(("DRIFT", f"interface: {path} missing required job '{k}'"))
     name = contract.get("requiredCheckName")
     names, matches = job_names(jobs)
     gated = {m[1] for m in matches.values() if m[1] != m[2]}
@@ -1312,16 +1309,8 @@ def check_interface(path, contract, text):
     for key in off_pr:
         off_run = f"interface: {path} job '{key}' is named '{name}' on a run other than pull_request, so a run the pull request did not start can post the required check on its head (WORKFLOW.md D1.5)"
         findings.append(("DRIFT", off_run))
-    job_views = {job: f"  {job}:\n{code_view(node, 2)}" for job, node in jobs.items()}
-    event_types = [
-        str(t)
-        for event in _mapping(_mapping(root).get("on")).values()
-        for t in _plain_list(_mapping(event).get("types"))
-    ]
-    findings += audit_contract.token_findings(
-        path, contract, code_view(root), job_views, event_types
-    )
-    return findings
+    helpers = (code_view, _mapping, _plain_list)
+    return findings + audit_contract.workflow_findings(path, contract, root, helpers)
 
 
 # The callers whose validate job may declare validate-task.yml's `python-directories` input, per WORKFLOW.md.
@@ -2795,6 +2784,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
     drift = [t for k, t in findings if k == "DRIFT"] + owned
     errors = [t for k, t in findings if k == "ERROR"]
     advisory = [t for k, t in findings if k == "ADVISORY"]
+    pending = [t for k, t in findings if k == "PENDING"]
     count = len(findings) - len(advisory)
     title = f"Converge {name} with the hub baseline ({count} detected finding{'' if count == 1 else 's'})"
 
@@ -2839,6 +2829,11 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
         for t in drift:
             w(f"- {t}")
         w("")
+    if pending:
+        w(
+            "## Pending adoption\n\nA hub task the contract names and no job calls yet. Adopting it is a change of its own, and a renamed job adopts nothing.\n"
+        )
+        out.extend([f"- {t}" for t in pending] + [""])
     if advisory:
         w("## Advisory\n\nNot counted as findings. RESYNC.md says when a resync acts on one.\n")
         out.extend([f"- {t}" for t in advisory] + [""])
