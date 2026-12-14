@@ -175,8 +175,8 @@ Four things are deployed from here, and they land in different places. The host 
 The guardrails are **host state rather than repository content**, because they have to cover ad-hoc sessions in no project at all. Each provider's implementation stays separate:
 
 - **Claude Code:** the installable safety kit denies a mis-targeted GitHub write under your identity. It also denies a git operation that would bypass a branch rule, or run directly against a primary checkout. [`host-setup/agent-safety/claude/README.md`][agent-safety-claude] has the details.
-- **Codex:** no equivalent host hook ships yet. The carried repository rules and Codex's own sandbox and execution policies remain active. [Issue #781][issue-781] tracks the missing hook, and [`host-setup/agent-safety/codex/README.md`][agent-safety-codex] states the gap.
-- **opencode:** no equivalent host hook ships yet. The carried repository rules and opencode's own permission model remain active. [Issue #781][issue-781] tracks the missing hook, and [`host-setup/agent-safety/opencode/README.md`][agent-safety-opencode] states the gap.
+- **Codex:** no equivalent host hook ships yet. The carried repository rules and Codex's own sandbox and execution policies remain active. [Issue #781][issue-781-link] tracks the missing hook, and [`host-setup/agent-safety/codex/README.md`][agent-safety-codex] states the gap.
+- **opencode:** no equivalent host hook ships yet. The carried repository rules and opencode's own permission model remain active. [Issue #781][issue-781-link] tracks the missing hook, and [`host-setup/agent-safety/opencode/README.md`][agent-safety-opencode] states the gap.
 
 The requirements every agent's kit is built and audited against, agent-agnostic, are in
 [`host-setup/agent-safety/README.md`][agent-safety].
@@ -381,6 +381,7 @@ Licensed under the [MIT License][license]\
 [actions-link]: https://github.com/ptr727/ProjectTemplate/actions
 [commits-link]: https://github.com/ptr727/ProjectTemplate/commits
 [github-link]: https://github.com/ptr727/ProjectTemplate
+[issue-781-link]: https://github.com/ptr727/ProjectTemplate/issues/781
 [issues-link]: https://github.com/ptr727/ProjectTemplate/issues
 [releases-link]: https://github.com/ptr727/ProjectTemplate/releases
 
@@ -414,12 +415,11 @@ Licensed under the [MIT License][license]\
 [history]: ./HISTORY.md
 [host-setup]: ./docs/host-setup.md
 [host-setup-dir]: ./host-setup/
-[issue-781]: https://github.com/ptr727/ProjectTemplate/issues/781
 [license]: ./LICENSE
 [matrix]: ./reports/conformance-matrix.md
-[project-types]: ./spec/project-types.json
 [pr-reviewer-evaluation]: ./docs/pr-reviewer-evaluation.md
 [pr-reviewer-reference]: ./docs/pr-reviewer-reference.md
+[project-types]: ./spec/project-types.json
 [readme-structure]: ./spec/readme-structure.md
 [repo-config]: ./repo-config/
 [repo-config-doc]: ./docs/repo-config.md
