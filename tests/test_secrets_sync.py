@@ -33,7 +33,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from host_capability import RUNNING_AS_ROOT
-from test_hub_fetch_run import InterruptExitCases
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -327,9 +326,8 @@ class Case(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(ss.time, "sleep", lambda _seconds: None))
         if RUNNING_AS_ROOT:
             self.enterContext(unittest.mock.patch.object(ss, "refuse_root", lambda: None))
-        for state in (ss.received, ss.held):
-            state.clear()
-            self.addCleanup(state.clear)
+        interrupt.received.clear()
+        self.addCleanup(interrupt.received.clear)
 
     def answer(self, question: str) -> bool:
         self.asked.append(question)
@@ -2395,7 +2393,7 @@ class TestOutput(Case):
             unittest.mock.patch.object(ss, "main", interrupted),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            outcome = ss.run([])
+            outcome = interrupt.run("secrets_sync", lambda: ss.main([]))
         self.assertEqual(outcome, signal.SIGTERM)
         self.assertEqual(cleaned, [True])
 
@@ -2478,8 +2476,7 @@ if "STOP_SECONDS" in os.environ:
 module.stdin_is_tty = lambda: True
 module.ask = lambda question: True
 module.refuse_root = lambda: None
-status = module.run(sys.argv[1:])
-interrupt.exit_with(status)
+interrupt.exit_with(interrupt.run("secrets_sync", lambda: module.main(sys.argv[1:])))
 """
 
 
@@ -2633,21 +2630,15 @@ class TestInterrupt(unittest.TestCase):
         )
 
 
-class TestInterruptExit(InterruptExitCases, unittest.TestCase):
-    """The start-window hold, the interrupt line's writes, and the exit after them, driven in this process."""
+class TestInterruptExit(unittest.TestCase):
+    """The start-window hold, driven in this process."""
 
     def setUp(self) -> None:
         """Put back this suite's own handlers, since `run` installs its handler for both signals."""
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
-        for state in (ss.received, ss.held, interrupt.received):
-            state.clear()
-            self.addCleanup(state.clear)
-        self.enterContext(unittest.mock.patch.object(ss, "reraise", interrupt.reraise, create=True))
-        self.module = ss
-
-    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
-        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
+        interrupt.received.clear()
+        self.addCleanup(interrupt.received.clear)
 
     def test_a_signal_as_op_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
@@ -2682,11 +2673,10 @@ class TestInterruptExit(InterruptExitCases, unittest.TestCase):
             unittest.mock.patch.object(ss, "main", interrupted),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(signal.SIGTERM, ss.run([]))
+            self.assertEqual(signal.SIGTERM, interrupt.run("secrets_sync", lambda: ss.main([])))
         started.terminate.assert_called_once_with()
         started.communicate.assert_not_called()
         signout.communicate.assert_called_once_with()
-        self.assertEqual([], ss.held)
 
 
 if __name__ == "__main__":

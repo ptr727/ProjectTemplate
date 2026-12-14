@@ -33,11 +33,8 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import backlog_metrics as bm
 import gh_graphql
-import interrupt
 import pr_review_copilot
 import pr_review_rounds
-from test_hub_fetch_run import InterruptExitCases
-from test_interrupt import script_module
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 
@@ -2289,21 +2286,6 @@ class InterruptTests(unittest.TestCase):
             with self.subTest(signal=sig.name):
                 script, _ = self.interrupted((sig,), dead_stderr=True)
                 self.assertEqual(-sig, script.returncode)
-
-
-class InterruptExitTests(InterruptExitCases, unittest.TestCase):
-    """The interrupt line's writes and the exit after them, driven in this process."""
-
-    def setUp(self) -> None:
-        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
-        interrupt.received.clear()
-        self.addCleanup(interrupt.received.clear)
-        self.module = script_module("backlog_metrics.py")
-
-    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
-        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 METADATA_BLOCK = re.compile(
