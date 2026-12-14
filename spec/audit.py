@@ -2640,7 +2640,7 @@ def check_history_mirror(run):
     return []
 
 
-def check_version_floor_agent(run):
+def check_version_floor_agent(run: Any) -> list[tuple[str, str]]:
     return audit_floor.check(run, gh, spanned_notes, read_baseline_file)
 
 

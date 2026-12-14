@@ -9,6 +9,8 @@ A root commit and a merge commit are not read, and a commit creating the file mo
 
 import json
 import re
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from audit_pins import _listed
 from secret_names import contents_text
@@ -23,8 +25,12 @@ AGENT_TRAILER = re.compile(
 )
 ACK = re.compile(r"`([0-9a-f]{7,40})`")
 
+Finding = tuple[str, str]
+Move = tuple[str, str, str, str]
+Reader = Callable[[str], str | None]
 
-def floor(text):
+
+def floor(text: str | None) -> str | None:
     """The `major.minor` a version.json text's `version` opens with, or None where it holds none."""
     if text is None:
         return None
@@ -35,17 +41,17 @@ def floor(text):
     return f"{match.group(1)}.{match.group(2)}" if match else None
 
 
-def agent_authored(message):
+def agent_authored(message: str) -> bool:
     """Whether a commit message carries a `Co-authored-by` trailer naming a coding agent."""
     return AGENT_TRAILER.search(message) is not None
 
 
-def moves(commits, read):
+def moves(commits: Iterable[dict[str, Any]], read: Reader) -> list[Move]:
     """`(sha, date, before, after)` for each single-parent commit in `commits` whose agent trailer rides on a floor move.
 
     `commits` is the commits API's listing, and `read(sha)` answers version.json's text at a commit, or None where it is absent.
     """
-    out = []
+    out: list[Move] = []
     for commit in commits:
         parents, detail = commit["parents"], commit["commit"]
         if len(parents) != 1 or not agent_authored(detail["message"]):
@@ -57,10 +63,10 @@ def moves(commits, read):
     return out
 
 
-def findings(moved, ground, acks):
+def findings(moved: list[Move], ground: str, acks: set[str]) -> list[Finding]:
     """DRIFT for each move no acknowledgement in `acks` covers, and for each acknowledgement covering none."""
     used = {ack for ack in acks if any(sha.startswith(ack) for sha, *_ in moved)}
-    out = []
+    out: list[Finding] = []
     for sha, date, before, after in moved:
         if any(sha.startswith(ack) for ack in acks):
             continue
@@ -85,9 +91,10 @@ def findings(moved, ground, acks):
     return out
 
 
-def history(slug, ref, gh):
+def history(slug: str, ref: str, gh: Callable[[str], Any]) -> list[dict[str, Any]]:
     """Every commit touching version.json reachable from `ref`, newest first, read a page at a time."""
-    commits, page = [], 1
+    commits: list[dict[str, Any]] = []
+    page = 1
     while True:
         path = f"repos/{slug}/commits?path={PATH}&sha={ref}&per_page={PAGE}&page={page}"
         batch = _listed(gh, path)
@@ -97,7 +104,12 @@ def history(slug, ref, gh):
         page += 1
 
 
-def check(run, gh, spanned_notes, read_baseline_file):
+def check(
+    run: Any,
+    gh: Callable[..., Any],
+    spanned_notes: Callable[..., tuple[list[Finding], list[list[str]]]],
+    read_baseline_file: Callable[[str, str, str], Any],
+) -> list[Finding]:
     """The registered check on a read tree, with spec/audit.py's readers and driftNote helper passed in.
 
     A tree with no root version.json has no moves, so each acknowledgement there is stale.
@@ -108,9 +120,9 @@ def check(run, gh, spanned_notes, read_baseline_file):
     acks = {ack for matches in spanned for ack in matches}
     if PATH not in run.tree:
         return out + findings([], run.ground, acks)
-    texts = {}
+    texts: dict[str, str | None] = {}
 
-    def read(sha):
+    def read(sha: str) -> str | None:
         if sha not in texts:
             texts[sha] = contents_text(read_baseline_file(run.slug, sha, PATH))
         return texts[sha]
