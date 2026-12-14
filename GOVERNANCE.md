@@ -80,7 +80,7 @@ PRs build fast and publish nothing, and a human merge never auto-publishes on it
 Each repository runs one publishing model, declared by its registry `releaseTrigger`, and
 [`WORKFLOW.md`](./WORKFLOW.md#release-model) "Release Model" tables each model's triggers and how to choose one. A publish overtaken by a release bot's workflow merge re-dispatches itself
 per `WORKFLOW.md` D4.7. Versioning is semantic and maintainer-controlled (NBGV owns the build number,
-the maintainer owns the `major.minor` floor). **Operational** repos differ, with a dispatch-only
+the maintainer owns the `major.minor` floor). The change moving that floor also adds the `HISTORY.md` entry naming the new line. **Operational** repos differ, with a dispatch-only
 release and no auto-publish bots. See "Operational Repositories" below.
 
 This is packaged as part of the `branching-and-release-model` Skill at
