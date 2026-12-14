@@ -67,6 +67,7 @@ $ELEVATED = $false
 $SELECTED = @()
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $FAILED = @()
 $HELD = @()
 $CHANGED = @()
@@ -189,8 +190,8 @@ function Test-HostSupported {
     }
     if ($winget -ne 'winget') {
         Set-Alias -Name winget -Value $winget -Scope Script
-        $message = "winget is reached through $(Hide-Home $winget), since its directory is not on Path. This run calls it there, and a winget command printed for you to type needs that directory on Path."
-        if ($script:JSON_OUTPUT) { note 'winget' $message } else { info $message }
+        $script:WINGET_NOTE = "winget is reached through $(Hide-Home $winget), since its directory is not on Path. This run calls it there, and a winget command printed for you to type needs that directory on Path."
+        if (-not $script:JSON_OUTPUT) { info $script:WINGET_NOTE }
     }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $script:ELEVATED = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1683,6 +1684,7 @@ function Show-Report {
     }
 
     $last = $script:NOTE_TEXTS.Count
+    if ($script:JSON_OUTPUT -and $script:WINGET_NOTE) { note 'winget' $script:WINGET_NOTE }
     if ($script:ELEVATED) {
         note 'report' 'this pwsh is elevated, and some installers fail when launched from an elevated process, so an unelevated run is the one to prefer'
     }

@@ -3834,7 +3834,6 @@ HOST_SUPPORTED_BODY = r"""
 function info { param([string]$Message) Write-Host "INFO $Message" }
 function die { param([string]$Message) throw "DIE $Message" }
 function Hide-Home { param([string]$Path) "HIDDEN:$Path" }
-function note { param([string]$Tool, [string]$Message) Write-Host "NOTE ${Tool}: $Message" }
 $JSON_OUTPUT = [bool]$env:FIXTURE_JSON
 function Resolve-Winget { if ($env:FIXTURE_ON_PATH) { 'winget' } else { 'Fake-Winget' } }
 function Fake-Winget { 'FAKE ' + ($args -join ' ') }
@@ -3853,24 +3852,19 @@ winget --version
 class TestPowerShellHostSupportedWinget(unittest.TestCase):
     """`Test-HostSupported` in upgrade-host.ps1 and install-tools.ps1 calls winget where `Resolve-Winget` found it."""
 
-    def test_a_json_report_files_the_winget_line_as_a_note(self) -> None:
+    def test_a_json_report_keeps_the_winget_line_for_its_notes(self) -> None:
         script = WINGET_SCRIPTS[3]
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         lines = run_powershell_functions(
-            work, script, ["Test-HostSupported"], HOST_SUPPORTED_BODY, env={"FIXTURE_JSON": "1"}
+            work,
+            script,
+            ["Test-HostSupported"],
+            HOST_SUPPORTED_BODY + '"NOTE=$WINGET_NOTE"\n',
+            env={"FIXTURE_JSON": "1"},
         ).splitlines()
         self.assertEqual([line for line in lines if line.startswith("INFO ")], [])
-        self.assertEqual(
-            len(
-                [
-                    line
-                    for line in lines
-                    if line.startswith(
-                        "NOTE winget: winget is reached through HIDDEN:Fake-Winget, "
-                    )
-                ]
-            ),
-            1,
+        self.assertTrue(
+            lines[-1].startswith("NOTE=winget is reached through HIDDEN:Fake-Winget, "), lines
         )
 
     def test_a_winget_on_path_sets_no_alias_and_prints_nothing(self) -> None:
