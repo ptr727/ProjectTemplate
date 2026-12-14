@@ -61,8 +61,6 @@ PR_CONTRACT = {
     "requiredCheckName": "Check pull request workflow status job",
 }
 # The validate-task.yml stub contract: a caller's validate job must exist and reach the hub task by name.
-# A token check alone would pass a stub that drops the validate job entirely, since it only runs for a job that is present.
-# Naming the validate job in requiredJobKeys too catches a dropped job on its own.
 PR_STUB_CONTRACT = dict(
     PR_CONTRACT,
     requiredJobKeys=["check-workflow-status", "validate"],
