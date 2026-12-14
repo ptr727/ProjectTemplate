@@ -671,16 +671,11 @@ class DockerLintCase(unittest.TestCase):
         identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
         unsigned = ("-c", "commit.gpgsign=false")
         subprocess.run([*git, *identity, *unsigned, "commit", "-q", "-m", "library"], check=True)
-        added = subprocess.run(
+        subprocess.run(
             ["git", "-C", str(self.root), "-c", "protocol.file.allow=always"]
             + ["submodule", "add", "-q", str(library), path],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+            check=True,
         )
-        if added.returncode != 0:
-            self.skipTest(f"submodules unavailable here: {added.stderr.strip()}")
         (self.root / path / "untracked.md").write_text("# Untracked\n", encoding="utf-8")
 
     def test_a_submodule_s_files_are_never_lint_targets(self) -> None:
