@@ -2316,8 +2316,8 @@ def check_dependabot_ecosystems(run):
         if eco not in declared
     ]
     if run.tree is not None:
-        directories = audit_dependabot.declared_directories(doc)
-        findings += audit_dependabot.python_findings(directories, run.tree, run.read_text)
+        found, spans = spanned_notes(run.entry, "dependabot.ecosystems", CODE_SPAN, "directory")
+        findings += found + audit_dependabot.python_findings(doc, run.tree, run.read_text, spans)
     return findings
 
 

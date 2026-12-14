@@ -5,17 +5,19 @@ entry for its ecosystem names its directory. A `uv.lock` implies `uv` and a `req
 implies `pip`, each for its own directory. A `pyproject.toml` declaring `[project]` dependencies
 beside neither implies `pip` or `uv`. It implies nothing where it is a member of a uv workspace
 whose root `uv.lock` is tracked, since that root's own entry covers it. A config-only
-`pyproject.toml` implies nothing.
+`pyproject.toml` implies nothing. A registry driftNote naming (dependabot.ecosystems) exempts each
+directory it names as a code span.
 """
 
 import glob
 import posixpath
 import tomllib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
 from typing import Any
 
 Finding = tuple[str, str]
+SUPPRESSION_ID = "dependabot.ecosystems"
 
 
 def _updates(doc: Any) -> list[dict[str, Any]]:
@@ -130,20 +132,44 @@ def python_needs(
 
 
 def python_findings(
-    declared: Mapping[str, list[str]], tree: Iterable[str], read: Callable[[str], str | None]
+    doc: Any,
+    tree: Iterable[str],
+    read: Callable[[str], str | None],
+    exempt: Iterable[list[str]] = (),
 ) -> list[Finding]:
-    """DRIFT for each Python directory no entry of an ecosystem it implies names."""
+    """DRIFT for each Python directory no entry of an ecosystem it implies names, given `doc`'s dependabot.yml.
+
+    `exempt` holds each driftNote's code spans, a directory each. One the check does not report is stale.
+    """
+    declared = declared_directories(doc)
     needs, findings = python_needs(tree, read)
-    for (directory, options), why in sorted(needs.items()):
-        if any(
+    open_needs = [
+        (directory, options, why)
+        for (directory, options), why in sorted(needs.items())
+        if not any(
             PurePosixPath(directory).full_match(p) for e in options for p in declared.get(e, [])
-        ):
+        )
+    ]
+    reported = {directory for directory, _, _ in open_needs}
+    exempted: set[str] = set()
+    for spans in exempt:
+        stale = [s for s in spans if _directory(s) not in reported]
+        if stale:
+            findings.append(
+                (
+                    "DRIFT",
+                    f"registry: a driftNote naming ({SUPPRESSION_ID}) exempts {len(stale)} directory(ies) this check does not report. Drop each from the note, and the note once it exempts none: {', '.join(stale)}",
+                )
+            )
+        exempted.update(_directory(s) for s in spans)
+    for directory, options, why in open_needs:
+        if directory in exempted:
             continue
         shown = "/" if directory == "." else f"/{directory}"
         findings.append(
             (
                 "DRIFT",
-                f"dependabot: {' or '.join(options)} ecosystem not declared for directory {shown} though {why}; add it for both main and develop per the fleet norm",
+                f"dependabot: {' or '.join(options)} ecosystem not declared for directory {shown} though {why}; add it for both main and develop per the fleet norm, or where the directory takes no entry by design, record a driftNote naming ({SUPPRESSION_ID}) with `{shown}` as a code span and the reason",
             )
         )
     return findings
