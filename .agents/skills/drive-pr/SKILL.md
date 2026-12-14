@@ -130,11 +130,12 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    Authorizes" states. Before the merge, read whether a develop -> main promotion is open, with
    `gh pr list --repo "<owner>/<repo>" --base main --head develop --state open --json number --jq '.[].number'`.
    The merge moves such a promotion's head, which restarts its review and makes a ready report
-   on it stale. Where one is open and another session drives it, tell that session before merging,
-   where this seat can send it a message. Then wait for its answer, and merge on an answer of merge
-   now. A hold, or no answer within the wait's own bound, ends the drive at the ready feature PR.
-   Report it as held behind that promotion, naming its number. Where no session driving it can be
-   reached, merge, and say in the merge report that the promotion's head moved, naming its number.
+   on it stale. Where this drive or the seat that dispatched it drives that promotion, merge as
+   usual. Otherwise, where this seat knows the session driving it and can send it a message, tell
+   that session before merging. Merge only once it answers "merge now". An answer of "hold" ends
+   the drive at the ready feature PR. Report it as held behind that promotion, naming its number.
+   Where no driving session is both known and reachable, merge as usual. Then say in the merge
+   report that the promotion's head moved, naming its number.
    Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
