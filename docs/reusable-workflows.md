@@ -125,7 +125,7 @@ A stage carries three kinds of item, plus a proof item where a claim needs a liv
 
 ### Stage 1: Merge-Bot Adoption
 
-Adoptable since `2.0.338`. Each repo replaces the whole of its `.github/workflows/merge-bot-pull-request.yml` with the stub in [Adopting the Merge-Bot][adopting-the-merge-bot], on its own feature branch. The audit's `missing required job 'merge-bot'` finding on that file is the work list. The pilot goes first, and its pin's resolution and its first Dependabot bump are proof items here.
+Adoptable since `2.0.338`. Each repo replaces the whole of its `.github/workflows/merge-bot-pull-request.yml` with the stub in [Adopting the Merge-Bot][adopting-the-merge-bot], on its own feature branch. The audit's `PENDING` finding on that file, `job 'merge-bot' is pending adoption`, is the work list. The pilot goes first, and its pin's resolution and its first Dependabot bump are proof items here.
 
 - [x] PhotoCleaner (pilot): adopted on `develop` in ptr727/PhotoCleaner#53 at `a3158ce` and promoted to `main`, its ground-truth branch, in ptr727/PhotoCleaner#54 at `4efcae8`, both on 2026-08-15. On `main`, `python3 spec/audit.py PhotoCleaner` reports no `interface` finding on the file. PhotoCleaner was chosen as a release-model repo with Dependabot, .NET publish and Docker targets and a fresh resync, so what it shows is the mechanism. The live proofs it owes are the two proof items directly below. They are cross-repository resolution of the pin with a Dependabot PR to `develop` merged with `--squash` through the callee, and Dependabot bumping the pin. Each is ticked with its evidence when it happens. `delete-branch: true` and `closed` landed in ptr727/PhotoCleaner#187 at `b4b7369`.
 - [ ] Proof: the first `pull_request_target` run on PhotoCleaner `develop` after `a3158ce` resolves the owner-scoped `uses:` and merges the Dependabot PR that opened it. Tick with the run URL.
@@ -840,7 +840,6 @@ Four things the hub cannot prove fall to downstream adopters. The first is cross
 
 - **`delete-branch` default.** `false` is the task default, and the hub's own stub and several adopters opt in. A fleet default of `true` is one edit to the task and removes those `with:` blocks. The repository setting that protects `develop` from a promotion is unaffected either way, since a bot branch is never `develop`. A fleet default also needs `closed` in each adopter's stub types.
 - **The Dependabot semver-major filter.** Two repos skip a nuget semver-major bump. Either it drops on adoption per D8.1, or the task grows a `skip-semver-major-ecosystems` input with a `dependabot/fetch-metadata` step run under the App token. Decide before those two repos adopt, everything else adopts unaffected.
-- **A `requiredHubUses` audit contract.** The interface check today asserts the task filename token in the caller job. A field asserting the full owner-scoped form on a downstream copy and the `./` form on the hub is a small schema extension. It waits for the first adoption to show whether the token check misses anything.
 
 <!-- Sections -->
 

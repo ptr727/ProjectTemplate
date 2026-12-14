@@ -45,6 +45,8 @@ def tearDownModule() -> None:
     _LOCATION.close()
 
 
+HUB = ("acme/hub", False)
+SHIPPED_HUB = "ptr727/ProjectTemplate"
 PR_CHECK_NAME = "Check pull request workflow status job"
 # The name WORKFLOW.md D1.5 gives a workflow that another event also triggers, the ruleset-bound one only on a pull_request run.
 PR_ONLY_EXPRESSION = (
@@ -59,8 +61,6 @@ PR_CONTRACT = {
     "requiredCheckName": "Check pull request workflow status job",
 }
 # The validate-task.yml stub contract: a caller's validate job must exist and reach the hub task by name.
-# A token check alone would pass a stub that drops the validate job entirely, since it only runs for a job that is present.
-# Naming the validate job in requiredJobKeys too catches a dropped job on its own.
 PR_STUB_CONTRACT = dict(
     PR_CONTRACT,
     requiredJobKeys=["check-workflow-status", "validate"],
@@ -70,9 +70,7 @@ PR_VALIDATE_HEAD = (
     "name: Test\non: pull_request\njobs:\n"
     "  validate:\n"
     "    name: Validate sources job\n"
-    "    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@"
-    + "a" * 40
-    + " # 2.0.1\n"
+    "    uses: acme/hub/.github/workflows/validate-task.yml@" + "a" * 40 + " # 2.0.1\n"
 )
 PR_VALIDATE_INLINE = (
     "name: Test\non: pull_request\njobs:\n"
@@ -130,7 +128,7 @@ PUBLISH_STUB = (
     "    name: Validate sources job\n"
     "    needs: [plan]\n"
     "    if: ${{ needs.plan.outputs.publish == 'true' }}\n"
-    "    uses: ./.github/workflows/validate-task.yml\n"
+    "    uses: acme/hub/.github/workflows/validate-task.yml@x\n"
     "  publish:\n"
     "    name: Publish project release job\n"
     "    needs: [plan, validate]\n"
@@ -283,16 +281,16 @@ INTERFACE_CASES = [
         0,
     ),
     (
-        "PR stub validate job still carrying an inline lint job",
+        "PR stub validate job still carrying an inline lint job is pending adoption",
         PR_VALIDATE_INLINE + PR_CHECK_VALIDATE,
         PR_STUB_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "PR stub dropping the validate job entirely",
+        "PR stub dropping the validate job entirely is pending adoption",
         PR_HEAD + PR_CHECK,
         PR_STUB_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     ("conformant release task", REL_OK, REL_CONTRACT, 0),
     (
@@ -349,22 +347,22 @@ INTERFACE_CASES = [
         0,
     ),
     (
-        "merge-bot caller stub with the hub's own local uses",
+        "merge-bot caller stub calling a local copy is pending downstream",
         BOT_STUB.replace(
             "acme/hub/.github/workflows/merge-bot-task.yml@" + "a" * 40 + " # 2.0.1",
             "./.github/workflows/merge-bot-task.yml",
         ),
         BOT_CONTRACT,
-        0,
+        ["PENDING"],
     ),
     (
-        "merge-bot copy still carrying the job bodies reports the missing caller job once",
+        "merge-bot copy still carrying the job bodies is pending adoption once",
         (
             "jobs:\n  merge-dependabot:\n    runs-on: ubuntu-latest\n    steps: []\n"
             "  disable-auto-merge-on-maintainer-push:\n    runs-on: ubuntu-latest\n    steps: []\n"
         ),
         BOT_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
         "merge-bot caller stub that maps only one secret",
@@ -381,7 +379,7 @@ INTERFACE_CASES = [
         0,
     ),
     (
-        "publish-release.yml stub with the hub's own local uses",
+        "publish-release.yml stub calling local copies is pending downstream, once per task",
         PUBLISH_STUB.replace(
             "acme/hub/.github/workflows/publish-plan-task.yml@" + "a" * 40 + " # 2.0.1",
             "./.github/workflows/publish-plan-task.yml",
@@ -390,24 +388,24 @@ INTERFACE_CASES = [
             "./.github/workflows/build-release-task.yml",
         ),
         PUBLISH_CONTRACT,
-        0,
+        ["PENDING", "PENDING"],
     ),
     (
-        "publish-release.yml stub missing the plan job reports it once",
+        "publish-release.yml stub missing the plan job is pending adoption once",
         "jobs:\n"
         "  validate:\n"
         "    name: Validate sources job\n"
-        "    uses: ./.github/workflows/validate-task.yml\n"
+        "    uses: acme/hub/.github/workflows/validate-task.yml@x\n"
         "  publish:\n"
         "    name: Publish project release job\n"
         "    needs: [validate]\n"
         "    if: ${{ needs.validate.result == 'success' }}\n"
         "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n",
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "publish-release.yml stub missing the validate job reports it once",
+        "publish-release.yml stub missing the validate job is pending adoption once",
         "jobs:\n"
         "  plan:\n"
         "    name: Plan release job\n"
@@ -418,25 +416,35 @@ INTERFACE_CASES = [
         "    if: ${{ needs.validate.result == 'success' }}\n"
         "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n",
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "publish-release.yml stub whose publish job never names build-release-task.yml",
+        "publish-release.yml stub whose publish job never names build-release-task.yml is pending",
         PUBLISH_STUB.replace(
             "acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1",
             "./.github/workflows/build-release-task-renamed.yml",
         ),
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "publish-release.yml stub whose validate job never names validate-task.yml",
+        "publish-release.yml stub whose validate job never names validate-task.yml is pending",
         PUBLISH_STUB.replace(
-            "    uses: ./.github/workflows/validate-task.yml\n",
-            "    uses: ./.github/workflows/validate-task-renamed.yml\n",
+            "    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
+            "    uses: acme/hub/.github/workflows/validate-task-renamed.yml@x\n",
         ),
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
+    ),
+    (
+        "publish-release.yml stub calling validate-task.yml from another job is drift on the validate job",
+        PUBLISH_STUB.replace(
+            "    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
+            "    uses: acme/hub/.github/workflows/lint-task.yml@x\n",
+        )
+        + "  lint:\n    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
+        PUBLISH_CONTRACT,
+        ["DRIFT"],
     ),
     (
         "publish-release.yml stub carrying its publish condition in a folded if: >-",
@@ -482,7 +490,7 @@ INTERFACE_CASES = [
 DEPLOY_STUB = (
     "jobs:\n"
     "  assert-ref:\n    runs-on: ubuntu-latest\n    steps: []\n"
-    "  validate:\n    uses: ./.github/workflows/validate-task.yml\n"
+    "  validate:\n    uses: acme/hub/.github/workflows/validate-task.yml@x\n"
     "  deploy:\n"
     "    name: Deploy job\n"
     "    permissions:\n      contents: read\n"
@@ -645,10 +653,10 @@ INTERFACE_CASES += [
     for case in (
         (f"{prefix} caller stub reaching the hub task with secrets mapped", stub, contract, 0),
         (
-            f"{prefix} copy still carrying the job body reports the missing caller job",
+            f"{prefix} copy still carrying the job body is pending adoption",
             "jobs:\n  some-other-job:\n    runs-on: ubuntu-latest\n    steps: []\n",
             contract,
-            1,
+            ["PENDING"],
         ),
     )
 ]
@@ -698,12 +706,14 @@ CODE_VIEW_CASES = [
 
 
 class CheckInterfaceCase(unittest.TestCase):
-    """Holds the check_interface finding counts over synthetic workflow stubs."""
+    """Holds the check_interface finding counts, or kinds where a case lists them, over synthetic workflow stubs."""
 
     def test_finding_counts(self) -> None:
         for label, text, contract, want in INTERFACE_CASES:
             with self.subTest(label):
-                self.assertEqual(len(audit.check_interface("wf", contract, text)), want)
+                got = audit.check_interface("wf", contract, text, *HUB)
+                kinds = [kind for kind, _ in got]
+                self.assertEqual(kinds if isinstance(want, list) else len(got), want)
 
     def test_the_off_pull_request_finding_names_the_job_beside_a_gated_one(self) -> None:
         text = (
@@ -711,7 +721,7 @@ class CheckInterfaceCase(unittest.TestCase):
             + PR_CHECK.replace(PR_CHECK_NAME, PR_ONLY_EXPRESSION)
             + PR_CHECK.replace("check-workflow-status:", "extra:")
         )
-        [(kind, message)] = audit.check_interface("wf", PR_CONTRACT, text)
+        [(kind, message)] = audit.check_interface("wf", PR_CONTRACT, text, *HUB)
         self.assertEqual(kind, "DRIFT")
         self.assertIn("job 'extra'", message)
         self.assertNotIn("check-workflow-status", message)
@@ -723,7 +733,7 @@ class CheckInterfaceCase(unittest.TestCase):
         ) + PR_CHECK.replace(
             PR_CHECK_NAME, PR_ONLY_EXPRESSION.replace("' || 'Check workflow status job' }}", both)
         )
-        [(kind, message)] = audit.check_interface("wf", PR_CONTRACT, text)
+        [(kind, message)] = audit.check_interface("wf", PR_CONTRACT, text, *HUB)
         self.assertEqual(kind, "DRIFT")
         self.assertIn("job 'check-workflow-status'", message)
         self.assertIn("on a run other than pull_request", message)
@@ -736,12 +746,149 @@ class CheckInterfaceCase(unittest.TestCase):
         ):
             with self.subTest(label):
                 text = PR_HEAD.replace("on: pull_request\n", on) + check
-                trigger, *rest = audit.check_interface("wf", PR_CONTRACT, text)
+                trigger, *rest = audit.check_interface("wf", PR_CONTRACT, text, *HUB)
                 self.assertEqual(trigger[0], "DRIFT")
                 self.assertIn("has no pull_request trigger", trigger[1])
                 self.assertEqual(len(rest), len(others))
                 for (_, message), want in zip(rest, others, strict=True):
                     self.assertIn(want, message)
+
+
+LOCAL_PUBLISHER = (
+    "jobs:\n"
+    "  version:\n    runs-on: ubuntu-latest\n    steps: []\n"
+    "  ship:\n    needs: [version]\n    runs-on: ubuntu-latest\n    steps: []\n"
+)
+
+
+def pending(job: str, task: str) -> tuple[str, str]:
+    """The PENDING finding check_interface gives a job in the file `wf` whose hub task no job calls."""
+    return (
+        "PENDING",
+        f"interface: wf job '{job}' is pending adoption: no job calls the hub's copy of '{task}', and renaming a job does not adopt it",
+    )
+
+
+class PendingAdoptionCase(unittest.TestCase):
+    """A job whose hub task no job calls is pending adoption rather than drift, and a rename never adopts it."""
+
+    def test_a_job_graph_of_its_own_is_pending_for_each_task(self) -> None:
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, LOCAL_PUBLISHER, *HUB),
+            [
+                pending("plan", "publish-plan-task.yml"),
+                pending("validate", "validate-task.yml"),
+                pending("publish", "build-release-task.yml"),
+            ],
+        )
+
+    def test_a_job_renamed_to_the_key_stays_pending(self) -> None:
+        renamed = LOCAL_PUBLISHER.replace("  ship:", "  publish:").replace(
+            "    needs: [version]\n",
+            "    needs: [version]\n    if: needs.validate.result == 'success'\n",
+        )
+        got = audit.check_interface("wf", PUBLISH_CONTRACT, renamed, *HUB)
+        self.assertIn(pending("publish", "build-release-task.yml"), got)
+        self.assertEqual({kind for kind, _ in got}, {"PENDING"})
+
+    def test_a_task_named_outside_a_uses_call_is_not_adopted(self) -> None:
+        call = (
+            "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n"
+        )
+        named = PUBLISH_STUB.replace(
+            call, "    runs-on: ubuntu-latest\n    env:\n      TASK: build-release-task.yml\n"
+        )
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, named, *HUB),
+            [pending("publish", "build-release-task.yml")],
+        )
+
+    def test_a_task_called_under_another_key_is_drift_not_pending(self) -> None:
+        """The contrast case: the task is adopted, so the missing key is drift, beside a pending job."""
+        moved = PUBLISH_STUB.replace("  publish:\n", "  release:\n").replace(
+            "acme/hub/.github/workflows/validate-task.yml@x", "./.github/workflows/lint.yml"
+        )
+        self.assertEqual(
+            audit.check_interface("wf", PUBLISH_CONTRACT, moved, *HUB),
+            [
+                pending("validate", "validate-task.yml"),
+                ("DRIFT", "interface: wf missing required job 'publish'"),
+            ],
+        )
+
+    def test_a_pending_file_reports_no_event_type_drift(self) -> None:
+        """The event types describe the hub task, so they bind only a file that calls it."""
+        contract = BOT_CONTRACT | {"requireEventTypes": ["auto_merge_disabled"]}
+        copy = "on:\n  pull_request:\n    types: [opened]\njobs:\n  merge-dependabot:\n    runs-on: ubuntu-latest\n"
+        adopted = "on:\n  pull_request:\n    types: [opened]\n" + BOT_STUB
+        got = audit.check_interface("wf", contract, copy, *HUB)
+        self.assertEqual([kind for kind, _ in got], ["PENDING"])
+        self.assertEqual(
+            audit.check_interface("wf", contract, adopted, *HUB),
+            [("DRIFT", "interface: wf 'on:' missing required event type 'auto_merge_disabled'")],
+        )
+
+    def test_only_a_call_reaching_the_hub_adopts_its_task(self) -> None:
+        """A carried local copy or another owner's copy is not the hub task, and the owner matches in any case."""
+        hub_call = "acme/hub/.github/workflows/build-release-task.yml@"
+        for label, call, is_hub, want in (
+            ("a local copy downstream", "./.github/workflows/build-release-task.yml@", False, 1),
+            (
+                "another owner's copy",
+                "other/hub/.github/workflows/build-release-task.yml@",
+                False,
+                1,
+            ),
+            ("the hub's own local call", "./.github/workflows/build-release-task.yml@", True, 0),
+            (
+                "the owner in another case",
+                "ACME/Hub/.github/workflows/build-release-task.yml@",
+                False,
+                0,
+            ),
+        ):
+            with self.subTest(label):
+                text = PUBLISH_STUB.replace(hub_call, call)
+                got = audit.check_interface("wf", PUBLISH_CONTRACT, text, "acme/hub", is_hub)
+                self.assertEqual(got, [pending("publish", "build-release-task.yml")] * want)
+
+    def test_the_contract_check_reads_the_hub_from_the_run(self) -> None:
+        """check_interface_contract passes the hub under the audited repo's owner, and whether the repo is the hub."""
+        path = ".github/workflows/publish-release.yml"
+        hub_call = "acme/hub/.github/workflows/build-release-task.yml@"
+        local = PUBLISH_STUB.replace(hub_call, "./.github/workflows/build-release-task.yml@")
+        unit: tuple[dict[str, Any], set[str], set[str]] = (
+            {"fidelity": "interface", "contract": PUBLISH_CONTRACT},
+            set(),
+            set(),
+        )
+        for label, name, text, want in (
+            (
+                "a carrier's local copy",
+                "Widget",
+                local,
+                [pending("publish", "build-release-task.yml")],
+            ),
+            ("a carrier's call to the hub", "Widget", PUBLISH_STUB, []),
+            ("the hub's own local call", "hub", local, []),
+        ):
+            with self.subTest(label):
+                run = audit.Run({"name": name}, {}, f"acme/{name}", "main", {}, None, None)
+                run.__dict__["baseline"] = {path: unit}
+                run.content[path] = text
+                with mock.patch.object(audit, "hub_repo_name", lambda: "hub"):
+                    got = audit.check_interface_contract(run, path)
+                self.assertEqual(got, [(k, m.replace("wf", path, 1)) for k, m in want])
+
+    def test_the_issue_lists_pending_adoption_apart_from_drift(self) -> None:
+        found = [("DRIFT", "verbatim: Y differs"), pending("publish", "build-release-task.yml")]
+        title, body = audit.render_issue({"name": "Widget"}, found, "main", "c0ffee", "now", "hub")
+        self.assertIn("(2 detected findings)", title)
+        section = body.index("## Pending adoption")
+        self.assertGreater(section, body.index("## Converge"))
+        self.assertIn(f"- {found[1][1]}\n", body[section:])
+        self.assertNotIn("pending adoption:", body[:section])
+        self.assertLess(section, body.rindex(audit.MANUAL_HEADING))
 
 
 def manifest_unit(path: str) -> dict[str, Any]:
@@ -774,7 +921,8 @@ class ShippedPullRequestStubCase(unittest.TestCase):
         ):
             with self.subTest(stub):
                 text = (REPO_ROOT / stub).read_text(encoding="utf-8")
-                self.assertEqual(audit.check_interface(stub, contract, text), [])
+                shipped = (SHIPPED_HUB, not stub.startswith("catalog/"))
+                self.assertEqual(audit.check_interface(stub, contract, text, *shipped), [])
                 self.assertIn(PR_ONLY_EXPRESSION, text)
 
 
@@ -787,7 +935,7 @@ class ForbiddenTokenCase(unittest.TestCase):
             "    uses: acme/hub/.github/workflows/deploy-site-task.yml@x\n"
         )
         contract = {"forbidTokensInJob": {"deploy": ["\n    environment:"]}}
-        self.assertEqual(len(audit.check_interface("wf", contract, text)), 1)
+        self.assertEqual(len(audit.check_interface("wf", contract, text, *HUB)), 1)
 
 
 MERGE_BOT_STUB = (
@@ -802,18 +950,18 @@ class RequireTokensCase(unittest.TestCase):
 
     def test_a_subscribed_event_type_passes(self) -> None:
         text = MERGE_BOT_STUB.format(extra=", auto_merge_disabled")
-        self.assertEqual(audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text), [])
+        self.assertEqual(audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text, *HUB), [])
 
     def test_a_missing_event_type_is_drift(self) -> None:
         text = MERGE_BOT_STUB.format(extra="")
         self.assertEqual(
-            audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text),
+            audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text, *HUB),
             [("DRIFT", "interface: wf missing required 'auto_merge_disabled'")],
         )
 
     def test_a_comment_naming_the_token_does_not_satisfy_it(self) -> None:
         text = "# also auto_merge_disabled\n" + MERGE_BOT_STUB.format(extra="")
-        self.assertEqual(len(audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text)), 1)
+        self.assertEqual(len(audit.check_interface("wf", REQUIRE_TOKENS_CONTRACT, text, *HUB)), 1)
 
     def test_shipped_merge_bot_stubs_meet_the_carried_contract(self) -> None:
         path = ".github/workflows/merge-bot-pull-request.yml"
@@ -822,7 +970,8 @@ class RequireTokensCase(unittest.TestCase):
         for stub in (path, "catalog/snippets/workflows/merge-bot-pull-request.yml"):
             with self.subTest(stub):
                 text = (REPO_ROOT / stub).read_text(encoding="utf-8")
-                self.assertEqual(audit.check_interface(stub, contract, text), [])
+                shipped = (SHIPPED_HUB, not stub.startswith("catalog/"))
+                self.assertEqual(audit.check_interface(stub, contract, text, *shipped), [])
 
     def test_a_job_named_for_the_event_type_is_not_a_subscription(self) -> None:
         text = (
@@ -832,11 +981,11 @@ class RequireTokensCase(unittest.TestCase):
         )
         contract = {"requireEventTypes": ["auto_merge_disabled"]}
         self.assertEqual(
-            audit.check_interface("wf", contract, text),
+            audit.check_interface("wf", contract, text, *HUB),
             [("DRIFT", "interface: wf 'on:' missing required event type 'auto_merge_disabled'")],
         )
         subscribed = text.replace("[opened, closed]", "[opened, closed, auto_merge_disabled]")
-        self.assertEqual(audit.check_interface("wf", contract, subscribed), [])
+        self.assertEqual(audit.check_interface("wf", contract, subscribed, *HUB), [])
 
     def test_a_single_string_types_value_is_a_subscription(self) -> None:
         text = (
@@ -844,7 +993,7 @@ class RequireTokensCase(unittest.TestCase):
             "jobs:\n  merge-bot:\n    uses: acme/hub/.github/workflows/merge-bot-task.yml@x\n"
         )
         contract = {"requireEventTypes": ["auto_merge_disabled"]}
-        self.assertEqual(audit.check_interface("wf", contract, text), [])
+        self.assertEqual(audit.check_interface("wf", contract, text, *HUB), [])
 
     def test_a_branch_filter_naming_the_event_type_is_not_a_subscription(self) -> None:
         text = (
@@ -853,7 +1002,7 @@ class RequireTokensCase(unittest.TestCase):
             "jobs:\n  merge-bot:\n    uses: acme/hub/.github/workflows/merge-bot-task.yml@x\n"
         )
         contract = {"requireEventTypes": ["auto_merge_disabled"]}
-        self.assertEqual(len(audit.check_interface("wf", contract, text)), 1)
+        self.assertEqual(len(audit.check_interface("wf", contract, text, *HUB)), 1)
 
     def test_the_validator_refuses_a_single_string(self) -> None:
         """A string would pass the audit unread, each of its characters found in any stub."""
@@ -898,18 +1047,18 @@ class WorkflowPermissionsCase(unittest.TestCase):
 
     def findings(self, top: str, job: str = JOB_GRANT) -> list[tuple[str, str]]:
         text = CALLER_STUB.format(top=top, job=job)
-        return audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text)
+        return audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text, *HUB)
 
     def test_an_empty_workflow_level_block_passes(self) -> None:
         self.assertEqual(self.findings("permissions: {}\n"), [])
 
     def test_a_block_as_the_last_key_passes(self) -> None:
         text = "name: Caller\non: pull_request\npermissions: {}\n"
-        self.assertEqual(audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text), [])
+        self.assertEqual(audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text, *HUB), [])
 
     def test_a_block_as_the_first_key_passes(self) -> None:
         text = "permissions: {}\n" + CALLER_STUB.format(top="", job=JOB_GRANT)
-        self.assertEqual(audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text), [])
+        self.assertEqual(audit.check_interface("wf", EMPTY_PERMISSIONS_CONTRACT, text, *HUB), [])
 
     def test_a_missing_block_is_drift(self) -> None:
         self.assertEqual(self.findings(""), EMPTY_PERMISSIONS_DRIFT)
@@ -933,7 +1082,7 @@ class WorkflowPermissionsCase(unittest.TestCase):
         """Marking an empty key leaves a token that ends at the key matching."""
         text = "jobs:\n  check:\n    steps:\n      - run: |\n          echo\n"
         contract = {"requireTokens": ["run:", "run: {}"]}
-        self.assertEqual(audit.check_interface("wf", contract, text), [])
+        self.assertEqual(audit.check_interface("wf", contract, text, *HUB), [])
 
     def test_every_entry_point_caller_carries_the_token(self) -> None:
         spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
@@ -951,11 +1100,11 @@ class WorkflowPermissionsCase(unittest.TestCase):
         text = CALLER_STUB.format(top="", job="    permissions: {}\n")
         required = {"requireTokensInJob": {"validate": ["permissions: {}"]}}
         forbidden = {"forbidTokensInJob": {"validate": ["permissions: {}"]}}
-        self.assertEqual(audit.check_interface("wf", required, text), [])
-        self.assertEqual(len(audit.check_interface("wf", forbidden, text)), 1)
+        self.assertEqual(audit.check_interface("wf", required, text, *HUB), [])
+        self.assertEqual(len(audit.check_interface("wf", forbidden, text, *HUB)), 1)
         granted = CALLER_STUB.format(top="", job=JOB_GRANT)
-        self.assertEqual(len(audit.check_interface("wf", required, granted)), 1)
-        self.assertEqual(audit.check_interface("wf", forbidden, granted), [])
+        self.assertEqual(len(audit.check_interface("wf", required, granted, *HUB)), 1)
+        self.assertEqual(audit.check_interface("wf", forbidden, granted, *HUB), [])
 
     def test_the_hub_callers_and_snippets_meet_the_carried_contract(self) -> None:
         snippets = REPO_ROOT / "catalog" / "snippets" / "workflows"
@@ -967,7 +1116,8 @@ class WorkflowPermissionsCase(unittest.TestCase):
             for source in (REPO_ROOT / path, snippets / pathlib.PurePosixPath(path).name):
                 with self.subTest(str(source)):
                     text = source.read_text(encoding="utf-8")
-                    got = audit.check_interface(path, carried_contract(path), text)
+                    shipped = (SHIPPED_HUB, source == REPO_ROOT / path)
+                    got = audit.check_interface(path, carried_contract(path), text, *shipped)
                     self.assertEqual(got, [])
 
 
@@ -1011,7 +1161,7 @@ class CodeViewCase(unittest.TestCase):
                 self.assertEqual(audit.code_view(audit._compose(text)), want)
 
     def test_unparsed_workflow_is_one_finding(self) -> None:
-        got = audit.check_interface("wf", PR_CONTRACT, "jobs:\n  a: [\n")
+        got = audit.check_interface("wf", PR_CONTRACT, "jobs:\n  a: [\n", *HUB)
         self.assertEqual(
             got, [("DRIFT", "interface: wf does not parse as YAML, so its contract is unread")]
         )
@@ -6739,7 +6889,7 @@ class StalePullRequestCheckCase(unittest.TestCase):
         called = self.POSTING.replace("    runs-on: ubuntu-latest\n", "    uses: ./x.yml\n")
         self.assertIn("uses: ./x.yml", called)
         self.assertEqual(self.findings({"main": called, "develop": called}), [])
-        unnamed = audit.check_interface("p.yml", PR_CONTRACT, called)
+        unnamed = audit.check_interface("p.yml", PR_CONTRACT, called, *HUB)
         self.assertTrue(any("neither as a literal job name" in f[1] for f in unnamed), unnamed)
 
     def test_the_rulesets_check_reports_it_from_each_branch_head(self) -> None:
