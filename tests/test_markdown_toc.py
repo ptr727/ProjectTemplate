@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -468,9 +469,7 @@ class TestFix(unittest.TestCase):
             sys.path.remove(str(REPO / "spec"))
         text = "\ufeff# T\n\n## Table of Contents\n\n## A\n\n## A\n"
         expected = [(f.line, f.message) for f in toc.check(text.encode())]
-        self.assertEqual(
-            expected, audit_markdown.toc_findings("docs/x.md", text, toc.DEFAULT_LEVELS)
-        )
+        self.assertEqual(expected, audit_markdown.toc_findings(text, toc.DEFAULT_LEVELS))
 
     def test_one_fix_converges_with_crlf_and_bom(self) -> None:
         text = "# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A <!-- omit in toc -->\n\n## B <!-- omit from toc -->\n"
@@ -1142,6 +1141,30 @@ class TestHubReadme(unittest.TestCase):
         data = (REPO / "README.md").read_bytes()
         self.assertEqual([], toc.check(data, toc.repo_levels(REPO), require=True))
         self.assertEqual(data, toc.fix(data, toc.repo_levels(REPO)))
+
+
+class TestMissingTocReportedOnce(unittest.TestCase):
+    def test_a_readme_without_a_toc_yields_one_finding_across_the_audit(self) -> None:
+        sys.path.insert(0, str(REPO / "spec"))
+        try:
+            import audit_markdown
+        finally:
+            sys.path.remove(str(REPO / "spec"))
+        text = "# T\n\n## Overview\n\n## Usage\n"
+        run = types.SimpleNamespace(
+            tree={"README.md"},
+            docs={"README.md": text},
+            workspace_names=[],
+            read_text=lambda _path: text,
+        )
+        model = json.loads((REPO / "spec" / "readme-sections.json").read_text(encoding="utf-8"))
+        toc_owned = audit_markdown.markdown_toc_findings(run, lambda *_a, **_k: [])
+        section_owned = audit_markdown.readme_section_findings(text, model, set(), True)
+        missing = [
+            message for _, message in [*toc_owned, *section_owned] if "Table of Contents" in message
+        ]
+        self.assertEqual([], toc_owned)
+        self.assertEqual(1, len(missing), missing)
 
 
 if __name__ == "__main__":

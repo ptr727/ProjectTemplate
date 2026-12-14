@@ -37,12 +37,12 @@ def toc_core():
     return fidelity_text.toc_core()
 
 
-def toc_findings(path, text, levels):
-    """`(line, message)` for each Table of Contents finding in one Markdown file, README.md at the root requiring one."""
-    return [
-        (f.line, f.message)
-        for f in toc_core().check_text(text, levels, require=path == "README.md")
-    ]
+def toc_findings(text, levels):
+    """`(line, message)` for each Table of Contents finding in one Markdown file.
+
+    A missing Table of Contents is not one: `readme.sections` reports it for the root README.
+    """
+    return [(f.line, f.message) for f in toc_core().check_text(text, levels)]
 
 
 def root_workspaces(run, gh):
@@ -75,7 +75,7 @@ def markdown_toc_findings(run, gh):
             continue
         findings.extend(
             ("LETTER", f"markdown: {path}:{line}: {message}")
-            for line, message in toc_findings(path, text, levels)
+            for line, message in toc_findings(text, levels)
         )
     return findings
 
@@ -279,7 +279,7 @@ def toc_selftest_cases():
     return [
         (
             "a stale Table of Contents",
-            toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
+            toc_findings(stale, toc_core().DEFAULT_LEVELS),
             [(3, "Table of Contents is stale, run toc_lint.py --fix")],
         ),
         (
