@@ -1456,6 +1456,51 @@ if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["STATUS 0", f"{self.older} - -> 1.0"])
 
+    def test_a_default_set_failure_still_records_the_line_that_landed(self) -> None:
+        """apt can land the newest line and then fail on the fleet line, and apply_tool records nothing for a failed tool."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ INSTALLED="$INSTALLED {self.newer}"; return 1; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1", f"{self.newer} - -> 1.0"])
+
+    def test_an_optional_set_failure_still_records_the_lines_that_landed(self) -> None:
+        """apt can land the first older line and then fail on the second, so only the first is a change."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ if [[ " $* " == *" {self.older} "* ]]; then INSTALLED="$INSTALLED {self.older}"; return 1; fi; INSTALLED="$INSTALLED $*"; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.older} dotnet-sdk-7.0 {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["STATUS 1", f"{self.newer} - -> 1.0", f"{self.older} - -> 1.0", "dotnet - -> 1.0"],
+        )
+
     def test_an_empty_feed_fails_the_tool_and_lets_the_run_carry_on(self) -> None:
         result = self.install([])
         self.assertEqual(result.returncode, 1, result.stderr)

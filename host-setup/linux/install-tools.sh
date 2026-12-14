@@ -1146,12 +1146,19 @@ dotnet_install() {
 
     # Each set is one apt_install, so apt's exit status is the function's.
     # That matters because apply_tool runs this function with set -e off, where a failed call in a sequence would be passed over.
-    apt_install "${from[@]}" "${packages[@]}" || return 1
+    local default_status=0
+    apt_install "${from[@]}" "${packages[@]}" || default_status=$?
 
     if [[ -n $fleet && $latest != "$fleet" ]]; then
         local now
         now=$(apt_installed_version "$latest")
         [[ $now == "$before" ]] || CHANGED+=("$latest ${before:--} -> ${now:--}")
+    fi
+    if [[ $default_status -ne 0 ]]; then
+        local default_row_now
+        default_row_now=$(dotnet_version)
+        [[ $default_row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${default_row_now:--}")
+        return 1
     fi
 
     if dotnet_optional_selected; then
