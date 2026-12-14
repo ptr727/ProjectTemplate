@@ -26,6 +26,10 @@ readonly SUDOERS_FILE="/etc/sudoers.d/90-host-setup-sudo-timestamp"
 readonly SUDO_TIMESTAMP_TIMEOUT=60
 
 readonly APT_RETRY_DELAY=90
+# Under apt's default error mode a failed DNS or connection lookup on a list read only warns and exits 0, so no retry follows.
+# This mode makes it exit non-zero.
+# Every list read here is retried and reported, so each passes it.
+readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 # Managed tools, in dependency order: node asks jq to read the upstream release index.
 readonly TOOLS=(git gh jq git-restore-mtime node python ripgrep uv docker dotnet powershell op)
@@ -347,7 +351,7 @@ apt_retry() {
     info "Waiting ${APT_RETRY_DELAY}s, then retrying once"
     sleep "$APT_RETRY_DELAY"
     if [[ $1 != "update" ]]; then
-        run_root apt-get update || return
+        run_root apt-get update "${APT_UPDATE_STRICT[@]}" || return
         APT_LISTS_FAILED=false
     fi
     run_root apt-get "$@"
@@ -356,7 +360,7 @@ apt_retry() {
 # Refresh the apt lists, once per run, and again after a sources file changes.
 apt_refresh() {
     [[ $APT_REFRESHED == true && $APT_DIRTY == false ]] && return 0
-    if apt_retry update; then
+    if apt_retry update "${APT_UPDATE_STRICT[@]}"; then
         APT_LISTS_FAILED=false
     else
         warn "The package lists could not be read, so tools install from the lists already on disk until a later read succeeds"

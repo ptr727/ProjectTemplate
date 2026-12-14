@@ -376,6 +376,8 @@ if docker_install; then printf 'RC 0\\n'; else printf 'RC %s\\n' "$?"; fi"""
         )
 
 
+APT_UPDATE = "apt-get update -o APT::Update::Error-Mode=any"
+
 APT_RETRY_STUB = """declare -A SEEN=()
 run_root() {
     printf '%s\\n' "$*" >>"$CALLS"
@@ -428,10 +430,10 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
             ],
         )
@@ -442,10 +444,10 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
             ],
         )
@@ -455,9 +457,7 @@ printf 'STATUS %s\\n' "$status"
     ) -> None:
         status, calls = self.run_apt("apt_install jq", fail={"install": "1", "update": "2"})
         self.assertEqual(status, 100)
-        self.assertEqual(
-            calls, ["apt-get update", "apt-get install -y jq", "sleep 90", "apt-get update"]
-        )
+        self.assertEqual(calls, [APT_UPDATE, "apt-get install -y jq", "sleep 90", APT_UPDATE])
 
     def test_an_unattended_list_read_that_fails_once_is_retried_alone(self) -> None:
         status, calls = self.run_apt(
@@ -465,7 +465,7 @@ printf 'STATUS %s\\n' "$status"
             fail={"update": "1"},
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls, ["apt-get update", "sleep 90", "apt-get update", "REFRESHED true"])
+        self.assertEqual(calls, [APT_UPDATE, "sleep 90", APT_UPDATE, "REFRESHED true"])
 
     def test_a_list_read_that_fails_twice_is_read_once_and_each_tool_carries_on(self) -> None:
         status, calls = self.run_apt(
@@ -476,9 +476,9 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "apt-get install -y rg",
                 "LISTS true",
@@ -495,7 +495,7 @@ apply""",
         )
         self.assertEqual(status, 1)
         commands = [line for line in calls if not line.startswith("WARN ")]
-        self.assertEqual(commands, ["apt-get update", "sleep 90", "apt-get update"])
+        self.assertEqual(commands, [APT_UPDATE, "sleep 90", APT_UPDATE])
         self.assertEqual(calls[-1], "WARN Failed: apt-get update")
 
     def test_a_later_list_read_that_succeeds_clears_the_failure(self) -> None:
@@ -503,9 +503,9 @@ apply""",
             (
                 "apt_install jq",
                 {"update": "1 2", "install": "1"},
-                ["apt-get install -y jq", "sleep 90", "apt-get update", "apt-get install -y jq"],
+                ["apt-get install -y jq", "sleep 90", APT_UPDATE, "apt-get install -y jq"],
             ),
-            ("apt_refresh; APT_DIRTY=true; apt_refresh", {"update": "1 2"}, ["apt-get update"]),
+            ("apt_refresh; APT_DIRTY=true; apt_refresh", {"update": "1 2"}, [APT_UPDATE]),
         ]:
             with self.subTest(call=call):
                 (self.dir / "calls").unlink(missing_ok=True)
@@ -516,7 +516,7 @@ apply""",
                     fail=fail,
                 )
                 self.assertEqual(status, 0)
-                self.assertEqual(calls[:3], ["apt-get update", "sleep 90", "apt-get update"])
+                self.assertEqual(calls[:3], [APT_UPDATE, "sleep 90", APT_UPDATE])
                 self.assertEqual(calls[3:], tail)
 
     def test_an_attended_list_read_failure_is_not_retried_and_fails_the_run(self) -> None:
@@ -531,7 +531,7 @@ apply""",
         )
         self.assertEqual(status, 1)
         commands = [line for line in calls if not line.startswith("WARN ")]
-        self.assertEqual(commands, ["apt-get update", "apt-get install -y jq"])
+        self.assertEqual(commands, [APT_UPDATE, "apt-get install -y jq"])
         self.assertEqual(calls[-1], "WARN Failed: apt-get update")
 
     def test_a_prerequisite_install_that_fails_twice_ends_the_run_with_apt_s_status(
@@ -581,7 +581,7 @@ git_restore_mtime_install""",
             "apt_missing() { printf 'curl\\n'; }; ensure_prerequisites", fail={"install": "1"}
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls[-3:], ["sleep 90", "apt-get update", "apt-get install -y curl"])
+        self.assertEqual(calls[-3:], ["sleep 90", APT_UPDATE, "apt-get install -y curl"])
 
         (self.dir / "calls").unlink()
         status, calls = self.run_apt(
@@ -590,12 +590,12 @@ git_restore_mtime_install""",
             fail={"install": "1"},
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls[-3:], ["sleep 90", "apt-get update", "apt-get install -y nodejs"])
+        self.assertEqual(calls[-3:], ["sleep 90", APT_UPDATE, "apt-get install -y nodejs"])
 
     def test_an_attended_install_is_not_retried(self) -> None:
         status, calls = self.run_apt("apt_install jq", assume_yes=False, fail={"install": "1"})
         self.assertEqual(status, 100)
-        self.assertEqual(calls, ["apt-get update", "apt-get install -y jq"])
+        self.assertEqual(calls, [APT_UPDATE, "apt-get install -y jq"])
 
     def test_every_root_apt_get_call_but_the_retry_helper_s_own_is_a_deliberate_choice(
         self,
@@ -614,7 +614,7 @@ git_restore_mtime_install""",
             lines,
             [
                 'run_root apt-get "$@" || status=$?',
-                "run_root apt-get update || return",
+                'run_root apt-get update "${APT_UPDATE_STRICT[@]}" || return',
                 'run_root apt-get "$@"',
                 'run_root apt-get remove -y "${present[@]}"',
             ],
@@ -742,7 +742,7 @@ if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
                     body, ["https://example.test/unrelated"], fail_update="1 2"
                 )
                 self.assertEqual(statuses, ["STATUS 1"])
-                self.assertEqual(calls[-3:], ["apt-get update", "sleep 90", "apt-get update"])
+                self.assertEqual(calls[-3:], [APT_UPDATE, "sleep 90", APT_UPDATE])
                 self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
                 self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
 
@@ -817,7 +817,7 @@ fetch() { :; }
 run_root() {
     printf '%s\\n' "$*" >>"$CALLS"
     [[ $1 != dpkg ]] || : >"$SOURCES_DIR/microsoft-prod.sources"
-    [[ $* != "apt-get update" || ! -e $FAIL_LISTS ]]
+    [[ "$1 $2" != "apt-get update" || ! -e $FAIL_LISTS ]]
 }
 dotnet_sdk_packages() { [[ -e $SOURCES_DIR/microsoft-prod.sources ]] && printf 'dotnet-sdk-10.0\\n'; return 0; }
 powershell_remove_non_apt() { :; }
