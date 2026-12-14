@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hold each audit module under its size ceiling."""
+"""Hold each audit module CEILINGS names under its size ceiling."""
 
 from __future__ import annotations
 
