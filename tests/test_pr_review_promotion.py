@@ -457,6 +457,14 @@ class TestOmittedReads(fixtures.GqlCase):
         pr, follow = self.two({12: develop({**tabled(["b.py"]), "comments": {"totalCount": 1}})})
         self.assertIn("coverage=none ", self.status(pr, follow))
 
+    def test_a_flagging_round_counting_no_finding_reads_none(self) -> None:
+        body = fixtures.overview_v2(
+            open_count="0 open findings", entries=0, covers="", paths=("b.py",)
+        )
+        self.assertEqual("flagging", promotion.rounds.reading({"body": body}).verdict)
+        pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
+        self.assertIn("coverage=none ", self.status(pr, follow))
+
     def test_a_round_with_only_a_suppressed_finding_reads_none(self) -> None:
         body = fixtures.summarized(["b.py"], covers="") + (
             "\n<details>\n<summary>Comments suppressed due to low confidence (1)</summary>\n\n"

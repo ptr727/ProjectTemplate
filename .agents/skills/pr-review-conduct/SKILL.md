@@ -81,7 +81,7 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    pull request that last changed it. That read is an attestation of that pull request's merged
    head against `develop`. A Copilot round on that head whose table names the file also counts,
    where that round names no finding at all. A round on that pull request stating partial
-   coverage withdraws it. A file only green Dependabot bumps changed, or one with no changed
+   coverage withdraws that table's read, though not an attestation's. A file only green Dependabot bumps changed, or one with no changed
    line, need not be named, as above. `pr_review.py` reads this exception.
    `coverage=none` and `coverage=UNKNOWN` leave this item unsatisfied and decide no exit code,
    so read the field rather than the exit.

@@ -179,7 +179,8 @@ def read_on(dev: dict, path: str) -> bool:
         not rounds.partial_on_record(dev)
         and any(
             any(adapter.row_names(e, path) for e in found.table or ())
-            and not (found.listed or (n.get("comments") or {}).get("totalCount"))
+            and not (found.listed or found.entries or found.verdict == "flagging")
+            and not (n.get("comments") or {}).get("totalCount")
             and all(v == 0 for v in found.counts.values())
             for n, found in ((n, rounds.reading(n)) for n in rounds.head_reviews(dev))
         )
