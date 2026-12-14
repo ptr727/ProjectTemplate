@@ -1146,12 +1146,19 @@ dotnet_install() {
 
     # Each set is one apt_install, so apt's exit status is the function's.
     # That matters because apply_tool runs this function with set -e off, where a failed call in a sequence would be passed over.
-    apt_install "${from[@]}" "${packages[@]}" || return 1
+    local default_status=0
+    apt_install "${from[@]}" "${packages[@]}" || default_status=$?
 
     if [[ -n $fleet && $latest != "$fleet" ]]; then
         local now
         now=$(apt_installed_version "$latest")
         [[ $now == "$before" ]] || CHANGED+=("$latest ${before:--} -> ${now:--}")
+    fi
+    if [[ $default_status -ne 0 ]]; then
+        local default_row_now
+        default_row_now=$(dotnet_version)
+        [[ $default_row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${default_row_now:--}")
+        return 1
     fi
 
     if dotnet_optional_selected; then
@@ -1162,12 +1169,24 @@ dotnet_install() {
                 optional+=("$package")
             fi
         done < <(dotnet_sdk_packages)
-        if [[ ${#optional[@]} -gt 0 ]] && ! apt_install "${from[@]}" "${optional[@]}"; then
-            # A failed tool gets no change recorded by apply_tool, so the default set's move is recorded before failing.
-            local row_now
-            row_now=$(dotnet_version)
-            [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
-            return 1
+        if [[ ${#optional[@]} -gt 0 ]]; then
+            local -a optional_before=()
+            for package in "${optional[@]}"; do
+                optional_before+=("$(apt_installed_version "$package")")
+            done
+            local optional_status=0
+            apt_install "${from[@]}" "${optional[@]}" || optional_status=$?
+            local index now
+            for index in "${!optional[@]}"; do
+                now=$(apt_installed_version "${optional[$index]}")
+                [[ $now == "${optional_before[$index]}" ]] || CHANGED+=("${optional[$index]} ${optional_before[$index]:--} -> ${now:--}")
+            done
+            if [[ $optional_status -ne 0 ]]; then
+                local row_now
+                row_now=$(dotnet_version)
+                [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
+                return 1
+            fi
         fi
     fi
 }
