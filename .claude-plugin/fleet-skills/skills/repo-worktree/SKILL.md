@@ -218,7 +218,7 @@ in the new tree.
   `core.hooksPath` set, that path is the base clone's shared hooks directory. So such a hook already there is the one every checkout runs, and the step is done. Where none is present in a linked
   worktree, the bullet below applies. In a standalone clone the hooks directory is the clone's
   own, so run `uv tool install pre-commit` once per host if not already installed. Then run
-  `enable_hooks.py` there as the Husky.Net bullet above says. `pre-commit` is never a project dependency, so this is the same
+  `python3 hub_fetch_run.py scripts/enable_hooks.py` from the clone root. `pre-commit` is never a project dependency, so this is the same
   regardless of profile.
 - **Never change a shared hook or its setting from a linked worktree.** A linked worktree is one
   where `git rev-parse --git-dir` and `git rev-parse --git-common-dir`, both run from the worktree
