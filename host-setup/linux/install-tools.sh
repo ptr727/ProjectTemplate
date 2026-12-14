@@ -946,10 +946,10 @@ docker_install() {
         "$uri" "$CODENAME" "stable" \
         "$SOURCES_DIR/docker.list"
 
-    # Checked before the removal, so an unread repository leaves the distro's packages in place.
-    apt_refresh
-    apt_lists_hold "$uri" docker-ce || return 1
     if [[ ${#present[@]} -gt 0 ]]; then
+        # Checked before the removal, so an unread repository leaves the distro's packages in place.
+        apt_refresh
+        apt_lists_hold "$uri" docker-ce || return 1
         log "  Removing ${#present[@]} conflicting package(s): ${present[*]}"
         run_root apt-get remove -y "${present[@]}"
     fi
@@ -1183,17 +1183,14 @@ powershell_install() {
 
     microsoft_feed || return 1
 
-    # Checked before the removal, so an unread feed leaves the standalone install in place.
     local uri
     uri=$(microsoft_feed_uri)
-    apt_refresh
-    apt_lists_hold "$uri" powershell || return 1
 
     # A pwsh path that no dpkg package owns is a non-apt install.
     # The portable tar.gz build and the apt package share /opt/microsoft/powershell/7.
     # Remove the direct-download copy before installing the apt package.
     # This is the reverse of docker_install removing conflicting apt packages before a native install.
-    powershell_remove_non_apt
+    powershell_remove_non_apt "$uri" || return 1
 
     apt_install --from "$uri" powershell
 }
@@ -1241,6 +1238,9 @@ powershell_remove_non_apt() {
     [[ -z $listing ]] && return 0
     readarray -t paths <<<"$listing"
 
+    # Checked before the removal, so an unread feed leaves the standalone install in place.
+    apt_refresh
+    apt_lists_hold "$1" powershell || return 1
     log "  Removing ${#paths[@]} non-apt pwsh install(s): ${paths[*]}"
     confirm "  Remove these paths?" || die "Declined, PowerShell install left as it is"
     run_root rm -rf "${paths[@]}"

@@ -747,31 +747,37 @@ if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
                 self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
 
     def test_an_unread_repository_leaves_what_the_install_would_replace(self) -> None:
-        """docker's conflicting distro packages and a standalone pwsh go only once the lists hold the repository."""
-        docker = "https://download.docker.com/linux/debian"
-        cases = {
-            "docker": (
-                """register_apt_source() { :; }
+        """docker's conflicting distro packages and a standalone pwsh go only once the lists hold the repository.
+
+        Under --install, with the package in place and nothing to remove, an unread repository fails nothing.
+        """
+        docker = """register_apt_source() { :; }
 ensure_prerequisites() { :; }
-package_installed() { [[ $1 == docker.io ]]; }
 dpkg-query() { printf 'install'; }
 CODENAME=trixie
 DISTRO_ID=debian
-if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi""",
-                docker,
+if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        powershell = f""": >"{self.sources}/microsoft-prod.sources"
+if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        microsoft = {"microsoft-prod.sources": self.MICROSOFT}
+        removing = {
+            "docker": (
+                f"package_installed() {{ [[ $1 == docker.io ]]; }}\n{docker}",
+                "https://download.docker.com/linux/debian",
                 {},
                 "apt-get remove -y docker.io",
             ),
             "powershell": (
-                f"""powershell_remove_non_apt() {{ printf 'REMOVE pwsh\\n' >>"$CALLS"; }}
-: >"{self.sources}/microsoft-prod.sources"
-if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi""",
+                f"""powershell_non_apt_paths() {{ printf '/opt/microsoft/powershell/7\\n'; }}
+eval "stub_$(declare -f run_root)"
+run_root() {{ [[ $1 != rm ]] || {{ printf '%s\\n' "$*" >>"$CALLS"; return 0; }}; stub_run_root "$@"; }}
+{powershell}""",
                 self.MICROSOFT,
-                {"microsoft-prod.sources": self.MICROSOFT},
-                "REMOVE pwsh",
+                microsoft,
+                "rm -rf /opt/microsoft/powershell/7",
             ),
         }
-        for tool, (body, uri, configured, removal) in cases.items():
+        for tool, (body, uri, configured, removal) in removing.items():
             with self.subTest(tool=tool, held=False):
                 statuses, calls, _ = self.run_held(body, [], configured=configured)
                 self.assertEqual(statuses, ["STATUS 1"])
@@ -784,6 +790,21 @@ if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi""",
                     calls.index(removal),
                     next(i for i, call in enumerate(calls) if call.startswith("apt-get install")),
                 )
+
+        installed = """MODE=install
+package_installed() { return 1; }
+powershell_non_apt_paths() { :; }
+apt_installed_version() { printf '1.0-1'; }"""
+        for tool, body, configured in (
+            ("docker", docker, {}),
+            ("powershell", powershell, microsoft),
+        ):
+            with self.subTest(tool=tool, installed=True):
+                statuses, calls, _ = self.run_held(
+                    f"{installed}\n{body}", [], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
 
     def test_the_shared_microsoft_feed_fails_both_tools_until_the_lists_hold_it(self) -> None:
         """The first tool writes the feed in this run, so the second finds it configured.
