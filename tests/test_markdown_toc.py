@@ -157,11 +157,13 @@ class TestHeadingSource(unittest.TestCase):
             ("# T\rX\n\n## Table of Contents\n\n## A\n", 1),
             (f"# T {OMIT}\r\n\r\n## Table of Contents {OMIT}\r\n\r\nText\r\r\n## A\r\n", 5),
             ("# T\rX\n", 1),
+            (f"Intro\r## Table of Contents {OMIT}\n\n- [Old](#old)\n\n## A\n", 1),
         ):
             with self.subTest(text=text):
                 data = text.encode()
                 self.assertEqual(data, toc.fix(data))
-                self.assertEqual([(line, toc.BARE_CR)], list(toc.check(data, require=True)))
+                for require in (False, True):
+                    self.assertEqual([(line, toc.BARE_CR)], list(toc.check(data, require=require)))
 
     def test_only_a_plain_title_is_the_toc_heading(self) -> None:
         for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):

@@ -324,16 +324,15 @@ def check_lines(
     """Every finding for a file's lines, which carry no line ending.
 
     `require` makes a missing TOC heading a finding, for a repository's root README.
+    A carriage return that ends no line is reported first, since the parse cannot see what it splits.
     """
-    parsed = parse(lines)
-    found, index = parsed.headings, parsed.toc_at
-    if index is None and not require:
-        return []
     bare = [Finding(n + 1, BARE_CR) for n, line in enumerate(lines) if "\r" in line]
     if bare:
         return bare
+    parsed = parse(lines)
+    found, index = parsed.headings, parsed.toc_at
     if index is None:
-        return [Finding(1, "README.md carries no Table of Contents heading")]
+        return [Finding(1, "README.md carries no Table of Contents heading")] if require else []
     out: list[Finding] = []
     low, high = levels
     for i, h in enumerate(found):
