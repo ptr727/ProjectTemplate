@@ -392,8 +392,6 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
     The gate is a stub that marks itself started and then sleeps, so the signal lands while the
     hook holds the file. The whole process group takes the signal, as a terminal's Ctrl-C sends it.
     A hook that exits 130 or 143 instead has not died by the signal, so a calling loop runs on.
-    A second signal while the trap waits out its bound must neither restart the bound nor end the
-    hook by the other signal.
     """
 
     def block_last_step(self, ready: Path, prelude: str = "") -> None:
@@ -530,13 +528,13 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         for second in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(second=second.name):
                 status, stderr = self.interrupt_the_hook_alone(signal.SIGINT, second=second)
+                self.assertEqual(-signal.SIGINT, status, stderr)
+                self.assertEqual(1, stderr.count("pre-commit: interrupted by"), stderr)
                 self.assertLess(
                     time.monotonic() - self.signalled_at,
                     bound * 1.5,
                     "the second signal restarted the bound",
                 )
-                self.assertEqual(-signal.SIGINT, status, stderr)
-                self.assertEqual(1, stderr.count("pre-commit: interrupted by"), stderr)
                 self.assertIn("pre-commit: interrupted by SIGINT.", stderr)
                 self.assertEqual([], list(self.tmp.iterdir()))
 
@@ -701,13 +699,13 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
                 self.ready.unlink(missing_ok=True)
                 self.stopping.unlink(missing_ok=True)
                 status, stderr = self.interrupt(signal.SIGINT, group=False, second=second)
+                self.assertEqual(-signal.SIGINT, status, stderr)
+                self.assertEqual(1, stderr.count("pre-push: interrupted by"), stderr)
                 self.assertLess(
                     time.monotonic() - self.signalled_at,
                     bound * 1.5,
                     "the second signal restarted the bound",
                 )
-                self.assertEqual(-signal.SIGINT, status, stderr)
-                self.assertEqual(1, stderr.count("pre-push: interrupted by"), stderr)
                 self.assertIn("pre-push: interrupted by SIGINT.", stderr)
 
 
@@ -716,11 +714,9 @@ class TestTheSnippetBoundOutlastsTheHelperStop(unittest.TestCase):
         """The snippet must not SIGKILL hub_fetch_run.py while it is still stopping its own child."""
         helper = (REPO / "catalog" / "snippets" / "hub_fetch_run.py").read_text(encoding="utf-8")
         stop = re.search(r"^STOP_TIMEOUT = (\d+)$", helper, re.MULTILINE)
-        polls = re.search(r'"\$polls" -lt (\d+) \]', SNIPPET_HOOK.read_text(encoding="utf-8"))
         self.assertIsNotNone(stop)
-        self.assertIsNotNone(polls)
-        assert stop is not None and polls is not None
-        self.assertGreater(int(polls.group(1)) * 0.1, int(stop.group(1)))
+        assert stop is not None
+        self.assertGreater(bound_seconds(SNIPPET_HOOK), int(stop.group(1)))
 
 
 if __name__ == "__main__":
