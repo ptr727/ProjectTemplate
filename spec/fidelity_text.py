@@ -239,8 +239,11 @@ def extract_section(text, heading):
 
 
 @functools.cache
-def _toc_core():
-    """The prose gate's Table of Contents module, which holds the slug rule its generated lists link by."""
+def toc_core():
+    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate.
+
+    It also holds the slug rule a generated list links by, and the audit reads it through this one loader.
+    """
     spec = importlib.util.spec_from_file_location("markdown_toc_core", _TOC_CORE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -252,7 +255,7 @@ def heading_slug(text):
 
     The markup is reduced to its plain text first, so an anchor read here is the anchor a generated list links to.
     """
-    core = _toc_core()
+    core = toc_core()
     return core.slug_base(core.reduce_heading(text, {})[1])
 
 
