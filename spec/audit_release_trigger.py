@@ -29,7 +29,10 @@ def header_model(text):
 
 
 def pin_only(paths):
-    """Whether `paths` names one file and no pattern, as the upstream pin push names only the pin."""
+    """Whether `paths` names one file and no pattern, the shape of a push naming only the upstream pin.
+
+    Which file is the pin is the repository's own, so a single literal path naming another file passes.
+    """
     return len(paths) == 1 and isinstance(paths[0], str) and not re.search(r"[*?\[\]!]", paths[0])
 
 
