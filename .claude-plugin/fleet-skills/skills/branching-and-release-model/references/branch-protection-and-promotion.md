@@ -90,7 +90,7 @@ major that breaks the build fails its checks and never merges.
 
 **Why parallel dual-target rather than develop-only with eventual flow-through:**
 Push-distribution channels consume `main` directly.
-Examples include HACS for Home Assistant integrations, Linux distros that vendor from `main`, and others. A develop-only model would leave `main` running stale code
+Examples include the Home Assistant Marketplace (HACS) for Home Assistant integrations, Linux distros that vendor from `main`, and others. A develop-only model would leave `main` running stale code
 during long-running develop features. Codegen content can also be production-critical
 (live API-derived data, language lists, build catalogs) rather than just sample/demo content.
 So both branches need fresh codegen on their own cadence.

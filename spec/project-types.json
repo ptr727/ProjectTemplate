@@ -77,7 +77,7 @@
         "homeassistant": {
             "detect": ["custom_components/*/manifest.json", "hacs.json"],
             "checks": [
-                { "id": "ha.release.only", "verdict": "intent", "assert": "Distribution is a GitHub release for HACS (push consumer model); no registry publish.", "workflowRef": "WORKFLOW.md#d4---release--publish" },
+                { "id": "ha.release.only", "verdict": "intent", "assert": "Distribution is a GitHub release for the Home Assistant Marketplace (push consumer model); no registry publish.", "workflowRef": "WORKFLOW.md#d4---release--publish" },
                 { "id": "ha.python.conventions", "verdict": "intent", "assert": "Follows home-assistant/core Python conventions (pip + requirements*.txt, custom_components/<domain> layout, standalone .ruff.toml + pyrightconfig.json) - expected, not drift.", "intentRef": "CODESTYLE.md" },
                 { "id": "ha.typecheck.mypy", "verdict": "letter", "assert": "mypy --strict runs in CI (platinum strict-typing quality-scale tier).", "intentRef": "CODESTYLE.md" }
             ]
