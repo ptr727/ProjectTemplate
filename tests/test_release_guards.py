@@ -1351,11 +1351,12 @@ gh() {
         )
         self.assertEqual((0, ""), (code, written))
 
-    @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
     def test_lint_runs_under_the_first_named_interpreter(self) -> None:
-        """The lint job's interpreter is the first python-versions entry, refused with a named cause when malformed."""
+        """The lint job's interpreter is the first entry the test-matrix job validated, refused off the selected line."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  lint:\n", 1)[1].split("\n  unit-test:\n", 1)[0]
+        self.assertIn("    needs: test-matrix\n", job.split("\n    steps:\n", 1)[0])
+        self.assertNotIn("Validate python-versions input step", job)
         resolve = "      - name: Resolve lint Python version step\n"
         setup = "      - name: Setup uv step\n"
         self.assertLess(job.index(resolve), job.index(setup))
@@ -1383,35 +1384,38 @@ gh() {
             "steps.python.outputs.any == 'true'",
             yaml_value(yaml_step(job, "Resolve lint Python version step"), "if"),
         )
+        resolve_step = yaml_step(job, "Resolve lint Python version step")
+        self.assertEqual(
+            "${{ fromJSON(needs.test-matrix.outputs.versions)[0] }}",
+            yaml_value(resolve_step, "env", "VERSION"),
+        )
+        self.assertIsNone(yaml_value(resolve_step, "env", "PYTHON_VERSIONS"))
+        self.assertEqual(
+            "${{ steps.python-version.outputs.selected }}",
+            yaml_value(resolve_step, "env", "SELECTED"),
+        )
+        self.assertEqual(
+            "python-version", yaml_value(yaml_step(job, "Select Python version step"), "id")
+        )
+        self.assertLess(job.index("- name: Select Python version step"), job.index(resolve))
         script = step_script_text(job, "Resolve lint Python version step")
+        self.assertNotIn("jq", script)
         cases = {
-            '["3.14", "3.13"]': "version=3.14\n",
-            '["3.13"]': "version=3.13\n",
-            "[3.14]": None,
-            '[" "]': None,
-            "[]": None,
-            "not json": None,
-            '["3.14"] ["3.13"]': None,
+            ("3.14", ""): "version=3.14\n",
+            ("3.13", "3.13"): "version=3.13\n",
+            ("3.14", "3.13"): None,
         }
-        selected = {
-            ('["3.13", "3.14"]', "3.13"): "version=3.13\n",
-            ('["3.14", "3.13"]', "3.13"): None,
-        }
-        for versions, line, want in [
-            *((versions, "", want) for versions, want in cases.items()),
-            *((versions, line, want) for (versions, line), want in selected.items()),
-        ]:
+        for (version, line), want in cases.items():
             with (
-                self.subTest(versions=versions, selected=line),
+                self.subTest(version=version, selected=line),
                 tempfile.TemporaryDirectory() as scratch,
             ):
-                env = {"PYTHON_VERSIONS": versions, "SELECTED": line}
+                env = {"VERSION": version, "SELECTED": line}
                 code, stdout, stderr, written = run_step_script(script, Path(scratch), env)
                 if want is None:
                     self.assertEqual(1, code)
-                    refusal = "differs from the line" if line else "The python-versions input"
                     self.assertIn("::error::", stdout)
-                    self.assertIn(refusal, stdout)
+                    self.assertIn("differs from the line", stdout)
                     self.assertEqual("", written)
                 else:
                     self.assertEqual(0, code, stdout + stderr)
@@ -3291,7 +3295,7 @@ class DotnetSdkLineCase(unittest.TestCase):
                 self.assertIsNone(yaml_value(setup, "with", "install"))
 
     def test_the_entry_job_validates_dotnet_versions_before_any_build(self) -> None:
-        """WORKFLOW.md D2.1: the cross-input check runs once in the job the unit-test jobs wait on, installing nothing."""
+        """WORKFLOW.md D2.1: the cross-input check runs once in the job the lint and unit-test jobs wait on, installing nothing."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         jobs = job_texts(workflow)
         entry = jobs["test-matrix"]
@@ -3303,8 +3307,9 @@ class DotnetSdkLineCase(unittest.TestCase):
         self.assertIsNone(yaml_value(check, "if"))
         checkout = yaml_step(entry, "Checkout code step")
         self.assertIsNone(yaml_value(checkout, "if"))
-        self.assertIn("needs: test-matrix", jobs["unit-test"])
-        self.assertIn("needs: test-matrix", jobs["unit-test-dotnet"])
+        for job in ("lint", "unit-test", "unit-test-dotnet"):
+            with self.subTest(job=job):
+                self.assertIn("    needs: test-matrix\n", jobs[job])
         action = self.ACTION.read_text(encoding="utf-8")
         setup = yaml_step(action, "Setup .NET SDK step")
         self.assertEqual(yaml_value(setup, "if"), "${{ inputs.install != 'false' }}")
@@ -3650,11 +3655,7 @@ class PythonVersionLineCase(unittest.TestCase):
                 ("Validate python-versions input step", "Build unit-test matrix step"),
                 "${{ inputs.python-versions == '' }}",
             ),
-            (
-                "lint",
-                ("Resolve lint Python version step",),
-                "steps.python.outputs.any == 'true'",
-            ),
+            ("lint", (), "steps.python.outputs.any == 'true'"),
         ):
             with self.subTest(job=job):
                 body = jobs[job]
