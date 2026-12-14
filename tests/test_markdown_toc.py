@@ -55,6 +55,16 @@ def load_toc_lint() -> ModuleType:
     return toc_lint
 
 
+def load_fidelity_text() -> ModuleType:
+    """The audit's text reader, imported from `spec/` without leaving that directory on the path."""
+    sys.path.insert(0, str(REPO / "spec"))
+    try:
+        import fidelity_text
+    finally:
+        sys.path.remove(str(REPO / "spec"))
+    return fidelity_text
+
+
 class TestSlugs(unittest.TestCase):
     def slug(self, text: str) -> str:
         return toc.slugs(toc.headings([f"## {text}"]))[0]
@@ -90,6 +100,29 @@ class TestSlugs(unittest.TestCase):
         found = toc.headings(["## Same", "## Same", "## Same", "## Same-1"])
         self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
 
+    def test_the_audit_slugs_every_character_as_the_list_does(self) -> None:
+        heading_slug = load_fidelity_text().heading_slug
+        differ = [
+            f"U+{code:04X}"
+            for code in range(0x110000)
+            if not 0xD800 <= code <= 0xDFFF and heading_slug(chr(code)) != toc.slug_base(chr(code))
+        ]
+        self.assertEqual([], differ)
+
+    def test_each_anchor_the_list_writes_names_a_region_the_audit_reads(self) -> None:
+        extract_anchored = load_fidelity_text().extract_anchored
+        titles = ("Cafe\u0301 & Co.", "CO\u2082 Levels \u00bd", "a\u203fb", "\u0130stanbul")
+        body = "".join(f"\n## {title}\n\nBody.\n" for title in titles)
+        text = toc.fix(f"# T {OMIT}\n\n## Table of Contents {OMIT}\n{body}".encode()).decode()
+        anchors = [line.split("](#", 1)[1][:-1] for line in text.split("\n") if "](#" in line]
+        self.assertEqual(len(titles), len(anchors))
+        for title, anchor in zip(titles, anchors):
+            with self.subTest(title=title):
+                region = extract_anchored(text, anchor)
+                self.assertIsNotNone(region)
+                assert region is not None
+                self.assertEqual(f"## {title}", region.split("\n")[0])
+
 
 class TestExtensionParity(unittest.TestCase):
     def test_every_heading_matches_what_the_extension_wrote(self) -> None:
@@ -124,6 +157,24 @@ class TestHeadingSource(unittest.TestCase):
     def test_a_lone_carriage_return_does_not_shift_the_entry_source(self) -> None:
         found = toc.headings(["a\rb", "## First", "", "## Second"])
         self.assertEqual(["First", "Second"], [h.entry for h in found])
+
+    def test_a_lone_carriage_return_in_a_heading_converges(self) -> None:
+        for text in (
+            f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\rB\n\n## C\n",
+            "# T\rX\n\n## Table of Contents\n\n## A\n",
+        ):
+            with self.subTest(text=text):
+                once = toc.fix(text.encode())
+                self.assertEqual(once, toc.fix(once))
+                self.assertEqual([], toc.check(once))
+
+    def test_an_extra_carriage_return_above_a_heading_keeps_its_entry(self) -> None:
+        text = f"# T {OMIT}\r\n\r\n## Table of Contents {OMIT}\r\n\r\nText\r\r\n## A\r\n"
+        self.assertIn(b"\r\n- [A](#a)\r\n", toc.fix(text.encode()))
+
+    def test_a_lone_carriage_return_keeps_the_reported_line(self) -> None:
+        findings = toc.check(b"# T\rX\n\n## Table of Contents\n\n## A\n")
+        self.assertEqual([1, 3], sorted({f.line for f in findings}))
 
     def test_only_a_plain_title_is_the_toc_heading(self) -> None:
         for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):
@@ -442,6 +493,22 @@ class TestFix(unittest.TestCase):
         self.assertNotIn(b"\n", once.replace(b"\r\n", b""))
 
 
+class TestHubFixedPoint(unittest.TestCase):
+    def test_regenerating_each_hub_contents_list_changes_nothing(self) -> None:
+        levels = toc.repo_levels(REPO)
+        paths = [REPO / "README.md", *sorted((REPO / "docs").glob("*.md"))]
+        carrying = [
+            p
+            for p in paths
+            if toc.toc_index(toc.headings(toc.split(p.read_bytes())[0])) is not None
+        ]
+        self.assertGreaterEqual(len(carrying), 2)
+        for path in carrying:
+            with self.subTest(path=path.relative_to(REPO).as_posix()):
+                data = path.read_bytes()
+                self.assertEqual(data, toc.fix(data, levels))
+
+
 class TestWorkspace(unittest.TestCase):
     JSONC = (
         '{\n  // note with "quotes"\n  "settings": {"markdown.extension.toc.levels": "2..4", '
@@ -460,16 +527,6 @@ class TestWorkspace(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(toc.DEFAULT_LEVELS, toc.levels_from_workspace(text))
-
-    def test_findings_name_each_missing_setting(self) -> None:
-        self.assertEqual(2, len(toc.workspace_findings('{"settings": {}}')))
-        self.assertEqual(2, len(toc.workspace_findings(self.JSONC)))
-        good = (
-            '{"settings": {"markdown.extension.toc.levels": "2..3"},'
-            ' "extensions": {"recommendations": ["YZhang.Markdown-All-In-One"]}}'
-        )
-        self.assertEqual([], toc.workspace_findings(good))
-        self.assertEqual(1, len(toc.workspace_findings("{")))
 
 
 class TestWorkspaceFragments(unittest.TestCase):

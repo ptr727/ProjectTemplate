@@ -31,7 +31,6 @@ TOC_TITLE = "table of contents"
 OMIT = "<!-- omit from toc -->"
 BOM = b"\xef\xbb\xbf"
 WORKSPACE_KEY = "markdown.extension.toc.levels"
-RECOMMENDED_EXTENSION = "yzhang.markdown-all-in-one"
 
 MARKDOWN = MarkdownIt("commonmark")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
@@ -126,8 +125,12 @@ def slug_base(text: str) -> str:
 
 
 def parse(lines: list[str]) -> Parsed:
-    """Every top-level heading of `lines`, setext ones included, and the TOC list after its heading."""
-    source = list(lines)
+    """Every top-level heading of `lines`, setext ones included, and the TOC list after its heading.
+
+    The parser ends a line at a carriage return as well, so one inside a line reaches it as a space.
+    Every line it reports is then a line of `lines`.
+    """
+    source = [line.replace("\r", " ") for line in lines]
     if source and source[0] == "---":
         # Front matter reads as a setext heading to the parser, so its lines are blanked.
         for j in range(1, len(source)):
@@ -136,7 +139,6 @@ def parse(lines: list[str]) -> Parsed:
                 break
     env: dict[str, Any] = {}
     tokens = MARKDOWN.parse("\n".join(source), env)
-    parsed_lines = "\n".join(source).replace("\r", "\n").split("\n")
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []
@@ -155,7 +157,7 @@ def parse(lines: list[str]) -> Parsed:
             above = alone.get(token.map[0])
             atx = token.markup.startswith("#")
             edit_line = token.map[0] if atx else token.map[1] - 2
-            entry, plain = reduce_heading(raw_content(parsed_lines[edit_line], atx), env)
+            entry, plain = reduce_heading(raw_content(source[edit_line], atx), env)
             found.append(
                 Heading(
                     token.map[0] + 1,
@@ -485,28 +487,6 @@ def levels_from_workspace(text: str | None) -> tuple[int, int]:
     if m is None or int(m.group(1)) > int(m.group(2)):
         return DEFAULT_LEVELS
     return int(m.group(1)), int(m.group(2))
-
-
-def workspace_findings(text: str) -> list[str]:
-    """What a workspace file lacks of the TOC settings the fleet pins."""
-    doc = workspace_settings(text)
-    if doc is None:
-        return ["the workspace file does not parse as JSON with comments"]
-    settings = doc.get("settings")
-    extensions = doc.get("extensions")
-    out: list[str] = []
-    value = settings.get(WORKSPACE_KEY) if isinstance(settings, dict) else None
-    if value != "2..3":
-        out.append(f'settings["{WORKSPACE_KEY}"] must be "2..3"')
-    recommended = extensions.get("recommendations") if isinstance(extensions, dict) else None
-    names = (
-        [r.lower() for r in recommended if isinstance(r, str)]
-        if isinstance(recommended, list)
-        else []
-    )
-    if RECOMMENDED_EXTENSION not in names:
-        out.append(f"extensions.recommendations must list {RECOMMENDED_EXTENSION}")
-    return out
 
 
 def repo_levels(root: Path) -> tuple[int, int]:
