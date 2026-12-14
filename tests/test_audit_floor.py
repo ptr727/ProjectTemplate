@@ -45,7 +45,7 @@ class FloorCase(unittest.TestCase):
                 self.assertEqual(audit_floor.floor(version(text)), expected)
 
     def test_no_readable_floor_is_none(self) -> None:
-        for text in (None, "not json", version("next")):
+        for text in (None, "not json", json.dumps({"other": "1.0"}), version("next")):
             with self.subTest(text=text):
                 self.assertIsNone(audit_floor.floor(text))
 
@@ -170,6 +170,14 @@ class CheckCase(unittest.TestCase):
         for tree in (None, {"README.md"}):
             with self.subTest(tree=tree):
                 self.assertEqual(self.floor_check(self.run_for(tree), gh), [])
+        self.assertEqual(self.calls, [])
+
+    def test_an_acknowledgement_without_version_json_is_stale(self) -> None:
+        gh = self.gh_for([], {})
+        note = f"({audit_floor.CHECK_ID}) Floor move confirmed: `abcdef1`."
+        [(severity, text)] = self.floor_check(self.run_for({"README.md"}, [note]), gh)
+        self.assertEqual(severity, "DRIFT")
+        self.assertIn("abcdef1", text)
         self.assertEqual(self.calls, [])
 
     def test_every_page_of_history_is_read(self) -> None:

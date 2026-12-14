@@ -30,7 +30,7 @@ def floor(text):
         return None
     try:
         match = FLOOR.match(json.loads(text)["version"])
-    except ValueError:
+    except (ValueError, KeyError):
         return None
     return f"{match.group(1)}.{match.group(2)}" if match else None
 
@@ -97,9 +97,16 @@ def history(slug, ref, gh):
 
 
 def check(run, gh, spanned_notes, read_baseline_file):
-    """The registered check, on a tree holding a root version.json, with spec/audit.py's readers and driftNote helper passed in."""
-    if run.tree is None or PATH not in run.tree:
+    """The registered check on a read tree, with spec/audit.py's readers and driftNote helper passed in.
+
+    A tree with no root version.json has no moves, so each acknowledgement there is stale.
+    """
+    if run.tree is None:
         return []
+    out, spanned = spanned_notes(run.entry, CHECK_ID, ACK, "commit SHA")
+    acks = {ack for matches in spanned for ack in matches}
+    if PATH not in run.tree:
+        return out + findings([], run.ground, acks)
     texts = {}
 
     def read(sha):
@@ -107,6 +114,4 @@ def check(run, gh, spanned_notes, read_baseline_file):
             texts[sha] = contents_text(read_baseline_file(run.slug, sha, PATH))
         return texts[sha]
 
-    out, spanned = spanned_notes(run.entry, CHECK_ID, ACK, "commit SHA")
-    acks = {ack for matches in spanned for ack in matches}
     return out + findings(moves(history(run.slug, run.ref, gh), read), run.ground, acks)
