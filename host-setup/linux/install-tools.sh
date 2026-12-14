@@ -366,21 +366,25 @@ apt_refresh() {
     APT_DIRTY=false
 }
 
-# Whether the package lists hold an index read from a sources file, since apt otherwise takes the package from another source.
-# The indextargets listing names only an index apt holds, so the answer holds across runs and for a sources file two tools share.
+# Whether the package lists hold an index read from a repository, since apt otherwise takes the package from another source.
+# The indextargets listing names only an index apt holds, so the answer holds across runs and for a repository two tools share.
 apt_lists_hold() {
-    local sources="$1" entries entry
+    local uri="$1" entries entry
     shift
     [[ $DRY_RUN == true ]] && return 0
-    # shellcheck disable=SC2016  # $(SOURCESENTRY) is apt's own format field, not a shell expansion.
-    if ! entries=$(apt-get indextargets --format '$(SOURCESENTRY)' 'Identifier: Packages'); then
+    if [[ -z $uri ]]; then
+        warn "Cannot tell which repository $* comes from, so it is not installed"
+        return 1
+    fi
+    # shellcheck disable=SC2016  # $(REPO_URI) is apt's own format field, not a shell expansion.
+    if ! entries=$(apt-get indextargets --format '$(REPO_URI)' 'Identifier: Packages'); then
         warn "Cannot ask apt which repositories its package lists hold, so $* is not installed"
         return 1
     fi
     while IFS= read -r entry; do
-        [[ ${entry%:*} == "$sources" ]] && return 0
+        [[ ${entry%/} == "${uri%/}" ]] && return 0
     done <<<"$entries"
-    warn "The package lists hold nothing read from $sources, so $* is not installed from another source in its place. Run apt-get update, then run this again"
+    warn "The package lists hold nothing read from $uri, so $* is not installed from another source in its place. Run apt-get update, then run this again"
     return 1
 }
 
@@ -657,13 +661,14 @@ gh_target() { apt_candidate_version gh; }
 gh_install() {
     ensure_prerequisites
 
+    local uri="https://cli.github.com/packages"
     # The keyring moved to /etc/apt/keyrings and the sources file to deb822, so both predecessors are cleared.
-    register_apt_source "github-cli" "https://cli.github.com/packages/githubcli-archive-keyring.gpg" \
-        "$KEYRING_DIR/githubcli-archive-keyring.gpg" "https://cli.github.com/packages/dists/stable/InRelease" false \
-        "https://cli.github.com/packages" "stable" "main" \
+    register_apt_source "github-cli" "$uri/githubcli-archive-keyring.gpg" \
+        "$KEYRING_DIR/githubcli-archive-keyring.gpg" "$uri/dists/stable/InRelease" false \
+        "$uri" "stable" "main" \
         "$SOURCES_DIR/github-cli.list" "/usr/share/keyrings/githubcli-archive-keyring.gpg"
 
-    apt_install --from "$SOURCES_DIR/github-cli.sources" gh
+    apt_install --from "$uri" gh
 }
 
 # --- jq ---
@@ -775,12 +780,13 @@ node_install() {
     local major
     major=$(node_lts_major) || die "Cannot read the current LTS line from the upstream release index"
 
+    local uri="https://deb.nodesource.com/node_$major.x"
     register_apt_source "nodesource" "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
-        "$KEYRING_DIR/nodesource.gpg" "https://deb.nodesource.com/node_$major.x/dists/nodistro/InRelease" true \
-        "https://deb.nodesource.com/node_$major.x" "nodistro" "main"
+        "$KEYRING_DIR/nodesource.gpg" "$uri/dists/nodistro/InRelease" true \
+        "$uri" "nodistro" "main"
 
     # The upstream package carries npm itself and conflicts with the distro npm and nodejs-doc, so installing it displaces them.
-    apt_install_displacing nodejs "$SOURCES_DIR/nodesource.sources"
+    apt_install_displacing nodejs "$uri"
 }
 
 # --- python ---
@@ -939,12 +945,13 @@ docker_install() {
 
     ensure_prerequisites
 
-    register_apt_source "docker" "https://download.docker.com/linux/$DISTRO_ID/gpg" \
-        "$KEYRING_DIR/docker.gpg" "https://download.docker.com/linux/$DISTRO_ID/dists/$CODENAME/InRelease" true \
-        "https://download.docker.com/linux/$DISTRO_ID" "$CODENAME" "stable" \
+    local uri="https://download.docker.com/linux/$DISTRO_ID"
+    register_apt_source "docker" "$uri/gpg" \
+        "$KEYRING_DIR/docker.gpg" "$uri/dists/$CODENAME/InRelease" true \
+        "$uri" "$CODENAME" "stable" \
         "$SOURCES_DIR/docker.list"
 
-    apt_install --from "$SOURCES_DIR/docker.sources" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    apt_install --from "$uri" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
     # Non-root use (usermod -aG docker $USER) is left to the operator, the same way this file leaves orphaned dependencies to a later apt autoremove.
     # This is because non-root use is a user/group choice rather than a question of whether the tool is present and current.
@@ -956,14 +963,17 @@ microsoft_feed_configured() {
     [[ -f "$SOURCES_DIR/microsoft-prod.sources" || -f "$SOURCES_DIR/microsoft-prod.list" ]]
 }
 
-microsoft_feed_file() {
-    local path
-    for path in "$SOURCES_DIR/microsoft-prod.sources" "$SOURCES_DIR/microsoft-prod.list"; do
-        if [[ -f $path ]]; then
-            printf '%s' "$path"
+# The repository Microsoft's own package configured, as apt reads it, or nothing while the feed is unconfigured.
+microsoft_feed_uri() {
+    local entries entry uri
+    # shellcheck disable=SC2016  # $(SOURCESENTRY) and $(REPO_URI) are apt's own format fields, not shell expansions.
+    entries=$(apt-get indextargets --no-release-info --format '$(SOURCESENTRY) $(REPO_URI)' 'Identifier: Packages') || return 0
+    while read -r entry uri; do
+        if [[ ${entry%:*} == "$SOURCES_DIR/microsoft-prod."* ]]; then
+            printf '%s' "$uri"
             return 0
         fi
-    done
+    done <<<"$entries"
 }
 
 microsoft_feed_arch() { [[ $ARCH == "amd64" ]]; }
@@ -1089,7 +1099,7 @@ dotnet_install() {
 
     local -a from=()
     if microsoft_feed_configured; then
-        from=(--from "$(microsoft_feed_file)")
+        from=(--from "$(microsoft_feed_uri)")
     fi
 
     local latest
@@ -1176,7 +1186,7 @@ powershell_install() {
     # This is the reverse of docker_install removing conflicting apt packages before a native install.
     powershell_remove_non_apt
 
-    apt_install --from "$(microsoft_feed_file)" powershell
+    apt_install --from "$(microsoft_feed_uri)" powershell
 }
 
 # The direct-download layout installs /opt/microsoft/powershell/7 and a /usr/local/bin/pwsh symlink.
@@ -1259,14 +1269,15 @@ op_install() {
     had=$(op_version)
     ensure_prerequisites
 
+    local uri="https://downloads.1password.com/linux/debian/$ARCH"
     # The vendor's one-line file names another keyring, and apt refuses two Signed-By values for one repository.
     register_apt_source "1password" "https://downloads.1password.com/linux/keys/1password.asc" \
         "$KEYRING_DIR/1password-archive-keyring.gpg" \
-        "https://downloads.1password.com/linux/debian/$ARCH/dists/stable/InRelease" true \
-        "https://downloads.1password.com/linux/debian/$ARCH" "stable" "main" \
+        "$uri/dists/stable/InRelease" true \
+        "$uri" "stable" "main" \
         "$SOURCES_DIR/1password.list" "/usr/share/keyrings/1password-archive-keyring.gpg"
 
-    apt_install --from "$SOURCES_DIR/1password.sources" 1password-cli || return 1
+    apt_install --from "$uri" 1password-cli || return 1
     # Removed only once the package is in place, and under --install only where this run added it.
     # So a failed install leaves the working copy, and --install never removes a newer one beside an existing package.
     if [[ -z $had || $MODE == "upgrade" ]]; then

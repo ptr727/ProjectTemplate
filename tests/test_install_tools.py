@@ -581,8 +581,8 @@ git_restore_mtime_install""",
 
         (self.dir / "calls").unlink()
         status, calls = self.run_apt(
-            "apt-get() { [[ $1 != indextargets ]] || printf '/n.sources:1\\n'; }\n"
-            "apt_install_displacing nodejs /n.sources",
+            "apt-get() { [[ $1 != indextargets ]] || printf 'https://n.test/\\n'; }\n"
+            "apt_install_displacing nodejs https://n.test",
             fail={"install": "1"},
         )
         self.assertEqual(status, 0)
@@ -621,36 +621,51 @@ git_restore_mtime_install""",
 class TestLinuxAptListsHold(LinuxFunctionsCase):
     """A tool installs from a repository this script manages only where the package lists hold it.
 
-    The stub's `apt-get` answers `indextargets` with the sources entries named in HELD.
+    The stub's `apt-get indextargets` answers from HELD, the repositories apt holds an index for.
+    Under --no-release-info it answers from CONFIGURED instead, each sources entry and its repository.
     Every root command goes through the retry stub, so an install that ran is a recorded line.
     Each body runs the installs with errexit off, as apply_tool runs them.
     """
+
+    MICROSOFT = "https://packages.microsoft.com/debian/13/prod"
 
     def setUp(self) -> None:
         super().setUp()
         self.sources = self.redirect_sources_dir("sources.d", [])
 
     def run_held(
-        self, body: str, held: list[str], fail_update: str = ""
+        self,
+        body: str,
+        held: list[str],
+        fail_update: str = "",
+        configured: dict[str, str] | None = None,
     ) -> tuple[list[str], list[str], str]:
-        """Run `body` with apt holding an index for each sources file in `held`.
+        """Run `body` with apt holding an index for each repository in `held`.
 
+        `configured` maps a sources file name to the repository its entry names.
         Returns the STATUS lines the body prints, the root commands it ran, and its stderr.
         """
         calls = self.dir / "calls"
         calls.unlink(missing_ok=True)
-        entries = self.dir / "held"
-        entries.write_text("".join(f"{self.sources / name}:1\n" for name in held), encoding="utf-8")
+        (self.dir / "held").write_text("".join(f"{uri}/\n" for uri in held), encoding="utf-8")
+        (self.dir / "configured").write_text(
+            "".join(
+                f"{self.sources / name}:1 {uri}/\n" for name, uri in (configured or {}).items()
+            ),
+            encoding="utf-8",
+        )
         result = self.run_bash(f"""CALLS="{calls}"
-HELD="{entries}"
+HELD="{self.dir / "held"}"
+CONFIGURED="{self.dir / "configured"}"
 ASSUME_YES=true
 MODE=upgrade
 ARCH=amd64
 {APT_RETRY_STUB}FAIL_update='{fail_update}'
 apt-get() {{
-    case "$1" in
-    indextargets) cat "$HELD" ;;
-    -s) : ;;
+    case "$1 $2" in
+    "indextargets --no-release-info") cat "$CONFIGURED" ;;
+    "indextargets --format") cat "$HELD" ;;
+    "-s install") : ;;
     *) return 99 ;;
     esac
 }}
@@ -662,31 +677,35 @@ apt_installed_version() {{ :; }}
         statuses = [line for line in result.stdout.splitlines() if line.startswith("STATUS ")]
         return statuses, recorded, result.stderr
 
-    def test_the_check_matches_the_whole_sources_file_and_fails_where_apt_cannot_answer(
+    def test_the_check_matches_the_whole_repository_and_fails_where_apt_cannot_answer(
         self,
     ) -> None:
-        body = """for path in "$SOURCES_DIR/a.sources" "$SOURCES_DIR/b.sources"; do
-    if apt_lists_hold "$path" pkg; then echo "STATUS 0"; else echo "STATUS $?"; fi
+        body = """for uri in https://example.test/a https://example.test/b ""; do
+    if apt_lists_hold "$uri" pkg; then echo "STATUS 0"; else echo "STATUS $?"; fi
 done"""
-        statuses, _, stderr = self.run_held(body, ["a.sources", "ab.sources"])
-        self.assertEqual(statuses, ["STATUS 0", "STATUS 1"])
-        self.assertIn(f"hold nothing read from {self.sources}/b.sources, so pkg", stderr)
+        statuses, _, stderr = self.run_held(
+            body, ["https://example.test/a", "https://example.test/bc"]
+        )
+        self.assertEqual(statuses, ["STATUS 0", "STATUS 1", "STATUS 1"])
+        self.assertIn("hold nothing read from https://example.test/b, so pkg", stderr)
+        self.assertIn("Cannot tell which repository pkg comes from", stderr)
 
         statuses, _, stderr = self.run_held(
-            f"apt-get() {{ return 100; }}\n{body}", ["a.sources", "b.sources"]
+            f"apt-get() {{ return 100; }}\n{body}",
+            ["https://example.test/a", "https://example.test/b"],
         )
-        self.assertEqual(statuses, ["STATUS 1", "STATUS 1"])
+        self.assertEqual(statuses, ["STATUS 1", "STATUS 1", "STATUS 1"])
         self.assertIn("Cannot ask apt which repositories", stderr)
 
         statuses, _, _ = self.run_held(f"DRY_RUN=true\n{body}", [])
-        self.assertEqual(statuses, ["STATUS 0", "STATUS 0"])
+        self.assertEqual(statuses, ["STATUS 0", "STATUS 0", "STATUS 0"])
 
-    def test_each_vendor_tool_installs_only_where_the_lists_hold_its_sources_file(self) -> None:
+    def test_each_vendor_tool_installs_only_where_the_lists_hold_its_repository(self) -> None:
         """Where the lists lack it, the sources file is left unchanged and this run's list read fails.
 
         That is what a run after one whose list read failed finds, so only apt's state can tell.
         """
-        stubs = """register_apt_source() { printf 'REGISTER %s\\n' "$1" >>"$CALLS"; }
+        stubs = """register_apt_source() { printf 'REGISTER %s %s\\n' "$1" "$6" >>"$CALLS"; }
 ensure_prerequisites() { :; }
 node_lts_major() { printf '24'; }
 package_installed() { return 1; }
@@ -695,30 +714,39 @@ op_remove_download() { :; }
 CODENAME=trixie
 DISTRO_ID=debian"""
         tools = {
-            "gh": ("github-cli", "apt-get install -y gh"),
-            "node": ("nodesource", "apt-get install -y nodejs"),
-            "docker": ("docker", "apt-get install -y docker-ce"),
-            "op": ("1password", "apt-get install -y 1password-cli"),
+            "gh": ("github-cli", "https://cli.github.com/packages", "gh"),
+            "node": ("nodesource", "https://deb.nodesource.com/node_24.x", "nodejs"),
+            "docker": ("docker", "https://download.docker.com/linux/debian", "docker-ce"),
+            "op": (
+                "1password",
+                "https://downloads.1password.com/linux/debian/amd64",
+                "1password-cli",
+            ),
         }
-        for tool, (name, install) in tools.items():
+        for tool, (name, uri, package) in tools.items():
             body = f"""{stubs}
 if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
             with self.subTest(tool=tool, held=True):
-                statuses, calls, _ = self.run_held(body, [f"{name}.sources"])
+                statuses, calls, _ = self.run_held(body, [uri])
                 self.assertEqual(statuses, ["STATUS 0"])
-                self.assertIn(f"REGISTER {name}", calls)
-                self.assertTrue(any(call.startswith(install) for call in calls), calls)
+                self.assertIn(f"REGISTER {name} {uri}", calls)
+                self.assertTrue(
+                    any(call.startswith(f"apt-get install -y {package}") for call in calls), calls
+                )
             with self.subTest(tool=tool, held=False):
                 statuses, calls, stderr = self.run_held(
-                    body, ["unrelated.sources"], fail_update="1 2"
+                    body, ["https://example.test/unrelated"], fail_update="1 2"
                 )
                 self.assertEqual(statuses, ["STATUS 1"])
                 self.assertEqual(calls[-3:], ["apt-get update", "sleep 90", "apt-get update"])
                 self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
-                self.assertIn(f"hold nothing read from {self.sources}/{name}.sources", stderr)
+                self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
 
     def test_the_shared_microsoft_feed_fails_both_tools_until_the_lists_hold_it(self) -> None:
-        """The first tool writes the feed in this run, so the second finds it configured."""
+        """The first tool writes the feed in this run, so the second finds it configured.
+
+        apt credits a repository two sources files name to the first it reads, the vendor's .list here.
+        """
         body = """DISTRO_ID=debian
 DISTRO_VERSION=13
 fetch() { :; }
@@ -727,24 +755,26 @@ run_root() {
     [[ $1 != dpkg ]] || : >"$SOURCES_DIR/microsoft-prod.sources"
     [[ $* != "apt-get update" || ! -e $FAIL_LISTS ]]
 }
-dotnet_sdk_packages() { [[ -s $HELD ]] && printf 'dotnet-sdk-10.0\\n'; return 0; }
+dotnet_sdk_packages() { [[ -e $SOURCES_DIR/microsoft-prod.sources ]] && printf 'dotnet-sdk-10.0\\n'; return 0; }
 powershell_remove_non_apt() { :; }
 for tool in dotnet powershell; do
     if "${tool}_install"; then echo "STATUS $tool 0"; else echo "STATUS $tool $?"; fi
 done"""
+        configured = {"microsoft-prod.list": self.MICROSOFT}
         fail = self.dir / "fail-lists"
         fail.write_text("", encoding="utf-8")
-        statuses, calls, stderr = self.run_held(f'FAIL_LISTS="{fail}"\n{body}', [])
+        statuses, calls, stderr = self.run_held(
+            f'FAIL_LISTS="{fail}"\n{body}', [], configured=configured
+        )
         self.assertEqual(statuses, ["STATUS dotnet 1", "STATUS powershell 1"])
         self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
-        self.assertIn(
-            f"hold nothing read from {self.sources}/microsoft-prod.sources, so powershell", stderr
-        )
+        for package in ("dotnet-sdk-10.0", "powershell"):
+            self.assertIn(f"hold nothing read from {self.MICROSOFT}/, so {package}", stderr)
 
         (self.sources / "microsoft-prod.sources").unlink()
         fail.unlink()
         statuses, calls, _ = self.run_held(
-            f'FAIL_LISTS="{fail}"\n{body}', ["microsoft-prod.sources"]
+            f'FAIL_LISTS="{fail}"\n{body}', [self.MICROSOFT], configured=configured
         )
         self.assertEqual(statuses, ["STATUS dotnet 0", "STATUS powershell 0"])
         self.assertIn("apt-get install -y dotnet-sdk-10.0", calls)
@@ -753,17 +783,33 @@ done"""
     def test_dotnet_takes_no_distro_sdk_while_a_configured_microsoft_feed_is_unread(
         self,
     ) -> None:
+        """The optional set is checked too, where --install leaves the default set as it stands."""
         (self.sources / "microsoft-prod.list").write_text("", encoding="utf-8")
-        body = """dotnet_sdk_packages() { printf 'dotnet-sdk-10.0\\n'; }
+        configured = {"microsoft-prod.list": self.MICROSOFT}
+        default = """dotnet_sdk_packages() { printf 'dotnet-sdk-10.0\\n'; }
 if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
-        statuses, calls, stderr = self.run_held(body, ["debian.sources"])
-        self.assertEqual(statuses, ["STATUS 1"])
-        self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
-        self.assertIn(f"hold nothing read from {self.sources}/microsoft-prod.list", stderr)
-
-        statuses, calls, _ = self.run_held(body, ["debian.sources", "microsoft-prod.list"])
-        self.assertEqual(statuses, ["STATUS 0"])
-        self.assertIn("apt-get install -y dotnet-sdk-10.0", calls)
+        optional = """MODE=install
+WITH_OPTIONAL=true
+dotnet_sdk_packages() { printf '%s\\n' dotnet-sdk-9.0 dotnet-sdk-10.0; }
+apt_installed_version() { [[ $1 != dotnet-sdk-10.0 ]] || printf '10.0.100-1'; }
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        for name, body, package in (
+            ("default", default, "dotnet-sdk-10.0"),
+            ("optional", optional, "dotnet-sdk-9.0"),
+        ):
+            with self.subTest(set=name, held=False):
+                statuses, calls, stderr = self.run_held(
+                    body, ["https://deb.debian.org/debian"], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 1"])
+                self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
+                self.assertIn(f"hold nothing read from {self.MICROSOFT}/, so {package}", stderr)
+            with self.subTest(set=name, held=True):
+                statuses, calls, _ = self.run_held(
+                    body, ["https://deb.debian.org/debian", self.MICROSOFT], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertIn(f"apt-get install -y {package}", calls)
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
@@ -845,7 +891,7 @@ op_version() { :; }
                 f"KEYRING {site}/keys/1password.asc {keyring} {site}/debian/arm64/dists/stable/InRelease true",
                 f"SOURCES 1password {site}/debian/arm64 stable main {keyring}",
                 f"STALE /etc/apt/sources.list.d/1password.list {vendor_keyring}",
-                "APT --from /etc/apt/sources.list.d/1password.sources 1password-cli",
+                "APT --from https://downloads.1password.com/linux/debian/arm64 1password-cli",
                 "REMOVE",
             ],
         )
