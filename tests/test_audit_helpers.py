@@ -421,22 +421,32 @@ INTERFACE_CASES = [
         1,
     ),
     (
-        "publish-release.yml stub whose publish job never names build-release-task.yml",
+        "publish-release.yml stub whose publish job never names build-release-task.yml is pending",
         PUBLISH_STUB.replace(
             "acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1",
             "./.github/workflows/build-release-task-renamed.yml",
         ),
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "publish-release.yml stub whose validate job never names validate-task.yml",
+        "publish-release.yml stub whose validate job never names validate-task.yml is pending",
         PUBLISH_STUB.replace(
             "    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
             "    uses: acme/hub/.github/workflows/validate-task-renamed.yml@x\n",
         ),
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
+    ),
+    (
+        "publish-release.yml stub calling validate-task.yml from another job is drift on the validate job",
+        PUBLISH_STUB.replace(
+            "    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
+            "    uses: acme/hub/.github/workflows/lint-task.yml@x\n",
+        )
+        + "  lint:\n    uses: acme/hub/.github/workflows/validate-task.yml@x\n",
+        PUBLISH_CONTRACT,
+        ["DRIFT"],
     ),
     (
         "publish-release.yml stub carrying its publish condition in a folded if: >-",
@@ -698,12 +708,14 @@ CODE_VIEW_CASES = [
 
 
 class CheckInterfaceCase(unittest.TestCase):
-    """Holds the check_interface finding counts over synthetic workflow stubs."""
+    """Holds the check_interface finding counts, or kinds where a case lists them, over synthetic workflow stubs."""
 
     def test_finding_counts(self) -> None:
         for label, text, contract, want in INTERFACE_CASES:
             with self.subTest(label):
-                self.assertEqual(len(audit.check_interface("wf", contract, text, *HUB)), want)
+                got = audit.check_interface("wf", contract, text, *HUB)
+                kinds = [kind for kind, _ in got]
+                self.assertEqual(kinds if isinstance(want, list) else len(got), want)
 
     def test_the_off_pull_request_finding_names_the_job_beside_a_gated_one(self) -> None:
         text = (

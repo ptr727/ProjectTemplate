@@ -195,7 +195,7 @@ Per dimension, record `operational | not-operational | N/A`, each with a letter 
 
 - letter miss but intent satisfied -> **drift finding** (equivalent outcome in a non-standard form, worth fixing, not a break).
 - letter and intent both miss -> **defect** (not operational).
-- a hub task the contract names and no job calls yet -> **pending adoption** (`PENDING` in [`spec/audit.py`][audit-runner]), apart from drift and not a defect. A job renamed to the contract's key adopts nothing, and neither does a carried local copy, so only calling the hub's copy clears it.
+- a hub task the contract names and no job calls yet -> **pending adoption** (`PENDING` in [`spec/audit.py`][audit-runner]), apart from drift and not a defect. It is operational, with letter and intent both N/A until adoption. A job renamed to the contract's key adopts nothing, and neither does a carried local copy, so only calling the hub's copy clears it.
 
 A repo is **operational** only if every applicable check passes. A single applicable defect makes it not operational, regardless of how clean the rest looks. N/A items are excluded, never counted as failures.
 
@@ -203,7 +203,7 @@ An intent staleness advisory (`files.intent`) verified with nothing to adopt is 
 
 ## 8. Report
 
-Write `reports/<repo>/audit.md`, with `<repo>` being the repository name in lowercase, from [`reports/_template.md`][template]. The report is a dimension x {letter, intent, verdict, evidence} table with `file:line` citations (WORKFLOW.md 5A style). It also has a drift section, and a list of proposed registry/spec updates (e.g. a resolved `classificationPending`). Rank findings most severe first.
+Write `reports/<repo>/audit.md`, with `<repo>` being the repository name in lowercase, from [`reports/_template.md`][template]. The report is a dimension x {letter, intent, verdict, evidence} table with `file:line` citations (WORKFLOW.md 5A style). It also has a drift section, a pending adoption section, and a list of proposed registry/spec updates (e.g. a resolved `classificationPending`). Rank findings most severe first.
 
 **The hub authors the report, and a downstream repo does not open a pull request against the hub to write its own.** `reports/` is the hub's evidence that it audited a repo, so a report written by the repo being audited is a claim rather than evidence. The hub cannot adopt one without checking it. Checking the judgment dimensions **is** the audit, since confirming a verdict like "analyzers enforced" means reading the same files the audit reads. So a submitted report saves only the writing up and not the work. A submitted report is also stale by construction, because it is a snapshot of one hub revision arriving at a later one. Its claims then have to be reconciled against findings that did not exist when it was written.
 
