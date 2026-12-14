@@ -106,15 +106,11 @@ the interpreter it runs under. A directory with no `[project]` table has nothing
 sets each of the three it configures to that line. A move edits `.python-version`, those settings, the devcontainer image tag, and any
 explicit `python-versions` entry together.
 
-A project deployed whole to a host that runs it on the system interpreter, outside uv, takes that
-interpreter's line, the oldest where hosts differ. Where that line is newer than the root's, it
-takes the root's instead. It also sets the target version of each type checker that runs on it, mypy
-`python_version` or pyright `pythonVersion`, to that line. So does a ruff `target-version` it sets.
-That is because CI runs each checker under the root's line. A comment beside those settings says a
-host's system interpreter runs the project and names that interpreter's own line, per `CODESTYLE.md`
-"Toolchain Versions". A move of the root's line sets that project's line again by this rule. A
-single script that must run before the toolchain exists is the other form. It states a lower floor
-in the file itself, as `references/code-style.md` "Type hints" describes for the hub's own.
+A project deployed whole to a host that runs it on the system interpreter, outside uv, is the
+exception `CODESTYLE.md` "Toolchain Versions" states in full. Its `requires-python` floor names the
+host interpreter's line where that is older than the root's. Each type checker that runs on it then
+sets its target version to that line, mypy `python_version` or pyright `pythonVersion`. So does a
+ruff `target-version` it sets. That is because CI runs each of them under the root's line.
 
 **A tree that runs on one OS names that platform in each type checker's config.** A type checker
 takes its target platform from the host it runs on unless its config names one. So a POSIX-only call
@@ -125,9 +121,10 @@ tree that runs on several OSes either pins the platform CI checks it on, as the 
 `pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host, and a
 Windows-only defect is left to runtime. Left unset, its pre-commit hook checks each platform the
 tree runs on, such as pyright once per `--pythonplatform` value. Every host then gets the same
-result. Each OS-specific call then sits under an inline `sys.platform` comparison, which each
-checker narrows. A skip decorator or a flag holding that comparison is not narrowed. The hub's
-validate action checks `catalog/snippets/hub_fetch_run.py` against each platform that way.
+result. Pinned or not, a call only some platforms provide sits under an inline `sys.platform`
+comparison, which each checker narrows. A skip decorator or a flag holding that comparison is not
+narrowed. The hub's validate action checks `catalog/snippets/hub_fetch_run.py` against each platform
+that way.
 
 ## Local development loop
 
