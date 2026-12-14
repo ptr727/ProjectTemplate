@@ -399,7 +399,8 @@ procedure the reader runs from a hub checkout.
   short bind words. The bind-word list is exhaustive: a, an, the, and, but, or, of, in, on, at, to,
   by, for, from, with, as, via, into, over, per. A hyphenated
   compound capitalizes both parts unless the second is a short preposition (*Built-in*,
-  *EPA-Corrected*, *24-Hour*).
+  *EPA-Corrected*, *24-Hour*). An identifier, a package name, a target framework, or a repository
+  slug keeps its own casing, as the examples below show.
 
 ```text
 Add Structured Logging Extensions to Library
