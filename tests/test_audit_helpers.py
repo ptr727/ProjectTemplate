@@ -6320,6 +6320,35 @@ class RegistryCase(unittest.TestCase):
         with mock.patch.object(audit, "hub_repo_name", lambda: "acme-hub"):
             self.assertEqual(audit.check_carried_template_ref(run, "AGENTS.md"), [])
 
+    def test_codestyle_owes_every_hub_section_and_keeps_its_own(self) -> None:
+        hub_text = (audit.ROOT / "CODESTYLE.md").read_text(encoding="utf-8")
+        hub_headings = re.findall(r"^## (.+)$", hub_text, re.MULTILINE)
+        spec = {"registry": {"defaults": {}}, "files": audit.load("spec/files.json")}
+        run = audit.Run(
+            {"name": "Widget", "types": ["python"]}, spec, "o/r", "main", {}, None, None
+        )
+        run.__dict__["hub"] = False
+        run.__dict__["coverage_types"] = set()
+        declared = sorted(run.baseline["CODESTYLE.md"][1])
+        self.assertEqual(declared, sorted(hub_headings), "an undeclared hub section goes unchecked")
+        self.assertGreater(len(hub_headings), 1)
+        dropped = hub_headings[1]
+        trimmed = (
+            audit.strip_sections(hub_text, {dropped}) + "\n## Widget Firmware\n\nlocal rules\n"
+        )
+        cases = {
+            "the hub's own copy": (hub_text, []),
+            "a copy trimming one hub section and adding its own": (trimmed, [dropped]),
+        }
+        for label, (text, missing) in cases.items():
+            with self.subTest(label):
+                run.content["CODESTYLE.md"] = text
+                found = audit.check_sections_presence(run, "CODESTYLE.md")
+                self.assertEqual(len(found), len(missing))
+                for name, finding in zip(missing, found, strict=True):
+                    self.assertIn(f"'{name}' not found as a heading in CODESTYLE.md", finding[1])
+                self.assertEqual(audit.check_sections_undeclared(run, "CODESTYLE.md"), [])
+
     def test_the_hub_run_skips_only_the_hub_false_checks(self) -> None:
         seen: list[str] = []
 
