@@ -4,13 +4,11 @@
 # The public key is registered twice, once as an authentication key and once as a signing key.
 # Both are gates rather than suggestions.
 # Where gh is already logged in with the admin:public_key and admin:ssh_signing_key scopes, the script registers each through gh ssh-key add.
-# That also needs GitHub to show the managed key as belonging to gh's account, or as unknown to it.
 # Where the host already has an ssh identity GitHub accepts, that identity must answer as gh's account too.
+# GitHub refuses an authentication key in use on another account, and the signing add follows only an authentication add that took.
 # Logging gh in stays interactive and is never run from here.
 # Where gh cannot register the key, the script stops at each registration and prints the key to paste and where to paste it.
-# That covers no gh login, a login missing the scopes, and a key that belongs to another account.
-# It also covers a host identity answering as another account, and a key probe that could not tell.
-# A probe that could not tell includes a host that reaches GitHub only through its ssh config.
+# That covers no gh login, a login missing the scopes, and a host identity answering as another account.
 # The script checks afterwards that the registration took.
 # It reads gh's own key lists where gh listed or added the signing key this run and the host also answers as gh's account.
 # It reads the keys GitHub publishes for the account otherwise.
@@ -129,15 +127,15 @@ own identity rather than being quietly rewritten.
 The same key is registered twice, once as an authentication key and once as a signing key:
 authentication reaches private repositories, signing is what marks a commit verified. Where gh is
 already logged in with the admin:public_key and admin:ssh_signing_key scopes, -Configure registers
-whichever is missing through gh ssh-key add, provided GitHub shows the key as gh's account's or as
-unknown to it, and any ssh identity the host already has answers as gh's account too. Logging gh
-in is never run for you, and
+whichever is missing through gh ssh-key add, provided any ssh identity the host already has
+answers as gh's account too. GitHub refuses an authentication key already in use on another
+account, and the signing key is added only after the authentication key took. Logging gh in is
+never run for you, and
 gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key adds the scopes. Where gh
 cannot register the key, -Configure stops at each registration and prints what to paste. That
-covers no login, missing scopes, a key on another account, a host identity answering as an
-account other than gh's, whose warning names both, and a key probe that could not tell, such as
-a host reaching GitHub only through its ssh config. Each registration is checked, so a run
-says whether it took rather than assuming it.
+covers no login, missing scopes, and a host identity answering as an account other than gh's,
+whose warning names both. Each registration is checked, so a run says whether it took rather
+than assuming it.
 
 Two host settings are reported and never written, because both need administrator and rewriting a
 working host is worse than naming what to change: the ssh-agent service, and the key file's ACL.
@@ -300,21 +298,22 @@ function Add-KnownHost {
 # So asking whether authentication works cannot enroll github.com behind the reader's back, and a status run stays a read-only action.
 # A status run also refuses to prompt, since it may be run unattended and a passphrase prompt would hang it.
 function Get-SshGreeting {
-    param([switch]$ManagedKeyOnly, [switch]$Evidence)
+    param([switch]$ManagedKeyOnly)
     $options = @('-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10')
     if ($script:MODE -eq 'status') { $options += @('-o', 'BatchMode=yes') }
     if ($ManagedKeyOnly) {
         if (-not (Test-Path $script:KEY)) { return '' }
-        # The evidence probe never prompts and shows what ssh did, where the one that resolves the account may prompt for a passphrase.
-        if ($Evidence) { $options += @('-v', '-o', 'BatchMode=yes') }
         # The ssh client offers the default identity files and an agent's keys besides whatever is named.
         # So a host carrying another account's key authenticates as that account.
         # An empty config file is what isolates the managed key, since the default identity files count as configured identities on their own.
         $options += @('-F', 'NUL', '-o', 'IdentitiesOnly=yes', '-i', $script:KEY)
     }
-    # The verbose lines ssh prints arrive as error records.
-    # Out-String would otherwise wrap them at the console width, splitting a fingerprint from its offer line.
-    return (& ssh @options -T 'git@github.com' 2>&1 | Out-String -Width 500)
+    return (& ssh @options -T 'git@github.com' 2>&1 | Out-String)
+}
+
+function Test-DeployKeyGreeting {
+    param([string]$Greeting)
+    return $Greeting -like '*/*'
 }
 
 function Get-GreetingUser {
@@ -358,7 +357,9 @@ function Resolve-GitHubUser {
 function Test-KeyRegistered {
     param([ValidateSet('auth', 'signing')][string]$Kind)
     $body = Get-KeyBody
-    if (-not $body -or -not $script:GITHUB_USER) { return 'unknown' }
+    if (-not $script:GITHUB_USER) { return 'unknown' }
+    # A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
+    if (-not $body -or (Test-DeployKeyGreeting $script:GITHUB_USER)) { return 'missing' }
     # The comment field is not part of what GitHub publishes, so only the type and the key itself are compared.
     $wanted = (($body -split '\s+') | Select-Object -First 2) -join ' '
     try {
@@ -612,26 +613,6 @@ function Set-GhProtocol {
     if (-not $script:DRY_RUN) { info "Was $(if ($current) { $current } else { 'unreported' }), set to ssh" }
 }
 
-# Positive evidence that the key is registered as an authentication key nowhere.
-# It needs three things in ssh's verbose output.
-#   - The offer of this key's own fingerprint.
-#   - No "Server accepts key" after it, since ssh sends the public half first and loads the private half only after that line.
-#   - GitHub's refusal.
-# A registered key whose private half then fails to load prints the same offer and refusal, so the accept line is what tells them apart.
-function Test-ManagedKeyDenied {
-    param([string]$Greeting)
-    if ($Greeting -match 'Server accepts key') { return $false }
-    if ($Greeting -notmatch 'Permission denied \(publickey\)') { return $false }
-    if (-not (Test-Path "$($script:KEY).pub")) { return $false }
-    $listing = (& ssh-keygen -lf "$($script:KEY).pub" | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $listing) { return $false }
-    $fingerprint = ($listing -split '\s+')[1]
-    foreach ($line in ($Greeting -split '\r?\n')) {
-        if ($line -match 'Offering public key:' -and $line.Contains($fingerprint)) { return $true }
-    }
-    return $false
-}
-
 # The lists gh itself returns show both kinds for the logged in account, and are not the cached public lists.
 # So they answer right after a registration, and a lagging public list cannot cause a second add or a false paste.
 # Each returns registered, missing, or unknown, and the third is not the second.
@@ -720,37 +701,15 @@ function Register-KeyThroughGh {
 }
 
 # Whether gh may register the key for its account, warning with the reason where it may not.
-# A key already authenticating as another account belongs there.
-# GitHub would refuse the authentication add as well, and the signing add follows only an authentication add that succeeded.
-# This part stays anyway, so the guard is one this script reads rather than a refusal whose wording it cannot check.
-# It also names the account the key belongs to before any write is tried.
-# A probe that could not tell is not a pass, since a denial without an offer of this key says nothing about it.
-# Three things pass that part.
-#   - gh's own list showing the key as an authentication key.
-#   - The key's own account naming gh's.
-#   - Ssh offering the key and GitHub refusing it.
-# GitHub holds an authentication key on one account only, which is why gh's list showing one is proof of whose it is.
+# A key on another account needs no check here, since GitHub refuses the authentication add and the signing add follows only one that took.
 function Test-GhRegistrationAllowed {
-    param([string]$Account, [string]$AuthState)
-    if ($AuthState -ne 'registered' -and (Test-Path $script:KEY)) {
-        $greeting = Get-SshGreeting -ManagedKeyOnly -Evidence
-        $managed = Get-GreetingUser $greeting
-        if ($managed -and $managed -ne $Account) {
-            warn "gh is logged in as $Account, while the managed key belongs to $managed, so the key was not registered through gh. The checks below print the paste for any registration still missing."
-            return $false
-        }
-        if (-not $managed -and -not (Test-ManagedKeyDenied -Greeting $greeting)) {
-            warn 'Could not tell which account the managed key belongs to, because ssh did not show GitHub refusing the key it offered, so the key was not registered through gh. The checks below print the paste for any registration still missing.'
-            return $false
-        }
-    }
-
+    param([string]$Account)
     # The gh CLI can hold several accounts, so its active one is not proof of the account this host is meant for.
     # A host whose existing ssh identity answers as another account is told so before anything is written, rather than after.
     # A host with no identity GitHub accepts names no account here, so it is unaffected.
     $general = Get-GeneralUser
     # A deploy key greets as owner/repository, which names no account, so it is not an identity to compare.
-    if ($general -like '*/*') { $general = '' }
+    if (Test-DeployKeyGreeting $general) { $general = '' }
     if ($general -and $general -ne $Account) {
         warn "gh is logged in as $Account, while this host's ssh identity answers as $general, so the key was not registered through gh. Log gh in as the intended account and re-run, or use the paste the checks below print for any registration still missing."
         return $false
@@ -783,7 +742,7 @@ function Register-KeysThroughGh {
         $null = Register-KeyThroughGh -Kind 'authentication' -State 'unknown'
         return
     }
-    if (($authState -ne 'registered' -or $signingState -ne 'registered') -and -not (Test-GhRegistrationAllowed -Account $account -AuthState $authState)) {
+    if (($authState -ne 'registered' -or $signingState -ne 'registered') -and -not (Test-GhRegistrationAllowed -Account $account)) {
         return
     }
 
@@ -817,11 +776,30 @@ function Test-Authentication {
         info "Authenticated as $($script:GITHUB_USER), and gh lists the managed key as $($script:GH_ACCOUNT)'s authentication key"
         return $true
     }
-    # The host reaches GitHub, so this is not a failure, and the key this script manages is still not the one doing it.
-    info "Authenticated as $($script:GITHUB_USER), with a key other than the managed one"
-    Show-RegistrationNeeded -Kind 'authentication' -Type 'Authentication'
-    warn 'This host authenticates with a key other than the managed one, so the managed key is registered nowhere and revoking this host alone would not cut its access'
+    # The host reaches GitHub, so this is not a failure, and the isolated probe did not show the managed key doing it.
+    # A host reaching GitHub only through its ssh config can still hold the managed key there, so the list GitHub publishes answers before any paste.
+    $listed = Test-KeyRegistered -Kind 'auth'
+    if ($listed -eq 'registered') {
+        info "Authenticated as $($script:GITHUB_USER), and GitHub publishes the managed key as $($script:GITHUB_USER)'s authentication key"
+    } elseif ($listed -eq 'unknown') {
+        warn "This host authenticates as $($script:GITHUB_USER), but GitHub could not be reached to read whether the managed key is registered there. Run this again once GitHub answers."
+    } else {
+        info "Authenticated as $($script:GITHUB_USER), with a key other than the managed one"
+        Show-RegistrationNeeded -Kind 'authentication' -Type 'Authentication'
+        warn 'This host authenticates with a key other than the managed one, so the managed key is registered nowhere and revoking this host alone would not cut its access'
+    }
     return $true
+}
+
+function Show-SigningRegistration {
+    switch (Get-SigningRegistrationState) {
+        'registered' { info 'The signing key is registered' }
+        'missing' {
+            Show-RegistrationNeeded -Kind 'signing' -Type 'Signing'
+            warn 'Commits sign and verify locally, and show as unverified on GitHub until the key above is registered as a signing key'
+        }
+        default { warn 'GitHub could not be reached, so whether the signing key is registered is unknown' }
+    }
 }
 
 # --- Actions ---
@@ -924,15 +902,7 @@ function Invoke-Configure {
 
     step 'Checking the key registrations at GitHub'
     if (-not (Test-Authentication)) { return }
-
-    switch (Get-SigningRegistrationState) {
-        'registered' { info 'The signing key is registered' }
-        'missing' {
-            Show-RegistrationNeeded -Kind 'signing' -Type 'Signing'
-            warn 'Commits sign and verify locally, and show as unverified on GitHub until the key above is registered as a signing key'
-        }
-        default { warn 'GitHub could not be reached, so whether the signing key is registered is unknown' }
-    }
+    Show-SigningRegistration
 
     Show-AgentStatus
     step 'Done'
