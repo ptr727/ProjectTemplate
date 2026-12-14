@@ -151,6 +151,7 @@ state file, as the `scheduled-upstream-pin` publishing model requires, a `main` 
 publish. Otherwise it waits for the next scheduled or dispatched publish. A tracker whose bump needs a human decision instead of auto-merge sets
 `auto-merge: false`. That prefixes the head so no merge-bot rule matches it. An example is a
 tracker that snapshots a package list to review rather than a version to adopt outright. A second
-tracker in a repository already running one passes its own `state-file` and a `hook-input` value
-the shared `resolve-upstream` hook branches on. `docs/reusable-workflows.md` "Adopting the
-Type-Specific Tasks" in the hub gives the full shape.
+tracker in a repository already running one passes its own `state-file` and `bump-branch-prefix`.
+It also passes a `hook-input` value the shared `resolve-upstream` hook branches on. One that
+auto-merges also needs a merge-bot rule matching its prefix. `docs/reusable-workflows.md`
+"Adopting the Type-Specific Tasks" in the hub gives the full shape.
