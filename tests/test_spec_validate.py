@@ -873,10 +873,10 @@ class TreeSourceRootCase(unittest.TestCase):
 HOST_GATE_SCRIPTS = ("host_gate.py", "run_deadline.py")
 
 
-def copy_host_gate(root: Path) -> None:
-    """Put the scripts the gate reads a host tool's pattern through into a scratch tree."""
+def copy_host_gate(root: Path, extra: tuple[str, ...] = ()) -> None:
+    """Put the scripts the gate reads a host tool through into a scratch tree, with any `extra` it imports."""
     (root / "scripts").mkdir(exist_ok=True)
-    for module in HOST_GATE_SCRIPTS:
+    for module in HOST_GATE_SCRIPTS + extra:
         shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
 
 
@@ -890,9 +890,7 @@ def run_gate_on_files(overrides: dict[str, object], make_tree=None) -> str:
         root = Path(d)
         shutil.copytree(validate.ROOT / "spec", root / "spec")
         shutil.copytree(validate.ROOT / "registry", root / "registry")
-        copy_host_gate(root)
-        for module in ("agent_policy.py", "pr_review_policy.py", "gh_graphql.py"):
-            shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
+        copy_host_gate(root, ("agent_policy.py", "pr_review_policy.py", "gh_graphql.py"))
         (root / "real" / "sub").mkdir(parents=True)
         (root / "tests").mkdir()
         if make_tree is not None:

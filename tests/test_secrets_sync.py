@@ -33,6 +33,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from host_capability import RUNNING_AS_ROOT
+from test_interrupt import InterruptCase
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -2630,15 +2631,8 @@ class TestInterrupt(unittest.TestCase):
         )
 
 
-class TestInterruptExit(unittest.TestCase):
+class TestInterruptExit(InterruptCase):
     """The start-window hold, driven in this process."""
-
-    def setUp(self) -> None:
-        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
-        interrupt.received.clear()
-        self.addCleanup(interrupt.received.clear)
 
     def test_a_signal_as_op_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
