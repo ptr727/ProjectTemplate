@@ -9339,10 +9339,6 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
-@unittest.skipIf(
-    signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
-    "the gate keeps a SIGINT it inherits as ignored, as a background job's is",
-)
 class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
     """A signal mid-run prints one line and ends the gate by the signal, with no traceback.
 
@@ -9394,6 +9390,10 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
                 gate.communicate(timeout=60)
         return gate, stderr or ""
 
+    @unittest.skipIf(
+        signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+        "the gate keeps a SIGINT it inherits as ignored, as a background job's is",
+    )
     def test_a_signal_mid_run_ends_the_gate_by_it(self) -> None:
         """A SIGTERM straight after a SIGINT is the one `uv run` forwards, and the SIGINT decides."""
         for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
@@ -9404,6 +9404,10 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
                 self.assertIn(f"prose_lint.py: interrupted by {sig.name}.", stderr)
                 self.assertNotIn("Traceback", stderr)
 
+    @unittest.skipIf(
+        signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+        "the gate keeps a SIGINT it inherits as ignored, as a background job's is",
+    )
     def test_a_dead_stderr_pipe_still_ends_the_gate_by_the_signal(self) -> None:
         """`prose_lint.py 2>&1 | tee` ends `tee` with the gate, so the interrupt line meets a dead pipe.
 
