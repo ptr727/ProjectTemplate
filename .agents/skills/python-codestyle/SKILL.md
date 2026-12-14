@@ -119,16 +119,15 @@ in the file itself, as `references/code-style.md` "Type hints" describes for the
 **A tree that runs on one OS names that platform in each type checker's config.** A type checker
 takes its target platform from the host it runs on unless its config names one. So a POSIX-only call
 such as `os.killpg` passes on Linux and in CI, and fails the type check on a Windows host. The
-pre-commit hook then refuses the commit there. Such a tree sets `platform`, such as `"linux"`, under
-`[tool.mypy]`, and `pythonPlatform`, such as `"Linux"`, under `[tool.pyright]`, for each checker it
-configures. A tree that runs on several OSes either pins the platform CI checks it on, as the hub's
-root `pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host,
-and a Windows-only defect is left to runtime. Left unset, each host checks the tree against that
-host's own platform. So each OS-specific call then sits under an inline `sys.platform` comparison,
-which each checker narrows. A skip decorator or a flag holding that comparison is not narrowed.
-Checking the other platforms from one host is optional, such as a pre-commit hook running pyright
-once per `--pythonplatform` value. The hub's validate action checks
-`catalog/snippets/hub_fetch_run.py` against each platform that way.
+pre-commit hook then refuses the commit there. Such a tree sets mypy `platform`, such as `"linux"`,
+and pyright `pythonPlatform`, such as `"Linux"`, in the config file each checker it runs reads. A
+tree that runs on several OSes either pins the platform CI checks it on, as the hub's root
+`pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host, and a
+Windows-only defect is left to runtime. Left unset, its pre-commit hook checks each platform the
+tree runs on, such as pyright once per `--pythonplatform` value. Every host then gets the same
+result. Each OS-specific call then sits under an inline `sys.platform` comparison, which each
+checker narrows. A skip decorator or a flag holding that comparison is not narrowed. The hub's
+validate action checks `catalog/snippets/hub_fetch_run.py` against each platform that way.
 
 ## Local development loop
 
