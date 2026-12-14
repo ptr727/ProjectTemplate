@@ -883,12 +883,13 @@ function Show-Status {
     $developerMode = Get-DeveloperMode
     log "Dev Mode  : $(if ($null -eq $developerMode) { 'could not be read' } elseif ($developerMode) { 'on' } else { 'off, so winget puts a portable package on Path as a folder rather than linking it' })"
     $candidates = @((Get-RelinkCandidate) | ForEach-Object { $_ })
-    $split = Split-RelinkCandidate -Candidates @($candidates | Where-Object { $_.Linked -eq $false }) -Record (Read-RelinkRecord)
-    $relink = @($split.Due)
+    $relink = @($candidates | Where-Object { $_.Linked -eq $false })
+    $split = Split-RelinkCandidate -Candidates $relink -Record (Read-RelinkRecord)
+    $due = if ($split.Due.Count -eq $relink.Count) { 'which' } else { "$($split.Due.Count) of which" }
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
-    if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($relink.Count -gt 0 -and $developerMode -ne $true) { ', which -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link' } elseif ($relink.Count -gt 0) { ', which -Packages reinstalls, and a reinstall may still leave no link' })" }
-    if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) portable package(s) on Path as a folder that a reinstall at the installed version left unlinked, which -Packages leaves alone until a new version" }
+    if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($split.Due.Count -gt 0 -and $developerMode -ne $true) { ", $due -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link" } elseif ($split.Due.Count -gt 0) { ", $due -Packages reinstalls, and a reinstall may still leave no link" })" }
+    if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) of them left unlinked by a reinstall at the installed version, which -Packages leaves alone until a new version" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
@@ -1036,11 +1037,15 @@ function Invoke-PackageUpgrade {
 # The helper text is carried here rather than in a file of its own, since this script is distributed alone.
 # It is written to the temp directory at launch, and the helper removes it when it ends.
 
-# Where the helper records its outcome, for the next run of this script to report.
-function Get-HelperLogPath {
+# Where this script keeps a file of its state between runs.
+function Get-StateFilePath {
+    param([Parameter(Mandatory)][string]$Name)
     $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
-    return (Join-Path $base 'upgrade-host\powershell-helper.json')
+    return (Join-Path $base "upgrade-host\$Name")
 }
+
+# Where the helper records its outcome, for the next run of this script to report.
+function Get-HelperLogPath { return (Get-StateFilePath -Name 'powershell-helper.json') }
 
 # How this PowerShell was installed, from where it runs: msix, msi, or other.
 # Only the first two are ones winget can move, and a zip or tool install is left to its owner.
@@ -1897,10 +1902,7 @@ function Test-PackageModified {
     }
 }
 
-function Get-RelinkRecordPath {
-    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
-    return (Join-Path $base 'upgrade-host\relink-no-link.json')
-}
+function Get-RelinkRecordPath { return (Get-StateFilePath -Name 'relink-no-link.json') }
 
 # A record that is missing or cannot be read is an empty one, which costs at most one more reinstall per package.
 function Read-RelinkRecord {
@@ -1912,10 +1914,8 @@ function Read-RelinkRecord {
     } catch {
         return $record
     }
-    if ($data -isnot [pscustomobject]) { return $record }
-    foreach ($property in $data.PSObject.Properties) {
-        if ($property.Value -is [string]) { $record[$property.Name] = $property.Value }
-    }
+    if ($null -eq $data) { return $record }
+    foreach ($property in $data.PSObject.Properties) { $record[$property.Name] = [string]$property.Value }
     return $record
 }
 

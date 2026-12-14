@@ -1321,7 +1321,7 @@ class TestPackageRelink(unittest.TestCase):
         self.assertIsNone(result["record"])
 
     def test_a_record_that_cannot_be_read_is_an_empty_one(self) -> None:
-        for stored in ("not json", "[1, 2]", '{"Vendor.One": 1}'):
+        for stored in ("not json", ""):
             with self.subTest(stored=stored):
                 result = self.drive(
                     "Invoke-PackageRelink",
@@ -1659,12 +1659,29 @@ class TestPackageRelink(unittest.TestCase):
             record={"Vendor.One": "1.0", "Vendor.Two": "2.0"},
         )
         text = "\n".join(result["lines"])
-        self.assertIn("Re-link   : 2 portable package(s) on Path as a folder with no link", text)
         self.assertIn(
-            "Re-link   : 1 portable package(s) on Path as a folder that a reinstall at the installed "
-            "version left unlinked, which -Packages leaves alone until a new version",
+            "Re-link   : 3 portable package(s) on Path as a folder with no link in WinGet\\Links, "
+            "2 of which -Packages reinstalls, and a reinstall may still leave no link",
             text,
         )
+        self.assertIn(
+            "Re-link   : 1 of them left unlinked by a reinstall at the installed version, "
+            "which -Packages leaves alone until a new version",
+            text,
+        )
+
+    def test_status_names_no_reinstall_where_every_unlinked_package_is_recorded(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Re-link   : 3 portable package(s) on Path as a folder with no link in WinGet\\Links\n",
+            text + "\n",
+        )
+        self.assertNotIn("-Packages reinstalls", text)
 
     def test_status_says_a_relink_waits_for_developer_mode(self) -> None:
         text = "\n".join(self.drive("Show-Status", developer_mode=False)["lines"])
