@@ -189,13 +189,5 @@ class ActionInterruptExitTests(InterruptExitBase, unittest.TestCase):
     site = ACTION
 
 
-class NugetSelftestInterruptExitTests(InterruptExitBase, unittest.TestCase):
-    site = NUGET_SELFTEST
-
-
-class PypiSelftestInterruptExitTests(InterruptExitBase, unittest.TestCase):
-    site = PYPI_SELFTEST
-
-
 if __name__ == "__main__":
     unittest.main()

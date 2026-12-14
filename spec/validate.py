@@ -1585,6 +1585,7 @@ def main(argv=()):
         errors.append("host-tools.json: 'tools' must be a non-empty array")
     else:
         ht_seen = set()
+        host_gate = scripts_module("host_gate")
         for t in host_tools["tools"]:
             name = t.get("name") if isinstance(t, dict) else None
             if not isinstance(t, dict) or not isinstance(name, str) or not name:
@@ -1602,10 +1603,9 @@ def main(argv=()):
                 )
             # Type-checked rather than read for truthiness, since the string "false" is true and would fail every host on a tool nobody requires.
             # CI runs no JSON-schema validation, so this file is the only thing that reads the declaration before the gate trusts it.
-            if "required" in t and not isinstance(t["required"], bool):
-                errors.append(
-                    f"host-tools.json: '{name}' required must be true or false, not {t['required']!r}"
-                )
+            if "required" in t:
+                for problem in host_gate.field_problems({"required": t["required"]}):
+                    errors.append(f"host-tools.json: '{name}' {problem}")
             # Compiled rather than only type-checked, since scripts/host_gate.py names this file as what covers the hub declaration.
             # An uncompilable pattern would otherwise ship and surface at gate runtime, which is the reader that cannot fix it.
             if not isinstance(t.get("pattern"), str) or not t.get("pattern"):
@@ -1613,26 +1613,13 @@ def main(argv=()):
                     f"host-tools.json: '{name}' needs a non-empty pattern to read a version with"
                 )
             else:
-                try:
-                    compiled = re.compile(t["pattern"])
-                except re.error as e:
-                    errors.append(f"host-tools.json: '{name}' pattern does not compile ({e})")
-                else:
-                    if not compiled.groups:
-                        errors.append(
-                            f"host-tools.json: '{name}' pattern has no capturing group to read the version from"
-                        )
+                problem = host_gate.pattern_problem(t["pattern"])
+                if problem:
+                    errors.append(f"host-tools.json: '{name}' {problem}")
             probes = t.get("probes")
             # The emptiness of each argument is read as well as its type, so this says what it claims and agrees with the gate's own check.
             # An empty argument passes a type test and produces a probe that cannot execute.
-            if (
-                not isinstance(probes, list)
-                or not probes
-                or not all(
-                    isinstance(p, list) and p and all(isinstance(a, str) and a for a in p)
-                    for p in probes
-                )
-            ):
+            if host_gate.field_problems({"probes": probes}):
                 errors.append(
                     f"host-tools.json: '{name}' needs 'probes' as a non-empty array of non-empty string arrays"
                 )
@@ -1646,7 +1633,7 @@ def main(argv=()):
             else:
                 floor = t["minimum"]
             if floor is not None:
-                if not isinstance(floor, str) or not re.fullmatch(r"\d+(\.\d+)*", floor):
+                if not isinstance(floor, str) or host_gate.parse_version(floor) is None:
                     errors.append(
                         f"host-tools.json: '{name}' minimum {floor!r} must be dot-separated integers or null"
                     )
@@ -1657,12 +1644,9 @@ def main(argv=()):
                 else:
                     # The keys are read by platform, so a misspelled one drops the remedy on that platform while the object stays non-empty.
                     # Requiring the object and not its contents is the shape of guard this repo keeps finding: present, and asserting nothing.
-                    platforms = {"linux", "macos", "windows"}
-                    stray = sorted(set(t["source"]) - platforms)
+                    stray = host_gate.stray_platforms(t["source"])
                     if stray:
-                        errors.append(
-                            f"host-tools.json: '{name}' source names {', '.join(stray)}, which no platform reads - use {', '.join(sorted(platforms))}"
-                        )
+                        errors.append(f"host-tools.json: '{name}' source {stray}")
                     for plat, where in t["source"].items():
                         if not isinstance(where, str) or not where:
                             errors.append(
@@ -1675,11 +1659,9 @@ def main(argv=()):
                             f"host-tools.json: '{name}' declares a floor and no 'remedy', so a below-floor failure names no command that fixes it"
                         )
                     else:
-                        stray = sorted(set(t["remedy"]) - platforms)
+                        stray = host_gate.stray_platforms(t["remedy"])
                         if stray:
-                            errors.append(
-                                f"host-tools.json: '{name}' remedy names {', '.join(stray)}, which no platform reads - use {', '.join(sorted(platforms))}"
-                            )
+                            errors.append(f"host-tools.json: '{name}' remedy {stray}")
                         for plat, command in t["remedy"].items():
                             if not isinstance(command, str) or not command:
                                 errors.append(

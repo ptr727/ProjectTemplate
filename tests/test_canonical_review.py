@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 from host_capability import requires_symlink
-from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -1083,21 +1082,6 @@ class InterruptCase(OrphanCase):
                 self.assertEqual(-sig, child.returncode)
                 self.assertEqual(self.ledger_bytes(), before, "the interrupted write landed")
                 self.assert_nothing_held()
-
-
-class InterruptExitCase(InterruptExitCases, unittest.TestCase):
-    """The interrupt line's writes and the exit after them, driven in this process."""
-
-    def setUp(self) -> None:
-        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
-        cr.received.clear()
-        self.addCleanup(cr.received.clear)
-        self.module = cr
-
-    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
-        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class BoundaryCase(RepoCase):

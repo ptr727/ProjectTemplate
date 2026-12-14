@@ -13,10 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SITES = (
     "catalog/snippets/hub_fetch_run.py",
-    "scripts/backlog_metrics.py",
-    "scripts/canonical_review.py",
     "scripts/docker_lint.py",
-    "scripts/pr_review.py",
+    "scripts/interrupt.py",
     "host-setup/agent-safety/global_rules.py",
     "host-setup/agent-safety/claude/install.py",
 )
@@ -68,11 +66,11 @@ class TestFirstSignalDecides(unittest.TestCase):
                 module.on_signal(signal.SIGTERM, None)
                 self.assertEqual([signal.SIGINT], module.received)
 
-    def test_the_secrets_sync_handler_passes_over_a_nested_signal(self) -> None:
-        module = load("scripts/secrets_sync.py")
+    def test_the_shared_run_installs_a_handler_that_passes_over_a_nested_signal(self) -> None:
+        module = load("scripts/interrupt.py")
         handlers: dict[int, object] = {}
 
-        def main(_argv: object) -> int:
+        def main() -> int:
             nest_inside(handlers[signal.SIGTERM], signal.SIGINT, signal.SIGTERM)
             raise KeyboardInterrupt
 
@@ -82,10 +80,9 @@ class TestFirstSignalDecides(unittest.TestCase):
         with (
             mock.patch.object(module.signal, "signal", side_effect=record),
             mock.patch.object(module.signal, "getsignal", return_value=signal.default_int_handler),
-            mock.patch.object(module, "main", side_effect=main),
             mock.patch("sys.stderr"),
         ):
-            outcome = module.run([])
+            outcome = module.run("secrets_sync", main)
         self.assertEqual(signal.SIGINT, outcome)
 
 

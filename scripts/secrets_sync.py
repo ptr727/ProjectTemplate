@@ -38,7 +38,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -47,7 +46,9 @@ import time
 import typing
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from types import FrameType
+
+import interrupt
+import run_deadline
 
 VAULT_PREFIX = "Secrets "
 HOST_PREFIX = "host-"
@@ -120,24 +121,19 @@ def run_op(
     A signal held while the child started outranks a failure to start it.
     A call made while an interrupt already unwinds, such as the signout, raises no second one.
     """
-    unwinding = bool(received)
     child: subprocess.Popen[bytes] | None = None
     try:
-        held.append(True)
         try:
-            child = subprocess.Popen(
-                ["op", *argv],
-                stdin=None if attached else subprocess.DEVNULL,
-                stdout=subprocess.PIPE if capture else None,
-                stderr=None if attached else subprocess.PIPE,
-                env=dict(env),
-            )
+            with run_deadline.start_window():
+                child = subprocess.Popen(
+                    ["op", *argv],
+                    stdin=None if attached else subprocess.DEVNULL,
+                    stdout=subprocess.PIPE if capture else None,
+                    stderr=None if attached else subprocess.PIPE,
+                    env=dict(env),
+                )
         except OSError as exc:
             raise Execution(f"could not run op: {exc.strerror or type(exc).__name__}") from exc
-        finally:
-            held.clear()
-            if received and not unwinding:
-                raise KeyboardInterrupt
         out, err = child.communicate()
     finally:
         if child is not None and child.poll() is None:
@@ -1678,61 +1674,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
 
-held: list[bool] = []
-received: list[int] = []
-
-
-def on_signal(signum: int, frame: FrameType | None) -> None:
-    """Unwind on the first signal, passing over a later one that would cut the cleanup short.
-
-    A later signal can start inside this handler, so a call from this frame returns too.
-    While `held` is set the signal is only recorded, and `run_op` raises it once the child is set.
-    A raise before `child` is set would lose an `op` already started, and nothing would stop it.
-    """
-    if received or (frame is not None and frame.f_code is on_signal.__code__):
-        return
-    received.append(signum)
-    if not held:
-        raise KeyboardInterrupt
-
-
-def run(argv: Sequence[str]) -> int | signal.Signals:
-    """`main`, or the signal that interrupted it once every `finally` has released what it held.
-
-    Each interrupt write can reach a pipe whose reader the same signal ended.
-    So each has a suppression of its own, and one failing skips no other.
-    """
-    signal.signal(signal.SIGTERM, on_signal)
-    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-        signal.signal(signal.SIGINT, on_signal)
-    try:
-        return main(argv)
-    except KeyboardInterrupt:
-        signum = signal.Signals(received[0] if received else signal.SIGINT)
-        with contextlib.suppress(OSError):
-            sys.stdout.flush()
-        with contextlib.suppress(OSError):
-            print(f"secrets_sync: interrupted by {signum.name}.", file=sys.stderr)
-        with contextlib.suppress(OSError):
-            sys.stderr.flush()
-        return signum
-
-
-def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status.
-
-    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
-    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
-    """
-    if IS_WINDOWS:
-        os._exit(130)
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
-    os._exit(128 + signum)
-
-
 if __name__ == "__main__":
-    status = run(sys.argv[1:])
-    if isinstance(status, signal.Signals):
-        reraise(status)
-    sys.exit(status)
+    interrupt.exit_with(interrupt.run("secrets_sync", lambda: main(sys.argv[1:])))
