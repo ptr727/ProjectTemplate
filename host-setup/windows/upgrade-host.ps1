@@ -1298,7 +1298,11 @@ function Show-PwshBlocker {
 function Stop-PwshBlocker {
     param([object[]]$Blocker)
     foreach ($entry in $Blocker) {
-        if ($entry.Started -and (Get-ProcessDetail -Id $entry.Id).Started -ne $entry.Started) {
+        if (-not $entry.Started) {
+            Write-Host "  pwsh $($entry.Id) could not be confirmed as the process listed, since its start time could not be read, so it was not stopped. Close it yourself."
+            continue
+        }
+        if ((Get-ProcessDetail -Id $entry.Id).Started -ne $entry.Started) {
             Write-Host "  pwsh $($entry.Id) is no longer the process listed, so it was not stopped."
             continue
         }

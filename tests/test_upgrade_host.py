@@ -2301,7 +2301,7 @@ if ($case.cimParent) {
     function Get-ProcessDetail {
         param([int]$Id)
         $script:DETAILS++
-        $started = if (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
+        $started = if ($script:case.startUnreadable) { $null } elseif (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
         [pscustomobject]@{ Started = $started; Parent = [string]$script:case.parent; Command = [string]$script:case.command }
     }
 }
@@ -2374,6 +2374,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "cimParent": options.get("cim_parent", ""),
         "restartAfter": options.get("restart_after", 0),
         "restartOnDetail": options.get("restart_on_detail", 0),
+        "startUnreadable": options.get("start_unreadable", False),
         "parent": options.get("parent", "herdr (pid 40)"),
         "command": options.get("command", "pwsh -NoLogo"),
     }
@@ -2678,6 +2679,21 @@ class TestPowerShellHelper(unittest.TestCase):
         )
         self.assertEqual(result["stopped"], [])
         self.assertIn("pwsh 41 is no longer the process listed", result["shown"])
+
+    def test_a_process_whose_start_time_is_unreadable_is_not_stopped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            start_unreadable=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 could not be confirmed as the process listed", result["shown"])
 
     def test_no_key_stops_nothing(self) -> None:
         result = run_helper(
