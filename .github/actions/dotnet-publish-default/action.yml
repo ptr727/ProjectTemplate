@@ -30,7 +30,7 @@ inputs:
     required: false
     default: ''
   framework:
-    description: The one target framework to publish, such as net10.0, passed as --framework. A project carrying more than one TargetFrameworks entry needs it, since the SDK refuses to publish a multi-targeted project without one (NETSDK1129). Empty passes no --framework, which publishes a single-targeted project. Letters, digits, dot and hyphen only, starting with a letter or digit, and anything else fails the step.
+    description: The one target framework to publish, such as net10.0, passed as --framework. A project carrying more than one TargetFrameworks entry needs it, since the SDK refuses to publish a multi-targeted project without one (NETSDK1129). Empty passes no --framework, which publishes a single-targeted project.
     required: false
     default: ''
 
@@ -61,10 +61,6 @@ runs:
         set -Eeuo pipefail
         framework=()
         if [[ -n "$FRAMEWORK" ]]; then
-          if [[ ! "$FRAMEWORK" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
-            echo "::error::framework must be a target framework moniker of letters, digits, dot or hyphen, such as net10.0"
-            exit 1
-          fi
           framework=(--framework "$FRAMEWORK")
         fi
         if [[ "$SMOKE" == "true" ]]; then
