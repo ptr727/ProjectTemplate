@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interrupt the package consume check and its two self-tests, as they run and in this process.
+"""Interrupt the package consume check and its self-tests, as they run and in this process.
 
 Each script is run under this interpreter directly, since `uv run` would exit with a status rather
 than die by the signal. The tool it starts first is a stub ahead of the real one on PATH. The stub
@@ -18,13 +18,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import (
+    WAIT_SECONDS,
     assert_group_ended,
     end_group,
     wait_until_started,
@@ -36,7 +37,7 @@ ACTION = ".github/actions/package-consume-nuget/package_consume_nuget.py"
 NUGET_SELFTEST = "scripts/package_consume_nuget_selftest.py"
 PYPI_SELFTEST = "scripts/package_consume_pypi_selftest.py"
 FIRST_TOOL = {ACTION: "dotnet", NUGET_SELFTEST: "dotnet", PYPI_SELFTEST: "uv"}
-HELD_TOOL = '#!/bin/sh\n: > "$STUB_READY"\nexec sleep 60\n'
+HELD_TOOL = f'#!/bin/sh\n: > "$STUB_READY"\nexec sleep {5 * WAIT_SECONDS}\n'
 
 
 def signal_mid_run(
@@ -134,8 +135,8 @@ class SignalMidRunTests(unittest.TestCase):
     def test_a_signal_mid_run_ends_each_script_by_it(self) -> None:
         """The dead pipe is `script 2>&1 | tee`, whose `tee` the same Ctrl-C ends.
 
-        The interrupt line was once unsuppressed, so on a dead pipe it raised before the re-sent
-        signal. The script then exited with a status rather than dying by the signal.
+        The interrupt line meets that dead pipe, and the script still dies by the signal.
+        The stub outlasts every wait here, so a stub the script failed to stop fails the case.
         """
         for relative in FIRST_TOOL:
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -153,11 +154,12 @@ class InterruptExitBase(InterruptExitCases):
     """The interrupt line's writes and the exit after them, for one script driven in this process."""
 
     site: str
+    addCleanup: Callable[..., None]
 
     def setUp(self) -> None:
-        """Put back this suite's own handlers, since `entry` installs its handler for both signals."""
+        """Put back this suite's own handlers, since `entry` installs its handler for SIGINT and SIGTERM."""
         for sig in (signal.SIGINT, signal.SIGTERM):
-            self.addCleanup(signal.signal, sig, signal.getsignal(sig))  # type: ignore[attr-defined]
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         self.module = entry_as_run(load(self.site))
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
