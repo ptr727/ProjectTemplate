@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "spec"))
 import audit
 import audit_dependabot
 import audit_markdown
+import fidelity_text
 import validate
 import workflow_reuse
 from git_env import git_location_cleared
@@ -6320,17 +6321,30 @@ class RegistryCase(unittest.TestCase):
         with mock.patch.object(audit, "hub_repo_name", lambda: "acme-hub"):
             self.assertEqual(audit.check_carried_template_ref(run, "AGENTS.md"), [])
 
+    def test_a_whole_file_declaring_sections_declares_every_hub_section(self) -> None:
+        entries = [
+            e
+            for e in audit.load("spec/files.json")["baseline"]
+            if e.get("whole") and e.get("sections")
+        ]
+        self.assertIn("CODESTYLE.md", {e["path"] for e in entries})
+        for entry in entries:
+            with self.subTest(entry["path"]):
+                text = (audit.ROOT / entry["path"]).read_text(encoding="utf-8")
+                hub = {h.text for h in fidelity_text.headings(text) if h.level == 2}
+                names = {s if isinstance(s, str) else s["name"] for s in entry["sections"]}
+                self.assertEqual(names, hub, "an undeclared hub section goes unchecked")
+
     def test_codestyle_owes_every_hub_section_and_keeps_its_own(self) -> None:
         hub_text = (audit.ROOT / "CODESTYLE.md").read_text(encoding="utf-8")
-        hub_headings = re.findall(r"^## (.+)$", hub_text, re.MULTILINE)
+        hub_headings = [h.text for h in fidelity_text.headings(hub_text) if h.level == 2]
         spec = {"registry": {"defaults": {}}, "files": audit.load("spec/files.json")}
         run = audit.Run(
             {"name": "Widget", "types": ["python"]}, spec, "o/r", "main", {}, None, None
         )
         run.__dict__["hub"] = False
         run.__dict__["coverage_types"] = set()
-        declared = sorted(run.baseline["CODESTYLE.md"][1])
-        self.assertEqual(declared, sorted(hub_headings), "an undeclared hub section goes unchecked")
+        self.assertEqual(sorted(run.baseline["CODESTYLE.md"][1]), sorted(hub_headings))
         self.assertGreater(len(hub_headings), 1)
         dropped = hub_headings[1]
         trimmed = (
