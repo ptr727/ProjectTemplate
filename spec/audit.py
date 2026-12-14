@@ -35,6 +35,7 @@ import audit_contract
 import audit_dependabot
 import audit_develop
 import audit_environments
+import audit_floor
 import audit_hooks
 import audit_pins
 import audit_python_lines
@@ -114,10 +115,7 @@ def hub_tracked(rev=None):
     walk_rev = _hub_main_rev() if rev is None else rev
     # No text=True: -z's pathnames are raw bytes, and locale decoding here would crash on an invalid byte before the NUL-split below ever runs.
     r = subprocess.run(
-        ["git", "ls-tree", "-r", "-z", walk_rev],
-        cwd=ROOT,
-        capture_output=True,
-        check=False,
+        ["git", "ls-tree", "-r", "-z", walk_rev], cwd=ROOT, capture_output=True, check=False
     )
     if r.returncode != 0:
         stderr = r.stderr.decode("utf-8", errors="replace").strip()
@@ -1396,10 +1394,7 @@ def workflow_model_caller_findings(path, text, model):
     else:
         passed = "none" if declared is None else repr(declared)
     return [
-        (
-            "DRIFT",
-            f"workflow-model: {path} validate job passes {passed}, registry declares {model}",
-        )
+        ("DRIFT", f"workflow-model: {path} validate job passes {passed}, registry declares {model}")
     ]
 
 
@@ -2643,6 +2638,10 @@ def check_history_mirror(run):
             )
         ]
     return []
+
+
+def check_version_floor_agent(run: Any) -> list[tuple[str, str]]:
+    return audit_floor.check(run, gh, spanned_notes, read_baseline_file)
 
 
 def check_readme_description(run):
