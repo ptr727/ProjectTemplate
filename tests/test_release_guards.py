@@ -1390,6 +1390,14 @@ gh() {
             yaml_value(resolve_step, "env", "VERSION"),
         )
         self.assertIsNone(yaml_value(resolve_step, "env", "PYTHON_VERSIONS"))
+        self.assertEqual(
+            "${{ steps.python-version.outputs.selected }}",
+            yaml_value(resolve_step, "env", "SELECTED"),
+        )
+        self.assertEqual(
+            "python-version", yaml_value(yaml_step(job, "Select Python version step"), "id")
+        )
+        self.assertLess(job.index("- name: Select Python version step"), job.index(resolve))
         script = step_script_text(job, "Resolve lint Python version step")
         self.assertNotIn("jq", script)
         cases = {
