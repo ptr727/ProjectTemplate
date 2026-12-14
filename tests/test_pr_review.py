@@ -99,6 +99,7 @@ GATE_SOURCES = (
     "pr_review_summary.py",
     "pr_review_title.py",
     "pr_review_base.py",
+    "pr_review_findings.py",
 )
 WRITE_SCANNED = (*GATE_SOURCES, "pr_review_side.py", "pr_review_policy.py")
 # What a reader may import: the stdlib it parses with, the reviewer adapter, and the other readers.
@@ -115,6 +116,7 @@ READER_IMPORTS = frozenset(
         "pr_review_checks",
         "pr_review_check_lines",
         "pr_review_closing",
+        "pr_review_findings",
         "pr_review_hold",
         "pr_review_payload",
         "pr_review_promotion",
@@ -137,6 +139,7 @@ READER_FLOORS = {
     "pr_review_summary": "pr_review_rounds",
     "pr_review_title": "pr_review_rounds",
     "pr_review_base": "pr_review_rounds",
+    "pr_review_findings": "pr_review_copilot",
 }
 # What a reader must never load, directly or through the adapter.
 REACHING_OUT = ("pr_review", "gh_graphql", "subprocess")
@@ -6865,7 +6868,7 @@ class TestCommentAcknowledgesAFinding(CommentCase):
         (item,) = [i for i in pr_review_answers.items(pr) if i.kind == pr_review_answers.VERDICT]
         self.wire(pr)
         self.assertEqual(69, self.run_ack(f"{item.key}=fixed"))
-        self.assertIn("which takes declined, filed, listed, dropped", self.out.getvalue())
+        self.assertIn("which takes declined, filed, listed", self.out.getvalue())
 
     def test_the_ack_belongs_to_comment_alone(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

@@ -272,8 +272,8 @@ def render(
                 if hold[2]
                 else "text the reader cannot place, where a finding can sit. Read each part whole "
                 "in the review body, the excerpt only locating it, and give each item an outcome, "
-                "fixed with its SHA, declined with evidence, or listed as pre-existing in the PR "
-                f"body. Post them with `comment {num} --repo {owner}/{repo} --fingerprint "
+                "fixed with its SHA, declined with evidence, or recorded under `pr-review-conduct` "
+                f"outcome 4. Post them with `comment {num} --repo {owner}/{repo} --fingerprint "
                 f"{hold[0]} --body <outcomes>`"
             )
         )
