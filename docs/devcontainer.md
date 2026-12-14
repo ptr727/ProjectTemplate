@@ -23,7 +23,7 @@ Prerequisite: complete [host setup][host-setup] first. Without git config, an SS
 
 The .NET container additionally ships the `csharpier`/`dotnet-outdated` local tools (restored by `catalog/snippets/devcontainer/dotnet/post-create.sh`). The Python container additionally ships `uv` (installed by `catalog/snippets/devcontainer/python/post-create.sh` from a version-pinned URL) and pre-syncs the Python package venv where one is present.
 
-Each devcontainer's extension list is the workspace catalog's `base.jsonc` set plus that container's own language fragment and `docker.jsonc`. A repo carrying a devcontainer drops the Docker extension where it ships no Docker target. The audit holds each carried `devcontainer.json` to that list and compares none of its settings. It checks a workspace file directly under `.devcontainer/` like the root workspace, per the [workspace catalog][vscode-catalog].
+Each devcontainer's extension list is the workspace catalog's `base.jsonc` set plus that container's own language fragment and `docker.jsonc`. A repo carrying a devcontainer drops the Docker extension where it ships no Docker target. The audit reads a container's language from its `.devcontainer/dotnet/` or `.devcontainer/python/` directory. It holds any other carried `devcontainer.json` to each language the repo's types apply. It compares none of a devcontainer's settings. It checks a workspace file directly under `.devcontainer/` like the root workspace, per the [workspace catalog][vscode-catalog].
 
 ## Bind Mounts (Both Containers)
 
