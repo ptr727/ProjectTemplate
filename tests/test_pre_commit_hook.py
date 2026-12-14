@@ -45,6 +45,26 @@ PROMPT_SECONDS = 5
 IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
 
 
+def mark_sigterm(marker: Path) -> str:
+    """A prelude that ignores SIGTERM like IGNORE_SIGTERM, but marks that it arrived.
+
+    The mark says the trap has sent its SIGTERM and is waiting out its bound.
+    A second signal sent from then on must find the trap already ignoring it.
+    """
+    return (
+        "import pathlib, signal\n"
+        f"signal.signal(signal.SIGTERM, lambda *_: pathlib.Path({str(marker)!r}).touch())\n"
+    )
+
+
+def bound_seconds(hook: Path) -> float:
+    """The trap's bound, read from the hook as its poll count times the 0.1-second poll."""
+    polls = re.search(r'"\$polls" -lt (\d+) \]', hook.read_text(encoding="utf-8"))
+    if polls is None:
+        raise AssertionError(f"{hook.name} states no poll bound")
+    return int(polls.group(1)) * 0.1
+
+
 def write_executable(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
     path.chmod(0o755)
@@ -372,12 +392,14 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
     The gate is a stub that marks itself started and then sleeps, so the signal lands while the
     hook holds the file. The whole process group takes the signal, as a terminal's Ctrl-C sends it.
     A hook that exits 130 or 143 instead has not died by the signal, so a calling loop runs on.
+    A second signal while the trap waits out its bound must neither restart the bound nor end the
+    hook by the other signal.
     """
 
-    def block_last_step(self, ready: Path, ignore_term: bool = False) -> None:
+    def block_last_step(self, ready: Path, prelude: str = "") -> None:
         """Make the eol step, the one the hook starts in the background, mark itself and sleep."""
         (self.root / "scripts" / "repo_gate.py").write_text(
-            (IGNORE_SIGTERM if ignore_term else "")
+            prelude
             + f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
             encoding="utf-8",
         )
@@ -418,17 +440,27 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         return hook.returncode, stderr
 
     def interrupt_the_hook_alone(
-        self, sig: signal.Signals, ignore_term: bool = False
+        self,
+        sig: signal.Signals,
+        ignore_term: bool = False,
+        second: signal.Signals | None = None,
     ) -> tuple[int, str]:
         """Signal the hook's own process while its background step runs, as a `kill` of one PID does.
 
         The step takes no signal of its own here, so only the hook's trap can stop it. Under
         Husky.Net the hook runs as the inner shell its generated `husky.sh` starts, which is the
-        shell this case signals.
+        shell this case signals. With `second`, the step ignores the trap's SIGTERM and marks it.
+        The hook then takes `second` past half its bound, while the trap is still waiting.
         """
         ready = self.outside / "step-started"
         ready.unlink(missing_ok=True)
-        self.block_last_step(ready, ignore_term)
+        stopping = self.outside / "step-stopping"
+        stopping.unlink(missing_ok=True)
+        if second is not None:
+            prelude = mark_sigterm(stopping)
+        else:
+            prelude = IGNORE_SIGTERM if ignore_term else ""
+        self.block_last_step(ready, prelude)
         hook = subprocess.Popen(
             ["sh", ".husky/pre-commit"],
             cwd=str(self.root),
@@ -443,6 +475,10 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
             wait_until_started(hook, ready)
             self.signalled_at = time.monotonic()
             os.kill(hook.pid, sig)
+            if second is not None:
+                wait_until_started(hook, stopping)
+                time.sleep(bound_seconds(self.hook) * 0.6)
+                os.kill(hook.pid, second)
             _, stderr = hook.communicate(timeout=WAIT_SECONDS)
             assert_group_ended(hook.pid)
         finally:
@@ -484,6 +520,26 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         self.assertIn("pre-commit: interrupted by SIGTERM.", stderr)
         self.assertEqual([], list(self.tmp.iterdir()))
 
+    def test_a_second_signal_during_the_trap_is_ignored(self) -> None:
+        """A SIGTERM inside the SIGINT trap cannot end the hook by SIGTERM, nor a SIGINT restart it.
+
+        The step ignores SIGTERM, so the trap waits out its whole bound. The second signal lands
+        past half of it. A restarted bound ends the hook at least half a bound late.
+        """
+        bound = bound_seconds(self.hook)
+        for second in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(second=second.name):
+                status, stderr = self.interrupt_the_hook_alone(signal.SIGINT, second=second)
+                self.assertLess(
+                    time.monotonic() - self.signalled_at,
+                    bound * 1.5,
+                    "the second signal restarted the bound",
+                )
+                self.assertEqual(-signal.SIGINT, status, stderr)
+                self.assertEqual(1, stderr.count("pre-commit: interrupted by"), stderr)
+                self.assertIn("pre-commit: interrupted by SIGINT.", stderr)
+                self.assertEqual([], list(self.tmp.iterdir()))
+
 
 class TestTheSnippetDiffsAMergeAgainstBothParents(TestTheHookDiffsAMergeAgainstBothParents):
     hook = SNIPPET_HOOK
@@ -500,10 +556,10 @@ class TestTheSnippetRefusesWhenItsPathListFails(TestTheHookRefusesWhenItsPathLis
 class TestTheSnippetCleansUpWhenInterrupted(TestTheHookCleansUpWhenInterrupted):
     hook = SNIPPET_HOOK
 
-    def block_last_step(self, ready: Path, ignore_term: bool = False) -> None:
+    def block_last_step(self, ready: Path, prelude: str = "") -> None:
         """Make the helper block on the eol step, the one the snippet starts in the background."""
         (self.root / "hub_fetch_run.py").write_text(
-            (IGNORE_SIGTERM if ignore_term else "")
+            prelude
             + f"import pathlib, time\npathlib.Path({str(ready)!r}).touch()\ntime.sleep({WAIT_SECONDS})\n",
             encoding="utf-8",
         )
@@ -521,6 +577,7 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.outside = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.ready = self.outside / "engine-started"
+        self.stopping = self.outside / "engine-stopping"
         empty = self.outside / "empty-gitconfig"
         empty.write_text("", encoding="utf-8")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -556,8 +613,23 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
             timeout=WAIT_SECONDS,
         ).stdout
 
-    def interrupt(self, sig: signal.Signals, group: bool) -> tuple[int, str]:
-        """Push one branch at HEAD, which the hook passes on to the engine, then signal it."""
+    def prefix_engine(self, prelude: str) -> None:
+        """Put a prelude ahead of the engine stub and commit it, since the hook refuses a dirty tree."""
+        engine = self.root / "scripts" / "local_review.py"
+        engine.write_text(prelude + engine.read_text(encoding="utf-8"), encoding="utf-8")
+        identity = ("-c", "user.email=test@example.invalid", "-c", "user.name=Test")
+        self.git("add", "scripts/local_review.py")
+        self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "b")
+        self.head = self.git("rev-parse", "HEAD").strip()
+
+    def interrupt(
+        self, sig: signal.Signals, group: bool, second: signal.Signals | None = None
+    ) -> tuple[int, str]:
+        """Push one branch at HEAD, which the hook passes on to the engine, then signal it.
+
+        With `second`, the hook takes `second` past half its bound, once the engine marks the trap's
+        SIGTERM. So the engine must already run under `prefix_engine(mark_sigterm(...))`.
+        """
         updates = self.outside / "updates"
         updates.write_text(
             f"refs/heads/develop {self.head} refs/heads/develop {'0' * len(self.head)}\n",
@@ -582,6 +654,10 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
                 os.killpg(hook.pid, sig)
             else:
                 os.kill(hook.pid, sig)
+            if second is not None:
+                wait_until_started(hook, self.stopping)
+                time.sleep(bound_seconds(PRE_PUSH_HOOK) * 0.6)
+                os.kill(hook.pid, second)
             _, stderr = hook.communicate(timeout=WAIT_SECONDS)
             assert_group_ended(hook.pid)
         finally:
@@ -604,18 +680,35 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
 
     def test_an_engine_ignoring_sigterm_is_killed_at_the_bound(self) -> None:
         """The trap's wait is bounded, so an engine that ignores SIGTERM cannot hold the hook open."""
-        engine = self.root / "scripts" / "local_review.py"
-        engine.write_text(IGNORE_SIGTERM + engine.read_text(encoding="utf-8"), encoding="utf-8")
-        identity = ("-c", "user.email=test@example.invalid", "-c", "user.name=Test")
-        self.git("add", "scripts/local_review.py")
-        self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "b")
-        self.head = self.git("rev-parse", "HEAD").strip()
+        self.prefix_engine(IGNORE_SIGTERM)
         status, stderr = self.interrupt(signal.SIGTERM, group=False)
         self.assertLess(
             time.monotonic() - self.signalled_at, BOUND_SECONDS, "the trap waited out the engine"
         )
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-push: interrupted by SIGTERM.", stderr)
+
+    def test_a_second_signal_during_the_trap_is_ignored(self) -> None:
+        """A SIGTERM inside the SIGINT trap cannot end the hook by SIGTERM, nor a SIGINT restart it.
+
+        The engine ignores SIGTERM, so the trap waits out its whole bound. The second signal lands
+        past half of it. A restarted bound ends the hook at least half a bound late.
+        """
+        self.prefix_engine(mark_sigterm(self.stopping))
+        bound = bound_seconds(PRE_PUSH_HOOK)
+        for second in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(second=second.name):
+                self.ready.unlink(missing_ok=True)
+                self.stopping.unlink(missing_ok=True)
+                status, stderr = self.interrupt(signal.SIGINT, group=False, second=second)
+                self.assertLess(
+                    time.monotonic() - self.signalled_at,
+                    bound * 1.5,
+                    "the second signal restarted the bound",
+                )
+                self.assertEqual(-signal.SIGINT, status, stderr)
+                self.assertEqual(1, stderr.count("pre-push: interrupted by"), stderr)
+                self.assertIn("pre-push: interrupted by SIGINT.", stderr)
 
 
 class TestTheSnippetBoundOutlastsTheHelperStop(unittest.TestCase):
