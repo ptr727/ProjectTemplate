@@ -1477,6 +1477,29 @@ printf '%s\\n' "${{CHANGED[@]}}"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["STATUS 1", f"{self.newer} - -> 1.0"])
 
+    def test_a_default_set_failure_still_records_the_row_move_when_the_fleet_line_landed(
+        self,
+    ) -> None:
+        """apt can land the fleet line and then fail on the newest line, so the row it reads still moved."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ INSTALLED="$INSTALLED {self.fleet}"; return 1; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1", "dotnet - -> 1.0"])
+
     def test_an_optional_set_failure_still_records_the_lines_that_landed(self) -> None:
         """apt can land the first older line and then fail on the second, so only the first is a change."""
         result = self.run_bash(f"""
