@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "spec"))
 import audit
 import audit_dependabot
 import audit_markdown
+import fidelity_text
 import validate
 import workflow_reuse
 from git_env import git_location_cleared
@@ -6319,6 +6320,48 @@ class RegistryCase(unittest.TestCase):
         self.assertEqual(verbatim, [("DRIFT", "AGENTS.md section 'Pinned'")])
         with mock.patch.object(audit, "hub_repo_name", lambda: "acme-hub"):
             self.assertEqual(audit.check_carried_template_ref(run, "AGENTS.md"), [])
+
+    def test_a_whole_file_declaring_sections_declares_every_hub_section(self) -> None:
+        entries = [
+            e
+            for e in audit.load("spec/files.json")["baseline"]
+            if e.get("whole") and e.get("sections")
+        ]
+        self.assertIn("CODESTYLE.md", {e["path"] for e in entries})
+        for entry in entries:
+            with self.subTest(entry["path"]):
+                text = (audit.ROOT / entry["path"]).read_text(encoding="utf-8")
+                hub = {h.text for h in fidelity_text.headings(text) if h.level == 2}
+                names = {s if isinstance(s, str) else s["name"] for s in entry["sections"]}
+                self.assertEqual(names, hub, "an undeclared hub section goes unchecked")
+
+    def test_codestyle_owes_every_hub_section_and_keeps_its_own(self) -> None:
+        hub_text = (audit.ROOT / "CODESTYLE.md").read_text(encoding="utf-8")
+        hub_headings = [h.text for h in fidelity_text.headings(hub_text) if h.level == 2]
+        spec = {"registry": {"defaults": {}}, "files": audit.load("spec/files.json")}
+        run = audit.Run(
+            {"name": "Widget", "types": ["python"]}, spec, "o/r", "main", {}, None, None
+        )
+        run.__dict__["hub"] = False
+        run.__dict__["coverage_types"] = set()
+        self.assertEqual(sorted(run.baseline["CODESTYLE.md"][1]), sorted(hub_headings))
+        self.assertGreater(len(hub_headings), 1)
+        dropped = hub_headings[1]
+        trimmed = (
+            audit.strip_sections(hub_text, {dropped}) + "\n## Widget Firmware\n\nlocal rules\n"
+        )
+        cases = {
+            "the hub's own copy": (hub_text, []),
+            "a copy trimming one hub section and adding its own": (trimmed, [dropped]),
+        }
+        for label, (text, missing) in cases.items():
+            with self.subTest(label):
+                run.content["CODESTYLE.md"] = text
+                found = audit.check_sections_presence(run, "CODESTYLE.md")
+                self.assertEqual(len(found), len(missing))
+                for name, finding in zip(missing, found, strict=True):
+                    self.assertIn(f"'{name}' not found as a heading in CODESTYLE.md", finding[1])
+                self.assertEqual(audit.check_sections_undeclared(run, "CODESTYLE.md"), [])
 
     def test_the_hub_run_skips_only_the_hub_false_checks(self) -> None:
         seen: list[str] = []
