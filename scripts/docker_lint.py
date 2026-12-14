@@ -368,11 +368,13 @@ def has_shell_shebang(root: Path, relative_path: str) -> bool:
     """Report whether a tracked file's shebang directly names bash or sh.
 
     Never follows a tracked symlink: `is_symlink()` uses `lstat`, keeping the target unreached.
+    A submodule's one tracked entry is a directory, never a script, so only a regular file is read.
+    That matches CI's `-f` test, where a directory opened here would fail the whole run.
     A read failure raises `CommandFailed` instead of returning `False`.
     That keeps a tracked file this cannot open from silently dropping out of the target list.
     """
     path = root / relative_path
-    if path.is_symlink():
+    if path.is_symlink() or not path.is_file():
         return False
     try:
         with path.open("rb") as handle:
