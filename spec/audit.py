@@ -2641,7 +2641,7 @@ def check_history_mirror(run):
 
 
 def check_version_floor_agent(run):
-    return audit_floor.check(run, gh, spanned_notes)
+    return audit_floor.check(run, gh, spanned_notes, read_baseline_file)
 
 
 def check_readme_description(run):

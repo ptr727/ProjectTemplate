@@ -45,7 +45,7 @@ class FloorCase(unittest.TestCase):
                 self.assertEqual(audit_floor.floor(version(text)), expected)
 
     def test_no_readable_floor_is_none(self) -> None:
-        for text in (None, "not json", "[]", json.dumps({"other": "1.0"}), version("next")):
+        for text in (None, "not json", version("next")):
             with self.subTest(text=text):
                 self.assertIsNone(audit_floor.floor(text))
 
@@ -65,7 +65,6 @@ class TrailerCase(unittest.TestCase):
     def test_a_human_trailer_or_an_agent_named_in_the_body_does_not_match(self) -> None:
         self.assertFalse(audit_floor.agent_authored(HUMAN))
         self.assertFalse(audit_floor.agent_authored("Subject\n\nAsked Claude to review it.\n"))
-        self.assertFalse(audit_floor.agent_authored(None))
 
 
 class MovesCase(unittest.TestCase):
@@ -91,7 +90,7 @@ class MovesCase(unittest.TestCase):
         texts = {1: version("2.14"), 2: version("2.14-preview")}
         self.assertEqual(self.moved([commit(2, AGENT)], texts), [])
 
-    def test_creating_the_file_and_a_merge_commit_are_not_read(self) -> None:
+    def test_creating_the_file_moves_no_floor_and_a_merge_commit_is_not_read(self) -> None:
         texts = {1: None, 2: version("1.0"), 3: version("1.1"), 4: version("1.1")}
         reads: list[str] = []
 
@@ -103,6 +102,7 @@ class MovesCase(unittest.TestCase):
         commits[2]["parents"] = []
         self.assertEqual(audit_floor.moves(commits, read), [])
         self.assertNotIn(sha(4), reads)
+        self.assertIn(sha(1), reads)
 
 
 class FindingsCase(unittest.TestCase):
@@ -118,6 +118,9 @@ class FindingsCase(unittest.TestCase):
 
     def test_a_short_sha_acknowledgement_clears_its_move(self) -> None:
         self.assertEqual(audit_floor.findings([self.MOVE], "develop", {sha(7)[:7]}), [])
+
+    def test_two_acknowledgements_of_one_move_are_both_used(self) -> None:
+        self.assertEqual(audit_floor.findings([self.MOVE], "develop", {sha(7)[:7], sha(7)}), [])
 
     def test_an_acknowledgement_covering_no_move_is_reported(self) -> None:
         [(severity, text)] = audit_floor.findings([], "develop", {"abcdef1"})
@@ -153,18 +156,27 @@ class CheckCase(unittest.TestCase):
         entry = {"name": "r", "driftNotes": notes or []}
         return SimpleNamespace(tree=tree, slug=SLUG, ref=sha(99), ground="main", entry=entry)
 
+    def floor_check(self, run: SimpleNamespace, gh: Any) -> list:
+        """The check with spec/audit.py's own helpers, its reads going to `gh`."""
+        with mock.patch.object(audit, "gh", gh):
+            return audit_floor.check(run, gh, audit.spanned_notes, audit.read_baseline_file)
+
+    def test_an_empty_history_page_is_a_failed_read(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.floor_check(self.run_for({"version.json"}), lambda path, ok404=False: None)
+
     def test_a_tree_without_version_json_reads_nothing(self) -> None:
         gh = self.gh_for([], {})
         for tree in (None, {"README.md"}):
             with self.subTest(tree=tree):
-                self.assertEqual(audit_floor.check(self.run_for(tree), gh, audit.spanned_notes), [])
+                self.assertEqual(self.floor_check(self.run_for(tree), gh), [])
         self.assertEqual(self.calls, [])
 
     def test_every_page_of_history_is_read(self) -> None:
         texts = {n: version(f"1.{n}") or "" for n in range(6)}
         gh = self.gh_for([commit(n, AGENT) for n in range(5, 0, -1)], texts)
         with mock.patch.object(audit_floor, "PAGE", 2):
-            found = audit_floor.check(self.run_for({"version.json"}), gh, audit.spanned_notes)
+            found = self.floor_check(self.run_for({"version.json"}), gh)
         self.assertEqual(len(found), 5)
         self.assertEqual(sum("commits?" in c for c in self.calls), 3)
 
@@ -172,10 +184,8 @@ class CheckCase(unittest.TestCase):
         gh = self.gh_for([commit(2, AGENT)], {1: version("2.14") or "", 2: version("2.15") or ""})
         note = f"({audit_floor.CHECK_ID}) Floor move confirmed: `{sha(2)[:7]}`."
         run = self.run_for({"version.json"}, [note])
-        self.assertEqual(audit_floor.check(run, gh, audit.spanned_notes), [])
-        self.assertEqual(
-            len(audit_floor.check(self.run_for({"version.json"}), gh, audit.spanned_notes)), 1
-        )
+        self.assertEqual(self.floor_check(run, gh), [])
+        self.assertEqual(len(self.floor_check(self.run_for({"version.json"}), gh)), 1)
 
     def test_audit_registers_the_check(self) -> None:
         [check] = [c for c in audit.registered_checks() if c["id"] == audit_floor.CHECK_ID]

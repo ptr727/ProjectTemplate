@@ -4,12 +4,13 @@ The floor is the `major.minor` the file's `version` opens with, and GOVERNANCE.m
 An agent commits under the maintainer's own identity, so the author never tells the two apart.
 The trailer is the one signal a commit keeps.
 Each such commit is DRIFT until a driftNote naming (version.floor-agent) acknowledges it by its SHA as a code span.
-A commit creating the file, and a merge commit, move no floor of their own, so neither is read.
+A root commit and a merge commit are not read, and a commit creating the file moves no floor, since its parent holds none.
 """
 
 import json
 import re
 
+from audit_pins import _listed
 from secret_names import contents_text
 
 PATH = "version.json"
@@ -25,18 +26,18 @@ ACK = re.compile(r"`([0-9a-f]{7,40})`")
 
 def floor(text):
     """The `major.minor` a version.json text's `version` opens with, or None where it holds none."""
+    if text is None:
+        return None
     try:
-        doc = json.loads(text) if text is not None else None
+        match = FLOOR.match(json.loads(text)["version"])
     except ValueError:
         return None
-    version = doc.get("version") if isinstance(doc, dict) else None
-    match = FLOOR.match(version.strip()) if isinstance(version, str) else None
     return f"{match.group(1)}.{match.group(2)}" if match else None
 
 
 def agent_authored(message):
     """Whether a commit message carries a `Co-authored-by` trailer naming a coding agent."""
-    return AGENT_TRAILER.search(message or "") is not None
+    return AGENT_TRAILER.search(message) is not None
 
 
 def moves(commits, read):
@@ -46,24 +47,22 @@ def moves(commits, read):
     """
     out = []
     for commit in commits:
-        parents = commit.get("parents") or []
-        detail = commit.get("commit") or {}
-        if len(parents) != 1 or not agent_authored(detail.get("message")):
+        parents, detail = commit["parents"], commit["commit"]
+        if len(parents) != 1 or not agent_authored(detail["message"]):
             continue
         before, after = floor(read(parents[0]["sha"])), floor(read(commit["sha"]))
         if before and after and before != after:
-            date = ((detail.get("committer") or {}).get("date") or "")[:10]
+            date = detail["committer"]["date"][:10]
             out.append((commit["sha"], date, before, after))
     return out
 
 
 def findings(moved, ground, acks):
     """DRIFT for each move no acknowledgement in `acks` covers, and for each acknowledgement covering none."""
-    used, out = set(), []
+    used = {ack for ack in acks if any(sha.startswith(ack) for sha, *_ in moved)}
+    out = []
     for sha, date, before, after in moved:
-        hit = next((ack for ack in acks if sha.startswith(ack)), None)
-        if hit:
-            used.add(hit)
+        if any(sha.startswith(ack) for ack in acks):
             continue
         text = (
             f"version-floor: {PATH} on {ground} moved its floor {before} -> {after} in {sha[:7]} ({date}), "
@@ -90,24 +89,22 @@ def history(slug, ref, gh):
     commits, page = [], 1
     while True:
         path = f"repos/{slug}/commits?path={PATH}&sha={ref}&per_page={PAGE}&page={page}"
-        batch = gh(path) or []
+        batch = _listed(gh, path)
         commits += batch
         if len(batch) < PAGE:
             return commits
         page += 1
 
 
-def check(run, gh, spanned_notes):
-    """The registered check, on a tree holding a root version.json, with spec/audit.py's reader and driftNote helper passed in."""
+def check(run, gh, spanned_notes, read_baseline_file):
+    """The registered check, on a tree holding a root version.json, with spec/audit.py's readers and driftNote helper passed in."""
     if run.tree is None or PATH not in run.tree:
         return []
     texts = {}
 
     def read(sha):
         if sha not in texts:
-            texts[sha] = contents_text(
-                gh(f"repos/{run.slug}/contents/{PATH}?ref={sha}", ok404=True)
-            )
+            texts[sha] = contents_text(read_baseline_file(run.slug, sha, PATH))
         return texts[sha]
 
     out, spanned = spanned_notes(run.entry, CHECK_ID, ACK, "commit SHA")
