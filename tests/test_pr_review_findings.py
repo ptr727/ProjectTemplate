@@ -109,6 +109,21 @@ class TestUnrecorded(unittest.TestCase):
         body = section("Recorded findings", LINKED, "", "### Local pass", "", UNLINKED)
         self.assertEqual([UNLINKED], findings.unrecorded(body))
 
+    def test_an_end_state_subheading_ends_that_part_of_the_section(self) -> None:
+        for sub in ("Fixed", "Declined", "Resolved introduced findings", "Disproven"):
+            with self.subTest(sub=sub):
+                body = section("Review findings", LINKED, "", f"### {sub}", "", UNLINKED)
+                self.assertEqual([], findings.unrecorded(body))
+                body += "\n### Recorded\n\n" + UNLINKED + "\n"
+                self.assertEqual([UNLINKED], findings.unrecorded(body))
+
+    def test_a_paragraph_reading_none_is_not_an_entry(self) -> None:
+        for text in ("None", "None.", "none."):
+            with self.subTest(text=text):
+                self.assertEqual([], findings.unrecorded(section("Recorded findings", text)))
+        body = section("Recorded findings", "None found here.")
+        self.assertEqual(["None found here."], findings.unrecorded(body))
+
     def test_a_setext_heading_opens_a_section(self) -> None:
         body = "Out of scope\n------------\n\n" + UNLINKED + "\n"
         self.assertEqual([UNLINKED], findings.unrecorded(body))

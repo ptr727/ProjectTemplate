@@ -309,8 +309,8 @@ bullet calls identifying data.
    and say so, rather than treating the intention to ask as the asking.
 4. **Deferred past this pull request, or on text it did not touch, so record it.** Every finding
    ends in one of three ways. It is fixed under outcome 1, declined under outcome 2 or by the
-   maintainer's answer under outcome 3, or recorded here. A line in the pull request body is not a
-   record, and dropping a finding is not an outcome.
+   maintainer's answer under outcome 3, or recorded here. Outside the observed-data bullet below, a
+   line in the pull request body is not a record, and dropping a finding is not an outcome.
    An `introduced` finding fixable here and deliberately left as is takes outcome 3 instead.
    A spent edit budget still ends the review loop, and any other `introduced` finding it leaves
    open is recorded here, never only listed. An edge case on code this change wrote is
@@ -415,7 +415,8 @@ bullet calls identifying data.
    one heading, `Recorded findings`, with its location, its class, and a link to its issue. A
    ledger line links the ledger issue. A findings heading is any heading whose text holds `findings`
    or opens with `Out of scope` or `Held for the maintainer`. One opening with `Fixed`, `Declined`,
-   `Resolved`, or `Disproven` is not, since those end states need no record. A ledger line's own
+   `Resolved`, or `Disproven` is not, since those end states need no record. Such a subheading
+   inside a findings section ends that part of it. A paragraph reading `None` is not an entry. A ledger line's own
    `From #<PR>` naming this pull request is not its link. Every entry under one links an
    issue, and "Merge Gate" item 3 holds one that does not. A thread raising a recorded finding is
    answered with that link and resolved. A reviewer's suppressed finding has no thread, so its
