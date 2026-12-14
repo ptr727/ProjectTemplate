@@ -1390,36 +1390,15 @@ gh() {
             yaml_value(resolve_step, "env", "VERSION"),
         )
         self.assertIsNone(yaml_value(resolve_step, "env", "PYTHON_VERSIONS"))
-        self.assertEqual(
-            "${{ steps.python-version.outputs.selected }}",
-            yaml_value(resolve_step, "env", "SELECTED"),
-        )
-        self.assertEqual(
-            "python-version", yaml_value(yaml_step(job, "Select Python version step"), "id")
-        )
-        self.assertLess(job.index("- name: Select Python version step"), job.index(resolve))
+        self.assertIsNone(yaml_value(resolve_step, "env", "SELECTED"))
         script = step_script_text(job, "Resolve lint Python version step")
         self.assertNotIn("jq", script)
-        cases = {
-            ("3.14", ""): "version=3.14\n",
-            ("3.13", "3.13"): "version=3.13\n",
-            ("3.14", "3.13"): None,
-        }
-        for (version, line), want in cases.items():
-            with (
-                self.subTest(version=version, selected=line),
-                tempfile.TemporaryDirectory() as scratch,
-            ):
-                env = {"VERSION": version, "SELECTED": line}
-                code, stdout, stderr, written = run_step_script(script, Path(scratch), env)
-                if want is None:
-                    self.assertEqual(1, code)
-                    self.assertIn("::error::", stdout)
-                    self.assertIn("differs from the line", stdout)
-                    self.assertEqual("", written)
-                else:
-                    self.assertEqual(0, code, stdout + stderr)
-                    self.assertEqual(want, written)
+        self.assertNotIn("::error::", script)
+        with tempfile.TemporaryDirectory() as scratch:
+            code, stdout, stderr, written = run_step_script(
+                script, Path(scratch), {"VERSION": "3.14"}
+            )
+        self.assertEqual((0, "version=3.14\n"), (code, written), stdout + stderr)
 
     @unittest.skipUnless(
         shutil.which("bash") and os.name == "posix",
@@ -2699,6 +2678,52 @@ gh() {
                     self.assertIn("Skipping C/CTests.csproj", output)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
+    def test_validator_refuses_a_first_python_entry_off_the_selected_line(self) -> None:
+        """WORKFLOW.md D2.1: the entry job refuses a first entry other than the selected line.
+
+        It does so for a caller with a Python directory, before lint or any unit-test leg starts.
+        """
+        jobs = job_texts((REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8"))
+        job = jobs["test-matrix"]
+        name = "Validate first python-versions entry step"
+        steps = re.findall(r"(?m)^      - (.*)$", job)
+        check = steps.index(f"name: {name}")
+        self.assertLess(steps.index("name: Validate python-versions input step"), check)
+        self.assertLess(check, steps.index("name: Build unit-test matrix step"))
+        for dependent in ("lint", "unit-test"):
+            with self.subTest(job=dependent):
+                self.assertIn("    needs: test-matrix\n", jobs[dependent])
+                self.assertNotIn("differs from the line", jobs[dependent])
+        step = yaml_step(job, name)
+        self.assertEqual("steps.python-directories.outputs.any == 'true'", yaml_value(step, "if"))
+        self.assertEqual(
+            "${{ steps.python-version.outputs.selected }}", yaml_value(step, "env", "SELECTED")
+        )
+        script = step_script_text(job, name)
+        cases = {
+            ('["3.14"]', ""): 0,
+            ('["3.13"]', "3.13"): 0,
+            ('["3.13", "3.14"]', "3.13"): 0,
+            ('["3.14", "3.13"]', "3.13"): 1,
+            ('["3.14"]', "3.13"): 1,
+            ('[" 3.13"]', "3.13"): 1,
+            ('["3.13\\n"]', "3.13"): 1,
+        }
+        for (versions, line), status in cases.items():
+            with (
+                self.subTest(versions=versions, selected=line),
+                tempfile.TemporaryDirectory() as scratch,
+            ):
+                env = {"PYTHON_VERSIONS": versions, "SELECTED": line}
+                code, stdout, stderr, written = run_step_script(script, Path(scratch), env)
+                self.assertEqual(status, code, stdout + stderr)
+                self.assertEqual("", written)
+                if status:
+                    self.assertIn("::error::The first python-versions entry differs", stdout)
+                else:
+                    self.assertEqual("", stdout)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
     def test_validator_refuses_a_python_versions_value_fromjson_would_admit(self) -> None:
         """fromJSON admits a JSON array of numbers, which is not a list of interpreter versions.
 
@@ -3652,8 +3677,12 @@ class PythonVersionLineCase(unittest.TestCase):
         for job, steps, condition in (
             (
                 "test-matrix",
-                ("Validate python-versions input step", "Build unit-test matrix step"),
-                "${{ inputs.python-versions == '' }}",
+                (
+                    "Validate python-versions input step",
+                    "Validate first python-versions entry step",
+                    "Build unit-test matrix step",
+                ),
+                "${{ inputs.python-versions == '' || steps.python-directories.outputs.any == 'true' }}",
             ),
             ("lint", (), "steps.python.outputs.any == 'true'"),
         ):
@@ -3672,6 +3701,10 @@ class PythonVersionLineCase(unittest.TestCase):
                     self.assertEqual(
                         resolved, yaml_value(yaml_step(body, step), "env", "PYTHON_VERSIONS")
                     )
+        self.assertLess(
+            builder.index("- name: Resolve Python directories step"),
+            builder.index(f"- name: {self.SELECT}"),
+        )
         self.assertEqual("'false'", yaml_value(yaml_step(builder, self.SELECT), "with", "require"))
         self.assertEqual(
             "'true'", yaml_value(yaml_step(jobs["lint"], self.SELECT), "with", "require")

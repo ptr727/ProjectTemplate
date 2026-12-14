@@ -80,14 +80,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
-      - name: Select Python version step
-        id: python-version
-        if: ${{ inputs.python-versions == '' }}
-        uses: $/.github/actions/python-version
-        with:
-          require: 'false'
-
       # The action validates the input and reports the lines the .NET legs run, installing nothing here.
       - name: Validate dotnet-versions input step
         id: dotnet-sdk
@@ -102,6 +94,14 @@ jobs:
         uses: $/.github/actions/python-directories
         with:
           directories: ${{ inputs.python-directories }}
+
+      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
+      - name: Select Python version step
+        id: python-version
+        if: ${{ inputs.python-versions == '' || steps.python-directories.outputs.any == 'true' }}
+        uses: $/.github/actions/python-version
+        with:
+          require: 'false'
 
       # Either input lands in one file here, so the check below and the build step read the same bytes whichever input the caller set.
       - name: Validate test-matrix input step
@@ -171,6 +171,18 @@ jobs:
             escaped=${escaped//$'\r'/%0D}
             escaped=${escaped//$'\n'/%0A}
             echo "::error::The python-versions input must be a non-empty JSON array of non-empty quoted version strings, for example '[\"3.13\", \"3.14\"]', got: $escaped"
+            exit 1
+          fi
+
+      - name: Validate first python-versions entry step
+        if: steps.python-directories.outputs.any == 'true'
+        env:
+          PYTHON_VERSIONS: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
+          SELECTED: ${{ steps.python-version.outputs.selected }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -n "${SELECTED:-}" ]] && ! jq -e --arg selected "$SELECTED" '.[0] == $selected' <<<"$PYTHON_VERSIONS" >/dev/null; then
+            echo "::error::The first python-versions entry differs from the line the root .python-version selects, which the release builds on."
             exit 1
           fi
 
@@ -428,14 +440,8 @@ jobs:
         if: steps.python.outputs.any == 'true'
         env:
           VERSION: ${{ fromJSON(needs.test-matrix.outputs.versions)[0] }}
-          SELECTED: ${{ steps.python-version.outputs.selected }}
         run: |
           set -Eeuo pipefail
-          # The release builds on the selected line, so validate refuses to test a different one first.
-          if [[ -n "${SELECTED:-}" && "$VERSION" != "$SELECTED" ]]; then
-            echo "::error::The first python-versions entry differs from the line the root .python-version selects, which the release builds on."
-            exit 1
-          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # The other uvx tools run @latest, since a `uvx <tool>@<ver>` literal in a run: line is nothing Dependabot tracks and would silently go stale.
