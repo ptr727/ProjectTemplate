@@ -2969,7 +2969,6 @@ class NugetMultiTargetCase(unittest.TestCase):
 
     def test_the_release_archive_carries_the_packages_alone(self) -> None:
         """Loose build output beside the packages is the layout a multi-targeted build cannot share."""
-        bash = bash_or_skip()
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
             stub = scratch / "bin" / "7z"
@@ -2980,35 +2979,26 @@ class NugetMultiTargetCase(unittest.TestCase):
                 newline="\n",
             )
             stub.chmod(0o755)
-            step = scratch / "step.sh"
-            step.write_text(
-                step_script(self.ACTION, "Zip output step"), encoding="utf-8", newline="\n"
-            )
+            script = step_script(self.ACTION, "Zip output step")
 
             def zip_step(*names: str) -> tuple[int, str, list[str]]:
                 runner_temp = scratch / f"runner-{len(names)}"
                 (runner_temp / "publish").mkdir(parents=True)
                 for name in names:
                     (runner_temp / "publish" / name).write_bytes(b"")
-                result = run(
-                    [bash, str(step)],
-                    cwd=scratch,
-                    env={
-                        **os.environ,
+                code, stdout, _, _ = run_step_script(
+                    script,
+                    scratch,
+                    {
                         "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
                         "RUNNER_TEMP": str(runner_temp),
                     },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                    timeout=60,
                 )
                 archived = runner_temp / "archived"
                 lines = (
                     archived.read_text(encoding="utf-8").splitlines() if archived.exists() else []
                 )
-                return result.returncode, result.stdout, [Path(line).name for line in lines]
+                return code, stdout, [Path(line).name for line in lines]
 
             code, _, archived = zip_step(
                 "Fixture.dll", "Fixture.1.2.3.nupkg", "Fixture.1.2.3.snupkg"
