@@ -179,7 +179,7 @@ function Test-HostSupported {
     if ($winget -ne 'winget') {
         Set-Alias -Name winget -Value $winget -Scope Script
         $script:WINGET = $winget
-        info "winget is reached through $winget, since its directory is not on Path, so this run calls it there."
+        info "winget is reached through $winget, since its directory is not on Path. This run calls it there, and a winget command printed for you to type needs that directory on Path."
     }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $script:ELEVATED = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

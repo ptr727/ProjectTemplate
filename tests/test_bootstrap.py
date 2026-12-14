@@ -3833,6 +3833,7 @@ class TestPowerShellResolveWinget(unittest.TestCase):
 HOST_SUPPORTED_BODY = r"""
 function info { param([string]$Message) Write-Host "INFO $Message" }
 function die { param([string]$Message) throw "DIE $Message" }
+function Hide-Home { param([string]$Path) "HIDDEN:$Path" }
 function Resolve-Winget { 'Fake-Winget' }
 function Fake-Winget { 'FAKE ' + ($args -join ' ') }
 $WINGET = 'winget'
@@ -3851,6 +3852,9 @@ class TestPowerShellHostSupportedWinget(unittest.TestCase):
     def test_a_winget_found_off_path_answers_to_its_name_for_the_rest_of_the_run(self) -> None:
         for script in WINGET_SCRIPTS[2:]:
             with self.subTest(script=script.name):
+                shown = (
+                    "HIDDEN:Fake-Winget" if script.name == "install-tools.ps1" else "Fake-Winget"
+                )
                 work = Path(self.enterContext(tempfile.TemporaryDirectory()))
                 lines = run_powershell_functions(
                     work, script, ["Test-HostSupported"], HOST_SUPPORTED_BODY
@@ -3861,7 +3865,8 @@ class TestPowerShellHostSupportedWinget(unittest.TestCase):
                         [
                             line
                             for line in lines
-                            if line.startswith("INFO winget is reached through Fake-Winget")
+                            if line.startswith(f"INFO winget is reached through {shown}, ")
+                            and line.endswith("needs that directory on Path.")
                         ]
                     ),
                     1,
