@@ -45,6 +45,16 @@ def messages(text: str, **kwargs: object) -> list[str]:
     return [f.message for f in toc.check(text.encode(), **kwargs)]  # type: ignore[arg-type]
 
 
+def load_toc_lint() -> ModuleType:
+    """The CLI script, imported from `scripts/` without leaving that directory on the path."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import toc_lint
+    finally:
+        sys.path.remove(str(REPO / "scripts"))
+    return toc_lint
+
+
 class TestSlugs(unittest.TestCase):
     def slug(self, text: str) -> str:
         return toc.slugs(toc.headings([f"## {text}"]))[0]
@@ -788,11 +798,7 @@ class TestCli(unittest.TestCase):
         self.assertIn("README.md:3:", done.stdout)
 
     def test_a_failed_listing_is_exit_two_naming_the_failure(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         failure = subprocess.CompletedProcess([], 128, b"", b"boom")
         stderr = io.StringIO()
@@ -844,11 +850,7 @@ class TestCli(unittest.TestCase):
         self.assertIn("carries no Table of Contents", done.stdout)
 
     def test_nothing_installed_is_exit_two(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         stderr = io.StringIO()
         with (
             unittest.mock.patch.object(toc_lint.importlib.util, "find_spec", return_value=None),
@@ -866,11 +868,7 @@ class TestCli(unittest.TestCase):
         self.assertTrue(done.stdout.startswith("README.md:3:"), done.stdout)
 
     def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         stale = b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"
         root = self.repo({"README.md": stale, "b.md": stale})
         stderr = io.StringIO()
@@ -886,11 +884,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(2, stderr.getvalue().count("cannot write: disk full"))
 
     def test_an_interrupted_write_leaves_the_file_and_no_temporary(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         target = root / "a.md"
         target.write_bytes(b"old")
@@ -934,16 +928,6 @@ class TestCli(unittest.TestCase):
         done = self.run_cli(REPO, "--help")
         self.assertEqual(0, done.returncode)
         self.assertTrue(done.stdout.startswith("usage: toc_lint.py"))
-
-
-def load_toc_lint() -> ModuleType:
-    """The CLI script, imported from `scripts/` without leaving that directory on the path."""
-    sys.path.insert(0, str(REPO / "scripts"))
-    try:
-        import toc_lint
-    finally:
-        sys.path.remove(str(REPO / "scripts"))
-    return toc_lint
 
 
 HELD_GIT = '#!/bin/sh\n: > "$GIT_READY"\nexec sleep 60\n'

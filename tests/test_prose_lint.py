@@ -37,6 +37,7 @@ from unittest import mock
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
 from test_hub_fetch_run import InterruptExitCases
+from test_pre_commit_hook import wait_until_started
 from workflow_steps import step_script, yaml_step, yaml_value
 
 try:
@@ -3882,9 +3883,10 @@ class TestTocListExemption(BaitCase):
     def doc(self, entry: str, heading: str = "Table of Contents") -> str:
         return f"# T <!-- omit from toc -->\n\n## {heading}\n\n{entry}\n\n{self.HEAD}\n\nText.\n"
 
-    def lines(self, text: str, rules: set[str] | None = None) -> set[int]:
+    def lines(self, text: str | bytes, rules: set[str] | None = None) -> set[int]:
+        """The lines the gate flags in `text`, written as bytes so no line ending changes."""
         path = self.tmp / "bait.md"
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
         found = prose_lint.check_file(path, rules or self.RULES)
         return {n for n, _kind, _msg in found}
 
@@ -3926,41 +3928,31 @@ class TestTocListExemption(BaitCase):
             f"{self.ENTRY}\n\n{self.HEAD}\n"
         )
         self.assertEqual({7}, self.lines(text, rules))
-        stale = text.replace("tone)", "tune)")
-        self.assertIn((3, "toc"), self.found_kinds(stale, rules))
-
-    def found_kinds(self, text: str | bytes, rules: set[str] | None = None) -> set[tuple[int, str]]:
-        """Each line and kind the gate reports for `text`, written as bytes so no newline changes."""
-        path = self.tmp / "bait.md"
-        path.write_bytes(text.encode() if isinstance(text, str) else text)
-        return {(n, kind) for n, kind, _msg in prose_lint.check_file(path, rules or self.RULES)}
-
-    def flagged(self, text: str | bytes) -> set[int]:
-        return {n for n, _kind in self.found_kinds(text)}
+        self.assertIn("toc", self.kinds(text.replace("tone)", "tune)"), rules))
 
     def test_a_nested_entry_is_not_read(self) -> None:
         entries = f"{self.ENTRY}\n  - [Colour - the the hue](#colour---the-the-hue)"
         text = self.doc(entries) + "\n### Colour - the the hue\n"
-        self.assertEqual({8, 12}, self.flagged(text))
+        self.assertEqual({8, 12}, self.lines(text))
 
     def test_a_crlf_file_exempts_the_same_line(self) -> None:
-        self.assertEqual({7}, self.flagged(self.doc(self.ENTRY).replace("\n", "\r\n")))
+        self.assertEqual({7}, self.lines(self.doc(self.ENTRY).replace("\n", "\r\n")))
 
     def test_a_byte_order_mark_exempts_the_same_line(self) -> None:
-        self.assertEqual({7}, self.flagged(b"\xef\xbb\xbf" + self.doc(self.ENTRY).encode()))
+        self.assertEqual({7}, self.lines(b"\xef\xbb\xbf" + self.doc(self.ENTRY).encode()))
 
     def test_front_matter_shifts_the_exempt_line_with_it(self) -> None:
-        self.assertEqual({11}, self.flagged(f"---\ntitle: T\n---\n\n{self.doc(self.ENTRY)}"))
+        self.assertEqual({11}, self.lines(f"---\ntitle: T\n---\n\n{self.doc(self.ENTRY)}"))
 
     def test_each_entry_of_a_loose_list_is_not_read(self) -> None:
         entries = f"{self.ENTRY}\n\n- [Colour - the the hue](#colour---the-the-hue)"
         text = self.doc(entries) + "\n## Colour - the the hue\n"
-        self.assertEqual({9, 13}, self.flagged(text))
+        self.assertEqual({9, 13}, self.lines(text))
 
     def test_a_second_anchor_list_under_the_heading_is_read(self) -> None:
         """Only the first list is the generated one, so a later list is read whatever it holds."""
         text = self.doc(f"{self.ENTRY}\n\nAlso.\n\n{self.ENTRY}")
-        self.assertEqual({9, 11}, self.flagged(text))
+        self.assertEqual({9, 11}, self.lines(text))
 
     def test_an_exempt_line_under_a_diff_is_not_reported(self) -> None:
         path = self.tmp / "DOC.md"
@@ -9347,6 +9339,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
+@unittest.skipIf(
+    signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+    "the gate keeps a SIGINT it inherits as ignored, as a background job's is",
+)
 class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
     """A signal mid-run prints one line and ends the gate by the signal, with no traceback.
 
@@ -9383,11 +9379,7 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
             if dead_stderr:
                 os.close(writer)
         try:
-            deadline = time.monotonic() + 60
-            while not ready.exists():
-                if gate.poll() is not None or time.monotonic() > deadline:
-                    raise AssertionError("the gate never reached git")
-                time.sleep(0.05)
+            wait_until_started(gate, ready)
             if dead_stderr:
                 os.close(reader)
                 reader = -1
