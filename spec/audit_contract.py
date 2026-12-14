@@ -13,6 +13,7 @@ task's re-arm job never runs there and a disabled auto-merge stalls the pull req
 A `requireTokensInJob` token ending `-task.yml` names the hub task that job calls. Where no job's
 `uses:` calls it, the repository has not adopted that task yet, which is PENDING rather than
 DRIFT. The job's own key and tokens then go unreported, because a renamed job adopts nothing.
+Nor do the file's event types, which describe the hub task and bind only a file calling it.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -111,7 +112,7 @@ def token_findings(
     findings += [
         ("DRIFT", f"interface: {path} 'on:' missing required event type '{t}'")
         for t in contract.get("requireEventTypes", [])
-        if t not in event_types
+        if t not in event_types and not pending
     ]
     for job, toks in contract.get("requireTokensInJob", {}).items():
         if job in job_views and job not in pending:

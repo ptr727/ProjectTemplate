@@ -818,6 +818,18 @@ class PendingAdoptionCase(unittest.TestCase):
             ],
         )
 
+    def test_a_pending_file_reports_no_event_type_drift(self) -> None:
+        """The event types describe the hub task, so they bind only a file that calls it."""
+        contract = BOT_CONTRACT | {"requireEventTypes": ["auto_merge_disabled"]}
+        copy = "on:\n  pull_request:\n    types: [opened]\njobs:\n  merge-dependabot:\n    runs-on: ubuntu-latest\n"
+        adopted = "on:\n  pull_request:\n    types: [opened]\n" + BOT_STUB
+        got = audit.check_interface("wf", contract, copy, *HUB)
+        self.assertEqual([kind for kind, _ in got], ["PENDING"])
+        self.assertEqual(
+            audit.check_interface("wf", contract, adopted, *HUB),
+            [("DRIFT", "interface: wf 'on:' missing required event type 'auto_merge_disabled'")],
+        )
+
     def test_only_a_call_reaching_the_hub_adopts_its_task(self) -> None:
         """A carried local copy or another owner's copy is not the hub task, and the owner matches in any case."""
         hub_call = "acme/hub/.github/workflows/build-release-task.yml@"
