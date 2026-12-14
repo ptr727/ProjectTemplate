@@ -117,7 +117,10 @@ apply_secrets() {{ echo "apply $1"; echo "summary $2"; }}
         self.assertEqual(code, 0, out)
         self.assertIn("summary The secrets listed above were not set on owner/Example.", out)
         self.assertNotIn("Configuration applied", out)
-        self.assertIn("apply owner/Example' where STANDUP.md section 4 places it.", out)
+        self.assertIn(
+            'apply owner/Example --checkout "<feature-checkout>"\' where STANDUP.md section 4 places it.',
+            out,
+        )
         self.assertNotIn(" check", out)
 
     def test_the_run_touches_no_other_group(self) -> None:

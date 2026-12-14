@@ -15,6 +15,8 @@ Agent enablement for a fleet of repositories: autonomy and repeatable quality in
 
 ### Releases <!-- omit from toc -->
 
+Releases ship on demand, when the maintainer dispatches one.
+
 [![GitHub Release][github-release-shield]][releases-link]\
 [![GitHub Pre-Release][github-pre-release-shield]][releases-link]
 

@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
+import audit_release_trigger
 
 SLUG = "owner/Fixture"
 ENTRY = {
@@ -463,6 +464,148 @@ class RepoTreeEmptyRootCase(unittest.TestCase):
             self.assertEqual(audit.repo_tree(SLUG, empty_head), set())
             self.assertIsNone(audit.repo_tree_blobs(SLUG, HEAD))
         self.assertEqual(reads, [f"repos/{SLUG}/git/trees/feed?recursive=1"])
+
+
+TRIGGER_HELPERS = (
+    audit._compose,
+    audit._mapping,
+    audit._plain,
+    audit.workflow_events,
+    audit._schedule_never_publishes,
+)
+DISPATCH_GATE = (
+    "${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.publish == 'true' }}"
+)
+
+
+def publisher(
+    model: str | None, on: str, publish_if: str = "${{ needs.plan.outputs.publish == 'true' }}"
+) -> str:
+    """A publisher stub whose first comment line names `model`, with the given `on:` body."""
+    header = "" if model is None else f"# Publishing model: {model}.\n# The reason.\n"
+    return (
+        f"name: Publish\n\n{header}\non:\n{on}\njobs:\n"
+        "  plan:\n    uses: o/h/.github/workflows/publish-plan-task.yml@x\n"
+        f"  publish:\n    if: {publish_if}\n    uses: o/h/.github/workflows/build-release-task.yml@x\n"
+    )
+
+
+DISPATCH = "  workflow_dispatch:\n"
+SCHEDULE = "  schedule:\n    - cron: '0 2 * * MON'\n"
+PIN_PUSH = "  push:\n    branches: [main]\n    paths:\n      - 'upstream-version.json'\n"
+CANONICAL = {
+    "dispatch-only": (DISPATCH + SCHEDULE, DISPATCH_GATE),
+    "scheduled": (DISPATCH + SCHEDULE, "${{ needs.plan.outputs.publish == 'true' }}"),
+    "scheduled-upstream-pin": (DISPATCH + SCHEDULE + PIN_PUSH, "${{ true }}"),
+    "bot-push": (DISPATCH + PIN_PUSH, "${{ true }}"),
+}
+
+
+def trigger_drift(model: str, text: str) -> list[str]:
+    path = audit_release_trigger.PUBLISHER
+    return [m for _, m in audit_release_trigger.findings(path, text, model, TRIGGER_HELPERS)]
+
+
+class ReleaseTriggerCase(unittest.TestCase):
+    """spec/audit_release_trigger.py reads a publisher against the publishing model the registry declares."""
+
+    def test_each_model_s_own_shape_is_clean(self) -> None:
+        for model, (on, gate) in CANONICAL.items():
+            with self.subTest(model=model):
+                self.assertEqual(trigger_drift(model, publisher(model, on, gate)), [])
+
+    def test_a_publisher_of_another_model_is_drift(self) -> None:
+        """Each model's shape read against every other model reports at least one finding."""
+        for declared in CANONICAL:
+            for shape, (on, gate) in CANONICAL.items():
+                if shape != declared:
+                    with self.subTest(declared=declared, shape=shape):
+                        self.assertTrue(trigger_drift(declared, publisher(declared, on, gate)))
+
+    def test_a_push_without_paths_is_drift(self) -> None:
+        text = publisher("bot-push", DISPATCH + "  push:\n    branches: [main]\n")
+        self.assertEqual(
+            trigger_drift("bot-push", text),
+            [
+                "release-trigger: .github/workflows/publish-release.yml declares releaseTrigger bot-push, but its push carries no paths: filter of the shipped inputs"
+            ],
+        )
+
+    def test_the_dispatch_gate_tells_a_retest_schedule_from_a_publishing_one(self) -> None:
+        ungated = trigger_drift("dispatch-only", publisher("dispatch-only", DISPATCH + SCHEDULE))
+        gated = trigger_drift(
+            "scheduled", publisher("scheduled", DISPATCH + SCHEDULE, DISPATCH_GATE)
+        )
+        self.assertEqual(len(ungated), 1)
+        self.assertIn("lacks the github.event_name == 'workflow_dispatch' gate", ungated[0])
+        self.assertEqual(len(gated), 1)
+        self.assertIn("carries the github.event_name == 'workflow_dispatch' gate", gated[0])
+
+    def test_a_forbidden_push_does_not_also_read_as_a_missing_dispatch_gate(self) -> None:
+        """A push makes every schedule read as publishing, so only the push is reported."""
+        on = DISPATCH + SCHEDULE + PIN_PUSH
+        found = trigger_drift("dispatch-only", publisher("dispatch-only", on, DISPATCH_GATE))
+        self.assertEqual(len(found), 1)
+        self.assertIn("its on: carries push", found[0])
+
+    def test_a_pin_model_schedule_gated_on_a_dispatch_is_drift(self) -> None:
+        """The pin push makes every schedule read as publishing, so the gate is judged without it."""
+        on = DISPATCH + SCHEDULE + PIN_PUSH
+        found = trigger_drift(
+            "scheduled-upstream-pin", publisher("scheduled-upstream-pin", on, DISPATCH_GATE)
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("carries the github.event_name == 'workflow_dispatch' gate", found[0])
+
+    def test_a_push_must_name_main_alone_and_list_its_paths(self) -> None:
+        for push, wrong in (
+            ("  push:\n    branches: [develop]\n    paths: ['a']\n", "branches other than [main]"),
+            ("  push:\n    paths: ['a']\n", "branches other than [main]"),
+            ("  push:\n    branches: [main]\n    paths: []\n", "no paths: filter"),
+        ):
+            with self.subTest(push=push):
+                found = trigger_drift("bot-push", publisher("bot-push", DISPATCH + push))
+                self.assertEqual(len(found), 1)
+                self.assertIn(wrong, found[0])
+
+    def test_the_header_line_names_the_declared_model(self) -> None:
+        for named, shown in ((None, "no model"), ("bot-push", "bot-push")):
+            with self.subTest(named=named):
+                found = trigger_drift("dispatch-only", publisher(named, DISPATCH))
+                self.assertEqual(len(found), 1)
+                self.assertIn(
+                    f"first comment line names {shown}, expected '# Publishing model: dispatch-only.'",
+                    found[0],
+                )
+
+    def test_only_the_publisher_at_interface_fidelity_with_a_known_model_is_read(self) -> None:
+        bad = publisher(None, "  push:\n")
+        path = audit_release_trigger.PUBLISHER
+        for fidelity, where, model in (
+            ("presence", path, "bot-push"),
+            ("interface", ".github/workflows/other.yml", "bot-push"),
+            ("interface", path, None),
+        ):
+            with self.subTest(fidelity=fidelity, where=where, model=model):
+                run = mock.MagicMock(content={where: bad}, entry={"releaseTrigger": model})
+                self.assertEqual(
+                    audit_release_trigger.check(run, where, fidelity, TRIGGER_HELPERS), []
+                )
+
+    def test_the_hub_and_the_catalog_publishers_match_their_models(self) -> None:
+        """The hub's own publisher matches its registry entry, and the catalog stub is a bot-push example."""
+        root = pathlib.Path(audit.__file__).resolve().parent.parent
+        registry = audit.load("registry/repos.json")
+        hub = next(r for r in registry["repos"] if r["name"] == "ProjectTemplate")
+        own = (root / audit_release_trigger.PUBLISHER).read_text(encoding="utf-8")
+        stub = (root / "catalog/snippets/workflows/publish-release.yml").read_text(encoding="utf-8")
+        self.assertEqual(trigger_drift(hub["releaseTrigger"], own), [])
+        self.assertEqual(trigger_drift("bot-push", stub), [])
+
+    def test_the_check_is_registered(self) -> None:
+        ids = [c["id"] for c in audit.load("spec/checks.json")["checks"]]
+        self.assertIn("interface.release-trigger", ids)
+        self.assertTrue(callable(audit.check_interface_release_trigger))
 
 
 if __name__ == "__main__":

@@ -3622,6 +3622,204 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
         )
 
 
+POWERSHELL_FUNCTION_HARNESS = r"""
+param([string]$Script, [string]$Functions, [string]$BodyFile)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+$wanted = $Functions -split ','
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+. ([scriptblock]::Create((Get-Content -Raw -LiteralPath $BodyFile)))
+"""
+
+
+def run_powershell_functions(
+    work: Path, script: Path, functions: list[str], body: str, env: dict[str, str] | None = None
+) -> str:
+    """The trimmed output of `body`, run in pwsh after `script`'s named functions are loaded on their own."""
+    harness = work / "harness.ps1"
+    harness.write_text(POWERSHELL_FUNCTION_HARNESS, encoding="utf-8")
+    body_file = work / "body.ps1"
+    body_file.write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(harness),
+            "-Script",
+            str(script),
+            "-Functions",
+            ",".join(functions),
+            "-BodyFile",
+            str(body_file),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env={**os.environ, **(env or {})},
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+    return result.stdout.strip()
+
+
+RESOLVE_PWSH_BODY = r"""
+$env:PATH = $env:FIXTURE_PATH
+$env:ProgramFiles = $env:FIXTURE_PROGRAM_FILES
+Remove-Item -LiteralPath 'Env:ProgramFiles(x86)' -ErrorAction SilentlyContinue
+$env:LOCALAPPDATA = $env:FIXTURE_LOCAL
+$found = Resolve-Pwsh
+if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellResolvePwsh(unittest.TestCase):
+    """`Resolve-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function against a scratch host.
+
+    The body sets Path to only an empty directory, so `Get-Command pwsh` finds nothing. Every case
+    therefore reads the fallback candidates. An empty file stands in for the MSIX build's alias, and
+    `Test-Path` sees it just as it sees the real reparse point.
+
+    Each variable the function reads is set inside pwsh after start-up, not handed down in the
+    environment. Windows sets ProgramFiles afresh for every process it starts. Pwsh 7 also puts
+    its own folder on Path as it starts, where Windows PowerShell 5.1, which runs this function
+    for real, does not.
+    """
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.empty_path = self.work / "path"
+        self.empty_path.mkdir()
+        self.program_files = self.work / "program-files"
+        self.program_files.mkdir()
+        self.local = self.work / "local"
+        self.alias = self.local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+
+    def resolve(self, script: Path) -> str:
+        """The body's one line of output for `script`."""
+        return run_powershell_functions(
+            self.work,
+            script,
+            ["Resolve-Pwsh"],
+            RESOLVE_PWSH_BODY,
+            env={
+                "FIXTURE_PATH": str(self.empty_path),
+                "FIXTURE_PROGRAM_FILES": str(self.program_files),
+                "FIXTURE_LOCAL": str(self.local),
+            },
+        )
+
+    def assert_found(self, output: str, expected: Path) -> None:
+        """Compares the found path with separators made alike, since pwsh off Windows keeps the backslashes it joined."""
+        self.assertTrue(output.startswith("FOUND="), output)
+        self.assertEqual(output.removeprefix("FOUND=").replace("\\", "/"), expected.as_posix())
+
+    def make_alias(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        self.alias.write_bytes(b"")
+
+    def test_the_msix_alias_is_found_when_the_path_omits_it(self) -> None:
+        self.make_alias()
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script), self.alias)
+
+    def test_a_program_files_install_is_still_found_before_the_alias(self) -> None:
+        self.make_alias()
+        installed = self.program_files / "PowerShell" / "7" / "pwsh.exe"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"")
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script), installed)
+
+    def test_an_alias_folder_without_pwsh_finds_nothing(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(self.resolve(script), "NONE")
+
+
+INSTALL_PWSH_BODY = r"""
+$foundOnCheck = [int]$env:FIXTURE_FOUND_ON_CHECK
+$wingetExit = [int]$env:FIXTURE_WINGET_EXIT
+$script:CHECKS = 0
+$script:SLEPT = 0
+$script:NOW = [datetime]'2026-01-01T00:00:00'
+function step { param([string]$Message) }
+function die { param([string]$Message) throw "DIE $Message" }
+function winget { $global:LASTEXITCODE = $wingetExit }
+function Get-Date { $script:NOW }
+function Start-Sleep { param([int]$Seconds) $script:SLEPT += $Seconds; $script:NOW = $script:NOW.AddSeconds($Seconds) }
+function Resolve-Pwsh {
+    $script:CHECKS++
+    if ($foundOnCheck -gt 0 -and $script:CHECKS -ge $foundOnCheck) { return 'C:\found\pwsh.exe' }
+    return $null
+}
+try { $found = Install-Pwsh; $outcome = "FOUND=$found" } catch { $outcome = "$_" }
+"$outcome|checks=$($script:CHECKS)|slept=$($script:SLEPT)"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellInstallPwsh(unittest.TestCase):
+    """`Install-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function with winget and the clock stood in for.
+
+    Winget can return while the MSIX it installed is still registering, so the alias may appear
+    only after a few checks. Sleeping moves the stand-in clock, so no case waits in real time.
+    """
+
+    def install(self, script: Path, found_on_check: int, winget_exit: int = 0) -> str:
+        """The body's one line for `script`, with pwsh found on that check, or never where it is 0."""
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        return run_powershell_functions(
+            work,
+            script,
+            ["Install-Pwsh"],
+            INSTALL_PWSH_BODY,
+            env={
+                "FIXTURE_FOUND_ON_CHECK": str(found_on_check),
+                "FIXTURE_WINGET_EXIT": str(winget_exit),
+            },
+        )
+
+    def test_a_pwsh_that_registers_after_winget_returns_is_waited_for(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.install(script, 3), "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4"
+                )
+
+    def test_a_pwsh_that_never_registers_stops_the_run_after_the_wait(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0).split("|")
+                self.assertTrue(
+                    outcome.startswith("DIE winget exited 0 installing PowerShell 7"), outcome
+                )
+                self.assertEqual((checks, slept), ("checks=31", "slept=60"))
+
+    def test_a_failed_winget_install_is_not_waited_on(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0, winget_exit=1).split("|")
+                self.assertTrue(outcome.startswith("DIE winget exited 1 installing"), outcome)
+                self.assertEqual((checks, slept), ("checks=1", "slept=0"))
+
+
 class TestHarness(unittest.TestCase):
     def test_this_module_collects_a_plausible_number_of_cases(self) -> None:
         """A module whose cases fail to load still reports OK, which is a pass proving nothing."""

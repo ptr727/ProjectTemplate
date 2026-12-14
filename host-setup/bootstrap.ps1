@@ -199,8 +199,9 @@ function Resolve-Pwsh {
     # Join-Path on a null path is a terminating error under Set-StrictMode, not an empty match to fall through.
     $candidates = @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'PowerShell\7\pwsh.exe') }
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
     foreach ($candidate in $candidates) {
-        if (Test-Path $candidate) { return $candidate }
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
     return $null
 }
@@ -216,6 +217,11 @@ function Install-Pwsh {
     & winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
     $wingetExit = $LASTEXITCODE
     $found = Resolve-Pwsh
+    $registrationDeadline = (Get-Date).AddSeconds(60)
+    while (-not $found -and $wingetExit -eq 0 -and (Get-Date) -lt $registrationDeadline) {
+        Start-Sleep -Seconds 2
+        $found = Resolve-Pwsh
+    }
     if (-not $found) {
         # This names winget's own exit code even though pwsh's absence, not the code, is what decides this die.
         # A non-zero code explains why, where "reported installing" alone does not.
