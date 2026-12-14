@@ -73,8 +73,9 @@ Use each tool's official casing in task labels, docs, and prose: `.NET` (not `.N
 A restricted executor treats Docker socket access, image fetching, and repository exposure as
 separate permissions. Repository exposure needs explicit maintainer approval even when the mount
 is read-only. Use the hub's `scripts/docker_lint.py` wrapper for the standard lint shape. It
-discovers targets, pulls images in a separate phase, resolves each digest, and announces the
-boundary before repository mounts begin. Each Docker command has a timeout and visible result.
+discovers targets, pulls images in a separate phase, runs each from its digest-pinned reference,
+and announces the boundary before repository mounts begin. Each Docker command has a timeout
+and visible result.
 Lint containers disable networking and mount a read-only snapshot rather than the live checkout.
 The snapshot holds only the tracked and unignored files, so a git-ignored file stays on the host.
 Persist approval only when the executor constrains that whole shape. Never allow an unconstrained
