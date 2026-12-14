@@ -242,6 +242,12 @@ keywords. So ranking it again dispatches a second fix for finished work. Read th
 reported, as it stops the assembly.
 The round's report names each such issue as awaiting promotion.
 
+The repository's `findings-ledger` issue, which `pr-review-conduct` outcome 4 defines, is not
+ranked. Each ranking reads its open lines. A group whose predicted file
+set holds a path an open line names carries that line in its brief. Three or more open lines on
+one file may form a group of their own, claimed on the ledger issue. The round's report gives the
+count of open lines beside the backlog count.
+
 ## Grouping and File Claims
 
 Group so that **no file is claimed by two live groups at once.** This is the rule the skill exists
@@ -410,7 +416,8 @@ own bound stated in the worker's brief.
   A `pre-existing` correctness defect elsewhere in a file the change touches is in reach too. It
   is in reach where `pr-review-conduct` "Every finding ends in a listed outcome" fixes it, under
   outcome 1's class sweep or outcome 4's local-pass fix bullet.
-  Rewording a unit that only reads less well now stays out of the diff and is not filed either.
+  Rewording a unit that only reads less well now stays out of the diff. A review finding asking
+  for one takes its ledger line under `pr-review-conduct` outcome 4.
   Every unit the diff grows into is read again by every later round, so a wider edit lengthens the
   loop it was meant to close.
 - **Deleting a claim beats qualifying it.** Where a review disproves something a rule leaned on,
@@ -473,12 +480,12 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   A branch a claim comment names for the first time is one no pull request on the repository has
   used as its head. That is checked with `gh pr list --head "<name>" --state all` before the
   comment is written.
-- **The brief quotes `pr-review-conduct` outcome 4 whole and adds no instruction of its own to
-  file a review finding.** A worker reads its brief as the more specific instruction. So a brief saying "file a
-  follow-up" overrides that outcome for every finding it drops or lists. The run then turns its
-  own review loop into backlog. Quote outcome 4 whole: its opening lines, every bullet, and the
-  paragraph after them. Take them from the copy this run reads its skills from, per the bullet on
-  develop's copy below. A `pre-existing`
+- **The brief quotes `pr-review-conduct` outcome 4 whole, the rule recording every finding a
+  worker leaves unfixed.** A worker reads its brief as the more specific instruction. So a brief
+  restating that route in its own words replaces the outcome for every finding it covers. Quote
+  outcome 4 whole: its opening lines, every bullet, and the paragraph after them. Take them from the copy this run reads its skills from, per the bullet on
+  develop's copy below. The brief also carries each open ledger line the ranking found in reach,
+  so the fix rides in this pull request and ticks it. A `pre-existing`
   sibling in a file another group holds takes outcome 4 like any other. Where that outcome
   requires an edit, as a private repository's observed-data replacement does, the worker reports
   it for adjudication under "Grouping and File Claims". There, losing that file parks the group
@@ -857,6 +864,12 @@ catches a worker that merged after the run stopped collecting it. That worker's 
 line closes the source issue, and the new issue is the independent holder, so nothing else would then hold the action.
 Run it again whenever the range changes after the pull request opens, a freeze fix included.
 
+**Before the pull request opens, harvest every unrecorded finding in that range** as a backstop to
+the gate. Read the findings headings `pr-review-conduct` outcome 4 names in each pull request the
+range read printed. Record each entry linking no issue under that outcome, and move the ledger's
+ticked and struck lines to its archive comment as that outcome states. The gate holds such an
+entry at its own merge, so this set is empty unless a merge passed the gate.
+
 Run the mechanical closing-set check that `branching-and-release-model` states in its
 negated-keyword bullet, at each point that bullet names. A body naming a deferral issue
 in a sentence that negates a keyword still closes that issue, and reading the body misses it.
@@ -1205,7 +1218,8 @@ The run ends at one of the points below, and they are different endings.
   continuing.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
-pull request carries, and what was newly filed. List each owed action with the issue holding it,
+pull request carries, and what was newly filed. Every item the report names cites the issue or
+the findings ledger line holding it, per `pr-review-conduct` outcome 4. List each owed action with the issue holding it,
 open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.

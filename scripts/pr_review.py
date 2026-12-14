@@ -55,8 +55,8 @@ Subcommands
            installer registers for it.
   merge    Forwarded to `pr_merge.py`, which holds the contract and the exit codes, for the same
            reason. It squash-merges a pull request into `develop` only where the Merge Gate's
-           mechanically readable items read met. The items no code here reads, such as a finding a
-           pull request's body lists, stay the driver's per `pr-review-conduct`'s Merge Gate.
+           mechanically readable items read met. The items no code here reads stay the driver's
+           per `pr-review-conduct`'s Merge Gate.
            It ends on one `next=` line naming the route its status lines decide.
   status   One digest line, any unresolved threads, and any finding no thread carries. Read-only.
            Exit 0 = no Copilot review covers the head yet. 0 is also the exit where the review
@@ -83,7 +83,9 @@ Subcommands
            head and its coverage does not read partial. A retitle clears it, and `merge` refuses
            it on any head. Dependabot's reads `title=exempt`. 50 is also a promotion whose body
            lacks a closing keyword for an issue its range's `Closes on promotion:` lines name, or
-           whose range is unread, on any head, as `pr_review_closing.py` states.
+           whose range is unread, on any head, as `pr_review_closing.py` states. 50 is also an
+           entry under a findings heading in the body that references no issue, on any open head,
+           as `pr_review_findings.py` states.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body it failed on (`PARTIAL`
            beside an earlier partial round), `table` where a round covering the head names exactly
@@ -258,6 +260,7 @@ from pathlib import Path
 
 import gh_graphql as shared
 import interrupt
+import pr_review_findings as findings
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
 import pr_review_side as side
@@ -427,7 +430,7 @@ query($o:String!,$r:String!,$n:Int!){
 Q_FULL = """
 query($o:String!,$r:String!,$n:Int!){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ __HELD_FIELDS__ baseRefOid baseRef{ target{ oid } }
-    reviewThreads(first:100){ nodes{ id isResolved isOutdated
+    body reviewThreads(first:100){ nodes{ id isResolved isOutdated
       comments(first:1){ nodes{ author{login} path line startLine body fullDatabaseId pullRequestReview{ id } } } } pageInfo{ hasNextPage } }
     files(first:__FILES_WINDOW__){ pageInfo{ hasNextPage endCursor } nodes{ path additions deletions changeType } }
   }}}
@@ -1525,7 +1528,7 @@ def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = N
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
-    return report_moved(pr, promotion.verdict(pr, report_verdict(pr)))
+    return report_moved(pr, findings.report(pr, promotion.verdict(pr, report_verdict(pr))))
 
 
 def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = True) -> int:
@@ -1747,7 +1750,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     covered = held and local_cover(final)
     halted = None if a.ignore_quota_signal else stopping_refusal(final)
     if covered or (not halted and head_review_done(final, a.min_rounds)):
-        verdict = promotion.verdict(final, report_verdict(final))
+        verdict = findings.report(final, promotion.verdict(final, report_verdict(final)))
         if verdict == 50 and checks_settling(checks, now, a.check_grace, a.check_stall):
             print(
                 "note: a check on this head has not concluded, and this wait returns 50 at once "
