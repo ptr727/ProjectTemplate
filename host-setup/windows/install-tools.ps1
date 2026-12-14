@@ -170,12 +170,21 @@ Examples:
 
 # --- Host ---
 
+function Add-WingetAliasPath {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return }
+    $aliases = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+    if (-not (Test-Path -LiteralPath (Join-Path $aliases 'winget.exe'))) { return }
+    $env:Path = "$env:Path;$aliases"
+    info "winget is reached through $aliases, which is not on Path, so this run adds it to its own Path."
+}
+
 # Read the host identity, and refuse a host this script cannot install for.
 # A host that cannot run this script cannot be repaired by it, so each refusal prints the one command that fixes it.
 function Test-HostSupported {
     if ($PSVersionTable.PSVersion.Major -lt 7) {
         die "This script needs PowerShell 7 or later, and this is $($PSVersionTable.PSVersion). Install it with: winget install --id Microsoft.PowerShell --exact --source winget"
     }
+    Add-WingetAliasPath
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         die 'winget not found, and this script installs winget packages. Install App Installer from the Microsoft Store, then run this again.'
     }

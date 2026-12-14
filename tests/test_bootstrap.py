@@ -3751,6 +3751,91 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
                 self.assertEqual(self.resolve(script), "NONE")
 
 
+WINGET_ALIAS_BODY = r"""
+$env:Path = $env:FIXTURE_PATH
+$env:LOCALAPPDATA = $env:FIXTURE_LOCAL
+if ($env:FIXTURE_WINGET_FOUND) { function winget { } }
+function info { param([string]$Message) Write-Host "INFO $Message" }
+Add-WingetAliasPath
+"PATH=$env:Path"
+"""
+
+WINGET_ALIAS_SCRIPTS = (
+    BOOTSTRAP_PS,
+    MENU_PS,
+    ROOT / "host-setup" / "windows" / "upgrade-host.ps1",
+    ROOT / "host-setup" / "windows" / "install-tools.ps1",
+)
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive each script's own function")
+class TestPowerShellWingetAliasPath(unittest.TestCase):
+    """`Add-WingetAliasPath` in each script that checks for winget, run as its own function.
+
+    winget is an app execution alias in WindowsApps, like the MSIX build's pwsh. The body sets Path
+    to only an empty directory inside pwsh, so `Get-Command winget` finds nothing unless a case
+    defines a winget function. An empty file stands in for the alias.
+    """
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.empty_path = self.work / "path"
+        self.empty_path.mkdir()
+        self.local = self.work / "local"
+        self.aliases = self.local / "Microsoft" / "WindowsApps"
+
+    def add(self, script: Path, found: bool = False) -> list[str]:
+        output = run_powershell_functions(
+            self.work,
+            script,
+            ["Add-WingetAliasPath"],
+            WINGET_ALIAS_BODY,
+            env={
+                "FIXTURE_PATH": str(self.empty_path),
+                "FIXTURE_LOCAL": str(self.local),
+                "FIXTURE_WINGET_FOUND": "1" if found else "",
+            },
+        )
+        return output.replace("\\", "/").splitlines()
+
+    def make_alias(self) -> None:
+        self.aliases.mkdir(parents=True)
+        (self.aliases / "winget.exe").write_bytes(b"")
+
+    def test_the_alias_directory_is_added_where_winget_is_not_on_path(self) -> None:
+        self.make_alias()
+        for script in WINGET_ALIAS_SCRIPTS:
+            with self.subTest(script=script.name):
+                lines = self.add(script)
+                self.assertEqual(
+                    lines[-1], f"PATH={self.empty_path.as_posix()};{self.aliases.as_posix()}"
+                )
+                self.assertEqual(
+                    len(
+                        [
+                            line
+                            for line in lines
+                            if line.startswith("INFO winget is reached through ")
+                        ]
+                    ),
+                    1,
+                )
+
+    def test_nothing_changes_where_winget_is_already_found(self) -> None:
+        self.make_alias()
+        for script in WINGET_ALIAS_SCRIPTS:
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.add(script, found=True), [f"PATH={self.empty_path.as_posix()}"]
+                )
+
+    def test_nothing_changes_where_the_alias_is_absent(self) -> None:
+        self.aliases.mkdir(parents=True)
+        for script in WINGET_ALIAS_SCRIPTS:
+            with self.subTest(script=script.name):
+                self.assertEqual(self.add(script), [f"PATH={self.empty_path.as_posix()}"])
+
+
 INSTALL_PWSH_BODY = r"""
 $foundOnCheck = [int]$env:FIXTURE_FOUND_ON_CHECK
 $wingetExit = [int]$env:FIXTURE_WINGET_EXIT
@@ -3788,7 +3873,7 @@ class TestPowerShellInstallPwsh(unittest.TestCase):
         return run_powershell_functions(
             work,
             script,
-            ["Install-Pwsh"],
+            ["Install-Pwsh", "Add-WingetAliasPath"],
             INSTALL_PWSH_BODY,
             env={
                 "FIXTURE_FOUND_ON_CHECK": str(found_on_check),

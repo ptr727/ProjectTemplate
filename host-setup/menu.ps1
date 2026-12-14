@@ -116,8 +116,17 @@ function Resolve-Pwsh {
     return $null
 }
 
+function Add-WingetAliasPath {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return }
+    $aliases = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+    if (-not (Test-Path -LiteralPath (Join-Path $aliases 'winget.exe'))) { return }
+    $env:Path = "$env:Path;$aliases"
+    info "winget is reached through $aliases, which is not on Path, so this run adds it to its own Path."
+}
+
 # PowerShell 7 is deliberately not a managed host tool: a host that cannot run these scripts cannot be repaired by them.
 function Install-Pwsh {
+    Add-WingetAliasPath
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         die 'pwsh (PowerShell 7) is not installed, and winget is not on this host to install it. Install "App Installer" from the Microsoft Store, or install PowerShell 7 directly from https://aka.ms/PSWindows, then run this again.'
     }
