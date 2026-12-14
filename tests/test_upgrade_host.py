@@ -1385,6 +1385,41 @@ class TestPackageRelink(unittest.TestCase):
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
 
+    def assert_under_the_relink_heading(self, lines: list[str], start: str, heading: str) -> None:
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(start))
+        self.assertEqual([line for line in lines[:index] if line.startswith("==> ")][-1], heading)
+
+    def test_every_relink_line_prints_under_its_heading(self) -> None:
+        cases: dict[str, tuple[dict[str, Any], str, str]] = {
+            "every package recorded": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                },
+                "Not re-linked (a reinstall at the installed version",
+                "==> Re-linking portable packages on Path as a folder, none due a reinstall",
+            ),
+            "links unreadable": (
+                {"links_unreadable": True},
+                "Not re-linked, since the WinGet\\Links directory could not be read",
+                "==> Re-linking portable packages on Path as a folder, none due a reinstall",
+            ),
+            "upgraded in this run": (
+                {
+                    "action": "upgraderelink",
+                    "upgradable": upgradable([row("Vendor.One", "1.0", "1.1")]),
+                    "versions": {"Vendor.One": "1.1", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+                },
+                "Upgraded but still not linked",
+                "==> Re-linking 2 portable package(s) on Path as a folder",
+            ),
+        }
+        for name, (options, start, heading) in cases.items():
+            with self.subTest(case=name):
+                options = dict(options)
+                result = self.drive(options.pop("action", "Invoke-PackageRelink"), **options)
+                self.assert_under_the_relink_heading(result["lines"], start, heading)
+
     def test_a_package_upgraded_in_this_run_is_not_reinstalled_to_relink_it(self) -> None:
         result = self.drive(
             "upgraderelink",
