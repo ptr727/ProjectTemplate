@@ -1966,7 +1966,7 @@ function Invoke-PackageRelink {
     $split = Split-RelinkCandidate -Candidates $pending -Record $record
     $candidates = @($split.Due)
     if ($candidates.Count -eq 0 -and $unreadable.Count -eq 0 -and $upgradedHere.Count -eq 0 -and $split.Recorded.Count -eq 0) { return }
-    if ($candidates.Count -gt 0) { step "Re-linking $($candidates.Count) portable package(s) on Path as a folder" } else { step 'Re-linking portable packages on Path as a folder, none due a reinstall' }
+    if ($candidates.Count -gt 0) { step "Re-linking $($candidates.Count) portable package(s) on Path as a folder" } else { step 'Re-linking portable packages on Path as a folder, none reinstalled' }
     if ($recordProblem) { warn $recordProblem }
     if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
     if ($upgradedHere.Count -gt 0) {

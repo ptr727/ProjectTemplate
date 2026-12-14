@@ -1399,12 +1399,12 @@ class TestPackageRelink(unittest.TestCase):
                     "record": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
                 },
                 "Not re-linked (a reinstall at the installed version",
-                "==> Re-linking portable packages on Path as a folder, none due a reinstall",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
             ),
             "links unreadable": (
                 {"links_unreadable": True},
                 "Not re-linked, since the WinGet\\Links directory could not be read",
-                "==> Re-linking portable packages on Path as a folder, none due a reinstall",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
             ),
             "record unreadable": (
                 {
