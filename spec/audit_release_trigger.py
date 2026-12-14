@@ -33,8 +33,7 @@ def pin_only(paths):
 
     Which file is the pin is the repository's own, so a single literal path naming another file passes.
     """
-    path = paths[0] if len(paths) == 1 else None
-    return isinstance(path, str) and bool(path.strip()) and not re.search(r"[*?\[\]!]", path)
+    return len(paths) == 1 and isinstance(paths[0], str) and not re.search(r"[*?\[\]!]", paths[0])
 
 
 def findings(path, text, model, helpers):

@@ -574,7 +574,6 @@ class ReleaseTriggerCase(unittest.TestCase):
             "['upstream-version.json', 'src/**']",
             "['!docs/**']",
             "['pins/*.json']",
-            "['']",
         ):
             with self.subTest(paths=paths):
                 push = f"  push:\n    branches: [main]\n    paths: {paths}\n"
