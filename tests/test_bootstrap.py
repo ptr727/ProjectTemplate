@@ -3723,6 +3723,95 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
                 self.assertEqual(self.resolve(script), "NONE")
 
 
+POWERSHELL_INSTALL_PWSH_HARNESS = r"""
+param([string]$Script, [int]$FoundOnCheck, [int]$WingetExit)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+$definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Install-Pwsh' }, $true)
+. ([scriptblock]::Create($definition.Extent.Text))
+$script:CHECKS = 0
+$script:SLEPT = 0
+$script:NOW = [datetime]'2026-01-01T00:00:00'
+function step { param([string]$Message) }
+function die { param([string]$Message) throw "DIE $Message" }
+function winget { $global:LASTEXITCODE = $WingetExit }
+function Get-Date { $script:NOW }
+function Start-Sleep { param([int]$Seconds) $script:SLEPT += $Seconds; $script:NOW = $script:NOW.AddSeconds($Seconds) }
+function Resolve-Pwsh {
+    $script:CHECKS++
+    if ($FoundOnCheck -gt 0 -and $script:CHECKS -ge $FoundOnCheck) { return 'C:\found\pwsh.exe' }
+    return $null
+}
+try { $found = Install-Pwsh; $outcome = "FOUND=$found" } catch { $outcome = "$_" }
+"$outcome|checks=$($script:CHECKS)|slept=$($script:SLEPT)"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellInstallPwsh(unittest.TestCase):
+    """`Install-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function with winget and the clock stood in for.
+
+    Winget can return while the MSIX it installed is still registering, so the alias may appear
+    only after a few checks. Sleeping moves the stand-in clock, so no case waits in real time.
+    """
+
+    def install(self, script: Path, found_on_check: int, winget_exit: int = 0) -> str:
+        """The harness's one line for `script`, with pwsh found on that check, or never where it is 0."""
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        harness = work / "harness.ps1"
+        harness.write_text(POWERSHELL_INSTALL_PWSH_HARNESS, encoding="utf-8")
+        result = subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(harness),
+                "-Script",
+                str(script),
+                "-FoundOnCheck",
+                str(found_on_check),
+                "-WingetExit",
+                str(winget_exit),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_a_pwsh_that_registers_after_winget_returns_is_waited_for(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.install(script, 3), "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4"
+                )
+
+    def test_a_pwsh_that_never_registers_stops_the_run_after_the_wait(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0).split("|")
+                self.assertTrue(
+                    outcome.startswith("DIE winget exited 0 installing PowerShell 7"), outcome
+                )
+                self.assertEqual((checks, slept), ("checks=31", "slept=60"))
+
+    def test_a_failed_winget_install_is_not_waited_on(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0, winget_exit=1).split("|")
+                self.assertTrue(outcome.startswith("DIE winget exited 1 installing"), outcome)
+                self.assertEqual((checks, slept), ("checks=1", "slept=0"))
+
+
 class TestHarness(unittest.TestCase):
     def test_this_module_collects_a_plausible_number_of_cases(self) -> None:
         """A module whose cases fail to load still reports OK, which is a pass proving nothing."""
