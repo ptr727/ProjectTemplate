@@ -1601,7 +1601,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
         self.assertIn("-WaitSeconds 900", line)
         self.assertIn(
-            "up to 15 minutes at a time for the PowerShell 7 windows to close",
+            "up to 15 minutes at a time for the PowerShell 7 processes to exit",
             "\n".join(result["lines"]),
         )
         text = "\n".join(result["lines"])
@@ -2062,13 +2062,57 @@ function Get-MsixPackage {
 }
 $PROBED = 0
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { $script:PROBED++; if ($script:PROBED -gt 1 -and $script:case.msixVersionLater -ne $null) { return [string]$script:case.msixVersionLater } return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
+function Invoke-MsiUninstall {
+    param([string]$ProductCode)
+    [void]$script:CALLS.Add('uninstall ' + ((Get-MsiUninstallArgument -ProductCode $ProductCode) -join ' '))
+    $property = $script:case.codes.PSObject.Properties['uninstall']
+    if ($property) { return [int]$property.Value }
+    return 0
+}
+function Test-MsiRegistered {
+    param([string]$ProductCode)
+    if ($null -ne $script:case.msiRemains) { return [bool]$script:case.msiRemains }
+    $property = $script:case.codes.PSObject.Properties['uninstall']
+    return ($property -and @(0, 3010) -notcontains [int]$property.Value)
+}
+$STOPPED = New-Object System.Collections.ArrayList
+$READS = 0
+$DETAILS = 0
+if ($case.cimParent) {
+    function Get-CimInstance {
+        param($ClassName, $Filter, $ErrorAction)
+        if ($Filter -eq 'ProcessId = 41') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T10:00:00'; CommandLine = 'pwsh -NoLogo'; ParentProcessId = 40; Name = 'pwsh.exe' } }
+        if ($script:case.cimParent -eq 'older') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T09:00:00'; Name = 'herdr.exe' } }
+        if ($script:case.cimParent -eq 'newer') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T11:00:00'; Name = 'notepad.exe' } }
+    }
+} elseif (-not $case.realDetail) {
+    function Get-ProcessDetail {
+        param([int]$Id)
+        $script:DETAILS++
+        $started = if (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
+        [pscustomobject]@{ Started = $started; Parent = [string]$script:case.parent; Command = [string]$script:case.command }
+    }
+}
+function Test-HelperInteractive { return [bool]$script:case.interactive }
+$KEYS = 0
+function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq 2) }
+function Stop-Process {
+    param([int]$Id, [switch]$Force, $ErrorAction)
+    if ($script:case.stopFails) { throw 'Access is denied' }
+    [void]$script:STOPPED.Add($Id)
+}
 if ($case.unreadablePath) {
     function Get-Process { param($Name, $ErrorAction) [pscustomobject]@{ Id = 7; Path = $null } }
 } else {
     function Get-PwshProcess {
         param([string]$Scope)
         [void]$script:PROBES.Add($Scope)
-        if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
+        $script:READS++
+        if ($script:case.stuckReads -and $script:READS -gt $script:case.stuckReads) { return }
+        if (@($script:case.stuck) -notcontains $Scope) { return }
+        if ($script:case.realDetail) { return [pscustomobject]@{ Id = $PID } }
+        if ($script:STOPPED -notcontains 41) { [pscustomobject]@{ Id = 41 } }
+        if ($script:case.newcomerAfter -and $script:READS -gt $script:case.newcomerAfter -and $script:STOPPED -notcontains 42) { [pscustomobject]@{ Id = 42 } }
     }
 }
 $SLEEPS = 0
@@ -2077,11 +2121,12 @@ if ($case.settingsDirectory) { $env:LOCALAPPDATA = $case.settingsDirectory; $env
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
-$script:WaitSeconds = 0
+$script:WaitSeconds = $case.waitSeconds
 $script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
-[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; state = $state } | ConvertTo-Json -Depth 6
+Write-Host '===RESULT==='
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; stopped = @($STOPPED); state = $state } | ConvertTo-Json -Depth 6
 """
 
 MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
@@ -2106,6 +2151,19 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "appxSequence": options.get("appx_sequence"),
         "aliasDirectory": "",
         "settingsDirectory": "",
+        "msiRemains": options.get("msi_remains"),
+        "waitSeconds": options.get("wait_seconds", 0),
+        "stuckReads": options.get("stuck_reads", 0),
+        "interactive": options.get("interactive", False),
+        "stopKey": options.get("stop_key", False),
+        "stopFails": options.get("stop_fails", False),
+        "newcomerAfter": options.get("newcomer_after", 0),
+        "realDetail": options.get("real_detail", False),
+        "cimParent": options.get("cim_parent", ""),
+        "restartAfter": options.get("restart_after", 0),
+        "restartOnDetail": options.get("restart_on_detail", 0),
+        "parent": options.get("parent", "herdr (pid 40)"),
+        "command": options.get("command", "pwsh -NoLogo"),
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
@@ -2175,8 +2233,9 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         )
     if result.returncode != 0:
         raise AssertionError(f"helper harness failed ({result.returncode}): {result.stderr}")
-    start = result.stdout.index("{")
-    output: dict[str, Any] = json.loads(result.stdout[start:])
+    shown, _, data_text = result.stdout.partition("===RESULT===")
+    output: dict[str, Any] = json.loads(data_text)
+    output["shown"] = shown
     return output
 
 
@@ -2212,7 +2271,10 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertGreater(result["state"]["pid"], 0)
         self.assertIn("--id Microsoft.PowerShell --exact --source winget", result["calls"][0])
-        self.assertIn(f"--product-code {MSI_CODE}", result["calls"][1])
+        self.assertEqual(
+            result["calls"][1],
+            f"uninstall /x {MSI_CODE} /passive /norestart MSIRESTARTMANAGERCONTROL=Disable",
+        )
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertEqual(result["state"]["version"], "7.7.1")
         self.assertTrue(result["state"]["finished"])
@@ -2336,6 +2398,175 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(result["state"]["outcome"], "partial")
         self.assertIn("the MSI is still installed", result["state"]["detail"])
         self.assertEqual(result["state"]["settings"], [])
+
+    def test_the_outcome_follows_whether_the_msi_is_still_registered(self) -> None:
+        cases = {
+            "exit 0 but still registered": ({"uninstall": 0}, True, "partial", "exited 0 but"),
+            "declined prompt": ({"uninstall": 1602}, None, "partial", "prompt was declined"),
+            "another install": ({"uninstall": 1618}, None, "partial", "another installation"),
+            "other code": ({"uninstall": 1603}, None, "partial", "msiexec exited 1603"),
+            "restart needed": ({"uninstall": 3010}, None, "moved", "asks for a restart"),
+            "code but gone": ({"uninstall": 1605}, False, "moved", "moved from the MSI"),
+        }
+        for label, (codes, remains, outcome, text) in cases.items():
+            with self.subTest(label=label):
+                result = run_helper(
+                    "pwsh", "FinishMsiMove", preinstalled=True, codes=codes, msi_remains=remains
+                )
+                self.assertEqual(result["state"]["outcome"], outcome, result["state"])
+                self.assertIn(text, result["state"]["detail"])
+
+    def test_a_wait_lists_each_blocking_process_and_its_parent(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=3,
+            wait_seconds=60,
+        )
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        self.assertIn("pwsh 41, started 10:00:00, by herdr (pid 40): pwsh -NoLogo", result["shown"])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 1)
+        self.assertNotIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [])
+
+    def test_a_wait_that_runs_out_names_the_blockers_in_the_outcome(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True, stuck=["msi"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("still running after 0 seconds: pwsh 41", result["state"]["detail"])
+        self.assertIn("by herdr (pid 40)", result["state"]["detail"])
+
+    def test_pressing_y_stops_the_listed_processes_and_the_move_finishes(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [41])
+        self.assertIn("Stopped pwsh 41 at the operator's request", result["state"]["steps"])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    def test_a_process_id_reused_before_y_is_not_stopped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            restart_on_detail=3,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 is no longer the process listed", result["shown"])
+
+    def test_no_key_stops_nothing(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=3,
+            wait_seconds=60,
+            interactive=True,
+        )
+        self.assertIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    def test_a_y_pressed_before_the_list_changed_is_dropped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            newcomer_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 42,", result["shown"])
+
+    def test_a_reused_id_shows_the_list_again_and_drops_a_pending_y(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            restart_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 41, started 10:05:00", result["shown"])
+
+    def test_a_parent_is_named_only_where_it_started_before_the_process(self) -> None:
+        cases = {
+            "older": "by herdr (pid 40): pwsh -NoLogo",
+            "newer": "by pid 40, which has exited: pwsh -NoLogo",
+            "none": "by pid 40, which has exited: pwsh -NoLogo",
+        }
+        for parent, text in cases.items():
+            with self.subTest(parent=parent):
+                result = run_helper(
+                    "pwsh",
+                    "FinishMsiMove",
+                    preinstalled=True,
+                    stuck=["msi"],
+                    stuck_reads=1,
+                    wait_seconds=60,
+                    cim_parent=parent,
+                )
+                self.assertIn(f"pwsh 41, started 10:00:00, {text}", result["shown"])
+
+    def test_a_stop_that_fails_is_reported_and_the_wait_goes_on(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            stop_fails=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 could not be stopped: Access is denied", result["shown"])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs the Windows process table"
+    )
+    def test_the_process_table_names_the_start_time_and_parent(self) -> None:
+        for shell in ("pwsh", "powershell.exe"):
+            with self.subTest(shell=shell):
+                result = run_helper(
+                    shell,
+                    "FinishMsiMove",
+                    preinstalled=True,
+                    stuck=["msi"],
+                    stuck_reads=1,
+                    wait_seconds=60,
+                    real_detail=True,
+                )
+                self.assertRegex(
+                    result["shown"],
+                    r"pwsh \d+, started \d\d:\d\d:\d\d, by python[\w.]* \(pid \d+\): ",
+                )
 
     def test_an_unknown_product_code_installs_the_msix_and_keeps_the_msi(self) -> None:
         result = run_helper("pwsh", "MsiToMsix", product_code="")
