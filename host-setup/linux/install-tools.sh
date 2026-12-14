@@ -1162,12 +1162,24 @@ dotnet_install() {
                 optional+=("$package")
             fi
         done < <(dotnet_sdk_packages)
-        if [[ ${#optional[@]} -gt 0 ]] && ! apt_install "${from[@]}" "${optional[@]}"; then
-            # A failed tool gets no change recorded by apply_tool, so the default set's move is recorded before failing.
-            local row_now
-            row_now=$(dotnet_version)
-            [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
-            return 1
+        if [[ ${#optional[@]} -gt 0 ]]; then
+            local -a optional_before=()
+            for package in "${optional[@]}"; do
+                optional_before+=("$(apt_installed_version "$package")")
+            done
+            local optional_status=0
+            apt_install "${from[@]}" "${optional[@]}" || optional_status=$?
+            local index now
+            for index in "${!optional[@]}"; do
+                now=$(apt_installed_version "${optional[$index]}")
+                [[ $now == "${optional_before[$index]}" ]] || CHANGED+=("${optional[$index]} ${optional_before[$index]:--} -> ${now:--}")
+            done
+            if [[ $optional_status -ne 0 ]]; then
+                local row_now
+                row_now=$(dotnet_version)
+                [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
+                return 1
+            fi
         fi
     fi
 }

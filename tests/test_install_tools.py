@@ -1436,6 +1436,26 @@ printf '%s\\n' "${{CHANGED[@]}}"
             ["STATUS 1", f"{self.newer} - -> 1.0", "dotnet - -> 1.0"],
         )
 
+    def test_an_optional_line_install_is_recorded_as_a_change(self) -> None:
+        """The row reads the fleet line, so a host current on the default lines still changed when an older line landed."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED="{self.fleet} {self.newer}"
+apt_install() {{ INSTALLED="$INSTALLED $*"; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.older} {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+[[ ${{#CHANGED[@]}} -eq 0 ]] || printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 0", f"{self.older} - -> 1.0"])
+
     def test_an_empty_feed_fails_the_tool_and_lets_the_run_carry_on(self) -> None:
         result = self.install([])
         self.assertEqual(result.returncode, 1, result.stderr)
