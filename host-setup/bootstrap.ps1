@@ -206,24 +206,24 @@ function Resolve-Pwsh {
     return $null
 }
 
-function Add-WingetAliasPath {
-    if (Get-Command winget -ErrorAction SilentlyContinue) { return }
-    $aliases = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
-    if (-not (Test-Path -LiteralPath (Join-Path $aliases 'winget.exe'))) { return }
-    $env:Path = "$env:Path;$aliases"
-    info "winget is reached through $aliases, which is not on Path, so this run adds it to its own Path."
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
+    return $null
 }
 
 # This is the one place that install-tools.ps1's own rule does not hold.
 # The pwsh runtime is deliberately not part of any tool registry, because a host that cannot run these scripts cannot be repaired by them.
 # Standing up pwsh is the whole reason this file exists rather than starting from a checkout.
 function Install-Pwsh {
-    Add-WingetAliasPath
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'pwsh (PowerShell 7) is not installed, and winget is not on this host to install it. Install "App Installer" from the Microsoft Store, or install PowerShell 7 directly from https://aka.ms/PSWindows, then run this again.'
     }
+    if ($winget -ne 'winget') { info "winget is reached through $winget, since its directory is not on Path." }
     step 'Installing PowerShell 7'
-    & winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
+    & $winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
     $wingetExit = $LASTEXITCODE
     $found = Resolve-Pwsh
     $registrationDeadline = (Get-Date).AddSeconds(60)

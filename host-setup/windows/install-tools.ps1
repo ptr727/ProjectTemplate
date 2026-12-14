@@ -170,12 +170,11 @@ Examples:
 
 # --- Host ---
 
-function Add-WingetAliasPath {
-    if (Get-Command winget -ErrorAction SilentlyContinue) { return }
-    $aliases = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
-    if (-not (Test-Path -LiteralPath (Join-Path $aliases 'winget.exe'))) { return }
-    $env:Path = "$env:Path;$aliases"
-    info "winget is reached through $aliases, which is not on Path, so this run adds it to its own Path."
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
+    return $null
 }
 
 # Read the host identity, and refuse a host this script cannot install for.
@@ -184,9 +183,13 @@ function Test-HostSupported {
     if ($PSVersionTable.PSVersion.Major -lt 7) {
         die "This script needs PowerShell 7 or later, and this is $($PSVersionTable.PSVersion). Install it with: winget install --id Microsoft.PowerShell --exact --source winget"
     }
-    Add-WingetAliasPath
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'winget not found, and this script installs winget packages. Install App Installer from the Microsoft Store, then run this again.'
+    }
+    if ($winget -ne 'winget') {
+        Set-Alias -Name winget -Value $winget -Scope Script
+        info "winget is reached through $winget, since its directory is not on Path, so this run calls it there."
     }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $script:ELEVATED = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

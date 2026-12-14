@@ -75,7 +75,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS', '$WINGET') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -1754,6 +1754,7 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn(f'-ProductCode "{self.CODE}"', line)
         self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
         self.assertIn("-WaitSeconds 900", line)
+        self.assertIn('-Winget "winget"', line)
         self.assertIn(
             "up to 15 minutes at a time for the PowerShell 7 processes to exit",
             "\n".join(result["lines"]),
