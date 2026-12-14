@@ -182,11 +182,11 @@ The hosted gates, release chain, Docker core, and type-specific tasks are implem
   - **Checked** - `main` at `74ef727` on 2026-08-18, where the hosted workflow family is promoted.
   - **Open** - The incomplete downstream adoption items recorded in the rollout document.
 
-- **Decide the two merge-bot inputs the design leaves open.** The `delete-branch` default and the Dependabot semver-major filter two repos carry.
+- **Decide the merge-bot inputs the design leaves open.** The `delete-branch` default and the Dependabot semver-major filter two repos carry.
   - **Blocked by** - Nothing, and each is a maintainer call rather than a finding.
   - **Issue** - None filed.
   - **Checked** - `develop` at `7c67328` on 2026-08-15, against the 16 downstream copies read for the design.
-  - **Open** - Both, stated in [`docs/reusable-workflows.md`][reusable-workflows-doc] "Open Decisions".
+  - **Open** - Each, stated in [`docs/reusable-workflows.md`][reusable-workflows-doc] "Open Decisions".
   - **Settled** - Neither blocks adoption. `delete-branch: false` is the task default and adopters opt in. The semver filter is a D8.1 conformance question for the two repos that carry it.
 
 - **Bring the Docker repos onto one multi-stage Dockerfile shape.** The build stages are inconsistent across the five Docker repos. That is Dockerfile content rather than workflow content, so it rides beside the workflow migration rather than inside it.
