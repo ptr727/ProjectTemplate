@@ -106,6 +106,22 @@ the interpreter it runs under. A directory with no `[project]` table has nothing
 sets each of the three it configures to that line. A move edits `.python-version`, those settings, the devcontainer image tag, and any
 explicit `python-versions` entry together.
 
+A project a host's system interpreter runs outside uv, on a line older than the root's, takes that
+interpreter's line instead. It also sets mypy `python_version` and pyright `pythonVersion` to that
+line wherever it configures them, since CI runs each checker under the root's line. A comment beside
+those settings records the exception and names the host's interpreter line, per `CODESTYLE.md`
+"Toolchain Versions". A move of the root's line leaves that project's settings in place.
+
+**A tree that runs on one OS names that platform in each type checker's config.** A type checker
+takes its target platform from the host it runs on unless its config names one. So a POSIX-only
+call such as `os.killpg` passes on Linux and in CI, and fails the type check on a Windows host. The
+pre-commit hook then refuses the commit there. Such a tree sets `platform`, such as `"linux"`, under
+`[tool.mypy]`, and `pythonPlatform`, such as `"Linux"`, under `[tool.pyright]`, for each checker it
+configures. A tree that runs on several OSes leaves the platform unset, so each host checks it
+against that host's own platform. Checking the others from one host is optional, such as a
+pre-commit hook running pyright once per `--pythonplatform` value. The hub's validate action checks
+`catalog/snippets/hub_fetch_run.py` against each platform that way.
+
 ## Local development loop
 
 From inside a **build**-profile Python project directory in its uv form. A pip-form directory runs
