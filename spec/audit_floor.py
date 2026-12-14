@@ -77,7 +77,7 @@ def findings(moved, ground, acks):
                 "DRIFT",
                 (
                     f"registry: a driftNote naming ({CHECK_ID}) acknowledges {len(stale)} commit(s) "
-                    f"the check does not report on {ground}. Correct each SHA, or drop it, "
+                    f"the check does not detect on {ground}. Correct each SHA, or drop it, "
                     f"unless its commit has yet to reach {ground}: {', '.join(stale)}"
                 ),
             )
