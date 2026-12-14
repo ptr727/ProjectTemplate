@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the merge-bot's re-arm job decides who pushed the head from the branch activity, per WORKFLOW.md D8.1."""
+"""Prove the merge-bot's re-arm job decides who pushed the head and whether the base still requires checks, per WORKFLOW.md D8.1."""
 
 from __future__ import annotations
 
@@ -20,12 +20,16 @@ APP = "example-app[bot]"
 AUTHOR = "dependabot[bot]"
 HEAD = "a" * 40
 OTHER = "b" * 40
+GATED = ("deletion", "required_status_checks")
+RULES_CALL = "api --paginate repos/example/widget/rules/branches/develop --jq .[].type"
 
 
 class RearmPusherCase(unittest.TestCase):
     """Runs the re-arm step against a stubbed gh that serves a constructed pull request and activity log."""
 
-    def rearm(self, activity: list[dict[str, object]]) -> tuple[CompletedProcess[str], list[str]]:
+    def rearm(
+        self, activity: list[dict[str, object]], rule_types: tuple[str, ...] = GATED
+    ) -> tuple[CompletedProcess[str], list[str]]:
         script = step_script(WORKFLOW, "Re-arm auto-merge step")
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         pr = {
@@ -51,6 +55,9 @@ class RearmPusherCase(unittest.TestCase):
             bin_dir.mkdir()
             (root / "pr.json").write_text(json.dumps(pr), encoding="utf-8")
             (root / "activity.json").write_text(json.dumps(activity), encoding="utf-8")
+            (root / "rules.txt").write_text(
+                "".join(f"{rule}\n" for rule in rule_types), encoding="utf-8"
+            )
             calls = root / "calls"
             (bin_dir / "gh").write_text(
                 "#!/bin/sh\n"
@@ -58,6 +65,7 @@ class RearmPusherCase(unittest.TestCase):
                 'case "$1 $2" in\n'
                 f'  "api graphql") exec cat "{root / "pr.json"}" ;;\n'
                 f'  "api -X") exec cat "{root / "activity.json"}" ;;\n'
+                f'  "api --paginate") exec cat "{root / "rules.txt"}" ;;\n'
                 '  "pr merge") exit 0 ;;\n'
                 "esac\n"
                 "exit 9\n",
@@ -75,6 +83,7 @@ class RearmPusherCase(unittest.TestCase):
                     "NUMBER": "7",
                     "PR_URL": "https://github.com/example/widget/pull/7",
                     "PR_AUTHOR": AUTHOR,
+                    "BASE_REF": "develop",
                     "HEAD_REF": "dependabot/example/widget-1.2.3",
                     "APP_BOT": APP,
                     "MERGE_METHOD": "--squash",
@@ -103,6 +112,7 @@ class RearmPusherCase(unittest.TestCase):
             "api -X GET repos/example/widget/activity -f ref=refs/heads/dependabot/example/widget-1.2.3 -F per_page=30",
             calls,
         )
+        self.assertIn(RULES_CALL, calls)
         self.assertIn(
             f"pr merge --auto --squash --match-head-commit {HEAD} https://github.com/example/widget/pull/7",
             calls,
@@ -130,6 +140,24 @@ class RearmPusherCase(unittest.TestCase):
         )
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         self.assertIn("::error::No push of the head is recorded", result.stdout)
+        self.assertFalse([call for call in calls if call.startswith("pr merge")])
+
+    def test_a_base_requiring_no_checks_fails_rather_than_re_arming(self) -> None:
+        result, calls = self.rearm(
+            [{"after": HEAD, "activity_type": "push", "actor": {"login": AUTHOR}}],
+            ("deletion", "pull_request"),
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("::error::The develop rules require no status checks", result.stdout)
+        self.assertIn(RULES_CALL, calls)
+        self.assertFalse([call for call in calls if call.startswith("pr merge")])
+
+    def test_a_base_with_no_rules_fails_rather_than_re_arming(self) -> None:
+        result, calls = self.rearm(
+            [{"after": HEAD, "activity_type": "push", "actor": {"login": AUTHOR}}], ()
+        )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("::error::The develop rules require no status checks", result.stdout)
         self.assertFalse([call for call in calls if call.startswith("pr merge")])
 
 

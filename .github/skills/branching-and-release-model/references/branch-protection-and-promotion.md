@@ -110,6 +110,7 @@ checks still pending. So merge by hand there once every check on the head is gre
 auto-merge with every check green. It does so for a merge that would write workflow content the
 App may not write. The caller stub triggers on `auto_merge_disabled`, so the merge-bot's
 `rearm-auto-merge` job answers such a disable. It re-arms once the base branch has settled. Where
+the base's rules no longer require status checks, it fails instead of re-arming. Where
 every check is green, `gh` merges at once instead, so a refused merge fails the job. That makes the
 stall visible rather than recovering it. WORKFLOW.md D8.1 is the contract.
 
