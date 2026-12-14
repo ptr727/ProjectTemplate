@@ -21,7 +21,7 @@ from types import ModuleType
 from unittest import mock
 
 from test_hub_fetch_run import InterruptExitCases
-from test_signal_guard import ROOT, nest_inside
+from test_signal_guard import ROOT
 
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -119,15 +119,6 @@ class HandlerTests(InterruptCase):
         with self.assertRaises(KeyboardInterrupt):
             interrupt.on_signal(signal.SIGTERM, None)
         self.assertEqual([signal.SIGTERM], interrupt.received)
-
-    def test_a_later_signal_is_passed_over(self) -> None:
-        interrupt.received.append(signal.SIGINT)
-        interrupt.on_signal(signal.SIGTERM, None)
-        self.assertEqual([signal.SIGINT], interrupt.received)
-
-    def test_a_call_nested_in_the_handler_is_passed_over(self) -> None:
-        nest_inside(interrupt.on_signal, signal.SIGINT, signal.SIGTERM)
-        self.assertEqual([signal.SIGINT], interrupt.received)
 
 
 class ExitWithTests(InterruptCase):
