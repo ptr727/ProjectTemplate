@@ -24,7 +24,7 @@ WORKSPACE_FRAGMENTS = (
 
 
 def toc_core():
-    """The action-owned Table of Contents module, as `fidelity_text` loads it once for every reader."""
+    """The action-owned Table of Contents module, as `fidelity_text` loads it, so the audit holds one copy."""
     return fidelity_text.toc_core()
 
 

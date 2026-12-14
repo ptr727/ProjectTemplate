@@ -7,6 +7,7 @@ Run as `python3 tests/test_markdown_toc.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -45,24 +46,18 @@ def messages(text: str, **kwargs: object) -> list[str]:
     return [f.message for f in toc.check(text.encode(), **kwargs)]  # type: ignore[arg-type]
 
 
+def load_from(directory: str, name: str) -> ModuleType:
+    """The module `name`, imported from `directory` without leaving that directory on the path."""
+    sys.path.insert(0, str(REPO / directory))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(REPO / directory))
+
+
 def load_toc_lint() -> ModuleType:
-    """The CLI script, imported from `scripts/` without leaving that directory on the path."""
-    sys.path.insert(0, str(REPO / "scripts"))
-    try:
-        import toc_lint
-    finally:
-        sys.path.remove(str(REPO / "scripts"))
-    return toc_lint
-
-
-def load_fidelity_text() -> ModuleType:
-    """The audit's text reader, imported from `spec/` without leaving that directory on the path."""
-    sys.path.insert(0, str(REPO / "spec"))
-    try:
-        import fidelity_text
-    finally:
-        sys.path.remove(str(REPO / "spec"))
-    return fidelity_text
+    """The CLI script, imported from `scripts/`."""
+    return load_from("scripts", "toc_lint")
 
 
 class TestSlugs(unittest.TestCase):
@@ -101,7 +96,7 @@ class TestSlugs(unittest.TestCase):
         self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
 
     def test_each_anchor_the_list_writes_names_a_region_the_audit_reads(self) -> None:
-        extract_anchored = load_fidelity_text().extract_anchored
+        extract_anchored = load_from("spec", "fidelity_text").extract_anchored
         titles = (
             "Cafe\u0301 & Co.",
             "CO\u2082 Levels \u00bd",
