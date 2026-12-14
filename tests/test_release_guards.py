@@ -2869,6 +2869,39 @@ def run_selection_step(
         return code, stdout, stderr, written.splitlines()
 
 
+def dotnet_fixture_env(scratch: Path) -> tuple[dict[str, str], int]:
+    """An environment that keeps the SDK's state under `scratch`, and the SDK's major line.
+
+    Skips the calling test where no dotnet on PATH carries an SDK to build a fixture with.
+    """
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        raise unittest.SkipTest("no dotnet SDK on PATH to build the multi-targeted fixture with")
+    env = {
+        **os.environ,
+        "DOTNET_CLI_HOME": str(scratch / "home"),
+        "NUGET_PACKAGES": str(scratch / "packages"),
+        "DOTNET_NOLOGO": "1",
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
+        "MSBUILDDISABLENODEREUSE": "1",
+        "UseSharedCompilation": "false",
+    }
+    sdk = run(
+        [dotnet, "--version"],
+        cwd=scratch,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    if sdk.returncode != 0:
+        raise unittest.SkipTest("the dotnet on PATH carries no SDK to build the fixture with")
+    return env, int(sdk.stdout.strip().split(".", 1)[0])
+
+
 class NugetMultiTargetCase(unittest.TestCase):
     """The NuGet default packs each target framework's own build, and archives the packages alone."""
 
@@ -2879,35 +2912,10 @@ class NugetMultiTargetCase(unittest.TestCase):
 
         The package would then carry the last-built assembly under every lib/<tfm>/.
         """
-        dotnet = shutil.which("dotnet")
-        if dotnet is None:
-            self.skipTest("no dotnet SDK on PATH to build the multi-targeted fixture with")
         bash = bash_or_skip()
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
-            env = {
-                **os.environ,
-                "DOTNET_CLI_HOME": str(scratch / "home"),
-                "NUGET_PACKAGES": str(scratch / "packages"),
-                "DOTNET_NOLOGO": "1",
-                "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-                "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
-                "MSBUILDDISABLENODEREUSE": "1",
-                "UseSharedCompilation": "false",
-            }
-            sdk = run(
-                [dotnet, "--version"],
-                cwd=scratch,
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-                timeout=60,
-            )
-            if sdk.returncode != 0:
-                self.skipTest("the dotnet on PATH carries no SDK to build the fixture with")
-            major = int(sdk.stdout.strip().split(".", 1)[0])
+            env, major = dotnet_fixture_env(scratch)
             frameworks = {f"net{line}.0": line for line in (major - 1, major)}
             project = scratch / "Fixture" / "Fixture.csproj"
             project.parent.mkdir()
@@ -3019,6 +3027,139 @@ class NugetMultiTargetCase(unittest.TestCase):
         script = step_script(self.ACTION, "Build library step")
         self.assertNotRegex(script, r"(?i)-p(roperty)?:OutputPath=")
         self.assertIn('-property:PackageOutputPath="$RUNNER_TEMP/publish/"', script)
+
+
+class DotnetPublishFrameworkCase(unittest.TestCase):
+    """The .NET publish default publishes the one framework a multi-targeted app names."""
+
+    ACTION = REPO / ".github/actions/dotnet-publish-default/action.yml"
+    STEP = "Publish .NET project step"
+
+    def run_publish(
+        self, scratch: Path, env: dict[str, str], project: Path, framework: str
+    ) -> tuple[int, str, Path]:
+        """Run the publish step on a smoke run of `project`, returning its status, its output, and its RUNNER_TEMP."""
+        step = scratch / "step.sh"
+        step.write_text(step_script(self.ACTION, self.STEP), encoding="utf-8", newline="\n")
+        runner_temp = Path(tempfile.mkdtemp(prefix="runner-", dir=scratch))
+        result = run(
+            [bash_or_skip(), str(step)],
+            cwd=scratch,
+            env={
+                **env,
+                "RUNNER_TEMP": str(runner_temp),
+                "BRANCH": "main",
+                "SMOKE": "true",
+                "PROJECT_FILE": str(project),
+                "FRAMEWORK": framework,
+                "SEMVER2": "1.2.3",
+                "ASSEMBLY_VERSION": "1.0.0.0",
+                "ASSEMBLY_FILE_VERSION": "1.2.3.0",
+                "ASSEMBLY_INFORMATIONAL_VERSION": "1.2.3+0000000",
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=600,
+        )
+        return result.returncode, result.stdout + result.stderr, runner_temp
+
+    def test_a_multi_targeted_app_publishes_the_named_framework(self) -> None:
+        """The SDK refuses to publish a multi-targeted project with no framework named (NETSDK1129).
+
+        The framework named is the earlier line, so a publish falling back to the last one fails.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            env, major = dotnet_fixture_env(scratch)
+            named, other = f"net{major - 1}.0", f"net{major}.0"
+            project = scratch / "Fixture" / "Fixture.csproj"
+            project.parent.mkdir()
+            project.write_text(
+                '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
+                "    <OutputType>Exe</OutputType>\n"
+                f"    <TargetFrameworks>{named};{other}</TargetFrameworks>\n"
+                "  </PropertyGroup>\n</Project>\n",
+                encoding="utf-8",
+            )
+            (project.parent / "Program.cs").write_text(
+                "System.Console.WriteLine(1);\n", encoding="utf-8"
+            )
+            code, output, _ = self.run_publish(scratch, env, project, "")
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("NETSDK1129", output)
+            code, output, runner_temp = self.run_publish(scratch, env, project, named)
+            self.assertEqual(code, 0, output)
+            publish = runner_temp / "publish"
+            runtimes = sorted(path.name for path in publish.iterdir())
+            self.assertEqual(runtimes, ["linux-x64", "win-x64"])
+            for runtime in runtimes:
+                with self.subTest(runtime=runtime):
+                    config = json.loads(
+                        (publish / runtime / "Fixture.runtimeconfig.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(config["runtimeOptions"]["tfm"], named)
+                    self.assertIn(
+                        f".NETCoreApp,Version=v{major - 1}.0".encode(),
+                        (publish / runtime / "Fixture.dll").read_bytes(),
+                    )
+
+    def test_the_framework_reaches_dotnet_only_where_named(self) -> None:
+        """An empty input passes no --framework, and a value outside a moniker's shape stops the step unechoed."""
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            stub = scratch / "bin" / "dotnet"
+            stub.parent.mkdir()
+            stub.write_text(
+                '#!/usr/bin/env bash\nprintf "%s\\n" "$@" >> "$RUNNER_TEMP/dotnet-args"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"}
+            project = scratch / "Fixture.csproj"
+
+            def calls(runner_temp: Path) -> list[str]:
+                args = runner_temp / "dotnet-args"
+                return args.read_text(encoding="utf-8").splitlines() if args.exists() else []
+
+            code, output, runner_temp = self.run_publish(scratch, env, project, "")
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("--framework", calls(runner_temp))
+            self.assertEqual(calls(runner_temp).count("publish"), 2)
+            code, output, runner_temp = self.run_publish(scratch, env, project, "net10.0")
+            self.assertEqual(code, 0, output)
+            args = calls(runner_temp)
+            self.assertEqual(args.count("--framework"), 2)
+            self.assertEqual(args[args.index("--framework") + 1], "net10.0")
+            for value in ("net10.0::warning", "-p:OutputPath=x", "net10.0 net11.0"):
+                with self.subTest(value=value):
+                    code, output, runner_temp = self.run_publish(scratch, env, project, value)
+                    self.assertEqual(code, 1, output)
+                    self.assertIn("::error::framework must be", output)
+                    self.assertNotIn(value, output)
+                    self.assertEqual(calls(runner_temp), [])
+
+    def test_the_release_task_threads_the_framework_to_the_hub_default_alone(self) -> None:
+        """A caller's own hook declares its own inputs, so an undeclared one would only warn there."""
+        release = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        steps = job_texts(release)["dotnet-publish"]
+        self.assertEqual(
+            yaml_value(
+                yaml_step(steps, "Run hub dotnet-publish default step"), "with", "framework"
+            ),
+            "${{ inputs.dotnet_publish_framework }}",
+        )
+        self.assertIsNone(
+            yaml_value(yaml_step(steps, "Run caller dotnet-publish hook step"), "with", "framework")
+        )
+        declared = yaml_value(release, "on", "workflow_call", "inputs", "dotnet_publish_framework")
+        self.assertEqual(declared, "")
+        action = self.ACTION.read_text(encoding="utf-8")
+        self.assertEqual(yaml_value(action, "inputs", "framework", "default"), "''")
 
 
 class DotnetSdkLineCase(unittest.TestCase):
