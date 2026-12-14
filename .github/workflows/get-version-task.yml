@@ -9,7 +9,7 @@ name: Get version information task
 # A caller passing a commit or another branch as ref therefore gets that tree's height under the trigger branch's classification.
 # It never gets a different branch's classification.
 # AssemblyVersion, AssemblyFileVersion and AssemblyInformationalVersion are exposed for a .NET build to stamp.
-# A caller with no compiled code, a PyPI package or a Home Assistant integration, leaves them unused rather than the task growing a per-ecosystem branch.
+# A caller with no compiled code, such as a PyPI package, leaves them unused rather than the task growing a per-ecosystem branch.
 # Prerelease is a real derivation two callers duplicated identically, a Python package and a Home Assistant integration, neither versioning a .NET assembly.
 # It is hosted here rather than as per-repo logic.
 # It reads 'true' whenever SemVer2 carries a prerelease '-' segment, and 'false' on a clean public version.
