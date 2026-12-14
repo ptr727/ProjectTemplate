@@ -3834,11 +3834,13 @@ HOST_SUPPORTED_BODY = r"""
 function info { param([string]$Message) Write-Host "INFO $Message" }
 function die { param([string]$Message) throw "DIE $Message" }
 function Hide-Home { param([string]$Path) "HIDDEN:$Path" }
-function Resolve-Winget { 'Fake-Winget' }
+function Resolve-Winget { if ($env:FIXTURE_ON_PATH) { 'winget' } else { 'Fake-Winget' } }
 function Fake-Winget { 'FAKE ' + ($args -join ' ') }
+if ($env:FIXTURE_ON_PATH) { function winget { 'ON PATH ' + ($args -join ' ') } }
 $WINGET = 'winget'
 Test-HostSupported
 winget --version
+"ALIAS=$([bool](Get-Alias winget -ErrorAction SilentlyContinue))"
 "WINGET=$WINGET"
 """
 
@@ -3848,6 +3850,19 @@ winget --version
 )
 class TestPowerShellHostSupportedWinget(unittest.TestCase):
     """`Test-HostSupported` in upgrade-host.ps1 and install-tools.ps1 calls winget where `Resolve-Winget` found it."""
+
+    def test_a_winget_on_path_sets_no_alias_and_prints_nothing(self) -> None:
+        for script in WINGET_SCRIPTS[2:]:
+            with self.subTest(script=script.name):
+                work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                lines = run_powershell_functions(
+                    work,
+                    script,
+                    ["Test-HostSupported"],
+                    HOST_SUPPORTED_BODY,
+                    env={"FIXTURE_ON_PATH": "1"},
+                ).splitlines()
+                self.assertEqual(lines, ["ON PATH --version", "ALIAS=False", "WINGET=winget"])
 
     def test_a_winget_found_off_path_answers_to_its_name_for_the_rest_of_the_run(self) -> None:
         for script in WINGET_SCRIPTS[2:]:
