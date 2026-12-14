@@ -432,6 +432,23 @@ This applies to every shell and Python script and to every .NET console app, whi
 
 <!-- /include -->
 
+## Per-Item State and Parallel Work in .NET
+
+<!-- include: CODESTYLE.md > Per-Item State and Parallel Work in .NET -->
+
+This applies to an app that runs the same steps over many items, such as files.
+
+- **A per-item state object has one owner.** One logical flow touches it at a time, and nothing shares it between concurrent items. An `await` keeps that flow sequential, so the object needs no lock.
+- **State is only what a later step reads.** A value its caller uses at once is a return value, as a tuple or a small record. It is never a field and never an `out` parameter. A field that only one call needs can be read before that call sets it. C# forbids an `out` parameter on an asynchronous method, so a flow that carries state through one cannot become asynchronous.
+- **The per-item driver returns one immutable result record.** The driver is the method that runs one item through its steps. The run summary and the exit status come from those records, not from flags read off the state afterward.
+- **A value that follows one flow lives in an `AsyncLocal`, never in thread-local storage.** A continuation can resume on another thread, where a thread-local reads another item's value with no error.
+- **The group of related items is the unit of parallel work.** Items are related when they share a group key, such as a file's path without its extension. The parallel loop receives the group, and its members run in sequence. The order inside a group is stated and sorted, not left to enumeration order.
+- **Rework is single-pass or run to a fixed point.** In a single pass, the same flow continues on the changed item. In a fixed-point run, a step that changes what the item is ends the pass. The item then runs again from the top with a fresh state object, until a pass changes nothing. The fixed-point run keeps each pass simple, and it makes an interrupted run safe to resume.
+- **A fixed-point loop is bounded.** Each item carries a pass count outside its state object, and reaching the bound is reported as a failure.
+- **An output name outside the group's key is reserved for the run before it is used.** A move that refuses to overwrite is the final arbiter.
+
+<!-- /include -->
+
 ## Testing conventions
 
 xUnit v3 (`xunit.v3`, not the legacy `xunit`) + AwesomeAssertions (`.Should()` API, never native
