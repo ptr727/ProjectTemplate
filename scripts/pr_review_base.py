@@ -49,8 +49,8 @@ def moved_line(pr: dict) -> str:
     branch = pr.get("baseRefName") or "the target branch"
     return (
         f"note: {MOVED} {branch} moved from {ran} to {now} after this head's checks ran, so no "
-        "check ran this change beside what merged in between, and a change there can break it "
-        f"with no file conflict. `git log --oneline {ran}..{now}` lists what merged. This note "
+        "check ran this change beside what landed in between, and a change there can break it "
+        f"with no file conflict. `git log --oneline {ran}..{now}` lists what landed. This note "
         "decides no exit code and holds no merge"
     )
 

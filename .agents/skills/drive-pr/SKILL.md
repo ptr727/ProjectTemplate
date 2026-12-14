@@ -145,7 +145,7 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    Each pull request's checks ran against the branch as it stood at that pull request's last push.
    So two that each meet the gate can still leave the branch failing once both merge, with no file
    conflict between them. `status` prints `note: BASE_MOVED` where the branch moved after the
-   head's checks ran, naming the range that merged since, and `merge` does not print it. The note
+   head's checks ran, naming the range that landed since, and `merge` does not print it. The note
    decides no exit code and holds no merge, so the seat merges as usual and names that range in
    its merge report. A break it lets through still fails the next promotion's checks before it
    reaches `main`.
