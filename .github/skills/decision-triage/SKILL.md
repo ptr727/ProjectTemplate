@@ -92,7 +92,7 @@ of its own.
 1. **Read the open issues** with `gh issue list --repo "<owner>/<repo>" --state open --limit 500
    --json number,title,labels,updatedAt`. A read returning as many rows as its limit may be
    truncated, so raise the limit and read again until one returns fewer. Leave out every issue
-   carrying `handoff` or `canonical-sweep`. Set aside every `deferred` issue for step 2's re-check
+   carrying `handoff`, `canonical-sweep`, or `findings-ledger`. Set aside every `deferred` issue for step 2's re-check
    rather than classifying it. Mark the open `decision` issues as questions already queued.
 2. **Classify the rest** in batches, one `standard` classifier per batch, at most four running at
    once. Before dispatching, the triaging session runs `git fetch origin main develop` once, and

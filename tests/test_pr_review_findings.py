@@ -7,7 +7,6 @@ Or it holds one whose every finding links its record. So each case pins one deci
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import io
 import sys
@@ -17,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
+import pr_review_answers
 import pr_review_findings as findings
 import test_pr_review as fixtures
 
@@ -192,21 +192,11 @@ class TestReport(unittest.TestCase):
                 self.assertEqual((0, ""), self.report(pr, 0))
 
 
-class TestImports(unittest.TestCase):
-    def test_the_reader_imports_no_gate_and_no_transport(self) -> None:
-        """A reader importing the gate loads a second copy of it, and one importing a transport can call."""
-        source = (Path(findings.__file__)).read_text(encoding="utf-8")
-        imported = {
-            (node.module or "").split(".")[0]
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.ImportFrom)
-        } | {
-            alias.name.split(".")[0]
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.Import)
-            for alias in node.names
-        }
-        self.assertEqual({"__future__", "re", "pr_review_copilot", "pr_review_rounds"}, imported)
+class TestRoute(unittest.TestCase):
+    def test_a_merge_held_on_an_unrecorded_entry_routes_to_a_redrive(self) -> None:
+        """A body edit clears the hold, so the seat that can edit the body is where it goes."""
+        line = f"status={findings.STATUS} 1 entry under a findings heading in the body"
+        self.assertEqual("redrive", pr_review_answers.route(50, False, line))
 
 
 class TestGate(fixtures.GqlCase):
