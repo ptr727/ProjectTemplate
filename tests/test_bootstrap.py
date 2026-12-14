@@ -3735,6 +3735,14 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
             with self.subTest(script=script.name):
                 self.assert_found(self.resolve(script), self.alias)
 
+    def test_the_alias_is_found_under_a_profile_path_holding_brackets(self) -> None:
+        self.local = self.work / "lo[c]al"
+        self.alias = self.local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+        self.make_alias()
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script), self.alias)
+
     def test_a_program_files_install_is_still_found_before_the_alias(self) -> None:
         self.make_alias()
         installed = self.program_files / "PowerShell" / "7" / "pwsh.exe"
