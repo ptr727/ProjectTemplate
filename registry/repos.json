@@ -3,7 +3,6 @@
     "owner": "ptr727",
     "defaults": {
         "groundTruthBranch": "main",
-        "releaseTrigger": "two-phase",
         "workflowModel": "release"
     },
     "repos": [
@@ -19,7 +18,7 @@
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["."],
             "agentPolicy": {
                 "review": {
@@ -43,7 +42,7 @@
             "publish": [{ "target": "nuget", "mechanism": "oidc" }],
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "bot-push",
             "driftNotes": ["(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
         },
         {
@@ -57,7 +56,7 @@
             "publish": [{ "target": "nuget", "mechanism": "oidc" }],
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "bot-push",
             "driftNotes": ["No get-version-task, relying on validate-task instead."]
         },
         {
@@ -72,7 +71,7 @@
             "requiredSecrets": ["CODECOV_TOKEN"],
             "environments": [{ "name": "pypi", "branchPolicy": "custom", "branches": ["develop", "main"] }],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "bot-push",
             "driftNotes": ["Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0, with versionHeightOffset -1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
         },
         {
@@ -153,7 +152,7 @@
             ],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "scheduled",
             "publicInteraction": "community",
             "pythonDirectories": ["RegressionTests"],
             "agentPolicy": {
@@ -177,7 +176,7 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "scheduled-upstream-pin",
             "driftNotes": ["Upstream-version tracker drives the image tag.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.9), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
         },
         {
@@ -191,7 +190,7 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "scheduled",
             "driftNotes": ["(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
         },
         {
@@ -205,9 +204,9 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }, { "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "scheduled-upstream-pin",
             "publicInteraction": "community",
-            "driftNotes": ["Docker image wrapping upstream Nx products. C# (CreateMatrix) is the codegen generator, not a shipped package (IsPackable=false, no nuget push).", "Release is the two-phase model (weekly schedule + workflow_dispatch publish, not ordinary merges) plus an extra Make/Matrix.json path-scoped push that republishes when the codegen version pin bumps.", "Docker Hub README published per-image via a Matrix.json-derived matrix.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor, and it keeps the SemVer2 package version.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
+            "driftNotes": ["Docker image wrapping upstream Nx products. C# (CreateMatrix) is the codegen generator, not a shipped package (IsPackable=false, no nuget push).", "Release is the scheduled-upstream-pin model (weekly schedule + workflow_dispatch publish, not ordinary merges) with its pin push being the Make/Matrix.json path-scoped push that republishes when the codegen version pin bumps.", "Docker Hub README published per-image via a Matrix.json-derived matrix.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor, and it keeps the SemVer2 package version.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
         },
         {
             "name": "HomeAutomation-Config",
@@ -244,7 +243,7 @@
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "bot-push",
             "pythonDirectories": ["."],
             "driftNotes": ["EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.", "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (2.1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
         },
@@ -320,8 +319,8 @@
             "publish": [{ "target": "docker", "mechanism": "static-secret" }, { "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
-            "driftNotes": ["Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is two-phase as the repository stands: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes. The maintainer decided on 2026-12-06 to make it dispatch-only, which needs the schedule to retest and never publish. ptr727/PhotoCleaner#391 tracks removing the schedule or gating its publish on a dispatch, and this entry moves to dispatch-only once that lands.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it ships no NuGet package, so there is no SemVer2 setting to keep.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "releaseTrigger": "scheduled",
+            "driftNotes": ["Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is scheduled as the repository stands: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes. The maintainer decided on 2026-12-06 to make it dispatch-only, which needs the schedule to retest and never publish. ptr727/PhotoCleaner#391 tracks removing the schedule or gating its publish on a dispatch, and this entry moves to dispatch-only once that lands.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it ships no NuGet package, so there is no SemVer2 setting to keep.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
         },
         {
             "name": "MediaTools",
@@ -334,7 +333,7 @@
             "publish": [{ "target": "nuget", "mechanism": "oidc" }],
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "bot-push",
             "driftNotes": ["Rulesets applied from the hub canonical repo-config/, not committed in-repo (no repo-config/ directory), as with NxWitness.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."]
         },
         {
@@ -443,11 +442,11 @@
             ],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
-            "releaseTrigger": "two-phase",
+            "releaseTrigger": "scheduled",
             "pythonDirectories": ["."],
             "driftNotes": [
                 "It is a Python 3.14 uv project at the root, stood up from a local pre-beta repository through the standup pull request ptr727/ImmichPeopleMerge#36. It serves a Vite and React frontend under frontend/ and is built into a multi-arch Docker image (linux/amd64,linux/arm64 on main) pushed to Docker Hub as ptr727/immichpeoplemerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, so a repository-owned frontend job in test-pull-request.yml runs its lint, type check, vitest, and Playwright suites.",
-                "Release is two-phase, its publisher running on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
+                "Release is scheduled, its publisher running on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
                 "version.json sets the deliberate major.minor floor 0.1, and main publishes public 0.1.x releases."
             ]
         },

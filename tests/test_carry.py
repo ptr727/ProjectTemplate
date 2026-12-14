@@ -274,9 +274,18 @@ class CarryManifestTests(unittest.TestCase):
             with self.subTest(value=value):
                 selectors = carry.selector_set({"types": value}, {})
                 self.assertEqual(
-                    selectors - {"release", "two-phase"},
+                    selectors - {"release"},
                     {"python"} if isinstance(value, list) else set(),
                 )
+
+    def test_the_release_trigger_is_the_entry_s_own_with_no_fleet_default(self) -> None:
+        """spec/validate.py requires releaseTrigger on a cataloged entry, so a missing one adds no guessed selector."""
+        defaults = {"workflowModel": "release", "releaseTrigger": "dispatch-only"}
+        self.assertEqual(carry.selector_set({"types": ["python"]}, defaults), {"python", "release"})
+        declared = {"types": ["python"], "releaseTrigger": "bot-push", "consumerModel": "pull"}
+        self.assertEqual(
+            carry.selector_set(declared, defaults), {"python", "release", "bot-push", "pull"}
+        )
 
     def test_selector_excludes_inapplicable_declaration(self) -> None:
         self.assertFalse(carry.applicable(["python"], {"csharp", "release"}))
@@ -1195,7 +1204,7 @@ class CarrySectionTests(unittest.TestCase):
         """The tool reads the real manifest, so a renamed heading must surface here rather than downstream."""
         manifest = carry.load_json(carry.ROOT / "spec/files.json")
 
-        units = carry.section_units(manifest, {"dotnet", "release", "two-phase"})
+        units = carry.section_units(manifest, {"dotnet", "release", "bot-push"})
 
         self.assertTrue(units)
         for path, names in units:

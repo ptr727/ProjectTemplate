@@ -1592,30 +1592,36 @@ class RegistryEntryGateCase(unittest.TestCase):
         # An override of None drops the key, which is how a case declares a field absent rather than declared null.
         return {k: v for k, v in base.items() if v is not None}
 
-    def test_the_retired_none_release_trigger_is_refused(self) -> None:
-        for trigger in ("two-phase", "dispatch-only", "none"):
+    def test_a_cataloged_repo_declares_one_publishing_model(self) -> None:
+        """Each model token is accepted, and the retired two-phase and none tokens and an absent one are refused."""
+        expected = "expected one of dispatch-only, scheduled, scheduled-upstream-pin, bot-push"
+        for trigger in ("dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push"):
             with self.subTest(trigger=trigger):
-                output = self.run_against(
-                    self.entry(
-                        status="cataloged",
-                        classificationPending=None,
-                        types=["python"],
-                        consumerModel="push",
-                        releaseTrigger=trigger,
-                    )
+                output = self.run_against(self.cataloged(releaseTrigger=trigger))
+                self.assertNotIn("releaseTrigger", output)
+        for refused in ("two-phase", "none", None):
+            with self.subTest(refused=refused):
+                output = self.run_against(self.cataloged(releaseTrigger=refused))
+                self.assertIn(
+                    f"Fixture: releaseTrigger '{refused}' invalid or missing ({expected})", output
                 )
-                refusal = f"Fixture: releaseTrigger '{trigger}' invalid (expected one of two-phase, dispatch-only)"
-                if trigger == "none":
-                    self.assertIn(refusal, output)
-                else:
-                    self.assertNotIn("releaseTrigger", output)
 
-    def test_the_retired_none_default_release_trigger_is_refused(self) -> None:
-        output = self.run_against(self.entry(), defaults={"releaseTrigger": "none"})
-        self.assertIn(
-            "defaults.releaseTrigger 'none' invalid (expected one of two-phase, dispatch-only)",
-            output,
+    def test_a_fleet_default_release_trigger_is_refused(self) -> None:
+        """No model is a safe default, so the schema drops defaults.releaseTrigger and the unknown-key check refuses it."""
+        output = self.run_against(
+            self.cataloged(releaseTrigger="bot-push"), defaults={"releaseTrigger": "bot-push"}
         )
+        self.assertIn("defaults: unknown key(s) releaseTrigger", output)
+
+    def cataloged(self, **overrides: object) -> dict:
+        fields: dict[str, object] = {
+            "status": "cataloged",
+            "classificationPending": None,
+            "types": ["python"],
+            "consumerModel": "push",
+        }
+        fields.update(overrides)
+        return self.entry(**fields)
 
     def test_a_types_value_that_is_not_a_list_of_strings_is_refused(self) -> None:
         for value in ({"python": 1}, 5, "python", ["python", 3]):

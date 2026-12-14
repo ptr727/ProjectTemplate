@@ -38,6 +38,7 @@ import audit_environments
 import audit_hooks
 import audit_pins
 import audit_python_lines
+import audit_release_trigger
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -1071,11 +1072,8 @@ def repo_selectors(entry, defaults):
     """The scope-selector set a files.json appliesTo is matched against (see spec/scope-model.md)."""
     sel = set(declared_types(entry))
     sel.add(workflow_model_of(entry, defaults))
-    sel.add(entry.get("releaseTrigger") or defaults.get("releaseTrigger") or "two-phase")
-    # The consumerModel field has no defaults fallback, since the registry schema does not allow defaults.consumerModel and validate.py requires it on every cataloged repo.
-    cm = entry.get("consumerModel")
-    if cm:
-        sel.add(cm)
+    # Neither releaseTrigger nor consumerModel has a defaults fallback, since the registry schema allows neither in defaults and validate.py requires both on every cataloged repo.
+    sel.update(v for v in (entry.get("releaseTrigger"), entry.get("consumerModel")) if v)
     return sel
 
 
@@ -2373,6 +2371,11 @@ def check_interface_workflow_model(run, path):
         return []
     model = workflow_model_of(run.entry, run.spec["registry"].get("defaults", {}))
     return workflow_model_caller_findings(path, run.content[path], model)
+
+
+def check_interface_release_trigger(run, path):
+    helpers = (_yaml, workflow_events, _schedule_never_publishes)
+    return audit_release_trigger.check(run, path, _fidelity(run, path)[1], helpers)
 
 
 def check_interface_concurrency(run, path):
