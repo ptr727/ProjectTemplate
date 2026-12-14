@@ -830,6 +830,34 @@ class PendingAdoptionCase(unittest.TestCase):
                 got = audit.check_interface("wf", PUBLISH_CONTRACT, text, "acme/hub", is_hub)
                 self.assertEqual(got, [pending("publish", "build-release-task.yml")] * want)
 
+    def test_the_contract_check_reads_the_hub_from_the_run(self) -> None:
+        """check_interface_contract passes the hub under the audited repo's owner, and whether the repo is the hub."""
+        path = ".github/workflows/publish-release.yml"
+        hub_call = "acme/hub/.github/workflows/build-release-task.yml@"
+        local = PUBLISH_STUB.replace(hub_call, "./.github/workflows/build-release-task.yml@")
+        unit: tuple[dict[str, Any], set[str], set[str]] = (
+            {"fidelity": "interface", "contract": PUBLISH_CONTRACT},
+            set(),
+            set(),
+        )
+        for label, name, text, want in (
+            (
+                "a carrier's local copy",
+                "Widget",
+                local,
+                [pending("publish", "build-release-task.yml")],
+            ),
+            ("a carrier's call to the hub", "Widget", PUBLISH_STUB, []),
+            ("the hub's own local call", "hub", local, []),
+        ):
+            with self.subTest(label):
+                run = audit.Run({"name": name}, {}, f"acme/{name}", "main", {}, None, None)
+                run.__dict__["baseline"] = {path: unit}
+                run.content[path] = text
+                with mock.patch.object(audit, "hub_repo_name", lambda: "hub"):
+                    got = audit.check_interface_contract(run, path)
+                self.assertEqual(got, [(k, m.replace("wf", path, 1)) for k, m in want])
+
     def test_the_issue_lists_pending_adoption_apart_from_drift(self) -> None:
         found = [("DRIFT", "verbatim: Y differs"), pending("publish", "build-release-task.yml")]
         title, body = audit.render_issue({"name": "Widget"}, found, "main", "c0ffee", "now", "hub")
