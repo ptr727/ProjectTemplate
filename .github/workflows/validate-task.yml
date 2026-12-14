@@ -54,8 +54,15 @@ on:
         required: false
         type: string
         default: ''
+      submodules:
+        description: Whether the validate job's checkout fetches the caller's git submodules before its validate hook runs, true for the top level or recursive for nested ones too. Empty fetches none. A private submodule also needs the SUBMODULES_TOKEN secret. No other job fetches a submodule.
+        required: false
+        type: string
+        default: ''
     secrets:
       CODECOV_TOKEN:
+        required: false
+      SUBMODULES_TOKEN:
         required: false
 
 jobs:
@@ -1142,10 +1149,30 @@ jobs:
 
     steps:
 
+      - name: Check submodule inputs step
+        env:
+          SUBMODULES: ${{ inputs.submodules }}
+          TOKEN_SET: ${{ secrets.SUBMODULES_TOKEN != '' }}
+        run: |
+          set -Eeuo pipefail
+          case "$SUBMODULES" in
+            '' | true | recursive) ;;
+            *)
+              echo "::error::The submodules input takes true, recursive, or an empty value."
+              exit 1
+              ;;
+          esac
+          if [ "$TOKEN_SET" = "true" ] && [ -z "$SUBMODULES" ]; then
+            echo "::error::The SUBMODULES_TOKEN secret is passed, but the submodules input it fetches for is empty."
+            exit 1
+          fi
+
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: ${{ inputs.submodules }}
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
 
       # A local composite action resolves at step time from the workspace, which is what makes this fallback expressible at all.
       # It runs the caller's own hook when it carries one, else the hub's no-op default.

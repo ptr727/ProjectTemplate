@@ -659,6 +659,62 @@ class DockerLintCase(unittest.TestCase):
         shellcheck = next(linter for linter in docker_lint.LINTERS if linter.name == "shellcheck")
         self.assertEqual(["run"], docker_lint.tracked_files(self.root, shellcheck))
 
+    def add_submodule(self, path: str) -> None:
+        """Add a populated submodule at `path`, holding Markdown and an extensionless script."""
+        library = self.outside / "library"
+        library.mkdir()
+        git = ("git", "-C", str(library))
+        subprocess.run([*git, "init", "-q"], check=True)
+        (library / "README.md").write_text("# Library\n", encoding="utf-8")
+        (library / "run-me").write_text("#!/bin/sh\necho library\n", encoding="utf-8")
+        subprocess.run([*git, "add", "--", "README.md", "run-me"], check=True)
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        unsigned = ("-c", "commit.gpgsign=false")
+        subprocess.run([*git, *identity, *unsigned, "commit", "-q", "-m", "library"], check=True)
+        added = subprocess.run(
+            ["git", "-C", str(self.root), "-c", "protocol.file.allow=always"]
+            + ["submodule", "add", "-q", str(library), path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if added.returncode != 0:
+            self.skipTest(f"submodules unavailable here: {added.stderr.strip()}")
+        (self.root / path / "untracked.md").write_text("# Untracked\n", encoding="utf-8")
+
+    def test_a_submodule_s_files_are_never_lint_targets(self) -> None:
+        """Its one tracked entry is a directory, which an earlier discovery opened and failed on."""
+        self.track("README.md")
+        self.add_submodule("lib/library")
+        for linter in docker_lint.LINTERS:
+            with self.subTest(linter=linter.name):
+                files = docker_lint.tracked_files(self.root, linter)
+                self.assertFalse([file for file in files if file.startswith("lib/library/")])
+        markdownlint = next(
+            linter for linter in docker_lint.LINTERS if linter.name == "markdownlint"
+        )
+        self.assertEqual(["README.md"], docker_lint.tracked_files(self.root, markdownlint))
+        shellcheck = next(linter for linter in docker_lint.LINTERS if linter.name == "shellcheck")
+        self.assertEqual([], docker_lint.tracked_files(self.root, shellcheck))
+
+    def test_a_submodule_s_files_never_reach_the_snapshot(self) -> None:
+        self.track("README.md")
+        self.add_submodule("lib/library")
+        runner = FakeRunner()
+        result, _ = self.invoke({"editorconfig-checker", "markdownlint", "shellcheck"}, runner)
+        self.assertEqual(0, result)
+        self.assertEqual(
+            {
+                ".git": False,
+                ".gitmodules": False,
+                "README.md": False,
+                "lib": False,
+                "lib/library": False,
+            },
+            runner.mounted[0],
+        )
+
     def interrupted(
         self, signum: int, dead_stderr: bool = False
     ) -> tuple[subprocess.CompletedProcess[str], Path]:
