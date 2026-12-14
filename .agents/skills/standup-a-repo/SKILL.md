@@ -137,7 +137,7 @@ maintainer can supply what section 0A lists.
    A copy that also matches a past `main` revision stays stale drift. The standup's first report
    may come from that `--branch develop` run, per `AUDIT.md` section 8. It quotes the run stamp
    naming the override and states that a re-audit at `main` is owed. That re-audit, after the
-   promotion, replaces it.
+   promotion, replaces it. An issue tracks the owed re-audit until it lands.
 
 ## Onboarding a new repo type
 
