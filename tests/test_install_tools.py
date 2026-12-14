@@ -344,7 +344,11 @@ class TestLinuxHeldPackages(LinuxFunctionsCase):
         body = """IS_WSL=false
 CODENAME=trixie
 run_root() { printf 'ROOT %s\\n' "$*"; }
-ensure_prerequisites() { printf 'PAST REMOVAL\\n'; exit 0; }
+ensure_prerequisites() { :; }
+register_apt_source() { :; }
+apt_refresh() { :; }
+apt_lists_hold() { :; }
+apt_install() { printf 'PAST REMOVAL\\n'; exit 0; }
 if docker_install; then printf 'RC 0\\n'; else printf 'RC %s\\n' "$?"; fi"""
         return self.run_with_table(rows, body)
 
@@ -741,6 +745,45 @@ if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
                 self.assertEqual(calls[-3:], ["apt-get update", "sleep 90", "apt-get update"])
                 self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
                 self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
+
+    def test_an_unread_repository_leaves_what_the_install_would_replace(self) -> None:
+        """docker's conflicting distro packages and a standalone pwsh go only once the lists hold the repository."""
+        docker = "https://download.docker.com/linux/debian"
+        cases = {
+            "docker": (
+                """register_apt_source() { :; }
+ensure_prerequisites() { :; }
+package_installed() { [[ $1 == docker.io ]]; }
+dpkg-query() { printf 'install'; }
+CODENAME=trixie
+DISTRO_ID=debian
+if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi""",
+                docker,
+                {},
+                "apt-get remove -y docker.io",
+            ),
+            "powershell": (
+                f"""powershell_remove_non_apt() {{ printf 'REMOVE pwsh\\n' >>"$CALLS"; }}
+: >"{self.sources}/microsoft-prod.sources"
+if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi""",
+                self.MICROSOFT,
+                {"microsoft-prod.sources": self.MICROSOFT},
+                "REMOVE pwsh",
+            ),
+        }
+        for tool, (body, uri, configured, removal) in cases.items():
+            with self.subTest(tool=tool, held=False):
+                statuses, calls, _ = self.run_held(body, [], configured=configured)
+                self.assertEqual(statuses, ["STATUS 1"])
+                self.assertNotIn(removal, calls)
+            with self.subTest(tool=tool, held=True):
+                statuses, calls, _ = self.run_held(body, [uri], configured=configured)
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertIn(removal, calls)
+                self.assertLess(
+                    calls.index(removal),
+                    next(i for i, call in enumerate(calls) if call.startswith("apt-get install")),
+                )
 
     def test_the_shared_microsoft_feed_fails_both_tools_until_the_lists_hold_it(self) -> None:
         """The first tool writes the feed in this run, so the second finds it configured.

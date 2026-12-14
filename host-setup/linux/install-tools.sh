@@ -938,11 +938,6 @@ docker_install() {
         warn "Conflicting package(s) ${held[*]} are held, so nothing is removed and docker is not installed. Release the hold with apt-mark unhold ${held[*]}, or remove them by hand, then run this again."
         return 1
     fi
-    if [[ ${#present[@]} -gt 0 ]]; then
-        log "  Removing ${#present[@]} conflicting package(s): ${present[*]}"
-        run_root apt-get remove -y "${present[@]}"
-    fi
-
     ensure_prerequisites
 
     local uri="https://download.docker.com/linux/$DISTRO_ID"
@@ -950,6 +945,14 @@ docker_install() {
         "$KEYRING_DIR/docker.gpg" "$uri/dists/$CODENAME/InRelease" true \
         "$uri" "$CODENAME" "stable" \
         "$SOURCES_DIR/docker.list"
+
+    # Checked before the removal, so an unread repository leaves the distro's packages in place.
+    apt_refresh
+    apt_lists_hold "$uri" docker-ce || return 1
+    if [[ ${#present[@]} -gt 0 ]]; then
+        log "  Removing ${#present[@]} conflicting package(s): ${present[*]}"
+        run_root apt-get remove -y "${present[@]}"
+    fi
 
     apt_install --from "$uri" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
@@ -1180,13 +1183,19 @@ powershell_install() {
 
     microsoft_feed || return 1
 
+    # Checked before the removal, so an unread feed leaves the standalone install in place.
+    local uri
+    uri=$(microsoft_feed_uri)
+    apt_refresh
+    apt_lists_hold "$uri" powershell || return 1
+
     # A pwsh path that no dpkg package owns is a non-apt install.
     # The portable tar.gz build and the apt package share /opt/microsoft/powershell/7.
     # Remove the direct-download copy before installing the apt package.
     # This is the reverse of docker_install removing conflicting apt packages before a native install.
     powershell_remove_non_apt
 
-    apt_install --from "$(microsoft_feed_uri)" powershell
+    apt_install --from "$uri" powershell
 }
 
 # The direct-download layout installs /opt/microsoft/powershell/7 and a /usr/local/bin/pwsh symlink.
