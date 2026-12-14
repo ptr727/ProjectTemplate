@@ -124,9 +124,10 @@ pre-commit hook then refuses the commit there. Such a tree sets `platform`, such
 configures. A tree that runs on several OSes either pins the platform CI checks it on, as the hub's
 root `pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host,
 and a Windows-only defect is left to runtime. Left unset, each host checks the tree against that
-host's own platform. So each OS-specific call then needs a `sys.platform` guard, which each checker
-narrows. Checking the other platforms from one host is optional, such as a pre-commit hook running
-pyright once per `--pythonplatform` value. The hub's validate action checks
+host's own platform. So each OS-specific call then sits under an inline `sys.platform` comparison,
+which each checker narrows. A skip decorator or a flag holding that comparison is not narrowed.
+Checking the other platforms from one host is optional, such as a pre-commit hook running pyright
+once per `--pythonplatform` value. The hub's validate action checks
 `catalog/snippets/hub_fetch_run.py` against each platform that way.
 
 ## Local development loop
