@@ -147,8 +147,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    conflict between them. `status` prints `note: BASE_MOVED` where the branch moved after the
    head's checks ran, naming the range that landed since, and `merge` does not print it. The note
    decides no exit code and holds no merge, so the seat merges as usual and names that range in
-   its merge report. A break it lets through still fails the next promotion's checks before it
-   reaches `main`.
+   its merge report. Where a promotion to `main` follows, a break it lets through still fails that
+   promotion's checks before it reaches `main`. An operational repository's live `develop` has no
+   such backstop.
    Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
