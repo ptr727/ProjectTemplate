@@ -106,23 +106,27 @@ the interpreter it runs under. A directory with no `[project]` table has nothing
 sets each of the three it configures to that line. A move edits `.python-version`, those settings, the devcontainer image tag, and any
 explicit `python-versions` entry together.
 
-A project a host's system interpreter runs outside uv takes that interpreter's line instead of the
-root's, even where it is older. It also sets the target version of each type checker that runs on
-it, mypy `python_version` or pyright `pythonVersion`, to that line. That is because CI runs each
-checker under the root's line. A comment beside those settings says a host's system interpreter runs
-the project and names that interpreter's line, per `CODESTYLE.md` "Toolchain Versions". A move of the
-root's line leaves that project's settings in place.
+A project deployed whole to a host that runs it on the system interpreter, outside uv, takes that
+interpreter's line, the oldest where hosts differ. That line can be older than the root's. It also
+sets the target version of each type checker that runs on it, mypy `python_version` or pyright
+`pythonVersion`, to that line. That is because CI runs each checker under the root's line. A comment
+beside those settings says a host's system interpreter runs the project and names that line, per
+`CODESTYLE.md` "Toolchain Versions". A move of the root's line leaves that project's settings in
+place. A single script that must run before the toolchain exists is the other form. It states a
+lower floor in the file itself, as `references/code-style.md` "Type hints" describes for the hub's
+own.
 
 **A tree that runs on one OS names that platform in each type checker's config.** A type checker
-takes its target platform from the host it runs on unless its config names one. So a POSIX-only
-call such as `os.killpg` passes on Linux and in CI, and fails the type check on a Windows host. The
+takes its target platform from the host it runs on unless its config names one. So a POSIX-only call
+such as `os.killpg` passes on Linux and in CI, and fails the type check on a Windows host. The
 pre-commit hook then refuses the commit there. Such a tree sets `platform`, such as `"linux"`, under
 `[tool.mypy]`, and `pythonPlatform`, such as `"Linux"`, under `[tool.pyright]`, for each checker it
 configures. A tree that runs on several OSes either pins the platform CI checks it on, as the hub's
-root `pyproject.toml` does, or leaves it unset. Left unset, each host checks the tree
-against that host's own platform. So each OS-specific call then needs a `sys.platform` guard, which
-each checker narrows. Checking the other platforms from one host is optional, such as a pre-commit
-hook running pyright once per `--pythonplatform` value. The hub's validate action checks
+root `pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host,
+and a Windows-only defect is left to runtime. Left unset, each host checks the tree against that
+host's own platform. So each OS-specific call then needs a `sys.platform` guard, which each checker
+narrows. Checking the other platforms from one host is optional, such as a pre-commit hook running
+pyright once per `--pythonplatform` value. The hub's validate action checks
 `catalog/snippets/hub_fetch_run.py` against each platform that way.
 
 ## Local development loop
