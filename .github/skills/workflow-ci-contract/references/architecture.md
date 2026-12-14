@@ -72,7 +72,7 @@ Workflow artifacts are an **intra-run handoff** only. Durable copies live on the
 
 ### Fast PR Feedback
 
-PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. Smoke builds compile/lint/test but upload nothing and push nothing. One required aggregator gates the merge. See D1.
+PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. Smoke builds compile/lint/test but upload nothing and push nothing. One aggregator gates the merge wherever a ruleset requires it. See D1.
 
 ```mermaid
 flowchart TD
