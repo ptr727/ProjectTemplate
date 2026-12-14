@@ -43,8 +43,8 @@ interrupted() {
     kill -s "$1" "$$"
 }
 trap 'if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT
-trap 'interrupted INT; exit 130' INT
-trap 'interrupted TERM; exit 143' TERM
+trap "trap '' INT TERM; interrupted INT; exit 130" INT
+trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 
 # The Python step runs in the background and is waited for, since a trap runs only once a foreground command returns.
 # The trap stops it with SIGTERM, because a background child ignores SIGINT.

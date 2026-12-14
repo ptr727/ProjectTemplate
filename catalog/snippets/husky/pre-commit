@@ -41,8 +41,8 @@ interrupted() {
     kill -s "$1" "$$"
 }
 trap 'if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT
-trap 'interrupted INT; exit 130' INT
-trap 'interrupted TERM; exit 143' TERM
+trap "trap '' INT TERM; interrupted INT; exit 130" INT
+trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 
 # The hub_fetch_run.py step runs in the background and is waited for, since a trap runs only once a foreground command returns.
 # It stops the gate it starts when the trap stops it.
