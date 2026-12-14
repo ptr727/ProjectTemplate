@@ -35,8 +35,14 @@ from test_signal_guard import ROOT, load
 
 ACTION = ".github/actions/package-consume-nuget/package_consume_nuget.py"
 NUGET_SELFTEST = "scripts/package_consume_nuget_selftest.py"
+PYPI_ACTION = ".github/actions/package-consume-pypi/package_consume_pypi.py"
 PYPI_SELFTEST = "scripts/package_consume_pypi_selftest.py"
-FIRST_TOOL = {ACTION: "dotnet", NUGET_SELFTEST: "dotnet", PYPI_SELFTEST: "uv"}
+FIRST_TOOL = {
+    ACTION: "dotnet",
+    NUGET_SELFTEST: "dotnet",
+    PYPI_ACTION: "uv",
+    PYPI_SELFTEST: "uv",
+}
 HELD_TOOL = f'#!/bin/sh\n: > "$STUB_READY"\nexec sleep {5 * WAIT_SECONDS}\n'
 
 
@@ -113,6 +119,15 @@ class SignalMidRunTests(unittest.TestCase):
         for each in (bin_dir, temp_root, packages):
             each.mkdir()
         write_executable(bin_dir / FIRST_TOOL[relative], HELD_TOOL)
+        project = scratch / "project"
+        (project / "dist").mkdir(parents=True)
+        (project / "pyproject.toml").write_text('[project]\nname = "contoso-widget"\n', "utf-8")
+        for name in (
+            "uv.lock",
+            "dist/contoso_widget-1.0-py3-none-any.whl",
+            "dist/contoso-widget-1.0.tar.gz",
+        ):
+            (project / name).write_text("", "utf-8")
         ready = scratch / "started"
         env = {
             **os.environ,
@@ -123,6 +138,10 @@ class SignalMidRunTests(unittest.TestCase):
             "PACKAGE_CONSUME_MODE": "plan",
             "PROJECT_FILE": "Contoso.Widget.csproj",
             "PACKAGE_DIR": str(packages),
+            "PROJECT_DIR": str(project),
+            "PYPI_VERSION": "1.0",
+            "PYTHON_VERSIONS": '["3.13"]',
+            "WORK_DIR": str(scratch / "work"),
         }
         argv = [sys.executable, str(ROOT / relative)]
         script, stderr = signal_mid_run(argv, env, ready, sig, dead_stderr, cwd=scratch)
