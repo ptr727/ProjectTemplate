@@ -41,6 +41,7 @@ $HELPER_WAIT_SECONDS = 900
 $PENDING_HANDOFF = @()
 # Ids the upgrade loop upgraded in this run, which the re-link step leaves alone.
 $UPGRADED_IDS = @()
+$WINGET = 'winget'
 
 # Where a package that winget will not move is actually upgraded from.
 # One line per package rather than a rule, because the answer is the application's own and nothing about it can be worked out from winget.
@@ -160,12 +161,25 @@ Examples:
 
 # --- Host ---
 
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
+    return $null
+}
+
 function Test-HostSupported {
     if ($PSVersionTable.PSVersion.Major -lt 7) {
         die "This script needs PowerShell 7 or later, and this is $($PSVersionTable.PSVersion). Install it with: winget install --id Microsoft.PowerShell --exact --source winget"
     }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'winget not found, and this script upgrades winget packages. Install App Installer from the Microsoft Store, then run this again.'
+    }
+    if ($winget -ne 'winget') {
+        Set-Alias -Name winget -Value $winget -Scope Script
+        $script:WINGET = $winget
+        info "winget is reached through $winget, since its directory is not on Path. This run calls it there, and a winget command printed for you to type needs that directory on Path."
     }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $script:ELEVATED = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1681,7 +1695,7 @@ function Start-PowerShellHelper {
     }
     info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 processes to exit, and its window names each one it waits on."
     $log = Get-HelperLogPath
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds")
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds", '-Winget', "`"$script:WINGET`"")
     if ($Row.Available -match '^\d+(\.\d+){1,3}$') { $arguments += '-TargetVersion', $Row.Available }
     if ($productCode) { $arguments += '-ProductCode', "`"$productCode`"" }
     if ($script:DRY_RUN) {

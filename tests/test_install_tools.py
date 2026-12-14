@@ -1585,6 +1585,7 @@ function Get-ToolState {
 function Add-ToolNote { param([hashtable]$Tool, [hashtable]$State) if ($Tool.Name -eq 'jq') { note 'jq' $Awkward } }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $env:FIXTURE_WINGET_NOTE
 $JSON_OUTPUT = $true
 $ELEVATED = $true
 $SELECTED = @('jq', 'uv', 'dotnet')
@@ -1733,7 +1734,9 @@ apply_tool gh
 class TestWindowsJsonReport(unittest.TestCase):
     """`install-tools.ps1 -Json`, driven through the script's own functions with winget stubbed."""
 
-    def run_harness(self, mode: str = "") -> subprocess.CompletedProcess[str]:
+    def run_harness(
+        self, mode: str = "", winget_note: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             harness = Path(directory, "harness.ps1")
             harness.write_text(WINDOWS_HARNESS, encoding="utf-8")
@@ -1756,7 +1759,16 @@ class TestWindowsJsonReport(unittest.TestCase):
                 encoding="utf-8",
                 check=False,
                 timeout=120,
+                env={**os.environ, "FIXTURE_WINGET_NOTE": winget_note},
             )
+
+    def test_a_winget_reached_off_path_is_the_reports_first_note(self) -> None:
+        result = self.run_harness(winget_note="winget is reached through WINGET-PATH")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["notes"][0], "winget is reached through WINGET-PATH")
+        self.assertEqual(len(report["notes"]), 2)
+        self.assertEqual([row["notes"] for row in report["tools"]], [[AWKWARD], [], []])
 
     def test_report_writes_each_row_and_files_each_note(self) -> None:
         result = self.run_harness()
@@ -1863,6 +1875,7 @@ function Invoke-WingetInstall { param([string]$Id) Write-Host "INSTALL $Id"; ret
 function Invoke-WingetUpgrade { param([string]$Id) Write-Host "UPGRADE $Id"; return 0 }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $JSON_OUTPUT = $false
 $ELEVATED = $true
 $SELECTED = @('jq')
@@ -2757,6 +2770,7 @@ if ($case.action -notin @('read', 'text')) {
 }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $JSON_OUTPUT = $true
 $ELEVATED = $false
 $SELECTED = if ($case.action -eq 'Invoke-Apply') { @('jq') } else { @() }

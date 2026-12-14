@@ -67,6 +67,7 @@ $ELEVATED = $false
 $SELECTED = @()
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $FAILED = @()
 $HELD = @()
 $CHANGED = @()
@@ -170,14 +171,27 @@ Examples:
 
 # --- Host ---
 
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
+    return $null
+}
+
 # Read the host identity, and refuse a host this script cannot install for.
 # A host that cannot run this script cannot be repaired by it, so each refusal prints the one command that fixes it.
 function Test-HostSupported {
     if ($PSVersionTable.PSVersion.Major -lt 7) {
         die "This script needs PowerShell 7 or later, and this is $($PSVersionTable.PSVersion). Install it with: winget install --id Microsoft.PowerShell --exact --source winget"
     }
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'winget not found, and this script installs winget packages. Install App Installer from the Microsoft Store, then run this again.'
+    }
+    if ($winget -ne 'winget') {
+        Set-Alias -Name winget -Value $winget -Scope Script
+        $script:WINGET_NOTE = "winget is reached through $(Hide-Home $winget), since its directory is not on Path. This run calls it there, and a winget command printed for you to type needs that directory on Path."
+        if (-not $script:JSON_OUTPUT) { info $script:WINGET_NOTE }
     }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $script:ELEVATED = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1670,6 +1684,7 @@ function Show-Report {
     }
 
     $last = $script:NOTE_TEXTS.Count
+    if ($script:JSON_OUTPUT -and $script:WINGET_NOTE) { note 'winget' $script:WINGET_NOTE }
     if ($script:ELEVATED) {
         note 'report' 'this pwsh is elevated, and some installers fail when launched from an elevated process, so an unelevated run is the one to prefer'
     }
