@@ -49,6 +49,11 @@ class FloorCase(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(audit_floor.floor(text))
 
+    def test_a_malformed_shape_in_an_old_commit_is_none(self) -> None:
+        for text in (json.dumps(["2.15"]), json.dumps("2.15"), json.dumps({"version": 2.15})):
+            with self.subTest(text=text):
+                self.assertIsNone(audit_floor.floor(text))
+
 
 class TrailerCase(unittest.TestCase):
     """Which commit messages carry an agent's Co-authored-by trailer."""

@@ -36,7 +36,7 @@ def floor(text: str | None) -> str | None:
         return None
     try:
         match = FLOOR.match(json.loads(text)["version"])
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, TypeError):
         return None
     return f"{match.group(1)}.{match.group(2)}" if match else None
 
