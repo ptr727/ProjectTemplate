@@ -52,7 +52,16 @@ class TestUnrecorded(unittest.TestCase):
                 self.assertEqual([UNLINKED], findings.unrecorded(section(heading, UNLINKED)))
 
     def test_any_other_heading_is_not_read(self) -> None:
-        for heading in ("Owed actions", "Observed data recorded", "Summary", "Scope"):
+        for heading in (
+            "Owed actions",
+            "Observed data recorded",
+            "Summary",
+            "Scope",
+            "Declined findings",
+            "Fixed findings",
+            "Resolved introduced findings",
+            "Disproven findings",
+        ):
             with self.subTest(heading=heading):
                 self.assertEqual([], findings.unrecorded(section(heading, UNLINKED)))
 
@@ -72,6 +81,17 @@ class TestUnrecorded(unittest.TestCase):
             with self.subTest(ref=ref):
                 body = section("Recorded findings", f"- `a.py`: style. Fine. {ref}")
                 self.assertEqual([], findings.unrecorded(body))
+
+    def test_the_pull_requests_own_number_is_no_record(self) -> None:
+        line = "- [ ] `a.py`: style. Fine. From #7."
+        for ref in ("#7", "https://github.com/ptr727/ProjectTemplate/issues/7"):
+            with self.subTest(ref=ref):
+                body = section("Recorded findings", line.replace("#7", ref))
+                self.assertEqual(1, len(findings.unrecorded(body, 7)))
+        body = section("Recorded findings", line + " Ledger: #4486.")
+        self.assertEqual([], findings.unrecorded(body, 7))
+        body = section("Recorded findings", "- `a.py`: style. Fine. ptr727/Other#7.")
+        self.assertEqual([], findings.unrecorded(body, 7))
 
     def test_a_number_that_is_not_an_issue_reference_records_nothing(self) -> None:
         for text in ("&#12;", "page#12", "docs/a.md#heading", "issue 12", "#heading"):
@@ -160,6 +180,11 @@ class TestReport(unittest.TestCase):
         self.assertEqual(42, code)
         self.assertIn(f"status={findings.STATUS} 1 entry ", out)
 
+    def test_the_payloads_own_number_is_read(self) -> None:
+        body = section("Recorded findings", "- `a.py`: style. Fine. From #7.")
+        self.assertEqual(50, self.report({"number": 7, "body": body}, 0)[0])
+        self.assertEqual((0, ""), self.report({"number": 8, "body": body}, 0))
+
     def test_a_pull_request_no_longer_open_is_not_held(self) -> None:
         for state in ("MERGED", "CLOSED"):
             with self.subTest(state=state):
@@ -209,7 +234,7 @@ class TestGate(fixtures.GqlCase):
                 self.assertNotIn(findings.STATUS, out)
 
     def test_the_full_read_asks_for_the_body(self) -> None:
-        self.assertIn(" body reviewThreads(", pr_review.Q_FULL)
+        self.assertIn(" body number reviewThreads(", pr_review.Q_FULL)
 
 
 if __name__ == "__main__":

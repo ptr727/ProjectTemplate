@@ -384,9 +384,16 @@ bullet calls identifying data.
      issue names each. An open issue for that class takes the new sites instead of a new one,
      unless a fix for it is already merged or claimed.
    - The findings ledger is one open issue per repository, labeled `findings-ledger`, which the
-     hub's `STANDUP.md` and `RESYNC.md` create. Its lines share one form,
-     `- [ ] <path>: <class>. <one sentence>. From #<PR>.`, and a line ends in one of three ways.
-     It is ticked with the pull request that fixed it. It is struck with
+     hub's `STANDUP.md` and `RESYNC.md` create. Where a repository has none yet, a finding bound
+     for it takes an issue of its own instead. Its lines share one form:
+
+     ```text
+     - [ ] <path>: <class>. <one sentence>. From #<PR>.
+     ```
+
+     A seat adds its line from a read of the body made just before its edit. It then reads the
+     body back and repeats the edit where its line is missing, since another seat may write in
+     between. A line ends in one of three ways. It is ticked with the pull request that fixed it. It is struck with
      `Dropped (<date>): <reason>` by the maintainer or by a triage pass stating its reason. Or it
      is promoted to an issue of its own that the line links, once it breaks something or needs a
      decision. An issue found to describe only an improvement becomes a ledger line and closes
@@ -407,7 +414,9 @@ bullet calls identifying data.
    driver, `drive-pr`, or a dispatched worker. The body names each recorded finding under
    one heading, `Recorded findings`, with its location, its class, and a link to its issue. A
    ledger line links the ledger issue. A findings heading is any heading whose text holds `findings`
-   or opens with `Out of scope` or `Held for the maintainer`. Every entry under one links an
+   or opens with `Out of scope` or `Held for the maintainer`. One opening with `Fixed`, `Declined`,
+   `Resolved`, or `Disproven` is not, since those end states need no record. A ledger line's own
+   `From #<PR>` naming this pull request is not its link. Every entry under one links an
    issue, and "Merge Gate" item 3 holds one that does not. A thread raising a recorded finding is
    answered with that link and resolved. A reviewer's suppressed finding has no thread, so its
    answer is `Deferred to <issue>` per `pr-review-conduct` "Answering a suppressed finding". A
