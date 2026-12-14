@@ -48,14 +48,14 @@ on:
         required: false
         type: string
         default: release
-      # Handed to the caller's validate hook by the validate job's guarded hook step, never to the hub default.
-      hook-input:
-        description: Free-form string handed to the caller's validate hook as its hook-input input, only when non-empty, for example a change-gate result so an expensive domain check can skip a change that does not touch it. A hook receiving a non-empty value declares hook-input as an input. A caller carrying no validate hook runs the hub's no-op default, which never receives it.
+      submodules:
+        description: Whether the validate job's checkout fetches the caller's git submodules before its validate hook runs, true for the top level or recursive for nested ones too. Empty fetches none. A private submodule also needs the SUBMODULES_TOKEN secret. No other job fetches a submodule.
         required: false
         type: string
         default: ''
-      submodules:
-        description: Whether the validate job's checkout fetches the caller's git submodules before its validate hook runs, true for the top level or recursive for nested ones too. Empty fetches none. A private submodule also needs the SUBMODULES_TOKEN secret. No other job fetches a submodule.
+      # Handed to the caller's validate hook by the validate job's guarded hook step, never to the hub default.
+      hook-input:
+        description: Free-form string handed to the caller's validate hook as its hook-input input, only when non-empty, for example a change-gate result so an expensive domain check can skip a change that does not touch it. A hook receiving a non-empty value declares hook-input as an input. A caller carrying no validate hook runs the hub's no-op default, which never receives it.
         required: false
         type: string
         default: ''
