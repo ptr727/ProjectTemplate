@@ -131,10 +131,11 @@ rather than guessing from the repo's contents.
   skipped. A skipped smoke job (no matching change) passes, `failure`/`cancelled` blocks.
 - **Versioning is semantic and maintainer-controlled.** `version.json`'s `major.minor` is the
   version floor. The maintainer edits it for functional changes only, in the PR that introduces
-  the work, never on a fixed cadence or mechanically after a release. That same PR adds the
-  `HISTORY.md` entry naming the new `major.minor` line, so no version ships undocumented. NBGV
-  appends the git height automatically on every commit. So a release always gets a fresh build
-  version with **no post-release bump** and no develop-ahead requirement.
+  the work, never on a fixed cadence or mechanically after a release. The change moving the floor
+  also adds the `HISTORY.md` entry naming the new `major.minor` line, so no version ships
+  undocumented. That holds for a PR and for an operational repo's direct commit alike. NBGV appends the git height automatically
+  on every commit. So a release always gets a fresh build version with **no post-release bump**
+  and no develop-ahead requirement.
 - **Docs reference the 2-digit `major.minor` line, never a 3-digit build.** `README.md`,
   `HISTORY.md`, and release notes name the version as `Version 1.0` (the floor), never the concrete
   build height. That height is both wrong (the real height differs) and a maintenance trap.
