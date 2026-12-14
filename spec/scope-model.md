@@ -17,10 +17,10 @@ A selector is one token from one of four **disjoint** namespaces. Because the na
 | --- | --- | --- |
 | project type | `csharp` `nuget` `pypi` `python` `cpp` `dotnet-publish` `docker` `homeassistant` `eda` `codegen` `upstream-wrapper` `source-only` `hugo` `docs` `host-secrets` | [`spec/project-types.json`][project-types] |
 | workflow model | `release` `operational` | [`registry/repos.schema.json`][repos-schema] |
-| release trigger | `two-phase` `dispatch-only` | [`registry/repos.schema.json`][repos-schema] |
+| release trigger | `dispatch-only` `scheduled` `scheduled-upstream-pin` `bot-push` | [`registry/repos.schema.json`][repos-schema] |
 | consumer model | `push` `pull` | [`registry/repos.schema.json`][repos-schema] |
 
-A repo's **selector set** is its `types` plus its `workflowModel`, `releaseTrigger`, and `consumerModel`. `workflowModel` and `releaseTrigger` resolve as the repo value, then `defaults`, then the fleet default (`release`, `two-phase`). `consumerModel` has no fleet default. [`spec/validate.py`][validate] requires it on every cataloged repo, so a cataloged repo always contributes one. `validate.py` also enforces that every `appliesTo` token resolves to a known selector and that no project type collides with a reserved token. [`spec/audit.py`][audit] resolves the set in `repo_selectors`.
+A repo's **selector set** is its `types` plus its `workflowModel`, `releaseTrigger`, and `consumerModel`. `workflowModel` resolves as the repo value, then `defaults`, then the fleet default `release`. `releaseTrigger` and `consumerModel` have no fleet default. [`spec/validate.py`][validate] requires both on every cataloged repo, so a cataloged repo always contributes one of each. Each `releaseTrigger` token names one publishing model, per [`WORKFLOW.md` "Release Model"][workflow-release-model]. `validate.py` also enforces that every `appliesTo` token resolves to a known selector and that no project type collides with a reserved token. [`spec/audit.py`][audit] resolves the set in `repo_selectors`.
 
 ## appliesTo Semantics
 
@@ -44,3 +44,4 @@ A file carried `whole` (no `sections` allowlist) still has single-scope sections
 [project-types]: ./project-types.json
 [repos-schema]: ../registry/repos.schema.json
 [validate]: ./validate.py
+[workflow-release-model]: ../WORKFLOW.md#release-model

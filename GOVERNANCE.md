@@ -76,10 +76,9 @@ dual-target bot wiring, and the operational-repo delta in full.
 
 ## Release Model
 
-The **two-phase model is the default**: PRs build fast, publishing is batched, a human merge
-never auto-publishes on its own. See [`WORKFLOW.md`](./WORKFLOW.md) for the full CI/CD contract.
-Publishing fires on a manual dispatch, a code-affecting bot push to `main`, or a `main`-only
-weekly schedule (Docker). A publish overtaken by a release bot's workflow merge re-dispatches itself
+PRs build fast and publish nothing, and a human merge never auto-publishes on its own. See [`WORKFLOW.md`](./WORKFLOW.md) for the full CI/CD contract.
+Each repository runs one publishing model, declared by its registry `releaseTrigger`, and
+[`WORKFLOW.md`](./WORKFLOW.md#release-model) "Release Model" tables each model's triggers and how to choose one. A publish overtaken by a release bot's workflow merge re-dispatches itself
 per `WORKFLOW.md` D4.7. Versioning is semantic and maintainer-controlled (NBGV owns the build number,
 the maintainer owns the `major.minor` floor). **Operational** repos differ, with a dispatch-only
 release and no auto-publish bots. See "Operational Repositories" below.

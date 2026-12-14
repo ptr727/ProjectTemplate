@@ -33,7 +33,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Scope-selector vocabularies, per spec/scope-model.md, kept in sync with the $defs in registry/repos.schema.json.
 # The four namespaces, meaning project types plus these three, must stay disjoint so a flat appliesTo token set in spec/files.json is unambiguous.
 WORKFLOW_MODELS = ("release", "operational")
-RELEASE_TRIGGERS = ("two-phase", "dispatch-only")
+RELEASE_TRIGGERS = ("dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push")
 CONSUMER_MODELS = ("push", "pull")
 PUBLIC_INTERACTIONS = ("collaborators", "community")
 # The deployment-branch-policy forms a repo's `environments` entry may declare, kept in sync with the $defs in registry/repos.schema.json.
@@ -1731,18 +1731,13 @@ def main(argv=()):
             print(f"  - {err}")
         return 1
 
-    # The defaults for workflowModel and releaseTrigger feed configure.sh's fallback and selector resolution.
-    # An invalid value there breaks the apply or scopes wrong while every per-repo entry still validates, so check them once.
+    # The workflowModel default feeds configure.sh's fallback and selector resolution.
+    # An invalid value there breaks the apply or scopes wrong while every per-repo entry still validates, so check it once.
     reg_defaults = repos.get("defaults", {})
     default_model = reg_defaults.get("workflowModel")
     if default_model is not None and default_model not in WORKFLOW_MODELS:
         errors.append(
             f"defaults.workflowModel '{default_model}' invalid (expected {' or '.join(WORKFLOW_MODELS)})"
-        )
-    default_trigger = reg_defaults.get("releaseTrigger")
-    if default_trigger is not None and default_trigger not in RELEASE_TRIGGERS:
-        errors.append(
-            f"defaults.releaseTrigger '{default_trigger}' invalid (expected one of {', '.join(RELEASE_TRIGGERS)})"
         )
 
     # Checked here because registry/repos.schema.json holds this key to the same grammar the per-repo field uses.
@@ -1977,11 +1972,12 @@ def main(argv=()):
                 errors.append(f"{name}: type '{t}' not defined in project-types.json")
         errors.extend(profile_errors(name, repo.get("profiles", {}), repo_types, types["types"]))
 
-        # The releaseTrigger field is a scope selector, per spec/scope-model.md, so an invalid value would silently fail to match any releaseTrigger-scoped section rather than error.
+        # The releaseTrigger field is a scope selector, per spec/scope-model.md, with no fleet default, since none of the publishing models is a safe guess.
+        # So a cataloged repo must declare it, or a releaseTrigger-scoped file such as the publisher would fail open there, never matching.
         trigger = repo.get("releaseTrigger")
-        if trigger is not None and trigger not in RELEASE_TRIGGERS:
+        if trigger not in RELEASE_TRIGGERS:
             errors.append(
-                f"{name}: releaseTrigger '{trigger}' invalid (expected one of {', '.join(RELEASE_TRIGGERS)})"
+                f"{name}: releaseTrigger '{trigger}' invalid or missing (expected one of {', '.join(RELEASE_TRIGGERS)})"
             )
 
         # The consumerModel field is a scope selector, per spec/scope-model.md, so a cataloged repo must declare it.
