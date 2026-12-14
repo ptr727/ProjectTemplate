@@ -131,7 +131,7 @@ maintainer can supply what section 0A lists.
    rewrites each `Planned:` `driftNote` in the entry to the present tense, or removes it. The
    audit flags `planned` and `yet` there as pending work. Once the standup pull request has merged
    into `develop` and before the promotion that carries it to `main`, verify with
-   `spec/audit.py --branch develop` and
+   `spec/audit.py --branch develop "<repo>"` and
    `repo-config/configure.sh check "<owner>/<repo>" release --ref develop`. A carried file
    matching the hub's `develop` but not `main` is an advisory that clears at the next hub promotion.
    A copy that also matches a past `main` revision stays stale drift. The standup's first report
