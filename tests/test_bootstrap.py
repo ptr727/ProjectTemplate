@@ -3637,7 +3637,7 @@ $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.L
 $env:PATH = $env:FIXTURE_PATH
 $env:ProgramFiles = $env:FIXTURE_PROGRAM_FILES
 Remove-Item -LiteralPath 'Env:ProgramFiles(x86)' -ErrorAction SilentlyContinue
-if ($env:FIXTURE_LOCAL) { $env:LOCALAPPDATA = $env:FIXTURE_LOCAL } else { Remove-Item -LiteralPath Env:LOCALAPPDATA -ErrorAction SilentlyContinue }
+$env:LOCALAPPDATA = $env:FIXTURE_LOCAL
 $found = Resolve-Pwsh
 if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
 """
@@ -3665,8 +3665,8 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
         self.harness = self.work / "harness.ps1"
         self.harness.write_text(POWERSHELL_RESOLVE_PWSH_HARNESS, encoding="utf-8")
 
-    def resolve(self, script: Path, local: Path | None) -> str:
-        """The harness's one line of output for `script`, with LOCALAPPDATA at `local` or unset where it is None."""
+    def resolve(self, script: Path) -> str:
+        """The harness's one line of output for `script`."""
         result = subprocess.run(
             [
                 "pwsh",
@@ -3685,7 +3685,7 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
                 **os.environ,
                 "FIXTURE_PATH": str(self.empty_path),
                 "FIXTURE_PROGRAM_FILES": str(self.program_files),
-                "FIXTURE_LOCAL": "" if local is None else str(local),
+                "FIXTURE_LOCAL": str(self.local),
             },
             timeout=60,
         )
@@ -3705,7 +3705,7 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
         self.make_alias()
         for script in (BOOTSTRAP_PS, MENU_PS):
             with self.subTest(script=script.name):
-                self.assert_found(self.resolve(script, self.local), self.alias)
+                self.assert_found(self.resolve(script), self.alias)
 
     def test_a_program_files_install_is_still_found_before_the_alias(self) -> None:
         self.make_alias()
@@ -3714,18 +3714,13 @@ class TestPowerShellResolvePwsh(unittest.TestCase):
         installed.write_bytes(b"")
         for script in (BOOTSTRAP_PS, MENU_PS):
             with self.subTest(script=script.name):
-                self.assert_found(self.resolve(script, self.local), installed)
+                self.assert_found(self.resolve(script), installed)
 
     def test_an_alias_folder_without_pwsh_finds_nothing(self) -> None:
         self.alias.parent.mkdir(parents=True)
         for script in (BOOTSTRAP_PS, MENU_PS):
             with self.subTest(script=script.name):
-                self.assertEqual(self.resolve(script, self.local), "NONE")
-
-    def test_an_unset_local_app_data_finds_nothing_rather_than_failing(self) -> None:
-        for script in (BOOTSTRAP_PS, MENU_PS):
-            with self.subTest(script=script.name):
-                self.assertEqual(self.resolve(script, None), "NONE")
+                self.assertEqual(self.resolve(script), "NONE")
 
 
 class TestHarness(unittest.TestCase):

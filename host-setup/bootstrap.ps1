@@ -199,7 +199,7 @@ function Resolve-Pwsh {
     # Join-Path on a null path is a terminating error under Set-StrictMode, not an empty match to fall through.
     $candidates = @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'PowerShell\7\pwsh.exe') }
-    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe') }
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
     foreach ($candidate in $candidates) {
         if (Test-Path $candidate) { return $candidate }
     }

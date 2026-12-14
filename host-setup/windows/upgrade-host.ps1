@@ -1486,7 +1486,7 @@ function Invoke-MsiToMsix {
     $restart = if ($code -eq 3010) { '. Windows asks for a restart to finish removing the MSI' } else { '' }
     $aliasDirectory = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' } else { '' }
     $onPath = (-not $aliasDirectory) -or (@(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory)
-    $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so bootstrap.ps1 and menu.ps1 will not find it until it is added" }
+    $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so a pwsh command typed in a console will not find it until it is added" }
     Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$restart$note"
     Write-StaleSetting
 }
