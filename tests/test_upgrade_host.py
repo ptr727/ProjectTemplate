@@ -1235,6 +1235,18 @@ class TestPackageRelink(unittest.TestCase):
                     "\n".join(result["lines"]),
                 )
 
+    def test_a_recorded_package_whose_version_cannot_be_read_is_due_and_says_why(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(result["commands"], [])
+        self.assertIn("Left alone (installed version could not be read): Vendor.One", text)
+        self.assertIn("): Vendor.Two, Vendor.Three", text)
+        self.assertNotIn("Vendor.One, Vendor.Two", text)
+
     def test_a_package_whose_installer_type_is_not_portable_is_left_alone(self) -> None:
         result = self.drive(
             "Invoke-PackageRelink",
