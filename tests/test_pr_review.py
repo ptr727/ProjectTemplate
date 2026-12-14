@@ -6444,13 +6444,13 @@ class TestCli(GqlCase):
         return {**pr, "title": "Fix the thing."}
 
     def assert_holds_printed(self, code: int, status: str, argv: list[str]) -> None:
-        """`wait` exits `code` on its own `status` line, with both holds' lines and its code kept."""
+        """`wait` keeps `code` and prints its own `status` line, then each hold's line once, in order."""
         with mock.patch.object(pr_review.time, "sleep"):
             self.assertEqual(code, self.cli(argv))
         out = self.out.getvalue()
-        named = {ln.split()[0] for ln in out.splitlines() if ln.startswith("status=")}
-        held = {f"status={pr_review_title.STATUS}", f"status={pr_review_closing.MISSING}"}
-        self.assertEqual({f"status={status}", *held}, named, out)
+        named = [ln.split()[0] for ln in out.splitlines() if ln.startswith("status=")]
+        held = [f"status={pr_review_title.STATUS}", f"status={pr_review_closing.MISSING}"]
+        self.assertEqual([f"status={status}", *held], named, out)
         self.assertIn("Drop the trailing period", out)
         self.assertIn("#25 (from #45)", out)
 
