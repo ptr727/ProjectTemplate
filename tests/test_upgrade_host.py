@@ -1404,6 +1404,14 @@ class TestPackageRelink(unittest.TestCase):
                 "Not re-linked, since the WinGet\\Links directory could not be read",
                 "==> Re-linking portable packages on Path as a folder, none due a reinstall",
             ),
+            "record unreadable": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": "not json",
+                },
+                "WARNING: The re-link record at ",
+                "==> Re-linking 3 portable package(s) on Path as a folder",
+            ),
             "upgraded in this run": (
                 {
                     "action": "upgraderelink",

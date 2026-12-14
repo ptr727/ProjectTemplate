@@ -1906,13 +1906,15 @@ function Get-RelinkRecordPath { return (Get-StateFilePath -Name 'relink-no-link.
 
 # A record that is missing or cannot be read is an empty one, which costs at most one more reinstall per package.
 function Read-RelinkRecord {
+    param([ref]$Problem)
     $record = @{}
     $path = Get-RelinkRecordPath
     if (-not (Test-Path -LiteralPath $path)) { return $record }
     try {
         $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
     } catch {
-        warn "The re-link record at $path could not be read, so every package in it counts as due a reinstall: $($_.Exception.Message)"
+        $message = "The re-link record at $path could not be read, so every package in it counts as due a reinstall: $($_.Exception.Message)"
+        if ($Problem) { $Problem.Value = $message } else { warn $message }
         return $record
     }
     if ($null -eq $data) { return $record }
@@ -1958,11 +1960,14 @@ function Invoke-PackageRelink {
     $unlinkedNow = @($all | Where-Object { $_.Linked -eq $false })
     # A package this run just upgraded was installed by the same installer under the same Developer Mode state, so a reinstall gains nothing.
     $upgradedHere = @($unlinkedNow | Where-Object { $_.Id -in $script:UPGRADED_IDS })
-    $record = Read-RelinkRecord
-    $split = Split-RelinkCandidate -Candidates @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS }) -Record $record
+    $pending = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
+    $recordProblem = $null
+    $record = if ($pending.Count -gt 0) { Read-RelinkRecord -Problem ([ref]$recordProblem) } else { @{} }
+    $split = Split-RelinkCandidate -Candidates $pending -Record $record
     $candidates = @($split.Due)
     if ($candidates.Count -eq 0 -and $unreadable.Count -eq 0 -and $upgradedHere.Count -eq 0 -and $split.Recorded.Count -eq 0) { return }
     if ($candidates.Count -gt 0) { step "Re-linking $($candidates.Count) portable package(s) on Path as a folder" } else { step 'Re-linking portable packages on Path as a folder, none due a reinstall' }
+    if ($recordProblem) { warn $recordProblem }
     if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
     if ($upgradedHere.Count -gt 0) {
         $names = ($upgradedHere | ForEach-Object { $_.Id }) -join ', '
