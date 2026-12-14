@@ -22,7 +22,7 @@ The standard set holds only extensions that work without a separately installed 
 
 - **Table of Contents**: `"markdown.extension.toc.levels": "2..3"`. The Markdown All in One extension includes H2 and H3 headings and updates the TOC on save.
 - **Format on save** per language: C# via `csharpier.csharpier-vscode`, Python via `charliermarsh.ruff` with import organization.
-- **Python import organization** uses the scoped `"source.organizeImports.ruff": "explicit"` key, never the plain `source.organizeImports`. The scoped key runs Ruff alone on save, so no other installed extension, such as an isort extension, also rewrites imports.
+- **Python import organization** uses the scoped `"source.organizeImports.ruff": "explicit"` key, never the plain `source.organizeImports`. The scoped key runs Ruff alone on save, so no other installed extension, such as an isort extension, also rewrites imports. A workspace still carrying the plain key removes it when it adds the scoped one. The audit checks only that the scoped key is present, so it reports no leftover plain key.
 - **cSpell and markdownlint** read the repo's `cspell.json` and `.markdownlint-cli2.jsonc` (linter parity).
 - Trim trailing whitespace except in Markdown and plaintext, and sign off commits (`git.alwaysSignOff`).
 
