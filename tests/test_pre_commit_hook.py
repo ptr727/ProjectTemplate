@@ -447,7 +447,8 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
 
         The step takes no signal of its own here, so only the hook's trap can stop it. Under
         Husky.Net the hook runs as the inner shell its generated `husky.sh` starts, which is the
-        shell this case signals. With `second`, the step ignores the trap's SIGTERM and marks it.
+        shell this case signals.
+        With `second`, the step ignores the trap's SIGTERM and marks it.
         The hook then takes `second` past half its bound, while the trap is still waiting.
         """
         ready = self.outside / "step-started"
@@ -521,8 +522,9 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
     def test_a_second_signal_during_the_trap_is_ignored(self) -> None:
         """A SIGTERM inside the SIGINT trap cannot end the hook by SIGTERM, nor a SIGINT restart it.
 
-        The step ignores SIGTERM, so the trap waits out its whole bound. The second signal lands
-        past half of it. A restarted bound ends the hook at least half a bound late.
+        The step ignores SIGTERM, so the trap waits out its whole bound.
+        The second signal lands past half of it.
+        A restarted bound ends the hook at least half a bound late.
         """
         bound = bound_seconds(self.hook)
         for second in (signal.SIGTERM, signal.SIGINT):
@@ -625,8 +627,8 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
     ) -> tuple[int, str]:
         """Push one branch at HEAD, which the hook passes on to the engine, then signal it.
 
-        With `second`, the hook takes `second` past half its bound, once the engine marks the trap's
-        SIGTERM. So the engine must already run under `prefix_engine(mark_sigterm(...))`.
+        With `second`, the hook takes `second` past half its bound, once the engine marks a SIGTERM.
+        So the engine must already run under `prefix_engine(mark_sigterm(...))`.
         """
         updates = self.outside / "updates"
         updates.write_text(
@@ -689,8 +691,9 @@ class TestThePrePushHookStopsTheEngineWhenInterrupted(unittest.TestCase):
     def test_a_second_signal_during_the_trap_is_ignored(self) -> None:
         """A SIGTERM inside the SIGINT trap cannot end the hook by SIGTERM, nor a SIGINT restart it.
 
-        The engine ignores SIGTERM, so the trap waits out its whole bound. The second signal lands
-        past half of it. A restarted bound ends the hook at least half a bound late.
+        The engine ignores SIGTERM, so the trap waits out its whole bound.
+        The second signal lands past half of it.
+        A restarted bound ends the hook at least half a bound late.
         """
         self.prefix_engine(mark_sigterm(self.stopping))
         bound = bound_seconds(PRE_PUSH_HOOK)
