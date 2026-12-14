@@ -568,6 +568,31 @@ class ReleaseTriggerCase(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertIn(wrong, found[0])
 
+    def test_a_pin_push_names_only_the_pin_file(self) -> None:
+        for paths in (
+            "['**']",
+            "['upstream-version.json', 'src/**']",
+            "['!docs/**']",
+            "['pins/*.json']",
+        ):
+            with self.subTest(paths=paths):
+                push = f"  push:\n    branches: [main]\n    paths: {paths}\n"
+                on = DISPATCH + SCHEDULE + push
+                found = trigger_drift(
+                    "scheduled-upstream-pin", publisher("scheduled-upstream-pin", on, "${{ true }}")
+                )
+                self.assertEqual(len(found), 1)
+                self.assertIn("name more than the one upstream pin file", found[0])
+
+    def test_a_bot_push_may_name_several_paths_and_patterns(self) -> None:
+        for paths in ("['a.json', 'b.json']", "['src/**']"):
+            with self.subTest(paths=paths):
+                push = f"  push:\n    branches: [main]\n    paths: {paths}\n"
+                found = trigger_drift(
+                    "bot-push", publisher("bot-push", DISPATCH + push, "${{ true }}")
+                )
+                self.assertEqual(found, [])
+
     def test_the_header_line_names_the_declared_model(self) -> None:
         for named, shown in ((None, "no model"), ("bot-push", "bot-push")):
             with self.subTest(named=named):

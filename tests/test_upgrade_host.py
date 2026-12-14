@@ -2301,13 +2301,13 @@ if ($case.cimParent) {
     function Get-ProcessDetail {
         param([int]$Id)
         $script:DETAILS++
-        $started = if (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
+        $started = if (@($script:case.startUnreadable) -contains $Id) { $null } elseif (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
         [pscustomobject]@{ Started = $started; Parent = [string]$script:case.parent; Command = [string]$script:case.command }
     }
 }
 function Test-HelperInteractive { return [bool]$script:case.interactive }
 $KEYS = 0
-function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq 2) }
+function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq $(if ($script:case.stopKeyOn) { $script:case.stopKeyOn } else { 2 })) }
 function Stop-Process {
     param([int]$Id, [switch]$Force, $ErrorAction)
     if ($script:case.stopFails) { throw 'Access is denied' }
@@ -2374,6 +2374,8 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "cimParent": options.get("cim_parent", ""),
         "restartAfter": options.get("restart_after", 0),
         "restartOnDetail": options.get("restart_on_detail", 0),
+        "startUnreadable": options.get("start_unreadable", []),
+        "stopKeyOn": options.get("stop_key_on", 0),
         "parent": options.get("parent", "herdr (pid 40)"),
         "command": options.get("command", "pwsh -NoLogo"),
     }
@@ -2659,7 +2661,7 @@ class TestPowerShellHelper(unittest.TestCase):
             interactive=True,
             stop_key=True,
         )
-        self.assertIn("Press Y", result["shown"])
+        self.assertIn("Press Y to stop the processes listed above now", result["shown"])
         self.assertEqual(result["stopped"], [41])
         self.assertIn("Stopped pwsh 41 at the operator's request", result["state"]["steps"])
         self.assertEqual(result["state"]["outcome"], "moved", result["state"])
@@ -2678,6 +2680,41 @@ class TestPowerShellHelper(unittest.TestCase):
         )
         self.assertEqual(result["stopped"], [])
         self.assertIn("pwsh 41 is no longer the process listed", result["shown"])
+
+    def test_no_y_is_offered_where_no_start_time_could_be_read(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            start_unreadable=[41],
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertNotIn("Press Y", result["shown"])
+        self.assertNotIn("could not be confirmed", result["shown"])
+        self.assertIn("Close them, and the helper waits until", result["shown"])
+
+    def test_y_stops_only_a_process_whose_start_time_was_read(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=6,
+            newcomer_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            stop_key_on=3,
+            start_unreadable=[42],
+        )
+        self.assertEqual(result["stopped"], [41])
+        self.assertIn("listed above that show a start time", result["shown"])
+        self.assertIn("pwsh 42 could not be confirmed as the process listed", result["shown"])
 
     def test_no_key_stops_nothing(self) -> None:
         result = run_helper(

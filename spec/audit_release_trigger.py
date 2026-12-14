@@ -28,6 +28,14 @@ def header_model(text):
     return None
 
 
+def pin_only(paths):
+    """Whether `paths` names one file and no pattern, the shape of a push naming only the upstream pin.
+
+    Which file is the pin is the repository's own, so a single literal path naming another file passes.
+    """
+    return len(paths) == 1 and isinstance(paths[0], str) and not re.search(r"[*?\[\]!]", paths[0])
+
+
 def findings(path, text, model, helpers):
     """DRIFT for each way the publisher `text` disagrees with the declared `model`."""
     compose, mapping, plain, workflow_events, schedule_never_publishes = helpers
@@ -51,10 +59,11 @@ def findings(path, text, model, helpers):
     push_filter = push_filter if isinstance(push_filter, dict) else {}
     if "push" in events and push_filter.get("branches") != ["main"]:
         out.append(("DRIFT", f"{where} its push names branches other than [main]"))
-    if "push" in events and not (
-        isinstance(push_filter.get("paths"), list) and push_filter["paths"]
-    ):
+    paths = push_filter.get("paths")
+    if "push" in events and not (isinstance(paths, list) and paths):
         out.append(("DRIFT", f"{where} its push carries no paths: filter of the shipped inputs"))
+    elif "push" in events and model == "scheduled-upstream-pin" and not pin_only(paths):
+        out.append(("DRIFT", f"{where} its push paths: name more than the one upstream pin file"))
     # A push makes every schedule read as publishing, so the gate is read with it set aside.
     without_push = {"on": {event: None for event in events - {"push"}}, "jobs": doc.get("jobs")}
     scheduled = "schedule" in events and schedule_publishes is not None

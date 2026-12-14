@@ -1289,7 +1289,8 @@ function Show-PwshBlocker {
     Write-Host 'A process with no window, such as one a terminal multiplexer or an editor keeps, ends only when the program that started it ends or the process is stopped.'
     $until = $Deadline.ToString('HH:mm')
     if ($Offer) {
-        Write-Host "Press Y to stop the processes listed above now, which loses anything unsaved in them. Otherwise close them yourself, and the helper waits until $until."
+        $which = if (@($Blocker | Where-Object { $_.Started }).Count -eq $Blocker.Count) { 'the processes listed above' } else { 'the processes listed above that show a start time' }
+        Write-Host "Press Y to stop $which now, which loses anything unsaved in them. Otherwise close them yourself, and the helper waits until $until."
     } else {
         Write-Host "Close them, and the helper waits until $until."
     }
@@ -1298,7 +1299,11 @@ function Show-PwshBlocker {
 function Stop-PwshBlocker {
     param([object[]]$Blocker)
     foreach ($entry in $Blocker) {
-        if ($entry.Started -and (Get-ProcessDetail -Id $entry.Id).Started -ne $entry.Started) {
+        if (-not $entry.Started) {
+            Write-Host "  pwsh $($entry.Id) could not be confirmed as the process listed, since its start time could not be read, so it was not stopped. Close it yourself."
+            continue
+        }
+        if ((Get-ProcessDetail -Id $entry.Id).Started -ne $entry.Started) {
             Write-Host "  pwsh $($entry.Id) is no longer the process listed, so it was not stopped."
             continue
         }
@@ -1314,7 +1319,7 @@ function Stop-PwshBlocker {
 function Wait-PwshExit {
     param([string]$Scope, [int]$Seconds)
     $deadline = (Get-Date).AddSeconds($Seconds)
-    $offer = Test-HelperInteractive
+    $interactive = Test-HelperInteractive
     $shown = ''
     $script:Blockers = @()
     while ($true) {
@@ -1323,6 +1328,7 @@ function Wait-PwshExit {
         if ($blockers.Count -eq 0) { return $true }
         if ((Get-Date) -ge $deadline) { return $false }
         $key = Get-BlockerKey -Blocker $blockers
+        $offer = $interactive -and @($blockers | Where-Object { $_.Started }).Count -gt 0
         if ($key -ne $shown) {
             # A changed list is shown again, and a Y pressed before it was shown is dropped, so Y only ever stops what is on screen.
             Show-PwshBlocker -Blocker $blockers -Offer:$offer -Deadline $deadline
