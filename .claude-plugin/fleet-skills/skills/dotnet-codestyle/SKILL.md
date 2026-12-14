@@ -348,8 +348,8 @@ owns formatting and IDE0055 stays `none`.
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
    handler's guard keeps a failed kill from skipping the log flush. A callback off the main flow
    reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
-   cancellation is not a failure, so the callback ends quietly on one caught `when` the stop token
-   is cancelled. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
+   cancellation is not a failure, so the callback catches an `OperationCanceledException` `when` the
+   stop token is cancelled and returns quietly. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
    `references/console-lifetime.md`, which shows or describes each frame.
 
 ## Code patterns
