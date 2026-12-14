@@ -100,18 +100,16 @@ class TestSlugs(unittest.TestCase):
         found = toc.headings(["## Same", "## Same", "## Same", "## Same-1"])
         self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
 
-    def test_the_audit_slugs_every_character_as_the_list_does(self) -> None:
-        heading_slug = load_fidelity_text().heading_slug
-        differ = [
-            f"U+{code:04X}"
-            for code in range(0x110000)
-            if not 0xD800 <= code <= 0xDFFF and heading_slug(chr(code)) != toc.slug_base(chr(code))
-        ]
-        self.assertEqual([], differ)
-
     def test_each_anchor_the_list_writes_names_a_region_the_audit_reads(self) -> None:
         extract_anchored = load_fidelity_text().extract_anchored
-        titles = ("Cafe\u0301 & Co.", "CO\u2082 Levels \u00bd", "a\u203fb", "\u0130stanbul")
+        titles = (
+            "Cafe\u0301 & Co.",
+            "CO\u2082 Levels \u00bd",
+            "a\u203fb",
+            "\u0130stanbul",
+            "See [Docs](https://example.invalid) `now`",
+            "Name <!-- note -->",
+        )
         body = "".join(f"\n## {title}\n\nBody.\n" for title in titles)
         text = toc.fix(f"# T {OMIT}\n\n## Table of Contents {OMIT}\n{body}".encode()).decode()
         anchors = [line.split("](#", 1)[1][:-1] for line in text.split("\n") if "](#" in line]
@@ -158,23 +156,17 @@ class TestHeadingSource(unittest.TestCase):
         found = toc.headings(["a\rb", "## First", "", "## Second"])
         self.assertEqual(["First", "Second"], [h.entry for h in found])
 
-    def test_a_lone_carriage_return_in_a_heading_converges(self) -> None:
-        for text in (
-            f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\rB\n\n## C\n",
-            "# T\rX\n\n## Table of Contents\n\n## A\n",
+    def test_a_carriage_return_ending_no_line_is_refused_where_it_sits(self) -> None:
+        for text, line in (
+            (f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\rB\n\n## C\n", 5),
+            ("# T\rX\n\n## Table of Contents\n\n## A\n", 1),
+            (f"# T {OMIT}\r\n\r\n## Table of Contents {OMIT}\r\n\r\nText\r\r\n## A\r\n", 5),
+            ("# T\rX\n", 1),
         ):
             with self.subTest(text=text):
-                once = toc.fix(text.encode())
-                self.assertEqual(once, toc.fix(once))
-                self.assertEqual([], toc.check(once))
-
-    def test_an_extra_carriage_return_above_a_heading_keeps_its_entry(self) -> None:
-        text = f"# T {OMIT}\r\n\r\n## Table of Contents {OMIT}\r\n\r\nText\r\r\n## A\r\n"
-        self.assertIn(b"\r\n- [A](#a)\r\n", toc.fix(text.encode()))
-
-    def test_a_lone_carriage_return_keeps_the_reported_line(self) -> None:
-        findings = toc.check(b"# T\rX\n\n## Table of Contents\n\n## A\n")
-        self.assertEqual([1, 3], sorted({f.line for f in findings}))
+                data = text.encode()
+                self.assertEqual(data, toc.fix(data))
+                self.assertEqual([(line, toc.BARE_CR)], list(toc.check(data, require=True)))
 
     def test_only_a_plain_title_is_the_toc_heading(self) -> None:
         for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):

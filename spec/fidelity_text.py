@@ -248,11 +248,12 @@ def _toc_core():
 
 
 def heading_slug(text):
-    """The anchor GitHub derives from a heading's text, by the slug rule the Table of Contents tooling writes.
+    """The anchor GitHub derives from a heading's text, read as the Table of Contents tooling reads it.
 
-    One rule serves both, so an anchor read here is the anchor a generated list links to.
+    The markup is reduced to its plain text first, so an anchor read here is the anchor a generated list links to.
     """
-    return _toc_core().slug_base(text)
+    core = _toc_core()
+    return core.slug_base(core.reduce_heading(text, {})[1])
 
 
 def heading_regions(text, key, want):

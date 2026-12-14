@@ -42,6 +42,7 @@ LIST_OPENERS = frozenset({"bullet_list_open", "ordered_list_open"})
 SLUG_CATEGORIES = frozenset({"Nd", "Nl", "Pc"})
 ATX_LINE = re.compile(r"^ {0,3}(#{1,6})(.*)$")
 ENTRY_ESCAPE = re.compile(r"[&*<>\[\\\]_`]")
+BARE_CR = "a carriage return here ends no line, and a renderer reads it as a line break"
 
 
 class Heading(NamedTuple):
@@ -128,7 +129,7 @@ def parse(lines: list[str]) -> Parsed:
     """Every top-level heading of `lines`, setext ones included, and the TOC list after its heading.
 
     The parser ends a line at a carriage return as well, so one inside a line reaches it as a space.
-    Every line it reports is then a line of `lines`.
+    Every line it reports is then a line of `lines`, though such a file is refused rather than rewritten.
     """
     source = [line.replace("\r", " ") for line in lines]
     if source and source[0] == "---":
@@ -326,8 +327,13 @@ def check_lines(
     """
     parsed = parse(lines)
     found, index = parsed.headings, parsed.toc_at
+    if index is None and not require:
+        return []
+    bare = [Finding(n + 1, BARE_CR) for n, line in enumerate(lines) if "\r" in line]
+    if bare:
+        return bare
     if index is None:
-        return [Finding(1, "README.md carries no Table of Contents heading")] if require else []
+        return [Finding(1, "README.md carries no Table of Contents heading")]
     out: list[Finding] = []
     low, high = levels
     for i, h in enumerate(found):
@@ -431,9 +437,11 @@ def fix_markers(lines: list[str], levels: tuple[int, int]) -> list[str]:
 def fix(data: bytes, levels: tuple[int, int] = DEFAULT_LEVELS) -> bytes:
     """The file's bytes with markers and list rewritten, line endings and byte order mark kept.
 
-    A file with no TOC heading comes back unchanged.
+    A file with no TOC heading, or with a carriage return that ends no line, comes back unchanged.
     """
     lines, eol = split(data)
+    if any("\r" in line for line in lines):
+        return data
     marked = fix_markers(lines, levels)
     out, refusal = laid_out(marked, parse(marked), levels)
     if refusal is not None:
