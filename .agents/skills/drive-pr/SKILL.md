@@ -140,6 +140,16 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    it as held behind that promotion, naming its number and whether the session answered. Where no
    driving session is both known and reachable, merge as usual. Then say in the merge report that
    the promotion's head moved, naming its number.
+   Merges into one branch go one at a time. Run `status` on the pull request immediately before
+   each `merge`, and where this seat holds several, after the previous merge into that branch.
+   Each pull request's checks ran against the branch as it stood at that pull request's last push.
+   So two that each meet the gate can still leave the branch failing once both merge, with no file
+   conflict between them. `status` prints `note: BASE_MOVED` where the branch moved after the
+   head's checks ran, naming the range that landed since, and `merge` does not print it. The note
+   decides no exit code and holds no merge, so the seat merges as usual and names that range in
+   its merge report. Where a promotion to `main` follows, a break it lets through still fails that
+   promotion's checks before it reaches `main`. An operational repository's live `develop` has no
+   such backstop.
    Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
