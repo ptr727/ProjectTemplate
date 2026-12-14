@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hold the audit engine and its Markdown, pin, contract, Dependabot, environments, hooks, and Python-lines modules under their size ceilings."""
+"""Hold each audit module under its size ceiling."""
 
 from __future__ import annotations
 
