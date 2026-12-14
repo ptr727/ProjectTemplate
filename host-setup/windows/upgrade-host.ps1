@@ -889,7 +889,7 @@ function Show-Status {
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
     if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($split.Due.Count -gt 0 -and $developerMode -ne $true) { ", $due -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link" } elseif ($split.Due.Count -gt 0) { ", $due -Packages reinstalls, and a reinstall may still leave no link" })" }
-    if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) of them left unlinked by a reinstall at the installed version, which -Packages leaves alone until a new version" }
+    if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) of them left unlinked by a reinstall at the installed version, which -Packages leaves alone until a new version or until its entry is removed from $(Get-RelinkRecordPath)" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
     $removable = $plan.Machine.Removed.Count + $plan.User.Removed.Count
@@ -1971,7 +1971,10 @@ function Invoke-PackageRelink {
     $record = Read-RelinkRecord
     $split = Split-RelinkCandidate -Candidates $candidates -Record $record
     $candidates = @($split.Due)
-    if ($split.Recorded.Count -gt 0) { info "Not re-linked (a reinstall at the installed version left its folder on Path before, and a new version gets one more attempt): $(($split.Recorded | ForEach-Object { $_.Id }) -join ', ')" }
+    if ($split.Recorded.Count -gt 0) {
+        info "Not re-linked (a reinstall at the installed version left its folder on Path before, and a new version gets one more attempt): $(($split.Recorded | ForEach-Object { $_.Id }) -join ', ')"
+        info "  To reinstall one again at this version, remove its entry from $(Get-RelinkRecordPath)"
+    }
     if ($candidates.Count -eq 0) { return }
     step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {

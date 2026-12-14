@@ -1284,6 +1284,10 @@ class TestPackageRelink(unittest.TestCase):
             "and a new version gets one more attempt): Vendor.One, Vendor.Two",
             "\n".join(result["lines"]),
         )
+        self.assertIn(
+            "To reinstall one again at this version, remove its entry from ",
+            "\n".join(result["lines"]),
+        )
         self.assertEqual(
             result["record"], {"Vendor.One": "1.0", "Vendor.Three": "3.0", "Vendor.Two": "2.0"}
         )
@@ -1666,7 +1670,7 @@ class TestPackageRelink(unittest.TestCase):
         )
         self.assertIn(
             "Re-link   : 1 of them left unlinked by a reinstall at the installed version, "
-            "which -Packages leaves alone until a new version",
+            "which -Packages leaves alone until a new version or until its entry is removed from ",
             text,
         )
 
