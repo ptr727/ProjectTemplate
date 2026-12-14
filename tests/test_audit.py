@@ -548,6 +548,26 @@ class ReleaseTriggerCase(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("its on: carries push", found[0])
 
+    def test_a_pin_model_schedule_gated_on_a_dispatch_is_drift(self) -> None:
+        """The pin push makes every schedule read as publishing, so the gate is judged without it."""
+        on = DISPATCH + SCHEDULE + PIN_PUSH
+        found = trigger_drift(
+            "scheduled-upstream-pin", publisher("scheduled-upstream-pin", on, DISPATCH_GATE)
+        )
+        self.assertEqual(len(found), 1)
+        self.assertIn("carries the github.event_name == 'workflow_dispatch' gate", found[0])
+
+    def test_a_push_must_name_main_alone_and_list_its_paths(self) -> None:
+        for push, wrong in (
+            ("  push:\n    branches: [develop]\n    paths: ['a']\n", "branches other than [main]"),
+            ("  push:\n    paths: ['a']\n", "branches other than [main]"),
+            ("  push:\n    branches: [main]\n    paths: []\n", "no paths: filter"),
+        ):
+            with self.subTest(push=push):
+                found = trigger_drift("bot-push", publisher("bot-push", DISPATCH + push))
+                self.assertEqual(len(found), 1)
+                self.assertIn(wrong, found[0])
+
     def test_the_header_line_names_the_declared_model(self) -> None:
         for named, shown in ((None, "no model"), ("bot-push", "bot-push")):
             with self.subTest(named=named):

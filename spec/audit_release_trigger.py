@@ -1,7 +1,7 @@
 """A publisher's triggers and header line, each read against the registry's releaseTrigger, per WORKFLOW.md "Release Model".
 
-A model is told apart by the `on:` keys its publisher declares and by whether a `push` carries `paths:`.
-Two models share a dispatch and a schedule, and there the publish jobs' dispatch gate decides, since only one of them publishes on that schedule.
+A model is told apart by the `on:` keys its publisher declares, and a `push` must name `main` alone and list its `paths:`.
+A schedule publishes or only retests by the publish jobs' dispatch gate, judged as if no `push` were declared.
 The header is the file's first comment line, which names the model so a reader need not decode the triggers.
 """
 
@@ -10,11 +10,11 @@ import re
 PUBLISHER = ".github/workflows/publish-release.yml"
 HEADER = re.compile(r"# Publishing model: ([a-z-]+)\.")
 
-# Each model's required and forbidden `on:` keys, and whether a schedule it carries publishes, None where that is not judged.
+# Each model's required and forbidden `on:` keys, and whether a schedule it carries publishes, None where it carries none.
 MODELS = {
     "dispatch-only": ({"workflow_dispatch"}, {"push"}, False),
     "scheduled": ({"workflow_dispatch", "schedule"}, {"push"}, True),
-    "scheduled-upstream-pin": ({"workflow_dispatch", "schedule", "push"}, set(), None),
+    "scheduled-upstream-pin": ({"workflow_dispatch", "schedule", "push"}, set(), True),
     "bot-push": ({"workflow_dispatch", "push"}, {"schedule"}, None),
 }
 
@@ -47,11 +47,18 @@ def findings(path, text, model, helpers):
         for event in sorted(forbids & events)
     ]
     push = mapping(mapping(root).get("on")).get("push")
-    if "push" in events and "paths" not in mapping(push):
+    push_filter = plain(push) if push is not None else None
+    push_filter = push_filter if isinstance(push_filter, dict) else {}
+    if "push" in events and push_filter.get("branches") != ["main"]:
+        out.append(("DRIFT", f"{where} its push names branches other than [main]"))
+    if "push" in events and not (
+        isinstance(push_filter.get("paths"), list) and push_filter["paths"]
+    ):
         out.append(("DRIFT", f"{where} its push carries no paths: filter of the shipped inputs"))
-    # A push already reads as forbidden, and it alone makes every schedule read as publishing.
-    scheduled = "schedule" in events and "push" not in events and schedule_publishes is not None
-    if scheduled and schedule_never_publishes(doc) == schedule_publishes:
+    # A push makes every schedule read as publishing, so the gate is read with it set aside.
+    without_push = {"on": {event: None for event in events - {"push"}}, "jobs": doc.get("jobs")}
+    scheduled = "schedule" in events and schedule_publishes is not None
+    if scheduled and schedule_never_publishes(without_push) == schedule_publishes:
         gate = "carries" if schedule_publishes else "lacks"
         out.append(
             (
