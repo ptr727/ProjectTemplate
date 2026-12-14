@@ -18,6 +18,11 @@ DRIFT. The job's own key and tokens then go unreported, because a renamed job ad
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+PENDING_NOTE = (
+    "A hub task the contract names and no job calls yet. The hub's docs/reusable-workflows.md "
+    '"Rollout" stages each adoption, and a renamed job does not clear it.'
+)
+
 
 def _shown(token: str) -> str:
     """A token as a finding prints it, a newline written `\\n` so the finding stays one line."""
@@ -41,9 +46,21 @@ def _marked_view(view: str) -> str:
     return "\n" + "\n".join(marked)
 
 
-def pending_adoption(contract: Mapping[str, Any], calls: Sequence[str]) -> dict[str, str]:
-    """Each contract job mapped to its hub task, where no `uses:` value in `calls` names that task."""
-    called = {uses.split("@")[0].rsplit("/", 1)[-1] for uses in calls}
+def pending_adoption(
+    contract: Mapping[str, Any], calls: Sequence[str], hub: str, is_hub: bool
+) -> dict[str, str]:
+    """Each contract job mapped to its hub task, where no `uses:` value in `calls` reaches it.
+
+    A call reaches the task under `hub`'s workflows, `<owner>/<repo>` matched without regard to
+    case, and in the hub itself under `./`. A carried local copy elsewhere is not the hub task.
+    """
+    roots = [f"{hub}/.github/workflows/".casefold()] + (["./.github/workflows/"] if is_hub else [])
+    called = {
+        uses.split("@")[0][len(root) :]
+        for uses in calls
+        for root in roots
+        if uses.casefold().startswith(root)
+    }
     return {
         job: tok
         for job, toks in contract.get("requireTokensInJob", {}).items()
@@ -57,17 +74,16 @@ def token_findings(
     contract: Mapping[str, Any],
     file_view: str,
     job_views: Mapping[str, str],
-    calls: Sequence[str],
+    pending: Mapping[str, str],
     event_types: Sequence[str] = (),
 ) -> list[tuple[str, str]]:
     """PENDING for each job whose hub task no job calls, DRIFT for each other job or token the code lacks or forbids.
 
     `file_view` is the whole file's code view, and `job_views` each job's own, keyed by job.
-    `calls` holds each job's `uses:` value, and `event_types` the values of each event's `types:`
+    `pending` is pending_adoption's map, and `event_types` the values of each event's `types:`
     list. A job absent from `job_views` is already a requiredJobKeys or PENDING finding, so its
     tokens are not reported.
     """
-    pending = pending_adoption(contract, calls)
     findings: list[tuple[str, str]] = [
         (
             "PENDING",
@@ -119,8 +135,13 @@ def workflow_findings(
     contract: Mapping[str, Any],
     root: Any,
     helpers: tuple[Callable[..., str], Callable[[Any], dict[str, Any]], Callable[[Any], list[Any]]],
+    hub: str,
+    is_hub: bool,
 ) -> list[tuple[str, str]]:
-    """token_findings over a composed workflow, read with spec/audit.py's code_view, _mapping, and _plain_list."""
+    """token_findings over a composed workflow, read with spec/audit.py's code_view, _mapping, and _plain_list.
+
+    `hub` and `is_hub` say which calls reach a hub task, per pending_adoption.
+    """
     code_view, mapping, plain_list = helpers
     jobs = mapping(mapping(root).get("jobs"))
     job_views = {job: f"  {job}:\n{code_view(node, 2)}" for job, node in jobs.items()}
@@ -130,4 +151,5 @@ def workflow_findings(
         for event in mapping(mapping(root).get("on")).values()
         for t in plain_list(mapping(event).get("types"))
     ]
-    return token_findings(path, contract, code_view(root), job_views, calls, event_types)
+    pending = pending_adoption(contract, calls, hub, is_hub)
+    return token_findings(path, contract, code_view(root), job_views, pending, event_types)

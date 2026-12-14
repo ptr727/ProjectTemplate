@@ -894,6 +894,11 @@ def hub_repo_name() -> str:
     return hub_name()[0]
 
 
+def hub_slug(run):
+    """The hub's `<owner>/<repo>`, read under the audited repository's owner."""
+    return f"{run.slug.split('/')[0]}/{hub_repo_name()}"
+
+
 def gh(path, ok404=False) -> Any:
     """GET a REST path via gh, returning parsed JSON, or None on a 404 (when ok404) or an empty response body.
 
@@ -1279,7 +1284,7 @@ def posts_check(text, name, branch):
     return name in {matches[key][1] if key in matches else v for key, v in names.items()}
 
 
-def check_interface(path, contract, text):
+def check_interface(path, contract, text, hub, is_hub):
     """DRIFT or PENDING where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
     root, parsed = _yaml(text, compose=True)
     if not parsed:
@@ -1310,7 +1315,7 @@ def check_interface(path, contract, text):
         off_run = f"interface: {path} job '{key}' is named '{name}' on a run other than pull_request, so a run the pull request did not start can post the required check on its head (WORKFLOW.md D1.5)"
         findings.append(("DRIFT", off_run))
     helpers = (code_view, _mapping, _plain_list)
-    return findings + audit_contract.workflow_findings(path, contract, root, helpers)
+    return findings + audit_contract.workflow_findings(path, contract, root, helpers, hub, is_hub)
 
 
 # The callers whose validate job may declare validate-task.yml's `python-directories` input, per WORKFLOW.md.
@@ -2311,7 +2316,7 @@ def check_dependabot_ecosystems(run):
 
 
 def check_pins_age(run):
-    hub = f"{run.slug.split('/')[0]}/{hub_repo_name()}"
+    hub = hub_slug(run)
     return audit_pins.pin_age_findings(run.entry, hub, run.tree, run.read_text, gh, run.content)
 
 
@@ -2346,7 +2351,8 @@ def check_interface_contract(run, path):
         return []
     if run.content[path] is None:
         return [run.unread("interface", path, "verify its contract")]
-    return check_interface(path, item.get("contract", {}), run.content[path])
+    contract, hub = item.get("contract", {}), hub_slug(run)
+    return check_interface(path, contract, run.content[path], hub, run.hub)
 
 
 def check_interface_python_directories(run, path):
@@ -2718,6 +2724,7 @@ def _selftest_cases():
     """A smoke check of each helper family on constructed fixtures."""
     pr = "name: T\non: pull_request\njobs:\n  check:\n    name: Check job\n    runs-on: ubuntu-latest\n"
     contract = {"requiredJobKeys": ["check"], "requiredCheckName": "Check job"}
+    hub = ("o/h", False)
     publisher = (
         "on:\n  push:\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
         "  cancel-in-progress: false\njobs:\n  validate:\n    uses: o/h/.github/workflows/validate-task.yml@x\n"
@@ -2725,8 +2732,8 @@ def _selftest_cases():
     )
     doc = "# T\n\nTagline [link](https://example.invalid).\n\n## A\n\n```\n## B\n```\n\n## C\n"
     cases = [
-        ("a conformant workflow", len(check_interface("wf", contract, pr)), 0),
-        ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n")), 2),
+        ("a conformant workflow", len(check_interface("wf", contract, pr, *hub)), 0),
+        ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n", *hub)), 2),
         (
             "a pinned concurrency group",
             concurrency_caller_findings(".github/workflows/publish-release.yml", publisher),
@@ -2830,9 +2837,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
             w(f"- {t}")
         w("")
     if pending:
-        w(
-            '## Pending adoption\n\nA hub task the contract names and no job calls yet. The hub\'s docs/reusable-workflows.md "Rollout" stages each adoption, and a renamed job does not clear it.\n'
-        )
+        w(f"## Pending adoption\n\n{audit_contract.PENDING_NOTE}\n")
         out.extend([f"- {t}" for t in pending] + [""])
     if advisory:
         w("## Advisory\n\nNot counted as findings. RESYNC.md says when a resync acts on one.\n")
