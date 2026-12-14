@@ -854,6 +854,7 @@ done"""
 if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
         optional = """MODE=install
 WITH_OPTIONAL=true
+REQUESTED=(dotnet)
 dotnet_sdk_packages() { printf '%s\\n' dotnet-sdk-9.0 dotnet-sdk-10.0; }
 apt_installed_version() { [[ $1 != dotnet-sdk-10.0 ]] || printf '10.0.100-1'; }
 if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
@@ -889,6 +890,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         selected = self.selection("")
         self.assertNotIn("powershell", selected)
         self.assertNotIn("op", selected)
+        self.assertNotIn("mc", selected)
         self.assertIn("gh", selected)
         self.assertIn("dotnet", selected)
 
@@ -896,6 +898,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         selected = self.selection("WITH_OPTIONAL=true")
         self.assertIn("powershell", selected)
         self.assertIn("op", selected)
+        self.assertIn("mc", selected)
 
     def test_naming_an_optional_tool_selects_it_without_the_flag(self) -> None:
         self.assertEqual(self.selection("REQUESTED=(op)"), ["op"])
@@ -904,7 +907,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         result = self.run_bash("list_tools")
         self.assertEqual(result.returncode, 0, result.stderr)
         marked = [line.split()[0] for line in result.stdout.splitlines() if "(optional)" in line]
-        self.assertEqual(marked, ["powershell", "op"])
+        self.assertEqual(marked, ["powershell", "op", "mc"])
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
@@ -1353,9 +1356,11 @@ class TestLinuxDotnetSets(LinuxFunctionsCase):
         optional: bool = False,
         apt_install: str = 'echo "INSTALL $*"',
         source: str = "distro",
+        requested: str = "dotnet",
     ) -> subprocess.CompletedProcess[str]:
         """Run `dotnet_install` with `feed` as the packages apt sees and `apt_install` as its body.
 
+        `requested` is the tools the command line named, which the optional set needs dotnet among.
         It runs inside an `if`, as apply_tool runs it, where set -e is off.
         So the run's exit status is the function's own return, not an errexit stop at a failed call.
         """
@@ -1366,6 +1371,7 @@ dotnet_source() {{ printf '%s' "{source}"; }}
 apt_install() {{ {apt_install}; }}
 dotnet_sdk_packages() {{ printf '%s\\n' {" ".join(feed)}; }}
 WITH_OPTIONAL={"true" if optional else "false"}
+REQUESTED=({requested})
 DISTRO_ID=debian
 DISTRO_VERSION=13
 if dotnet_install; then exit 0; else exit "$?"; fi
@@ -1417,6 +1423,7 @@ apt_install() {{ [[ " $* " != *" {self.older} "* ]] || return 1; INSTALLED="$INS
 apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
 dotnet_sdk_packages() {{ printf '%s\\n' {self.older} {self.fleet} {self.newer}; }}
 WITH_OPTIONAL=true
+REQUESTED=(dotnet)
 DISTRO_ID=debian
 DISTRO_VERSION=13
 CHANGED=()
@@ -1447,6 +1454,16 @@ printf '%s\\n' "${{CHANGED[@]}}"
             result.stdout.splitlines(),
             [f"INSTALL {self.fleet} {self.newer}", f"INSTALL {self.older}"],
         )
+
+    def test_optional_without_dotnet_named_installs_only_the_default_lines(self) -> None:
+        """--optional alone selects every optional tool, and the older lines also need dotnet named."""
+        for requested in ("", "python"):
+            with self.subTest(requested=requested):
+                result = self.install(
+                    [self.older, self.fleet, self.newer], optional=True, requested=requested
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [f"INSTALL {self.fleet} {self.newer}"])
 
     def test_a_failed_default_install_fails_the_tool(self) -> None:
         """apply_tool runs the install with set -e off, so the status has to be the function's own."""
@@ -2159,6 +2176,7 @@ foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 $WITH_OPTIONAL = $true
+$WANT_TOOLS = @('dotnet')
 $tool = @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet'; Optional = @() }
 $results = [ordered]@{}
 foreach ($case in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json).PSObject.Properties) {
@@ -3072,6 +3090,63 @@ $MODE = $case.mode
 $code = Invoke-Apply
 Write-Host "EXIT $code"
 """
+
+
+def dotnet_apply_harness(optional: bool, want: list[str]) -> str:
+    """`HELD_BACK_HARNESS` applying an outdated dotnet whose optional set is one older major."""
+    names = ", ".join(f"'{name}'" for name in want)
+    harness = HELD_BACK_HARNESS
+    for old, new in (
+        (
+            "@{ Name = $Name; Package = 'Example.Cli'; Probe = 'example'; Optional = @() }",
+            (
+                "@{ Name = $Name; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet';"
+                " Optional = @('Microsoft.DotNet.SDK.9') }"
+            ),
+        ),
+        (
+            "@{ Package = 'Example.Cli'; Installed",
+            "@{ Package = 'Microsoft.DotNet.SDK.10'; Installed",
+        ),
+        ("$SELECTED = @('example')", "$SELECTED = @('dotnet')"),
+        (
+            "$WITH_OPTIONAL = $false",
+            f"$WITH_OPTIONAL = ${'true' if optional else 'false'}\n$WANT_TOOLS = @({names})",
+        ),
+    ):
+        if harness.count(old) != 1:
+            raise AssertionError(f"HELD_BACK_HARNESS no longer holds {old!r} once")
+        harness = harness.replace(old, new)
+    return harness
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
+)
+class TestWindowsDotnetOptionalSet(unittest.TestCase):
+    """The older dotnet majors join an apply only under -Optional with dotnet named, as on Linux."""
+
+    def winget_calls(self, optional: bool, want: list[str]) -> list[str]:
+        result = run_pwsh_harness(
+            dotnet_apply_harness(optional, want), {"mode": "upgrade", "holders": []}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [
+            line for line in result.stdout.splitlines() if line.startswith(("INSTALL", "UPGRADE"))
+        ]
+
+    def test_optional_with_dotnet_named_installs_the_older_major(self) -> None:
+        self.assertEqual(
+            self.winget_calls(True, ["dotnet"]),
+            ["UPGRADE Microsoft.DotNet.SDK.10", "INSTALL Microsoft.DotNet.SDK.9"],
+        )
+
+    def test_optional_alone_or_dotnet_named_alone_leaves_the_older_major_out(self) -> None:
+        for optional, want in ((True, []), (True, ["jq"]), (False, ["dotnet"])):
+            with self.subTest(optional=optional, want=want):
+                self.assertEqual(
+                    self.winget_calls(optional, want), ["UPGRADE Microsoft.DotNet.SDK.10"]
+                )
 
 
 @unittest.skipUnless(

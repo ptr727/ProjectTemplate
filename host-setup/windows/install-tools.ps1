@@ -130,7 +130,8 @@ Options:
   -j, -Json         Write the report as JSON rather than a table, for a program to read
   -n, -DryRun       Print the commands instead of running them
   -y, -Yes          Do not prompt before changing the host
-  -o, -Optional     Include the optional tools and the optional package sets, where a tool has one
+  -o, -Optional     Include the optional tools and the optional package sets, where a tool has one,
+                    the older dotnet majors only where dotnet is also named
       -Scope        Name a scope, either user or machine, for the copy to act on
       -Repo PATH    Include winget packages declared by PATH\host-tools.json
 
@@ -928,7 +929,7 @@ function Add-ToolNote {
     if ($State.Status -eq 'self-updating') {
         note $Tool.Name 'updates itself, so the version winget reports is the one it was installed at rather than the one it runs'
     }
-    if ($Tool.Name -eq 'dotnet' -and -not $script:WITH_OPTIONAL) {
+    if ($Tool.Name -eq 'dotnet' -and -not ($script:WITH_OPTIONAL -and $script:WANT_TOOLS -contains 'dotnet')) {
         note 'dotnet' "optional set not selected: $($Tool.Optional -join ', ')"
     }
     if ($Tool.Name -eq 'dotnet') {
@@ -1819,7 +1820,7 @@ function Invoke-ToolApply {
     }
 
     $packages = @($target)
-    if ($script:WITH_OPTIONAL) { $packages += $record.Optional }
+    if ($script:WITH_OPTIONAL -and ($record.Name -ne 'dotnet' -or $script:WANT_TOOLS -contains 'dotnet')) { $packages += $record.Optional }
 
     foreach ($package in $packages) {
         $started = Get-Date

@@ -42,7 +42,7 @@ Each script is LF with a shebang, and its executable bit is tracked in git. A fr
 
 The Windows registry has one source because `winget` tracks upstream. Here the distro package trails upstream on `gh`, on `node`, and on `uv`, so a tool comes from whichever source keeps up:
 
-- **The distro**, for `git`, `python`, and Ripgrep, where apt's own package is current enough.
+- **The distro**, for `git`, `python`, Ripgrep, and `mc`, where apt's own package is current enough.
 - **An upstream apt repository**, for `gh`, `node`, `docker`, `powershell`, and `op`, and for `dotnet` as a fallback, where upstream publishes one.
 - **A released binary into `/usr/local/bin`**, for `jq`, `uv`, and `git-restore-mtime`, where upstream publishes no repository.
 
@@ -76,9 +76,11 @@ An install or upgrade collects a tool whose install fails and carries on, so one
 
 **Installing `node` displaces distro packages.** The upstream package carries `npm` itself and conflicts with the distro's `npm` and `nodejs-doc`. The script asks apt what it would remove and puts that list in front of the operator first. Asking apt beats naming the conflicts here, because the conflict set belongs to the upstream package and changes without notice. The major line installed is whatever upstream currently marks LTS, read from its release index at run time.
 
-**For `dotnet`, the distro feed is the default and Microsoft's feed is the fallback.** The fallback is added only where the distro carries no SDK at all, because mixing the two feeds is what breaks a host. Microsoft's feed carries amd64 only, so any other architecture without a distro SDK is a named skip. The default set is the fleet's SDK line and the newest line the feed carries, one package where the two are the same. The fleet's line is the default the hub's `global.json` baseline selects, and a repository may select another. A host holding only a newer line builds no repository on the default. The script names that line in `DOTNET_FLEET_LINE` rather than reading it from the hub's `catalog/snippets/configs/global.json` baseline, so it still runs fetched on its own. `tests/test_install_tools.py` fails while the two differ, so a move of that baseline edits both, and the Windows installer's major with them. A feed carrying no package for the fleet's line still gets the newest line, and the run carries on so a stand-up completes. A warning and the report both name the missing line. `--optional` adds every other line, for a host that builds against more than one. During a major move, that is where the old line comes from for a repository not yet moved.
+**For `dotnet`, the distro feed is the default and Microsoft's feed is the fallback.** The fallback is added only where the distro carries no SDK at all, because mixing the two feeds is what breaks a host. Microsoft's feed carries amd64 only, so any other architecture without a distro SDK is a named skip. The default set is the fleet's SDK line and the newest line the feed carries, one package where the two are the same. The fleet's line is the default the hub's `global.json` baseline selects, and a repository may select another. A host holding only a newer line builds no repository on the default. The script names that line in `DOTNET_FLEET_LINE` rather than reading it from the hub's `catalog/snippets/configs/global.json` baseline, so it still runs fetched on its own. `tests/test_install_tools.py` fails while the two differ, so a move of that baseline edits both, and the Windows installer's major with them. A feed carrying no package for the fleet's line still gets the newest line, and the run carries on so a stand-up completes. A warning and the report both name the missing line. `--optional` with `dotnet` named, as `install-tools.sh --install --optional dotnet`, adds every other line, for a host that builds against more than one. During a major move, that is where the old line comes from for a repository not yet moved. `--optional` alone, which a `--dev` stand-up passes, leaves those lines out, since a development host builds against the default set.
 
 **`powershell` is optional and comes from Microsoft's feed, the same one `dotnet` falls back to.** The distro never carries a package, so there is no distro version to prefer and no mixing concern to weigh. It joins the default selection only under `--optional`, and naming it on the command line selects it either way. Like `dotnet`, the feed carries amd64 only, so any other architecture is a named skip. It is not part of the fleet contract, which is why it stays optional. A repository that needs `pwsh` opts in rather than every host carrying it.
+
+**`mc` is optional and comes from the distro.** Midnight Commander is a console file manager a development host is commonly used with. It joins the default selection only under `--optional`, which a `--dev` stand-up passes, and `upgrade-host.sh --packages` keeps it current like any other apt package. No repository procedure needs it, so [`spec/host-tools.json`][host-tools-spec] does not declare it.
 
 **`op` is optional too and comes from 1Password's own apt repository, as the `1password-cli` package.** No distro carries it, so `unmanaged` here means a package installed without `1password.sources` behind it, through the vendor's one-line `1password.list` or by hand. It joins the default selection only under `--optional`, the same as `powershell`. The repository carries `amd64`, `arm64`, and `armhf` builds, and any other architecture is a named skip that leaves an existing copy alone. The vendor's optional debsig policy step is not taken, since the signed repository is the trust path. 1Password's manual install puts the binary in `/usr/local/bin`, where it would shadow the package's `/usr/bin/op`. So an install that adds the package removes that copy after a prompt, and so does an upgrade. A failed install therefore leaves the working copy. An install beside a package already there leaves it, as it leaves `jq`, rather than downgrade what `PATH` resolves to. An unowned `op` anywhere else can be a wrapper or a version manager's shim, so it is reported and left in place.
 
@@ -160,7 +162,7 @@ Neither this tooling nor its Windows sibling installs `markdownlint`, `cspell`, 
 
 ## Differences From the Windows Tooling
 
-The comparison is tabulated once, in the [Windows README][windows-readme], so the two columns cannot drift apart. The short version: this side needs three kinds of source where `winget` needs one, and carries the release upgrade Windows Update owns over there. It elevates per command through `sudo` where `winget` raises UAC per installer. It also manages `git-restore-mtime`, which the spec declares not applicable on Windows.
+The comparison is tabulated once, in the [Windows README][windows-readme], so the two columns cannot drift apart. The short version: this side needs three kinds of source where `winget` needs one, and carries the release upgrade Windows Update owns over there. It elevates per command through `sudo` where `winget` raises UAC per installer. It also manages `git-restore-mtime`, which the spec declares not applicable on Windows, and the optional `mc`, which has no Windows peer.
 
 ## Verification
 
@@ -200,6 +202,7 @@ CI checks the scripts with `shellcheck` and `shfmt`. It runs both over every `.s
 [global-rules]: ../agent-safety/global_rules.py
 [host-setup]: ../../docs/host-setup.md
 [host-setup-readme]: ../README.md
+[host-tools-spec]: ../../spec/host-tools.json
 [install-agents]: ./install-agents.sh
 [install-global-rules]: ./install-global-rules.sh
 [install-safety-kit]: ./install-safety-kit.sh

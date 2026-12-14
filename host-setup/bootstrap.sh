@@ -59,7 +59,8 @@ Actions, name one, default --report on a terminal is the menu:
   -r, --report      Report what each tool would do, change nothing
       --host        Share the sudo cache, upgrade packages, install the tools, configure git and
                     GitHub, set up the coding agents as --agent-setup does
-      --dev         As --host, and add the tools a development machine needs
+      --dev         As --host, and add the optional host tools, the older .NET SDK lines aside,
+                    and the claude, herdr, and cswap coding-agent tools where they are missing
       --upgrade     Upgrade the packages of the current release, and this user's coding-agent
                     tools that are already installed
       --agents LIST Install the named coding-agent tools for this user only, LIST being names
@@ -393,7 +394,11 @@ stand_up() {
         restore_secrets
     fi
     run_tool setup-github.sh --configure
-    agent_setup
+    if [[ $profile == "dev" ]]; then
+        agent_setup claude herdr cswap
+    else
+        agent_setup
+    fi
 }
 
 # The installer registers the directory it runs from, so the kept tree has to hold its name before it runs.
@@ -406,7 +411,6 @@ install_skills() {
 # Everything this host installs for coding agents, in one action.
 # The tools come first, so the steps after them find the CLIs they act on current.
 # The skills come before the kit and the rules, because the kept tree has to hold its name before the skills installer registers it.
-# Only the agent tools already installed are touched, so this never adds one.
 # The kit and the rules each skip an agent that is not installed.
 # The whole action is therefore safe on a host with any of them.
 # The commit is handed to the kit because a fetched tree has no .git to answer for it.
@@ -414,19 +418,33 @@ agent_setup() {
     local tools_failed=false rc=0
     if agents_user; then
         run_tool install-agents.sh --upgrade || rc=$?
-        if ((rc == 3)); then
+        if agent_tools_failed "$rc"; then
             tools_failed=true
-        elif ((rc != 0)); then
-            exit "$rc"
+        fi
+        if (($# > 0)); then
+            rc=0
+            run_tool install-agents.sh --install "$@" || rc=$?
+            if agent_tools_failed "$rc"; then
+                tools_failed=true
+            fi
+            # The skills step registers the Claude Code marketplace only where claude answers on PATH.
+            # A login PATH carries ~/.local/bin only where it existed at login, and the claude installer may have just created it.
+            [[ ! -d $HOME/.local/bin || ":$PATH:" == *":$HOME/.local/bin:"* ]] || PATH="$PATH:$HOME/.local/bin"
         fi
     fi
     install_skills
     AGENT_SAFETY_SOURCE_COMMIT="$RESOLVED" run_tool install-safety-kit.sh
     run_tool install-global-rules.sh
     if [[ $tools_failed == true ]]; then
-        info "Not current: agent tools (an upgrade failed, see above)"
+        info "Not current: agent tools (an upgrade or install failed, see above)"
         die "The agent tools step failed, and the steps after it still ran"
     fi
+}
+
+agent_tools_failed() {
+    (($1 != 3)) || return 0
+    (($1 == 0)) || exit "$1"
+    return 1
 }
 
 # The read-only counterpart of agent_setup, one report per step in the same order.

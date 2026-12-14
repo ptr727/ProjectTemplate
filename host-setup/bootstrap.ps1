@@ -129,7 +129,8 @@ Actions, name one, default -Report:
   -r, -Report       Report what each tool would do, change nothing
       -Host         Upgrade packages, install the tools, configure git and GitHub, set up the coding
                     agents as -AgentSetup does
-      -Dev          As -Host, and add the tools a development machine needs
+      -Dev          As -Host, and add the optional host tools, the older dotnet majors aside,
+                    and the claude, herdr, and cswap coding-agent tools where they are missing
       -Upgrade      Upgrade the packages winget manages, and this user's coding-agent tools
                     that are already installed
       -Agents LIST  Install the named coding-agent tools for this user only, LIST being names
@@ -636,7 +637,11 @@ function Invoke-StandUp {
         Invoke-SecretRestore
     }
     Invoke-Tool -Tool 'setup-github.ps1' -Arguments '-Configure'
-    Invoke-AgentSetup
+    if ($Kind -eq 'dev') {
+        Invoke-AgentSetup -Install 'claude', 'herdr', 'cswap'
+    } else {
+        Invoke-AgentSetup
+    }
 }
 
 # The installer registers the directory it runs from, so the kept tree has to hold its name before it runs.
@@ -649,24 +654,35 @@ function Invoke-SkillsInstall {
 # Everything this host installs for coding agents, in one action.
 # The tools come first, so the steps after them find the CLIs they act on current.
 # The skills come before the kit and the rules, because the kept tree has to hold its name before the skills installer registers it.
-# Only the agent tools already installed are touched, so this never adds one.
 # The kit and the rules each skip an agent that is not installed.
 # The whole action is therefore safe on a host with any of them.
 function Invoke-AgentSetup {
+    param([string[]]$Install = @())
     $toolsFailed = $false
     if (Test-AgentsUser) {
-        Invoke-Tool -Tool 'install-agents.ps1' -ToleratesFailure -Arguments '-Upgrade'
-        if ($LASTEXITCODE -eq 3) {
-            $toolsFailed = $true
-        } elseif ($LASTEXITCODE -ne 0) {
-            die "install-agents.ps1 exited $LASTEXITCODE"
+        $runs = @(, @('-Upgrade'))
+        if ($Install.Count -gt 0) { $runs += , (@('-Install') + $Install) }
+        foreach ($arguments in $runs) {
+            Invoke-Tool -Tool 'install-agents.ps1' -ToleratesFailure -Arguments $arguments
+            if ($LASTEXITCODE -eq 3) {
+                $toolsFailed = $true
+            } elseif ($LASTEXITCODE -ne 0) {
+                die "install-agents.ps1 exited $LASTEXITCODE"
+            }
+        }
+        # The skills step registers the Claude Code marketplace only where claude answers on PATH.
+        # This session's PATH lacks ~\.local\bin where the claude installer has just created it.
+        $localBin = Join-Path (Join-Path $HOME '.local') 'bin'
+        $separator = [IO.Path]::PathSeparator
+        if ($Install.Count -gt 0 -and (Test-Path -LiteralPath $localBin -PathType Container) -and (@($env:PATH -split [regex]::Escape($separator)) -notcontains $localBin)) {
+            $env:PATH = "$env:PATH$separator$localBin"
         }
     }
     Invoke-SkillsInstall
     Invoke-Tool -Tool 'install-safety-kit.ps1'
     Invoke-Tool -Tool 'install-global-rules.ps1'
     if ($toolsFailed) {
-        info 'Not current: agent tools (an upgrade failed, see above)'
+        info 'Not current: agent tools (an upgrade or install failed, see above)'
         die 'The agent tools step failed, and the steps after it still ran'
     }
 }

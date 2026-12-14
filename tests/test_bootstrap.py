@@ -39,6 +39,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO, cast
+from unittest import mock
 
 from host_capability import bash_or_skip, requires_unprivileged_root
 
@@ -757,6 +758,63 @@ class TestDirectoryLockOrder(unittest.TestCase):
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
         main = text[text.index("\nfunction main {") :]
         self.assertLess(main.index("\n    Lock-Directory\n"), main.index("\n    try {\n"))
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux loader's own functions")
+class TestAgentSetupPath(unittest.TestCase):
+    """An agent install puts the directory the claude installer writes to on the PATH the skills step reads.
+
+    The skills installer registers the Claude Code marketplace only where claude answers on PATH.
+    A login PATH carries ~/.local/bin only where it existed at login.
+    """
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.functions = self.dir / "functions.sh"
+        self.functions.write_text(bootstrap_functions(), encoding="utf-8")
+        self.home = self.dir / "home"
+        self.home.mkdir()
+
+    def skills_path(self, call: str, path: str = "/usr/bin:/bin") -> list[str]:
+        """The PATH the skills step runs with after `call`, where the agent install creates ~/.local/bin."""
+        script = f"""source "{self.functions}"
+HOME="{self.home}"
+PATH="{path}"
+agents_user() {{ return 0; }}
+install_skills() {{ run_tool install-skills.sh; }}
+run_tool() {{
+    [[ "$1 ${{2:-}}" != "install-agents.sh --install" ]] || /bin/mkdir -p "$HOME/.local/bin"
+    [[ $1 != install-skills.sh ]] || printf '%s\\n' "$PATH"
+}}
+{call}
+"""
+        result = subprocess.run(
+            [bash_or_skip(), "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip().split(":")
+
+    def test_an_agent_install_appends_the_directory_it_created(self) -> None:
+        local_bin = str(self.home / ".local" / "bin")
+        self.assertEqual(
+            self.skills_path("agent_setup claude herdr cswap"), ["/usr/bin", "/bin", local_bin]
+        )
+
+    def test_a_directory_already_on_the_path_is_not_added_again(self) -> None:
+        local_bin = str(self.home / ".local" / "bin")
+        path = f"{local_bin}:/usr/bin:/bin"
+        self.assertEqual(
+            self.skills_path("agent_setup claude", path=path), [local_bin, "/usr/bin", "/bin"]
+        )
+
+    def test_an_upgrade_alone_leaves_the_path_as_it_was(self) -> None:
+        (self.home / ".local" / "bin").mkdir(parents=True)
+        self.assertEqual(self.skills_path("agent_setup"), ["/usr/bin", "/bin"])
 
 
 def hold_flock(path: Path) -> TextIO:
@@ -1620,6 +1678,8 @@ def stand_up_steps() -> tuple[str, ...]:
 
 UPGRADE_STEPS = ("upgrade-host.sh --packages", "install-agents.sh --upgrade")
 
+DEV_AGENTS_STEP = "install-agents.sh --install claude herdr cswap"
+
 # The restore the --secrets option adds, two tools whose full argument lists the secrets cases read.
 SECRETS_INSTALL_STEP = "install-tools.sh --install op python"
 # A --host stand-up has the interpreter already, so it adds only op before the restore.
@@ -1931,7 +1991,9 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
         result = self.run_main("install-agents.sh --upgrade", action="--agent-setup", fail_code="3")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.agents_steps(), list(AGENT_SETUP_STEPS), result.stderr)
-        self.assertIn("Not current: agent tools (an upgrade failed, see above)", result.stdout)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
         self.assertIn("The agent tools step failed", result.stderr)
 
     @unittest.skipIf(
@@ -1942,6 +2004,57 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(self.agents_steps(), ["install-agents.sh --upgrade"], result.stderr)
         self.assertNotIn("Not current", result.stdout)
+
+    def dev_stand_up_steps(self) -> list[str]:
+        """The --dev stand-up steps, which install the development agent tools after upgrading the installed ones."""
+        expected = list(STAND_UP_STEPS)
+        at = expected.index("install-agents.sh --upgrade") + 1
+        expected[at:at] = [DEV_AGENTS_STEP]
+        return expected
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_installs_the_development_agent_tools_before_the_skills_step(
+        self,
+    ) -> None:
+        result = self.run_main(action="--dev")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+
+    def test_a_host_stand_up_installs_no_agent_tool(self) -> None:
+        result = self.run_main(action="--host")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(DEV_AGENTS_STEP, self.agents_steps())
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_whose_agent_install_fails_runs_every_later_step_and_still_fails(
+        self,
+    ) -> None:
+        result = self.run_main(DEV_AGENTS_STEP, action="--dev", fail_code="3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_installs_the_agent_tools_after_a_failed_upgrade(self) -> None:
+        result = self.run_main("install-agents.sh --upgrade", action="--dev", fail_code="3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_whose_agent_install_refuses_stops_there(self) -> None:
+        result = self.run_main(DEV_AGENTS_STEP, action="--dev")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(self.agents_steps()[-1], DEV_AGENTS_STEP, result.stderr)
 
     @unittest.skipIf(
         hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
@@ -2366,6 +2479,8 @@ exit 0
 
 POWERSHELL_UPGRADE_STEPS = ("upgrade-host.ps1 -Packages", "install-agents.ps1 -Upgrade")
 
+POWERSHELL_DEV_AGENTS_STEP = "install-agents.ps1 -Install claude herdr cswap"
+
 POWERSHELL_AGENT_SETUP_STEPS = (
     "install-agents.ps1 -Upgrade",
     "install-skills.ps1",
@@ -2541,7 +2656,9 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.steps(), list(POWERSHELL_AGENT_SETUP_STEPS), result.stdout)
-        self.assertIn("Not current: agent tools (an upgrade failed, see above)", result.stdout)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
         self.assertIn("The agent tools step failed", result.stderr)
 
     def test_an_agent_setup_whose_tools_step_refuses_stops_there(self) -> None:
@@ -2553,6 +2670,82 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         self.assertEqual(self.steps(), ["install-agents.ps1 -Upgrade"], result.stdout)
         self.assertIn("install-agents.ps1 exited 7", result.stderr)
         self.assertNotIn("Not current", result.stdout)
+
+    def test_a_dev_stand_up_installs_the_development_agent_tools_before_the_skills_step(
+        self,
+    ) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-StandUp -Kind 'dev'"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        steps = self.steps()
+        self.assertEqual(
+            steps[steps.index("install-agents.ps1 -Upgrade") :],
+            [
+                "install-agents.ps1 -Upgrade",
+                POWERSHELL_DEV_AGENTS_STEP,
+                *POWERSHELL_AGENT_SETUP_STEPS[1:],
+            ],
+            result.stdout,
+        )
+
+    def test_a_host_stand_up_installs_no_agent_tool(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-StandUp -Kind 'host'"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(POWERSHELL_DEV_AGENTS_STEP, self.steps())
+
+    def test_an_agent_install_that_fails_runs_every_later_step_and_still_fails(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-AgentSetup -Install 'claude', 'herdr', 'cswap'",
+            fail_step=POWERSHELL_DEV_AGENTS_STEP,
+            fail_code="3",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.steps(),
+            [
+                "install-agents.ps1 -Upgrade",
+                POWERSHELL_DEV_AGENTS_STEP,
+                *POWERSHELL_AGENT_SETUP_STEPS[1:],
+            ],
+            result.stdout,
+        )
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
+
+    def test_an_agent_install_that_refuses_stops_there(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-AgentSetup -Install 'claude', 'herdr', 'cswap'",
+            fail_step=POWERSHELL_DEV_AGENTS_STEP,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.steps(), ["install-agents.ps1 -Upgrade", POWERSHELL_DEV_AGENTS_STEP], result.stdout
+        )
+        self.assertIn("install-agents.ps1 exited 7", result.stderr)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "redirects $HOME through the HOME variable, which pwsh reads only off Windows",
+    )
+    def test_an_agent_install_puts_the_claude_directory_on_the_path_the_skills_step_reads(
+        self,
+    ) -> None:
+        home = self.work / "home"
+        local_bin = home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        cases = {"install": "Invoke-AgentSetup -Install 'claude'", "none": "Invoke-AgentSetup"}
+        for name, call in cases.items():
+            with self.subTest(case=name), mock.patch.dict(os.environ, {"HOME": str(home)}):
+                result = self.run_handoff(
+                    f'$script:FROM_TREE = $env:FIXTURE_TREE\n{call}\nlog "PATH=$env:PATH"'
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                path = result.stdout.splitlines()[-1].removeprefix("PATH=").split(os.pathsep)
+                self.assertEqual(path.count(str(local_bin)), 1 if name == "install" else 0, path)
 
     def resolve_mode(self, given: str, from_tree: str) -> subprocess.CompletedProcess[str]:
         """Runs the loader's own Resolve-Mode with `given` the only action set and `from_tree` the -FromTree value."""
