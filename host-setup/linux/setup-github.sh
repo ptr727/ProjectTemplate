@@ -6,13 +6,11 @@
 # The public key is registered twice, once as an authentication key and once as a signing key.
 # Both are gates rather than suggestions.
 # Where gh is already logged in with the admin:public_key and admin:ssh_signing_key scopes, the script registers each through gh ssh-key add.
-# That also needs GitHub to show the managed key as belonging to gh's account, or as unknown to it.
 # Where the host already has an ssh identity GitHub accepts, that identity must answer as gh's account too.
+# GitHub refuses an authentication key in use on another account, and the signing add follows only an authentication add that took.
 # Logging gh in stays interactive and is never run from here.
 # Where gh cannot register the key, the script stops at each registration and prints the key to paste and where to paste it.
-# That covers no gh login, a login missing the scopes, and a key that belongs to another account.
-# It also covers a host identity answering as another account, and a key probe that could not tell.
-# A probe that could not tell includes a host that reaches GitHub only through its ssh config.
+# That covers no gh login, a login missing the scopes, and a host identity answering as another account.
 # The script checks afterwards that the registration took.
 # It reads gh's own key lists where gh listed or added the signing key this run and the host also answers as gh's account.
 # It reads the keys GitHub publishes for the account otherwise.
@@ -51,8 +49,6 @@ DRY_RUN=false
 ASSUME_YES=false
 GITHUB_USER=""
 MANAGED_KEY_AUTHENTICATES=false
-MANAGED_USER=""
-MANAGED_DENIED=false
 GH_SIGNING_LISTED=false
 GH_AUTH_LISTED=false
 GH_ACCOUNT=""
@@ -147,15 +143,15 @@ own identity rather than being quietly rewritten.
 The same key is registered twice, once as an authentication key and once as a signing key:
 authentication reaches private repositories, signing is what marks a commit verified. Where gh is
 already logged in with the admin:public_key and admin:ssh_signing_key scopes, --configure registers
-whichever is missing through gh ssh-key add, provided GitHub shows the key as gh's account's or as
-unknown to it, and any ssh identity the host already has answers as gh's account too. Logging gh
-in is never run for you, and
+whichever is missing through gh ssh-key add, provided any ssh identity the host already has
+answers as gh's account too. GitHub refuses an authentication key already in use on another
+account, and the signing key is added only after the authentication key took. Logging gh in is
+never run for you, and
 gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key adds the scopes. Where gh
 cannot register the key, --configure stops at each registration and prints what to paste. That
-covers no login, missing scopes, a key on another account, a host identity answering as an
-account other than gh's, whose warning names both, and a key probe that could not tell, such as
-a host reaching GitHub only through its ssh config. Each registration is checked, so a run
-says whether it took rather than assuming it.
+covers no login, missing scopes, and a host identity answering as an account other than gh's,
+whose warning names both. Each registration is checked, so a run says whether it took rather
+than assuming it.
 
 Exit status 64 means an argument was refused, so nothing was changed. No other failure exits 64.
 EOF
@@ -328,6 +324,8 @@ greeting_user() {
     printf '%s' "$1" | sed -n 's/^Hi \([^!]*\)!.*/\1/p'
 }
 
+deploy_key_greeting() { [[ $1 == */* ]]; }
+
 # The same question asked of the managed key alone.
 # The ssh client offers the default identity files and an agent's keys besides whatever is named.
 # So a host carrying another account's key authenticates as that account, and every check below would then be asking about the wrong one.
@@ -336,43 +334,9 @@ greeting_user() {
 # That isolation is also why this is a second probe rather than a replacement.
 # A host reaching GitHub through a proxy or over port 443 needs the config this probe discards.
 # So a failure here means the managed key did not answer, rather than that the host cannot reach GitHub.
-#
-managed_greeting() {
-    [[ -f $KEY ]] || return 1
-    ssh_probe "$@" -F /dev/null -o IdentitiesOnly=yes -i "$KEY" -T git@github.com 2>&1 || true
-}
-
 github_auth_user_managed() {
-    local greeting
-    greeting=$(managed_greeting) || return 1
-    greeting_user "$greeting"
-}
-
-# The same probe as evidence for the gh registration gate, which never prompts and shows what ssh did.
-# MANAGED_DENIED is positive evidence that the key is registered as an authentication key nowhere.
-# It needs three things in ssh's verbose output.
-#   - The offer of this key's own fingerprint.
-#   - No "Server accepts key" after it, since ssh sends the public half first and loads the private half only after that line.
-#   - GitHub's refusal.
-# A registered key whose private half then fails to load prints the same offer and refusal, so the accept line is what tells them apart.
-# Any other empty answer says nothing about the key.
-# This is a separate run from the one resolve_github_user makes, which may prompt for a passphrase and so answers where this one cannot.
-probe_managed_key() {
-    MANAGED_USER=""
-    MANAGED_DENIED=false
-    [[ -f $KEY ]] || return 0
-
-    local greeting fingerprint
-    greeting=$(managed_greeting -v -o BatchMode=yes)
-    MANAGED_USER=$(greeting_user "$greeting")
-    [[ -f $KEY.pub ]] || return 0
-    fingerprint=$(ssh-keygen -lf "$KEY.pub" | awk '{ print $2 }') || return 0
-    [[ -n $fingerprint ]] || return 0
-    [[ $greeting == *"Server accepts key"* ]] && return 0
-    if [[ $greeting == *"Permission denied (publickey)"* ]] &&
-        awk -v fp="$fingerprint" '/Offering public key:/ && index($0, fp) { found = 1 } END { exit !found }' <<<"$greeting"; then
-        MANAGED_DENIED=true
-    fi
+    [[ -f $KEY ]] || return 1
+    greeting_user "$(ssh_probe -F /dev/null -o IdentitiesOnly=yes -i "$KEY" -T git@github.com 2>&1 || true)"
 }
 
 # Prefer the account the managed key belongs to, since that is the one the registration checks are about.
@@ -397,6 +361,9 @@ resolve_github_user() {
     return 0
 }
 
+# A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
+published_list_applies() { [[ -f $KEY.pub ]] && ! deploy_key_greeting "$GITHUB_USER"; }
+
 # GitHub publishes both key lists for an account.
 # So a registration can be checked from the host without a token and without the browser that made it.
 # Each fetch is captured before it is searched rather than piped into the search.
@@ -407,6 +374,7 @@ resolve_github_user() {
 # A momentary failure to reach GitHub reported as "not registered" sends the reader to register a key that is already there.
 github_auth_key_registered() {
     local body keys
+    published_list_applies || return 1
     body=$(key_body) || return 2
     keys=$(fetch "https://github.com/$GITHUB_USER.keys") || return 2
     grep -qxF "$body" <<<"$keys"
@@ -414,6 +382,7 @@ github_auth_key_registered() {
 
 github_signing_key_registered() {
     local body payload matches keys rc=0
+    published_list_applies || return 1
     body=$(key_body) || return 2
     payload=$(fetch "https://api.github.com/users/$GITHUB_USER/ssh_signing_keys") || return 2
 
@@ -536,30 +505,9 @@ register_through_gh() {
 }
 
 # Whether gh may register the key for its account, warning with the reason and returning 1 where it may not.
-# A key already authenticating as another account belongs there.
-# GitHub would refuse the authentication add as well, and the signing add follows only an authentication add that succeeded.
-# This part stays anyway, so the guard is one this script reads rather than a refusal whose wording it cannot check.
-# It also names the account the key belongs to before any write is tried.
-# A probe that could not tell is not a pass, since a denial without an offer of this key says nothing about it.
-# Three things pass that part.
-#   - gh's own list showing the key as an authentication key.
-#   - The key's own account naming gh's.
-#   - Ssh offering the key and GitHub refusing it.
-# GitHub holds an authentication key on one account only, which is why gh's list showing one is proof of whose it is.
+# A key on another account needs no check here, since GitHub refuses the authentication add and the signing add follows only one that took.
 gh_registration_allowed() {
-    local account="$1" auth_rc="$2"
-    if ((auth_rc != 0)) && [[ -f $KEY ]]; then
-        probe_managed_key
-        if [[ -n $MANAGED_USER && $MANAGED_USER != "$account" ]]; then
-            warn "gh is logged in as $account, while the managed key belongs to $MANAGED_USER, so the key was not registered through gh. The checks below print the paste for any registration still missing."
-            return 1
-        fi
-        if [[ -z $MANAGED_USER && $MANAGED_DENIED == false ]]; then
-            warn "Could not tell which account the managed key belongs to, because ssh did not show GitHub refusing the key it offered, so the key was not registered through gh. The checks below print the paste for any registration still missing."
-            return 1
-        fi
-    fi
-
+    local account="$1"
     # The gh CLI can hold several accounts, so its active one is not proof of the account this host is meant for.
     # A host whose existing ssh identity answers as another account is told so before anything is written, rather than after.
     # A host with no identity GitHub accepts names no account here, so it is unaffected.
@@ -567,7 +515,7 @@ gh_registration_allowed() {
     probe_general_user
     general="$GENERAL_USER"
     # A deploy key greets as owner/repository, which names no account, so it is not an identity to compare.
-    [[ $general == */* ]] && general=""
+    deploy_key_greeting "$general" && general=""
     if [[ -n $general && $general != "$account" ]]; then
         warn "gh is logged in as $account, while this host's ssh identity answers as $general, so the key was not registered through gh. Log gh in as the intended account and re-run, or use the paste the checks below print for any registration still missing."
         return 1
@@ -601,7 +549,7 @@ register_keys_through_gh() {
         register_through_gh authentication 2
         return 0
     fi
-    if ((auth_rc != 0 || signing_rc != 0)) && ! gh_registration_allowed "$account" "$auth_rc"; then
+    if ((auth_rc != 0 || signing_rc != 0)) && ! gh_registration_allowed "$account"; then
         return 0
     fi
 
@@ -946,13 +894,34 @@ report_authentication() {
         # The list gh returns already shows the key on gh's account, whichever account the host's other identity answers as.
         info "Authenticated as $GITHUB_USER, and gh lists the managed key as $GH_ACCOUNT's authentication key"
     else
-        # The host reaches GitHub, so this is not a failure, and the key this script manages is still not the one doing it.
-        # Reporting it as an ordinary line let a run end in "Done" on a host whose managed key was registered nowhere.
+        # The host reaches GitHub, so this is not a failure, and the isolated probe did not show the managed key doing it.
+        # A host reaching GitHub only through its ssh config can still hold the managed key there, so the list GitHub publishes answers before any paste.
         # A host whose managed key is registered nowhere is the state this script exists to leave behind.
-        registration_needed "authentication" "Authentication"
-        warn "This host authenticates with a key other than the managed one, so the managed key is registered nowhere and revoking this host alone would not cut its access"
+        local listed_rc=0
+        github_auth_key_registered || listed_rc=$?
+        if ((listed_rc == 0)); then
+            info "Authenticated as $GITHUB_USER, and GitHub publishes the managed key as $GITHUB_USER's authentication key"
+        elif ((listed_rc == 2)); then
+            warn "This host authenticates as $GITHUB_USER, but GitHub could not be reached to read whether the managed key is registered there. Run this again once GitHub answers."
+        else
+            registration_needed "authentication" "Authentication"
+            warn "This host authenticates with a key other than the managed one, so the managed key is registered nowhere and revoking this host alone would not cut its access"
+        fi
     fi
     return 0
+}
+
+report_signing() {
+    local signing_rc=0
+    signing_registration_state || signing_rc=$?
+    case "$signing_rc" in
+    0) info "Registered as a signing key" ;;
+    2) warn "GitHub could not be reached, so whether the signing key is registered is unknown" ;;
+    *)
+        registration_needed "signing" "Signing"
+        warn "Commits sign locally but show as unverified on GitHub until the key is registered"
+        ;;
+    esac
 }
 
 configure() {
@@ -996,16 +965,7 @@ configure() {
     #   - The configuration above is what signs and verifies locally.
     #   - The registration is what makes GitHub show the commit as verified.
     step "Checking the signing key registration"
-    local signing_rc=0
-    signing_registration_state || signing_rc=$?
-    case "$signing_rc" in
-    0) info "Registered as a signing key" ;;
-    2) warn "GitHub could not be reached, so whether the signing key is registered is unknown" ;;
-    *)
-        registration_needed "signing" "Signing"
-        warn "Commits sign locally but show as unverified on GitHub until the key is registered"
-        ;;
-    esac
+    report_signing
 
     step "Done"
 }

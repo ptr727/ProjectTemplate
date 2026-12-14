@@ -7,7 +7,7 @@
 
 Compares each cataloged registry repo against the ground truth in this repo and never modifies a target.
 Findings are DEFECT, LETTER (a required file is absent, intent unverified), DRIFT (non-breaking divergence),
-ADVISORY (reported, never counted), and ERROR (a gh call failed).
+ADVISORY (reported, never counted), and ERROR (a gh call failed). PENDING is a hub task no job calls yet.
 It exits non-zero when any repo has a DEFECT, LETTER, or ERROR finding.
 
 Usage: uv run --no-project --script spec/audit.py [RepoName ...] [--branch REF]
@@ -35,8 +35,11 @@ import audit_contract
 import audit_dependabot
 import audit_develop
 import audit_environments
+import audit_floor
 import audit_hooks
 import audit_pins
+import audit_python_lines
+import audit_release_trigger
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -53,7 +56,7 @@ from audit_markdown import (
     title_and_intro,
     toc_selftest_cases,
     undeclared_h2_headings,
-    workspace_fragment_run_findings,
+    workspace_check_findings,
 )
 from fidelity_text import (
     extract_anchored,
@@ -112,10 +115,7 @@ def hub_tracked(rev=None):
     walk_rev = _hub_main_rev() if rev is None else rev
     # No text=True: -z's pathnames are raw bytes, and locale decoding here would crash on an invalid byte before the NUL-split below ever runs.
     r = subprocess.run(
-        ["git", "ls-tree", "-r", "-z", walk_rev],
-        cwd=ROOT,
-        capture_output=True,
-        check=False,
+        ["git", "ls-tree", "-r", "-z", walk_rev], cwd=ROOT, capture_output=True, check=False
     )
     if r.returncode != 0:
         stderr = r.stderr.decode("utf-8", errors="replace").strip()
@@ -892,6 +892,11 @@ def hub_repo_name() -> str:
     return hub_name()[0]
 
 
+def hub_slug(run):
+    """The hub's `<owner>/<repo>`, read under the audited repository's owner."""
+    return f"{run.slug.split('/')[0]}/{hub_repo_name()}"
+
+
 def gh(path, ok404=False) -> Any:
     """GET a REST path via gh, returning parsed JSON, or None on a 404 (when ok404) or an empty response body.
 
@@ -1070,11 +1075,8 @@ def repo_selectors(entry, defaults):
     """The scope-selector set a files.json appliesTo is matched against (see spec/scope-model.md)."""
     sel = set(declared_types(entry))
     sel.add(workflow_model_of(entry, defaults))
-    sel.add(entry.get("releaseTrigger") or defaults.get("releaseTrigger") or "two-phase")
-    # The consumerModel field has no defaults fallback, since the registry schema does not allow defaults.consumerModel and validate.py requires it on every cataloged repo.
-    cm = entry.get("consumerModel")
-    if cm:
-        sel.add(cm)
+    # Neither releaseTrigger nor consumerModel has a defaults fallback, since the registry schema allows neither in defaults and validate.py requires both on every cataloged repo.
+    sel.update(v for v in (entry.get("releaseTrigger"), entry.get("consumerModel")) if v)
     return sel
 
 
@@ -1280,16 +1282,13 @@ def posts_check(text, name, branch):
     return name in {matches[key][1] if key in matches else v for key, v in names.items()}
 
 
-def check_interface(path, contract, text):
-    """DRIFT where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
+def check_interface(path, contract, text, hub, is_hub):
+    """DRIFT or PENDING where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
     root, parsed = _yaml(text, compose=True)
     if not parsed:
         return [("DRIFT", f"interface: {path} does not parse as YAML, so its contract is unread")]
     findings = []
     jobs = _mapping(_mapping(root).get("jobs"))
-    for k in contract.get("requiredJobKeys", []):
-        if k not in jobs:
-            findings.append(("DRIFT", f"interface: {path} missing required job '{k}'"))
     name = contract.get("requiredCheckName")
     names, matches = job_names(jobs)
     gated = {m[1] for m in matches.values() if m[1] != m[2]}
@@ -1313,23 +1312,12 @@ def check_interface(path, contract, text):
     for key in off_pr:
         off_run = f"interface: {path} job '{key}' is named '{name}' on a run other than pull_request, so a run the pull request did not start can post the required check on its head (WORKFLOW.md D1.5)"
         findings.append(("DRIFT", off_run))
-    job_views = {job: f"  {job}:\n{code_view(node, 2)}" for job, node in jobs.items()}
-    event_types = [
-        str(t)
-        for event in _mapping(_mapping(root).get("on")).values()
-        for t in _plain_list(_mapping(event).get("types"))
-    ]
-    findings += audit_contract.token_findings(
-        path, contract, code_view(root), job_views, event_types
-    )
-    return findings
+    helpers = (code_view, _mapping, _plain_list)
+    return findings + audit_contract.workflow_findings(path, contract, root, helpers, hub, is_hub)
 
 
 # The callers whose validate job may declare validate-task.yml's `python-directories` input, per WORKFLOW.md.
-PYTHON_DIRECTORIES_CALLERS = (
-    ".github/workflows/test-pull-request.yml",
-    ".github/workflows/publish-release.yml",
-)
+PYTHON_DIRECTORIES_CALLERS = audit_python_lines.CALLERS
 
 
 def normalize_declared_python_directory(line):
@@ -1406,10 +1394,7 @@ def workflow_model_caller_findings(path, text, model):
     else:
         passed = "none" if declared is None else repr(declared)
     return [
-        (
-            "DRIFT",
-            f"workflow-model: {path} validate job passes {passed}, registry declares {model}",
-        )
+        ("DRIFT", f"workflow-model: {path} validate job passes {passed}, registry declares {model}")
     ]
 
 
@@ -2320,13 +2305,13 @@ def check_dependabot_ecosystems(run):
         if eco not in declared
     ]
     if run.tree is not None:
-        directories = audit_dependabot.declared_directories(doc)
-        findings += audit_dependabot.python_findings(directories, run.tree, run.read_text)
+        found, spans = spanned_notes(run.entry, "dependabot.ecosystems", CODE_SPAN, "directory")
+        findings += found + audit_dependabot.python_findings(doc, run.tree, run.read_text, spans)
     return findings
 
 
 def check_pins_age(run):
-    hub = f"{run.slug.split('/')[0]}/{hub_repo_name()}"
+    hub = hub_slug(run)
     return audit_pins.pin_age_findings(run.entry, hub, run.tree, run.read_text, gh, run.content)
 
 
@@ -2361,7 +2346,8 @@ def check_interface_contract(run, path):
         return []
     if run.content[path] is None:
         return [run.unread("interface", path, "verify its contract")]
-    return check_interface(path, item.get("contract", {}), run.content[path])
+    contract, hub = item.get("contract", {}), hub_slug(run)
+    return check_interface(path, contract, run.content[path], hub, run.hub)
 
 
 def check_interface_python_directories(run, path):
@@ -2377,10 +2363,20 @@ def check_interface_workflow_model(run, path):
     return workflow_model_caller_findings(path, run.content[path], model)
 
 
+def check_interface_release_trigger(run, path):
+    helpers = (_compose, _mapping, _plain, workflow_events, _schedule_never_publishes)
+    return audit_release_trigger.check(run, path, _fidelity(run, path)[1], helpers)
+
+
 def check_interface_concurrency(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     return concurrency_caller_findings(path, run.content[path])
+
+
+def check_interface_python_versions(run, path):
+    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
+    return audit_python_lines.check(run, path, _fidelity(run, path)[1], helpers)
 
 
 def check_verbatim_jobs(run, path):
@@ -2644,6 +2640,10 @@ def check_history_mirror(run):
     return []
 
 
+def check_version_floor_agent(run: Any) -> list[tuple[str, str]]:
+    return audit_floor.check(run, gh, spanned_notes, read_baseline_file)
+
+
 def check_readme_description(run):
     return description_findings(run.docs, run.entry, run.live, run.slug)
 
@@ -2712,7 +2712,7 @@ def check_markdown_toc(run):
 
 
 def check_workspace_fragments(run):
-    return workspace_fragment_run_findings(run, gh, applies, canonical_current_text)
+    return workspace_check_findings(run, gh, applies, canonical_current_text)
 
 
 def check_registry_driftnotes(run):
@@ -2723,6 +2723,7 @@ def _selftest_cases():
     """A smoke check of each helper family on constructed fixtures."""
     pr = "name: T\non: pull_request\njobs:\n  check:\n    name: Check job\n    runs-on: ubuntu-latest\n"
     contract = {"requiredJobKeys": ["check"], "requiredCheckName": "Check job"}
+    hub = ("o/h", False)
     publisher = (
         "on:\n  push:\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
         "  cancel-in-progress: false\njobs:\n  validate:\n    uses: o/h/.github/workflows/validate-task.yml@x\n"
@@ -2730,8 +2731,8 @@ def _selftest_cases():
     )
     doc = "# T\n\nTagline [link](https://example.invalid).\n\n## A\n\n```\n## B\n```\n\n## C\n"
     cases = [
-        ("a conformant workflow", len(check_interface("wf", contract, pr)), 0),
-        ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n")), 2),
+        ("a conformant workflow", len(check_interface("wf", contract, pr, *hub)), 0),
+        ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n", *hub)), 2),
         (
             "a pinned concurrency group",
             concurrency_caller_findings(".github/workflows/publish-release.yml", publisher),
@@ -2789,6 +2790,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
     drift = [t for k, t in findings if k == "DRIFT"] + owned
     errors = [t for k, t in findings if k == "ERROR"]
     advisory = [t for k, t in findings if k == "ADVISORY"]
+    pending = [t for k, t in findings if k == "PENDING"]
     count = len(findings) - len(advisory)
     title = f"Converge {name} with the hub baseline ({count} detected finding{'' if count == 1 else 's'})"
 
@@ -2833,6 +2835,9 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
         for t in drift:
             w(f"- {t}")
         w("")
+    if pending:
+        w(f"## Pending adoption\n\n{audit_contract.PENDING_NOTE}\n")
+        out.extend([f"- {t}" for t in pending] + [""])
     if advisory:
         w("## Advisory\n\nNot counted as findings. RESYNC.md says when a resync acts on one.\n")
         out.extend([f"- {t}" for t in advisory] + [""])

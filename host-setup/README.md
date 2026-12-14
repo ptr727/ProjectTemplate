@@ -58,7 +58,7 @@ The first line is the Windows counterpart of installing `curl`. A fresh console'
 .\bootstrap.ps1 -Help                   # every action and option
 ```
 
-One action brings a host's coding agents fully current, and one reports whether they are. The setup upgrades the agent tools already installed and installs the fleet skills. It installs the Claude Code safety kit where Claude Code is present. It writes the host-wide rules to the global instruction file of each of Codex and opencode that is installed. `--host` and `--dev` end with the same setup. Codex and opencode get rules but no hooks yet, since their hook installers are not built.
+One action brings a host's coding agents fully current, and one reports whether they are. The setup upgrades the agent tools already installed and installs the fleet skills. It installs the Claude Code safety kit where Claude Code is present. It writes the host-wide rules to the global instruction file of each of Codex and opencode that is installed. `--host` and `--dev` end with the same setup. `--dev` also installs `claude`, `herdr`, and `cswap` where they are missing, right after the upgrade and before the skills step. The skills step then finds `claude` and registers its marketplace. `--dev` also adds the optional host tools, `mc` among them on Linux, though not the older .NET SDK lines. Those install only when `dotnet` is named, as `install-tools.sh --install --optional dotnet`. Codex and opencode get rules but no hooks yet, since their hook installers are not built.
 
 ```shell
 ./bootstrap.sh --agent-setup            # upgrade the agent tools, install skills, the safety kit, and the rules

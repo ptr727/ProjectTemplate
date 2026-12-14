@@ -3,7 +3,7 @@ name: branching-and-release-model
 description: >-
   Governs how a ptr727/ProjectTemplate fleet repo branches, promotes, and publishes: the feature ->
   develop -> main flow, squash-only vs. merge-commit-only branch protection, the promotion traps,
-  the two-phase publish model, NBGV versioning, and the operational-repo delta. Use this whenever
+  the fleet's publishing models, NBGV versioning, and the operational-repo delta. Use this whenever
   choosing a target branch, promoting develop to main, resolving a promotion conflict, deciding
   whether a config change needs a PR or can commit straight to develop, bumping version.json, adding
   or dropping a release target, or reasoning about why a merge did or didn't publish. Triggers even
@@ -115,24 +115,30 @@ rather than guessing from the repo's contents.
 
 ## Publishing (release model)
 
-- **The two-phase model is the default: PRs build fast, publishing is batched.** A PR only
+- **PRs build fast and publish nothing.** A PR only
   smoke-tests (unit tests plus a reduced build of the changed targets), it never pushes anything.
   `publish-release.yml` is the sole publisher, and each run builds a **single trigger branch**
   (`main` a release, `develop` a prerelease).
 - **A human merge never auto-publishes.** Publishing fires on a **`workflow_dispatch`** of
-  `main`/`develop` (a human-initiated release). Publishing also fires on a **code-affecting bot
-  push to `main`** (the codegen App merging a Dependabot/codegen PR). That trigger is gated on
-  `github.actor` so a human merge/promotion skips it. Publishing also fires on a **weekly `schedule`** (Docker
-  only, to refresh the base image).
-  A source-only repo publishes on dispatch only.
+  `main`/`develop` (a human-initiated release) under every publishing model. What else publishes
+  is the model the registry `releaseTrigger` declares, and `WORKFLOW.md` "Release Model" tables
+  every model with how to choose one. `dispatch-only` publishes on nothing else, and a source-only repo
+  declaring no build-target type takes it. `scheduled` also publishes on a weekly `main` schedule. `scheduled-upstream-pin` adds a
+  bot push of the upstream pin file. `bot-push` publishes on a **code-affecting bot push to `main`**
+  instead of a schedule. A push is gated on `github.actor`, so a human merge/promotion skips it.
 - **The changes-detection job is a required check that must succeed, not just not fail.** A
   paths-filter error must never let a target-changing PR merge with its smoke build silently
   skipped. A skipped smoke job (no matching change) passes, `failure`/`cancelled` blocks.
 - **Versioning is semantic and maintainer-controlled.** `version.json`'s `major.minor` is the
   version floor. The maintainer edits it for functional changes only, in the PR that introduces
-  the work, never on a fixed cadence or mechanically after a release. NBGV appends the git height
-  automatically on every commit. So a release always gets a fresh build version with **no
-  post-release bump** and no develop-ahead requirement.
+  the work, never on a fixed cadence or mechanically after a release. The hub's `spec/audit.py`
+  check `version.floor-agent` reports each floor move made in a commit carrying an agent
+  `Co-authored-by` trailer. A registry `driftNote` naming that check clears a move once the
+  maintainer confirms it, by naming its commit SHA as a code span. The change moving the floor
+  also adds the `HISTORY.md` entry naming the new `major.minor` line, so no version ships
+  undocumented. That holds for a PR and for an operational repo's direct commit alike. NBGV appends the git height automatically
+  on every commit. So a release always gets a fresh build version with **no post-release bump**
+  and no develop-ahead requirement.
 - **Docs reference the 2-digit `major.minor` line, never a 3-digit build.** `README.md`,
   `HISTORY.md`, and release notes name the version as `Version 1.0` (the floor), never the concrete
   build height. That height is both wrong (the real height differs) and a maintenance trap.

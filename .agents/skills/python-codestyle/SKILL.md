@@ -106,6 +106,27 @@ the interpreter it runs under. A directory with no `[project]` table has nothing
 sets each of the three it configures to that line. A move edits `.python-version`, those settings, the devcontainer image tag, and any
 explicit `python-versions` entry together.
 
+A project deployed whole to a host that runs it on the system interpreter, outside uv, is the
+exception `CODESTYLE.md` "Toolchain Versions" states in full. Its `requires-python` floor names the
+older of the host interpreter's line and the root's. Each type checker that runs on it sets its
+target version to that line explicitly, mypy `python_version` or pyright `pythonVersion`. So does a
+ruff `target-version` it sets. That is because CI runs each of them under the root's line. A comment
+beside those settings records the exception, per that section.
+
+**A tree that runs on one OS names that platform in each type checker's config.** A type checker
+takes its target platform from the host it runs on unless its config names one. So a POSIX-only call
+such as `os.killpg` passes on Linux and in CI, and fails the type check on a Windows host. The
+pre-commit hook then refuses the commit there. Such a tree sets mypy `platform`, such as `"linux"`,
+and pyright `pythonPlatform`, such as `"Linux"`, in the config file each checker it runs reads. A
+tree that runs on several OSes either pins the platform CI checks it on, as the hub's root
+`pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host, and a
+Windows-only defect is left to runtime. Left unset, its pre-commit hook checks each platform the
+tree runs on, such as pyright once per `--pythonplatform` value. Every host then gets the same
+result. The hub's validate action runs that per-platform check on
+`catalog/snippets/hub_fetch_run.py`. Pinned or not, a call that a checked platform does not provide
+sits under an inline `sys.platform` comparison, which each checker narrows. A skip decorator or a
+flag holding that comparison is not narrowed.
+
 ## Local development loop
 
 From inside a **build**-profile Python project directory in its uv form. A pip-form directory runs

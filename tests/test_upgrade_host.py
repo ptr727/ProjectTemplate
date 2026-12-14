@@ -52,6 +52,9 @@ FUNCTIONS = (
     "Get-LinkTargetList",
     "Get-RelinkCandidate",
     "Invoke-PackageRelink",
+    "Read-RelinkRecord",
+    "Save-RelinkRecord",
+    "Split-RelinkCandidate",
     "Start-PowerShellHelper",
     "Invoke-PowerShellHandoff",
     "Get-HandoffRefusal",
@@ -72,7 +75,7 @@ $wanted = $case.functions
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS') -contains $node.Left.Extent.Text }, $false)) {
+foreach ($assignment in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('$PATH_KEPT_REASON', '$PATH_REDUNDANT_REASON', '$UNKNOWN_REASON', '$HELPER_WAIT_SECONDS', '$UPGRADED_IDS', '$WINGET') -contains $node.Left.Extent.Text }, $false)) {
     . ([scriptblock]::Create($assignment.Extent.Text))
 }
 
@@ -188,6 +191,7 @@ function Get-FolderFile {
 function Get-LinkEntryList {
     param([string]$Links)
     if ($script:case.linksUnreadable) { return $null }
+    if ($script:case.linksUnreadableAfter -and $script:COMMANDS.Count -gt 0) { return $null }
     $entries = @()
     $sources = @($script:case.links)
     if ($script:COMMANDS.Count -gt 0) { $sources += $script:case.linksAfter }
@@ -225,6 +229,7 @@ function Remove-Item {
     if ($LiteralPath -like '*upgrade-host-check-*' -and (Test-Path -LiteralPath $LiteralPath)) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse -Force }
 }
 function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
+function Get-RelinkRecordPath { return $script:case.recordPath }
 function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
 function Start-HelperProcess {
     param([string[]]$Arguments)
@@ -340,6 +345,7 @@ def drive(
         "links": options.get("links", {}),
         "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
+        "linksUnreadableAfter": options.get("links_unreadable_after", False),
         "psKind": options.get("ps_kind", "msix"),
         "productCode": options.get("product_code"),
         "msixRegistered": options.get("msix_registered"),
@@ -353,6 +359,14 @@ def drive(
         "relinkThrows": options.get("relink_throws", False),
     }
     with tempfile.TemporaryDirectory() as directory:
+        record = Path(directory, "state", "relink-no-link.json")
+        case["recordPath"] = str(record)
+        if "record" in options:
+            record.parent.mkdir()
+            stored = options["record"]
+            record.write_text(
+                stored if isinstance(stored, str) else json.dumps(stored), encoding="utf-8"
+            )
         harness = Path(directory, "harness.ps1")
         harness.write_text(HARNESS, encoding="utf-8")
         data = Path(directory, "case.json")
@@ -375,9 +389,14 @@ def drive(
             check=False,
             timeout=120,
         )
-    if result.returncode != 0:
-        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
-    output: dict[str, Any] = json.loads(result.stdout)
+        if result.returncode != 0:
+            raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+        output: dict[str, Any] = json.loads(result.stdout)
+        stored = record.read_text(encoding="utf-8-sig") if record.exists() else None
+        try:
+            output["record"] = None if stored is None else json.loads(stored)
+        except json.JSONDecodeError:
+            output["record"] = stored
     return output
 
 
@@ -1192,6 +1211,21 @@ class TestPackageRelink(unittest.TestCase):
         self.assertIn("two (process 7), started by pwsh", text)
         self.assertIn("Vendor.Three  winget exited 0x8A15002B", text)
         self.assertIn("WARNING: 1 package(s) did not re-link", text)
+        self.assertEqual(result["record"], {})
+
+    def test_a_reinstall_whose_link_cannot_be_confirmed_leaves_the_record_alone(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "0.9"},
+            links_unreadable_after=True,
+        )
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIn(
+            "Reinstalled, but the WinGet\\Links directory could not be read to confirm a link",
+            "\n".join(result["lines"]),
+        )
+        self.assertEqual(result["record"], {"Vendor.One": "0.9"})
 
     def test_a_package_whose_version_cannot_be_read_is_left_alone(self) -> None:
         for shown in ("Unknown", "<1.0", ">2.0"):
@@ -1202,6 +1236,18 @@ class TestPackageRelink(unittest.TestCase):
                     "Left alone (installed version could not be read): Vendor.One, Vendor.Two, Vendor.Three",
                     "\n".join(result["lines"]),
                 )
+
+    def test_a_recorded_package_whose_version_cannot_be_read_is_due_and_says_why(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertEqual(result["commands"], [])
+        self.assertIn("Left alone (installed version could not be read): Vendor.One", text)
+        self.assertIn("): Vendor.Two, Vendor.Three", text)
+        self.assertNotIn("Vendor.One, Vendor.Two", text)
 
     def test_a_package_whose_installer_type_is_not_portable_is_left_alone(self) -> None:
         result = self.drive(
@@ -1248,7 +1294,86 @@ class TestPackageRelink(unittest.TestCase):
         text = "\n".join(result["lines"])
         self.assertIn("Re-linked: 0", text)
         self.assertIn("Reinstalled but still not linked (a manifest may keep", text)
-        self.assertIn("by design): Vendor.One, Vendor.Two, Vendor.Three", text)
+        self.assertIn(
+            "so not reinstalled again at this version: Vendor.One, Vendor.Two, Vendor.Three", text
+        )
+        self.assertEqual(
+            result["record"], {"Vendor.One": "1.0", "Vendor.Three": "1.0", "Vendor.Two": "1.0"}
+        )
+
+    def test_a_package_recorded_at_its_installed_version_is_not_reinstalled(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn("--id Vendor.Three ", result["commands"][0])
+        self.assertEqual(len(result["checks"]), 1)
+        self.assertIn(
+            "Not re-linked (a reinstall at the installed version left its folder on Path before, "
+            "and a new version gets one more attempt): Vendor.One, Vendor.Two",
+            "\n".join(result["lines"]),
+        )
+        self.assertIn(
+            "To reinstall one again at this version, remove its entry from ",
+            "\n".join(result["lines"]),
+        )
+        self.assertEqual(
+            result["record"], {"Vendor.One": "1.0", "Vendor.Three": "3.0", "Vendor.Two": "2.0"}
+        )
+
+    def test_a_new_version_of_a_recorded_package_gets_one_more_reinstall(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        self.assertEqual(len(result["commands"]), 1)
+        self.assertIn(
+            "--id Vendor.One --exact --source winget --scope user --version 1.1",
+            result["commands"][0],
+        )
+        self.assertEqual(result["record"]["Vendor.One"], "1.1")
+
+    def test_a_reinstall_that_links_drops_the_package_from_the_record(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            links_after={"one": f"{self.ONE}\\one.exe"},
+        )
+        self.assertIn("Re-linked: 1  Vendor.One", "\n".join(result["lines"]))
+        self.assertEqual(result["record"], {"Vendor.Three": "3.0", "Vendor.Two": "2.0"})
+
+    def test_a_dry_run_writes_no_record(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            dry_run=True,
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIsNone(result["record"])
+
+    def test_a_record_that_cannot_be_read_is_an_empty_one(self) -> None:
+        for stored in ("not json", ""):
+            with self.subTest(stored=stored):
+                result = self.drive(
+                    "Invoke-PackageRelink",
+                    versions={"Vendor.One": "1", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    record=stored,
+                )
+                self.assertEqual(len(result["commands"]), 3)
+                warned = [
+                    line
+                    for line in result["lines"]
+                    if "could not be read, so every package" in line
+                ]
+                self.assertEqual(len(warned), 1 if stored else 0)
+                self.assertEqual(
+                    result["record"],
+                    {"Vendor.One": "1", "Vendor.Three": "3.0", "Vendor.Two": "2.0"},
+                )
 
     def test_any_link_into_the_package_folder_counts_whatever_it_is_named(self) -> None:
         found = self.drive(
@@ -1261,6 +1386,49 @@ class TestPackageRelink(unittest.TestCase):
         )["found"]
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
+
+    def assert_under_the_relink_heading(self, lines: list[str], start: str, heading: str) -> None:
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(start))
+        self.assertEqual([line for line in lines[:index] if line.startswith("==> ")][-1], heading)
+
+    def test_every_relink_line_prints_under_its_heading(self) -> None:
+        cases: dict[str, tuple[dict[str, Any], str, str]] = {
+            "every package recorded": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                },
+                "Not re-linked (a reinstall at the installed version",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
+            ),
+            "links unreadable": (
+                {"links_unreadable": True},
+                "Not re-linked, since the WinGet\\Links directory could not be read",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
+            ),
+            "record unreadable": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": "not json",
+                },
+                "WARNING: The re-link record at ",
+                "==> Re-linking 3 portable package(s) on Path as a folder",
+            ),
+            "upgraded in this run": (
+                {
+                    "action": "upgraderelink",
+                    "upgradable": upgradable([row("Vendor.One", "1.0", "1.1")]),
+                    "versions": {"Vendor.One": "1.1", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+                },
+                "Upgraded but still not linked",
+                "==> Re-linking 2 portable package(s) on Path as a folder",
+            ),
+        }
+        for name, (options, start, heading) in cases.items():
+            with self.subTest(case=name):
+                options = dict(options)
+                result = self.drive(options.pop("action", "Invoke-PackageRelink"), **options)
+                self.assert_under_the_relink_heading(result["lines"], start, heading)
 
     def test_a_package_upgraded_in_this_run_is_not_reinstalled_to_relink_it(self) -> None:
         result = self.drive(
@@ -1568,6 +1736,49 @@ class TestPackageRelink(unittest.TestCase):
             "Redundant : 1 Path entry whose programs all have a WinGet\\Links shortcut", text
         )
 
+    def test_status_counts_a_recorded_package_apart_from_one_still_due(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.1"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Re-link   : 3 portable package(s) on Path as a folder with no link in WinGet\\Links, "
+            "2 of which -Packages reinstalls, and a reinstall may still leave no link",
+            text,
+        )
+        self.assertIn(
+            "Re-link   : 1 of them left unlinked by a reinstall at the installed version, "
+            "which -Packages leaves alone until a new version or until its entry is removed from ",
+            text,
+        )
+
+    def test_status_warns_once_where_the_record_cannot_be_read(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record="not json",
+        )
+        warned = [
+            line for line in result["lines"] if line.startswith("WARNING: The re-link record at ")
+        ]
+        self.assertEqual(len(warned), 1)
+        self.assertEqual(result["record"], "not json")
+
+    def test_status_names_no_reinstall_where_every_unlinked_package_is_recorded(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+        )
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            "Re-link   : 3 portable package(s) on Path as a folder with no link in WinGet\\Links\n",
+            text + "\n",
+        )
+        self.assertNotIn("-Packages reinstalls", text)
+
     def test_status_says_a_relink_waits_for_developer_mode(self) -> None:
         text = "\n".join(self.drive("Show-Status", developer_mode=False)["lines"])
         self.assertIn("Dev Mode  : off", text)
@@ -1600,8 +1811,9 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn(f'-ProductCode "{self.CODE}"', line)
         self.assertIn('-LogPath "C:\\logs\\powershell-helper.json"', line)
         self.assertIn("-WaitSeconds 900", line)
+        self.assertIn('-Winget "winget"', line)
         self.assertIn(
-            "up to 15 minutes at a time for the PowerShell 7 windows to close",
+            "up to 15 minutes at a time for the PowerShell 7 processes to exit",
             "\n".join(result["lines"]),
         )
         text = "\n".join(result["lines"])
@@ -2062,13 +2274,57 @@ function Get-MsixPackage {
 }
 $PROBED = 0
 if (-not $case.aliasDirectory) { function Get-MsixPowerShellVersion { $script:PROBED++; if ($script:PROBED -gt 1 -and $script:case.msixVersionLater -ne $null) { return [string]$script:case.msixVersionLater } return [string]$script:case.msixVersion } } else { $env:LOCALAPPDATA = $case.aliasDirectory }
+function Invoke-MsiUninstall {
+    param([string]$ProductCode)
+    [void]$script:CALLS.Add('uninstall ' + ((Get-MsiUninstallArgument -ProductCode $ProductCode) -join ' '))
+    $property = $script:case.codes.PSObject.Properties['uninstall']
+    if ($property) { return [int]$property.Value }
+    return 0
+}
+function Test-MsiRegistered {
+    param([string]$ProductCode)
+    if ($null -ne $script:case.msiRemains) { return [bool]$script:case.msiRemains }
+    $property = $script:case.codes.PSObject.Properties['uninstall']
+    return ($property -and @(0, 3010) -notcontains [int]$property.Value)
+}
+$STOPPED = New-Object System.Collections.ArrayList
+$READS = 0
+$DETAILS = 0
+if ($case.cimParent) {
+    function Get-CimInstance {
+        param($ClassName, $Filter, $ErrorAction)
+        if ($Filter -eq 'ProcessId = 41') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T10:00:00'; CommandLine = 'pwsh -NoLogo'; ParentProcessId = 40; Name = 'pwsh.exe' } }
+        if ($script:case.cimParent -eq 'older') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T09:00:00'; Name = 'herdr.exe' } }
+        if ($script:case.cimParent -eq 'newer') { return [pscustomobject]@{ CreationDate = [datetime]'2026-01-01T11:00:00'; Name = 'notepad.exe' } }
+    }
+} elseif (-not $case.realDetail) {
+    function Get-ProcessDetail {
+        param([int]$Id)
+        $script:DETAILS++
+        $started = if (@($script:case.startUnreadable) -contains $Id) { $null } elseif (($script:case.restartAfter -and $script:READS -gt $script:case.restartAfter) -or ($script:case.restartOnDetail -and $script:DETAILS -ge $script:case.restartOnDetail)) { [datetime]'2026-01-01T10:05:00' } else { [datetime]'2026-01-01T10:00:00' }
+        [pscustomobject]@{ Started = $started; Parent = [string]$script:case.parent; Command = [string]$script:case.command }
+    }
+}
+function Test-HelperInteractive { return [bool]$script:case.interactive }
+$KEYS = 0
+function Read-StopRequest { $script:KEYS++; return ([bool]$script:case.stopKey -and $script:KEYS -eq $(if ($script:case.stopKeyOn) { $script:case.stopKeyOn } else { 2 })) }
+function Stop-Process {
+    param([int]$Id, [switch]$Force, $ErrorAction)
+    if ($script:case.stopFails) { throw 'Access is denied' }
+    [void]$script:STOPPED.Add($Id)
+}
 if ($case.unreadablePath) {
     function Get-Process { param($Name, $ErrorAction) [pscustomobject]@{ Id = 7; Path = $null } }
 } else {
     function Get-PwshProcess {
         param([string]$Scope)
         [void]$script:PROBES.Add($Scope)
-        if (@($script:case.stuck) -contains $Scope) { [pscustomobject]@{ Id = 1 } }
+        $script:READS++
+        if ($script:case.stuckReads -and $script:READS -gt $script:case.stuckReads) { return }
+        if (@($script:case.stuck) -notcontains $Scope) { return }
+        if ($script:case.realDetail) { return [pscustomobject]@{ Id = $PID } }
+        if ($script:STOPPED -notcontains 41) { [pscustomobject]@{ Id = 41 } }
+        if ($script:case.newcomerAfter -and $script:READS -gt $script:case.newcomerAfter -and $script:STOPPED -notcontains 42) { [pscustomobject]@{ Id = 42 } }
     }
 }
 $SLEEPS = 0
@@ -2077,11 +2333,12 @@ if ($case.settingsDirectory) { $env:LOCALAPPDATA = $case.settingsDirectory; $env
 $script:Mode = $case.mode
 $script:LogPath = $case.logPath
 $script:ProductCode = $case.productCode
-$script:WaitSeconds = 0
+$script:WaitSeconds = $case.waitSeconds
 $script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
-[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; state = $state } | ConvertTo-Json -Depth 6
+Write-Host '===RESULT==='
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; stopped = @($STOPPED); state = $state } | ConvertTo-Json -Depth 6
 """
 
 MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
@@ -2106,6 +2363,21 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "appxSequence": options.get("appx_sequence"),
         "aliasDirectory": "",
         "settingsDirectory": "",
+        "msiRemains": options.get("msi_remains"),
+        "waitSeconds": options.get("wait_seconds", 0),
+        "stuckReads": options.get("stuck_reads", 0),
+        "interactive": options.get("interactive", False),
+        "stopKey": options.get("stop_key", False),
+        "stopFails": options.get("stop_fails", False),
+        "newcomerAfter": options.get("newcomer_after", 0),
+        "realDetail": options.get("real_detail", False),
+        "cimParent": options.get("cim_parent", ""),
+        "restartAfter": options.get("restart_after", 0),
+        "restartOnDetail": options.get("restart_on_detail", 0),
+        "startUnreadable": options.get("start_unreadable", []),
+        "stopKeyOn": options.get("stop_key_on", 0),
+        "parent": options.get("parent", "herdr (pid 40)"),
+        "command": options.get("command", "pwsh -NoLogo"),
     }
     with tempfile.TemporaryDirectory() as directory:
         case["logPath"] = str(Path(directory, "logs", "powershell-helper.json"))
@@ -2175,8 +2447,9 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         )
     if result.returncode != 0:
         raise AssertionError(f"helper harness failed ({result.returncode}): {result.stderr}")
-    start = result.stdout.index("{")
-    output: dict[str, Any] = json.loads(result.stdout[start:])
+    shown, _, data_text = result.stdout.partition("===RESULT===")
+    output: dict[str, Any] = json.loads(data_text)
+    output["shown"] = shown
     return output
 
 
@@ -2212,7 +2485,10 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertGreater(result["state"]["pid"], 0)
         self.assertIn("--id Microsoft.PowerShell --exact --source winget", result["calls"][0])
-        self.assertIn(f"--product-code {MSI_CODE}", result["calls"][1])
+        self.assertEqual(
+            result["calls"][1],
+            f"uninstall /x {MSI_CODE} /passive /norestart MSIRESTARTMANAGERCONTROL=Disable",
+        )
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertEqual(result["state"]["version"], "7.7.1")
         self.assertTrue(result["state"]["finished"])
@@ -2336,6 +2612,210 @@ class TestPowerShellHelper(unittest.TestCase):
         self.assertEqual(result["state"]["outcome"], "partial")
         self.assertIn("the MSI is still installed", result["state"]["detail"])
         self.assertEqual(result["state"]["settings"], [])
+
+    def test_the_outcome_follows_whether_the_msi_is_still_registered(self) -> None:
+        cases = {
+            "exit 0 but still registered": ({"uninstall": 0}, True, "partial", "exited 0 but"),
+            "declined prompt": ({"uninstall": 1602}, None, "partial", "prompt was declined"),
+            "another install": ({"uninstall": 1618}, None, "partial", "another installation"),
+            "other code": ({"uninstall": 1603}, None, "partial", "msiexec exited 1603"),
+            "restart needed": ({"uninstall": 3010}, None, "moved", "asks for a restart"),
+            "code but gone": ({"uninstall": 1605}, False, "moved", "moved from the MSI"),
+        }
+        for label, (codes, remains, outcome, text) in cases.items():
+            with self.subTest(label=label):
+                result = run_helper(
+                    "pwsh", "FinishMsiMove", preinstalled=True, codes=codes, msi_remains=remains
+                )
+                self.assertEqual(result["state"]["outcome"], outcome, result["state"])
+                self.assertIn(text, result["state"]["detail"])
+
+    def test_a_wait_lists_each_blocking_process_and_its_parent(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=3,
+            wait_seconds=60,
+        )
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+        self.assertIn("pwsh 41, started 10:00:00, by herdr (pid 40): pwsh -NoLogo", result["shown"])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 1)
+        self.assertNotIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [])
+
+    def test_a_wait_that_runs_out_names_the_blockers_in_the_outcome(self) -> None:
+        result = run_helper("pwsh", "FinishMsiMove", preinstalled=True, stuck=["msi"])
+        self.assertEqual(result["state"]["outcome"], "partial")
+        self.assertIn("still running after 0 seconds: pwsh 41", result["state"]["detail"])
+        self.assertIn("by herdr (pid 40)", result["state"]["detail"])
+
+    def test_pressing_y_stops_the_listed_processes_and_the_move_finishes(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertIn("Press Y to stop the processes listed above now", result["shown"])
+        self.assertEqual(result["stopped"], [41])
+        self.assertIn("Stopped pwsh 41 at the operator's request", result["state"]["steps"])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    def test_a_process_id_reused_before_y_is_not_stopped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            restart_on_detail=3,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 is no longer the process listed", result["shown"])
+
+    def test_no_y_is_offered_where_no_start_time_could_be_read(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            start_unreadable=[41],
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertNotIn("Press Y", result["shown"])
+        self.assertNotIn("could not be confirmed", result["shown"])
+        self.assertIn("Close them, and the helper waits until", result["shown"])
+
+    def test_y_stops_only_a_process_whose_start_time_was_read(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=6,
+            newcomer_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            stop_key_on=3,
+            start_unreadable=[42],
+        )
+        self.assertEqual(result["stopped"], [41])
+        self.assertIn("listed above that show a start time", result["shown"])
+        self.assertIn("pwsh 42 could not be confirmed as the process listed", result["shown"])
+
+    def test_no_key_stops_nothing(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=3,
+            wait_seconds=60,
+            interactive=True,
+        )
+        self.assertIn("Press Y", result["shown"])
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    def test_a_y_pressed_before_the_list_changed_is_dropped(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            newcomer_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 42,", result["shown"])
+
+    def test_a_reused_id_shows_the_list_again_and_drops_a_pending_y(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            restart_after=1,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertEqual(result["shown"].count("Waiting for these PowerShell 7 processes"), 2)
+        self.assertIn("pwsh 41, started 10:05:00", result["shown"])
+
+    def test_a_parent_is_named_only_where_it_started_before_the_process(self) -> None:
+        cases = {
+            "older": "by herdr (pid 40): pwsh -NoLogo",
+            "newer": "by pid 40, which has exited: pwsh -NoLogo",
+            "none": "by pid 40, which has exited: pwsh -NoLogo",
+        }
+        for parent, text in cases.items():
+            with self.subTest(parent=parent):
+                result = run_helper(
+                    "pwsh",
+                    "FinishMsiMove",
+                    preinstalled=True,
+                    stuck=["msi"],
+                    stuck_reads=1,
+                    wait_seconds=60,
+                    cim_parent=parent,
+                )
+                self.assertIn(f"pwsh 41, started 10:00:00, {text}", result["shown"])
+
+    def test_a_stop_that_fails_is_reported_and_the_wait_goes_on(self) -> None:
+        result = run_helper(
+            "pwsh",
+            "FinishMsiMove",
+            preinstalled=True,
+            stuck=["msi"],
+            stuck_reads=4,
+            wait_seconds=60,
+            interactive=True,
+            stop_key=True,
+            stop_fails=True,
+        )
+        self.assertEqual(result["stopped"], [])
+        self.assertIn("pwsh 41 could not be stopped: Access is denied", result["shown"])
+        self.assertEqual(result["state"]["outcome"], "moved", result["state"])
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell.exe"), "needs the Windows process table"
+    )
+    def test_the_process_table_names_the_start_time_and_parent(self) -> None:
+        for shell in ("pwsh", "powershell.exe"):
+            with self.subTest(shell=shell):
+                result = run_helper(
+                    shell,
+                    "FinishMsiMove",
+                    preinstalled=True,
+                    stuck=["msi"],
+                    stuck_reads=1,
+                    wait_seconds=60,
+                    real_detail=True,
+                )
+                self.assertRegex(
+                    result["shown"],
+                    r"pwsh \d+, started \d\d:\d\d:\d\d, by python[\w.]* \(pid \d+\): ",
+                )
 
     def test_an_unknown_product_code_installs_the_msix_and_keeps_the_msi(self) -> None:
         result = run_helper("pwsh", "MsiToMsix", product_code="")

@@ -39,6 +39,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO, cast
+from unittest import mock
 
 from host_capability import bash_or_skip, requires_unprivileged_root
 
@@ -757,6 +758,63 @@ class TestDirectoryLockOrder(unittest.TestCase):
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
         main = text[text.index("\nfunction main {") :]
         self.assertLess(main.index("\n    Lock-Directory\n"), main.index("\n    try {\n"))
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux loader's own functions")
+class TestAgentSetupPath(unittest.TestCase):
+    """An agent install puts the directory the claude installer writes to on the PATH the skills step reads.
+
+    The skills installer registers the Claude Code marketplace only where claude answers on PATH.
+    A login PATH carries ~/.local/bin only where it existed at login.
+    """
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.functions = self.dir / "functions.sh"
+        self.functions.write_text(bootstrap_functions(), encoding="utf-8")
+        self.home = self.dir / "home"
+        self.home.mkdir()
+
+    def skills_path(self, call: str, path: str = "/usr/bin:/bin") -> list[str]:
+        """The PATH the skills step runs with after `call`, where the agent install creates ~/.local/bin."""
+        script = f"""source "{self.functions}"
+HOME="{self.home}"
+PATH="{path}"
+agents_user() {{ return 0; }}
+install_skills() {{ run_tool install-skills.sh; }}
+run_tool() {{
+    [[ "$1 ${{2:-}}" != "install-agents.sh --install" ]] || /bin/mkdir -p "$HOME/.local/bin"
+    [[ $1 != install-skills.sh ]] || printf '%s\\n' "$PATH"
+}}
+{call}
+"""
+        result = subprocess.run(
+            [bash_or_skip(), "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip().split(":")
+
+    def test_an_agent_install_appends_the_directory_it_created(self) -> None:
+        local_bin = str(self.home / ".local" / "bin")
+        self.assertEqual(
+            self.skills_path("agent_setup claude herdr cswap"), ["/usr/bin", "/bin", local_bin]
+        )
+
+    def test_a_directory_already_on_the_path_is_not_added_again(self) -> None:
+        local_bin = str(self.home / ".local" / "bin")
+        path = f"{local_bin}:/usr/bin:/bin"
+        self.assertEqual(
+            self.skills_path("agent_setup claude", path=path), [local_bin, "/usr/bin", "/bin"]
+        )
+
+    def test_an_upgrade_alone_leaves_the_path_as_it_was(self) -> None:
+        (self.home / ".local" / "bin").mkdir(parents=True)
+        self.assertEqual(self.skills_path("agent_setup"), ["/usr/bin", "/bin"])
 
 
 def hold_flock(path: Path) -> TextIO:
@@ -1620,6 +1678,8 @@ def stand_up_steps() -> tuple[str, ...]:
 
 UPGRADE_STEPS = ("upgrade-host.sh --packages", "install-agents.sh --upgrade")
 
+DEV_AGENTS_STEP = "install-agents.sh --install claude herdr cswap"
+
 # The restore the --secrets option adds, two tools whose full argument lists the secrets cases read.
 SECRETS_INSTALL_STEP = "install-tools.sh --install op python"
 # A --host stand-up has the interpreter already, so it adds only op before the restore.
@@ -1931,7 +1991,9 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
         result = self.run_main("install-agents.sh --upgrade", action="--agent-setup", fail_code="3")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.agents_steps(), list(AGENT_SETUP_STEPS), result.stderr)
-        self.assertIn("Not current: agent tools (an upgrade failed, see above)", result.stdout)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
         self.assertIn("The agent tools step failed", result.stderr)
 
     @unittest.skipIf(
@@ -1942,6 +2004,57 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(self.agents_steps(), ["install-agents.sh --upgrade"], result.stderr)
         self.assertNotIn("Not current", result.stdout)
+
+    def dev_stand_up_steps(self) -> list[str]:
+        """The --dev stand-up steps, which install the development agent tools after upgrading the installed ones."""
+        expected = list(STAND_UP_STEPS)
+        at = expected.index("install-agents.sh --upgrade") + 1
+        expected[at:at] = [DEV_AGENTS_STEP]
+        return expected
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_installs_the_development_agent_tools_before_the_skills_step(
+        self,
+    ) -> None:
+        result = self.run_main(action="--dev")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+
+    def test_a_host_stand_up_installs_no_agent_tool(self) -> None:
+        result = self.run_main(action="--host")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(DEV_AGENTS_STEP, self.agents_steps())
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_whose_agent_install_fails_runs_every_later_step_and_still_fails(
+        self,
+    ) -> None:
+        result = self.run_main(DEV_AGENTS_STEP, action="--dev", fail_code="3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_installs_the_agent_tools_after_a_failed_upgrade(self) -> None:
+        result = self.run_main("install-agents.sh --upgrade", action="--dev", fail_code="3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.agents_steps(), self.dev_stand_up_steps(), result.stderr)
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
+    )
+    def test_a_dev_stand_up_whose_agent_install_refuses_stops_there(self) -> None:
+        result = self.run_main(DEV_AGENTS_STEP, action="--dev")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(self.agents_steps()[-1], DEV_AGENTS_STEP, result.stderr)
 
     @unittest.skipIf(
         hasattr(os, "geteuid") and os.geteuid() == 0, "a root run skips the agent tools"
@@ -2366,6 +2479,8 @@ exit 0
 
 POWERSHELL_UPGRADE_STEPS = ("upgrade-host.ps1 -Packages", "install-agents.ps1 -Upgrade")
 
+POWERSHELL_DEV_AGENTS_STEP = "install-agents.ps1 -Install claude herdr cswap"
+
 POWERSHELL_AGENT_SETUP_STEPS = (
     "install-agents.ps1 -Upgrade",
     "install-skills.ps1",
@@ -2541,7 +2656,9 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.steps(), list(POWERSHELL_AGENT_SETUP_STEPS), result.stdout)
-        self.assertIn("Not current: agent tools (an upgrade failed, see above)", result.stdout)
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
         self.assertIn("The agent tools step failed", result.stderr)
 
     def test_an_agent_setup_whose_tools_step_refuses_stops_there(self) -> None:
@@ -2553,6 +2670,82 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         self.assertEqual(self.steps(), ["install-agents.ps1 -Upgrade"], result.stdout)
         self.assertIn("install-agents.ps1 exited 7", result.stderr)
         self.assertNotIn("Not current", result.stdout)
+
+    def test_a_dev_stand_up_installs_the_development_agent_tools_before_the_skills_step(
+        self,
+    ) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-StandUp -Kind 'dev'"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        steps = self.steps()
+        self.assertEqual(
+            steps[steps.index("install-agents.ps1 -Upgrade") :],
+            [
+                "install-agents.ps1 -Upgrade",
+                POWERSHELL_DEV_AGENTS_STEP,
+                *POWERSHELL_AGENT_SETUP_STEPS[1:],
+            ],
+            result.stdout,
+        )
+
+    def test_a_host_stand_up_installs_no_agent_tool(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-StandUp -Kind 'host'"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(POWERSHELL_DEV_AGENTS_STEP, self.steps())
+
+    def test_an_agent_install_that_fails_runs_every_later_step_and_still_fails(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-AgentSetup -Install 'claude', 'herdr', 'cswap'",
+            fail_step=POWERSHELL_DEV_AGENTS_STEP,
+            fail_code="3",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.steps(),
+            [
+                "install-agents.ps1 -Upgrade",
+                POWERSHELL_DEV_AGENTS_STEP,
+                *POWERSHELL_AGENT_SETUP_STEPS[1:],
+            ],
+            result.stdout,
+        )
+        self.assertIn(
+            "Not current: agent tools (an upgrade or install failed, see above)", result.stdout
+        )
+
+    def test_an_agent_install_that_refuses_stops_there(self) -> None:
+        result = self.run_handoff(
+            "$script:FROM_TREE = $env:FIXTURE_TREE\nInvoke-AgentSetup -Install 'claude', 'herdr', 'cswap'",
+            fail_step=POWERSHELL_DEV_AGENTS_STEP,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.steps(), ["install-agents.ps1 -Upgrade", POWERSHELL_DEV_AGENTS_STEP], result.stdout
+        )
+        self.assertIn("install-agents.ps1 exited 7", result.stderr)
+
+    @unittest.skipIf(
+        sys.platform == "win32",
+        "redirects $HOME through the HOME variable, which pwsh reads only off Windows",
+    )
+    def test_an_agent_install_puts_the_claude_directory_on_the_path_the_skills_step_reads(
+        self,
+    ) -> None:
+        home = self.work / "home"
+        local_bin = home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        cases = {"install": "Invoke-AgentSetup -Install 'claude'", "none": "Invoke-AgentSetup"}
+        for name, call in cases.items():
+            with self.subTest(case=name), mock.patch.dict(os.environ, {"HOME": str(home)}):
+                result = self.run_handoff(
+                    f'$script:FROM_TREE = $env:FIXTURE_TREE\n{call}\nlog "PATH=$env:PATH"'
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                path = result.stdout.splitlines()[-1].removeprefix("PATH=").split(os.pathsep)
+                self.assertEqual(path.count(str(local_bin)), 1 if name == "install" else 0, path)
 
     def resolve_mode(self, given: str, from_tree: str) -> subprocess.CompletedProcess[str]:
         """Runs the loader's own Resolve-Mode with `given` the only action set and `from_tree` the -FromTree value."""
@@ -3620,6 +3813,397 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
             env=self.env,
             timeout=60,
         )
+
+
+POWERSHELL_FUNCTION_HARNESS = r"""
+param([string]$Script, [string]$Functions, [string]$BodyFile)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
+$wanted = $Functions -split ','
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+. ([scriptblock]::Create((Get-Content -Raw -LiteralPath $BodyFile)))
+"""
+
+
+def run_powershell_functions(
+    work: Path, script: Path, functions: list[str], body: str, env: dict[str, str] | None = None
+) -> str:
+    """The trimmed output of `body`, run in pwsh after `script`'s named functions are loaded on their own."""
+    harness = work / "harness.ps1"
+    harness.write_text(POWERSHELL_FUNCTION_HARNESS, encoding="utf-8")
+    body_file = work / "body.ps1"
+    body_file.write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(harness),
+            "-Script",
+            str(script),
+            "-Functions",
+            ",".join(functions),
+            "-BodyFile",
+            str(body_file),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env={**os.environ, **(env or {})},
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+    return result.stdout.strip()
+
+
+RESOLVE_PWSH_BODY = r"""
+$env:PATH = $env:FIXTURE_PATH
+$env:ProgramFiles = $env:FIXTURE_PROGRAM_FILES
+Remove-Item -LiteralPath 'Env:ProgramFiles(x86)' -ErrorAction SilentlyContinue
+$env:LOCALAPPDATA = $env:FIXTURE_LOCAL
+$found = Resolve-Pwsh
+if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellResolvePwsh(unittest.TestCase):
+    """`Resolve-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function against a scratch host.
+
+    The body sets Path to only an empty directory, so `Get-Command pwsh` finds nothing. Every case
+    therefore reads the fallback candidates. An empty file stands in for the MSIX build's alias, and
+    `Test-Path` sees it just as it sees the real reparse point.
+
+    Each variable the function reads is set inside pwsh after start-up, not handed down in the
+    environment. Windows sets ProgramFiles afresh for every process it starts. Pwsh 7 also puts
+    its own folder on Path as it starts, where Windows PowerShell 5.1, which runs this function
+    for real, does not.
+    """
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.empty_path = self.work / "path"
+        self.empty_path.mkdir()
+        self.program_files = self.work / "program-files"
+        self.program_files.mkdir()
+        self.local = self.work / "local"
+        self.alias = self.local / "Microsoft" / "WindowsApps" / "pwsh.exe"
+
+    def resolve(self, script: Path) -> str:
+        """The body's one line of output for `script`."""
+        return run_powershell_functions(
+            self.work,
+            script,
+            ["Resolve-Pwsh"],
+            RESOLVE_PWSH_BODY,
+            env={
+                "FIXTURE_PATH": str(self.empty_path),
+                "FIXTURE_PROGRAM_FILES": str(self.program_files),
+                "FIXTURE_LOCAL": str(self.local),
+            },
+        )
+
+    def assert_found(self, output: str, expected: Path) -> None:
+        """Compares the found path with separators made alike, since pwsh off Windows keeps the backslashes it joined."""
+        self.assertTrue(output.startswith("FOUND="), output)
+        self.assertEqual(output.removeprefix("FOUND=").replace("\\", "/"), expected.as_posix())
+
+    def make_alias(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        self.alias.write_bytes(b"")
+
+    def test_the_msix_alias_is_found_when_the_path_omits_it(self) -> None:
+        self.make_alias()
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script), self.alias)
+
+    def test_a_program_files_install_is_still_found_before_the_alias(self) -> None:
+        self.make_alias()
+        installed = self.program_files / "PowerShell" / "7" / "pwsh.exe"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"")
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assert_found(self.resolve(script), installed)
+
+    def test_an_alias_folder_without_pwsh_finds_nothing(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(self.resolve(script), "NONE")
+
+
+RESOLVE_WINGET_BODY = r"""
+$env:PATH = $env:FIXTURE_PATH
+$env:LOCALAPPDATA = $env:FIXTURE_LOCAL
+if ($env:FIXTURE_WINGET_FOUND) { function winget { } }
+$found = Resolve-Winget
+if ($null -eq $found) { 'NONE' } else { "FOUND=$found" }
+"PATH=$env:PATH"
+"""
+
+WINGET_SCRIPTS = (
+    BOOTSTRAP_PS,
+    MENU_PS,
+    ROOT / "host-setup" / "windows" / "upgrade-host.ps1",
+    ROOT / "host-setup" / "windows" / "install-tools.ps1",
+)
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive each script's own function")
+class TestPowerShellResolveWinget(unittest.TestCase):
+    """`Resolve-Winget` in each script that runs winget, run as its own function.
+
+    winget is an app execution alias in WindowsApps, like the MSIX build's pwsh. The body sets
+    PATH to only an empty directory inside pwsh, so `Get-Command winget` finds nothing unless a
+    case defines a winget function. An empty file stands in for the alias. Every case also checks
+    that PATH is left as it was.
+    """
+
+    def setUp(self) -> None:
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.empty_path = self.work / "path"
+        self.empty_path.mkdir()
+        self.local = self.work / "local"
+        self.alias = self.local / "Microsoft" / "WindowsApps" / "winget.exe"
+
+    def resolve(self, script: Path, found: bool = False) -> list[str]:
+        output = run_powershell_functions(
+            self.work,
+            script,
+            ["Resolve-Winget"],
+            RESOLVE_WINGET_BODY,
+            env={
+                "FIXTURE_PATH": str(self.empty_path),
+                "FIXTURE_LOCAL": str(self.local),
+                "FIXTURE_WINGET_FOUND": "1" if found else "",
+            },
+        )
+        return output.replace("\\", "/").splitlines()
+
+    def make_alias(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        self.alias.write_bytes(b"")
+
+    def test_the_alias_is_returned_where_winget_is_not_on_path(self) -> None:
+        self.make_alias()
+        for script in WINGET_SCRIPTS:
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.resolve(script),
+                    [f"FOUND={self.alias.as_posix()}", f"PATH={self.empty_path.as_posix()}"],
+                )
+
+    def test_winget_on_path_is_called_by_name(self) -> None:
+        self.make_alias()
+        for script in WINGET_SCRIPTS:
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.resolve(script, found=True),
+                    ["FOUND=winget", f"PATH={self.empty_path.as_posix()}"],
+                )
+
+    def test_nothing_is_returned_where_the_alias_is_absent(self) -> None:
+        self.alias.parent.mkdir(parents=True)
+        for script in WINGET_SCRIPTS:
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.resolve(script), ["NONE", f"PATH={self.empty_path.as_posix()}"]
+                )
+
+
+HOST_SUPPORTED_BODY = r"""
+function info { param([string]$Message) Write-Host "INFO $Message" }
+function die { param([string]$Message) throw "DIE $Message" }
+function Hide-Home { param([string]$Path) "HIDDEN:$Path" }
+$JSON_OUTPUT = [bool]$env:FIXTURE_JSON
+function Resolve-Winget { if ($env:FIXTURE_ON_PATH) { 'winget' } else { 'Fake-Winget' } }
+function Fake-Winget { 'FAKE ' + ($args -join ' ') }
+if ($env:FIXTURE_ON_PATH) { function winget { 'ON PATH ' + ($args -join ' ') } }
+$WINGET = 'winget'
+Test-HostSupported
+winget --version
+"ALIAS=$([bool](Get-Alias winget -ErrorAction SilentlyContinue))"
+"WINGET=$WINGET"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh") and os.name == "nt", "Test-HostSupported reads the Windows identity"
+)
+class TestPowerShellHostSupportedWinget(unittest.TestCase):
+    """`Test-HostSupported` in upgrade-host.ps1 and install-tools.ps1 calls winget where `Resolve-Winget` found it."""
+
+    def test_a_json_report_keeps_the_winget_line_for_its_notes(self) -> None:
+        script = WINGET_SCRIPTS[3]
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        lines = run_powershell_functions(
+            work,
+            script,
+            ["Test-HostSupported"],
+            HOST_SUPPORTED_BODY + '"NOTE=$WINGET_NOTE"\n',
+            env={"FIXTURE_JSON": "1"},
+        ).splitlines()
+        self.assertEqual([line for line in lines if line.startswith("INFO ")], [])
+        self.assertTrue(
+            lines[-1].startswith("NOTE=winget is reached through HIDDEN:Fake-Winget, "), lines
+        )
+
+    def test_a_winget_on_path_sets_no_alias_and_prints_nothing(self) -> None:
+        for script in WINGET_SCRIPTS[2:]:
+            with self.subTest(script=script.name):
+                work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                lines = run_powershell_functions(
+                    work,
+                    script,
+                    ["Test-HostSupported"],
+                    HOST_SUPPORTED_BODY,
+                    env={"FIXTURE_ON_PATH": "1"},
+                ).splitlines()
+                self.assertEqual(lines, ["ON PATH --version", "ALIAS=False", "WINGET=winget"])
+
+    def test_a_winget_found_off_path_answers_to_its_name_for_the_rest_of_the_run(self) -> None:
+        for script in WINGET_SCRIPTS[2:]:
+            with self.subTest(script=script.name):
+                shown = (
+                    "HIDDEN:Fake-Winget" if script.name == "install-tools.ps1" else "Fake-Winget"
+                )
+                work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                lines = run_powershell_functions(
+                    work, script, ["Test-HostSupported"], HOST_SUPPORTED_BODY
+                ).splitlines()
+                self.assertIn("FAKE --version", lines)
+                self.assertEqual(
+                    len(
+                        [
+                            line
+                            for line in lines
+                            if line.startswith(f"INFO winget is reached through {shown}, ")
+                            and line.endswith("needs that directory on Path.")
+                        ]
+                    ),
+                    1,
+                )
+                expected = (
+                    "WINGET=Fake-Winget" if script.name == "upgrade-host.ps1" else "WINGET=winget"
+                )
+                self.assertEqual(lines[-1], expected)
+
+
+INSTALL_PWSH_BODY = r"""
+$foundOnCheck = [int]$env:FIXTURE_FOUND_ON_CHECK
+$wingetExit = [int]$env:FIXTURE_WINGET_EXIT
+$script:CHECKS = 0
+$script:SLEPT = 0
+$script:NOW = [datetime]'2026-01-01T00:00:00'
+function step { param([string]$Message) }
+function die { param([string]$Message) throw "DIE $Message" }
+$script:INFOS = 0
+function info { param([string]$Message) if ($Message -like 'winget is reached through Fake-Winget*') { $script:INFOS++ } }
+function Resolve-Winget { if ($env:FIXTURE_NO_WINGET) { return $null } if ($env:FIXTURE_ON_PATH) { return 'winget' } return 'Fake-Winget' }
+function winget { $global:LASTEXITCODE = $wingetExit }
+function Fake-Winget { $global:LASTEXITCODE = $wingetExit }
+function Get-Date { $script:NOW }
+function Start-Sleep { param([int]$Seconds) $script:SLEPT += $Seconds; $script:NOW = $script:NOW.AddSeconds($Seconds) }
+function Resolve-Pwsh {
+    $script:CHECKS++
+    if ($foundOnCheck -gt 0 -and $script:CHECKS -ge $foundOnCheck) { return 'C:\found\pwsh.exe' }
+    return $null
+}
+try { $found = Install-Pwsh; $outcome = "FOUND=$found" } catch { $outcome = "$_" }
+"$outcome|checks=$($script:CHECKS)|slept=$($script:SLEPT)"
+"infos=$($script:INFOS)"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the loader's and the menu's own functions"
+)
+class TestPowerShellInstallPwsh(unittest.TestCase):
+    """`Install-Pwsh` in `bootstrap.ps1` and `menu.ps1`, each run as its own function with winget and the clock stood in for.
+
+    Winget can return while the MSIX it installed is still registering, so the alias may appear
+    only after a few checks. Sleeping moves the stand-in clock, so no case waits in real time.
+    """
+
+    def install(
+        self,
+        script: Path,
+        found_on_check: int,
+        winget_exit: int = 0,
+        winget: bool = True,
+        on_path: bool = False,
+    ) -> str:
+        """The body's one line for `script`, with pwsh found on that check, or never where it is 0."""
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        output = run_powershell_functions(
+            work,
+            script,
+            ["Install-Pwsh"],
+            INSTALL_PWSH_BODY,
+            env={
+                "FIXTURE_FOUND_ON_CHECK": str(found_on_check),
+                "FIXTURE_WINGET_EXIT": str(winget_exit),
+                "FIXTURE_NO_WINGET": "" if winget else "1",
+                "FIXTURE_ON_PATH": "1" if on_path else "",
+            },
+        )
+        lines = output.splitlines()
+        self.infos = lines[-1]
+        return lines[0]
+
+    def test_a_pwsh_that_registers_after_winget_returns_is_waited_for(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                self.assertEqual(
+                    self.install(script, 3), "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4"
+                )
+
+    def test_a_pwsh_that_never_registers_stops_the_run_after_the_wait(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0).split("|")
+                self.assertTrue(
+                    outcome.startswith("DIE winget exited 0 installing PowerShell 7"), outcome
+                )
+                self.assertEqual((checks, slept), ("checks=31", "slept=60"))
+
+    def test_a_failed_winget_install_is_not_waited_on(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0, winget_exit=1).split("|")
+                self.assertTrue(outcome.startswith("DIE winget exited 1 installing"), outcome)
+                self.assertEqual((checks, slept), ("checks=1", "slept=0"))
+
+    def test_no_winget_at_all_stops_before_installing(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            with self.subTest(script=script.name):
+                outcome, checks, slept = self.install(script, 0, winget=False).split("|")
+                self.assertTrue(
+                    outcome.startswith("DIE pwsh (PowerShell 7) is not installed"), outcome
+                )
+                self.assertEqual((checks, slept), ("checks=0", "slept=0"))
+
+    def test_the_winget_line_prints_only_where_winget_is_off_path(self) -> None:
+        for script in (BOOTSTRAP_PS, MENU_PS):
+            for on_path, expected in ((False, "infos=1"), (True, "infos=0")):
+                with self.subTest(script=script.name, on_path=on_path):
+                    self.assertEqual(
+                        self.install(script, 3, on_path=on_path),
+                        "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4",
+                    )
+                    self.assertEqual(self.infos, expected)
 
 
 class TestHarness(unittest.TestCase):

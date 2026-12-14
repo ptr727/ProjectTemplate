@@ -10,7 +10,9 @@ feature-branch PR, which the SKILL.md summary covers.
 
 From a hub checkout at `main`, create **exactly two rulesets named `develop` and `main`** from the
 hub's `repo-config/*.json` payloads. Use a hub checkout at `develop` instead
-while the repository's registry entry has merged there but not yet reached `main`. Run
+while the repository's registry entry has merged there but not yet reached `main`.
+Fast-forward the checked-out branch with `git pull --ff-only`, since a fetch leaves an existing
+local branch where it was. Run
 `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) from that checkout. The names
 are load-bearing because governance content and workflows reference them. The registry
 `workflowModel` selects the `develop` payload for a registered repository. `apply` refuses a
@@ -88,7 +90,7 @@ major that breaks the build fails its checks and never merges.
 
 **Why parallel dual-target rather than develop-only with eventual flow-through:**
 Push-distribution channels consume `main` directly.
-Examples include HACS for Home Assistant integrations, Linux distros that vendor from `main`, and others. A develop-only model would leave `main` running stale code
+Examples include the Home Assistant Marketplace (HACS) for Home Assistant integrations, Linux distros that vendor from `main`, and others. A develop-only model would leave `main` running stale code
 during long-running develop features. Codegen content can also be production-critical
 (live API-derived data, language lists, build catalogs) rather than just sample/demo content.
 So both branches need fresh codegen on their own cadence.
@@ -110,6 +112,7 @@ checks still pending. So merge by hand there once every check on the head is gre
 auto-merge with every check green. It does so for a merge that would write workflow content the
 App may not write. The caller stub triggers on `auto_merge_disabled`, so the merge-bot's
 `rearm-auto-merge` job answers such a disable. It re-arms once the base branch has settled. Where
+the base's rules no longer require status checks, it fails instead of re-arming. Where
 every check is green, `gh` merges at once instead, so a refused merge fails the job. That makes the
 stall visible rather than recovering it. WORKFLOW.md D8.1 is the contract.
 

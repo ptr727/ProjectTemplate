@@ -19,6 +19,11 @@ set -Eeuo pipefail
 
 readonly BACKUP_ROOT="/var/backups/upgrade-host"
 readonly APT_RETRY_DELAY=90
+# Under apt's default error mode a DNS or connection failure on a list read only warns and exits 0, so no retry follows.
+# This mode makes it exit non-zero.
+# Only the release upgrade's read and a retry's own read pass it.
+# A routine read keeps the default, so one unreachable third party source does not abort an upgrade.
+readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 MODE="packages"
 DRY_RUN=false
@@ -185,7 +190,7 @@ apt_retry() {
     info "Waiting ${APT_RETRY_DELAY}s, then retrying once"
     sleep "$APT_RETRY_DELAY"
     if [[ $1 != "update" ]]; then
-        apt_get update
+        apt_get update "${APT_UPDATE_STRICT[@]}"
     fi
     apt_get "$@"
 }
@@ -550,7 +555,7 @@ debian_release_upgrade() {
     debian_rewrite_sources "$CODENAME" "$next"
 
     step "Reading the $next package lists"
-    apt_retry update
+    apt_retry update "${APT_UPDATE_STRICT[@]}"
 
     # The release notes take the minimal upgrade first.
     # So the packages that need no new dependencies land before the ones that pull in a changed dependency set.

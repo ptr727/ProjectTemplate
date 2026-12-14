@@ -13,7 +13,6 @@
             "additionalProperties": false,
             "properties": {
                 "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" },
-                "releaseTrigger": { "$ref": "#/$defs/releaseTrigger" },
                 "workflowModel": { "$ref": "#/$defs/workflowModel" }
             }
         },
@@ -23,7 +22,7 @@
         }
     },
     "$defs": {
-        "releaseTrigger": { "enum": ["two-phase", "dispatch-only"] },
+        "releaseTrigger": { "enum": ["dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push"], "$comment": "The publishing model, one per WORKFLOW.md \"Release Model\" row. It has no fleet default, so spec/validate.py requires it on every cataloged repo." },
         "workflowModel": { "enum": ["release", "operational"] },
         "lineEndings": { "enum": ["lf", "crlf"] },
         "mechanism": { "enum": ["oidc", "static-secret", "none"] },

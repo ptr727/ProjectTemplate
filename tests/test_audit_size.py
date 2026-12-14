@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hold the audit engine and its Markdown, pin, contract, Dependabot, environments, and hooks modules under their size ceilings."""
+"""Hold each audit module CEILINGS names under its size ceiling."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ CEILINGS = {
     "audit_contract.py": 200,
     "audit_dependabot.py": 200,
     "audit_environments.py": 200,
+    "audit_python_lines.py": 200,
+    "audit_floor.py": 200,
     "audit_develop.py": 100,
     "audit_hooks.py": 50,
 }

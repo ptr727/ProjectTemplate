@@ -129,7 +129,8 @@ Actions, name one, default -Report:
   -r, -Report       Report what each tool would do, change nothing
       -Host         Upgrade packages, install the tools, configure git and GitHub, set up the coding
                     agents as -AgentSetup does
-      -Dev          As -Host, and add the tools a development machine needs
+      -Dev          As -Host, and add the optional host tools, the older dotnet majors aside,
+                    and the claude, herdr, and cswap coding-agent tools where they are missing
       -Upgrade      Upgrade the packages winget manages, and this user's coding-agent tools
                     that are already installed
       -Agents LIST  Install the named coding-agent tools for this user only, LIST being names
@@ -199,9 +200,17 @@ function Resolve-Pwsh {
     # Join-Path on a null path is a terminating error under Set-StrictMode, not an empty match to fall through.
     $candidates = @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'PowerShell\7\pwsh.exe') }
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
     foreach ($candidate in $candidates) {
-        if (Test-Path $candidate) { return $candidate }
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
+    return $null
+}
+
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
     return $null
 }
 
@@ -209,13 +218,20 @@ function Resolve-Pwsh {
 # The pwsh runtime is deliberately not part of any tool registry, because a host that cannot run these scripts cannot be repaired by them.
 # Standing up pwsh is the whole reason this file exists rather than starting from a checkout.
 function Install-Pwsh {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'pwsh (PowerShell 7) is not installed, and winget is not on this host to install it. Install "App Installer" from the Microsoft Store, or install PowerShell 7 directly from https://aka.ms/PSWindows, then run this again.'
     }
+    if ($winget -ne 'winget') { info "winget is reached through $winget, since its directory is not on Path." }
     step 'Installing PowerShell 7'
-    & winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
+    & $winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
     $wingetExit = $LASTEXITCODE
     $found = Resolve-Pwsh
+    $registrationDeadline = (Get-Date).AddSeconds(60)
+    while (-not $found -and $wingetExit -eq 0 -and (Get-Date) -lt $registrationDeadline) {
+        Start-Sleep -Seconds 2
+        $found = Resolve-Pwsh
+    }
     if (-not $found) {
         # This names winget's own exit code even though pwsh's absence, not the code, is what decides this die.
         # A non-zero code explains why, where "reported installing" alone does not.
@@ -621,7 +637,11 @@ function Invoke-StandUp {
         Invoke-SecretRestore
     }
     Invoke-Tool -Tool 'setup-github.ps1' -Arguments '-Configure'
-    Invoke-AgentSetup
+    if ($Kind -eq 'dev') {
+        Invoke-AgentSetup -Install 'claude', 'herdr', 'cswap'
+    } else {
+        Invoke-AgentSetup
+    }
 }
 
 # The installer registers the directory it runs from, so the kept tree has to hold its name before it runs.
@@ -634,24 +654,35 @@ function Invoke-SkillsInstall {
 # Everything this host installs for coding agents, in one action.
 # The tools come first, so the steps after them find the CLIs they act on current.
 # The skills come before the kit and the rules, because the kept tree has to hold its name before the skills installer registers it.
-# Only the agent tools already installed are touched, so this never adds one.
 # The kit and the rules each skip an agent that is not installed.
 # The whole action is therefore safe on a host with any of them.
 function Invoke-AgentSetup {
+    param([string[]]$Install = @())
     $toolsFailed = $false
     if (Test-AgentsUser) {
-        Invoke-Tool -Tool 'install-agents.ps1' -ToleratesFailure -Arguments '-Upgrade'
-        if ($LASTEXITCODE -eq 3) {
-            $toolsFailed = $true
-        } elseif ($LASTEXITCODE -ne 0) {
-            die "install-agents.ps1 exited $LASTEXITCODE"
+        $runs = @(, @('-Upgrade'))
+        if ($Install.Count -gt 0) { $runs += , (@('-Install') + $Install) }
+        foreach ($arguments in $runs) {
+            Invoke-Tool -Tool 'install-agents.ps1' -ToleratesFailure -Arguments $arguments
+            if ($LASTEXITCODE -eq 3) {
+                $toolsFailed = $true
+            } elseif ($LASTEXITCODE -ne 0) {
+                die "install-agents.ps1 exited $LASTEXITCODE"
+            }
+        }
+        # The skills step registers the Claude Code marketplace only where claude answers on PATH.
+        # This session's PATH lacks ~\.local\bin where the claude installer has just created it.
+        $localBin = Join-Path (Join-Path $HOME '.local') 'bin'
+        $separator = [IO.Path]::PathSeparator
+        if ($Install.Count -gt 0 -and (Test-Path -LiteralPath $localBin -PathType Container) -and (@($env:PATH -split [regex]::Escape($separator)) -notcontains $localBin)) {
+            $env:PATH = "$env:PATH$separator$localBin"
         }
     }
     Invoke-SkillsInstall
     Invoke-Tool -Tool 'install-safety-kit.ps1'
     Invoke-Tool -Tool 'install-global-rules.ps1'
     if ($toolsFailed) {
-        info 'Not current: agent tools (an upgrade failed, see above)'
+        info 'Not current: agent tools (an upgrade or install failed, see above)'
         die 'The agent tools step failed, and the steps after it still ran'
     }
 }

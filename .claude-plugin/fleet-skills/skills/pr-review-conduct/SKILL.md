@@ -74,7 +74,15 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    A spent cap waives none of these here, since a Copilot round already covers the head. A head
    round whose own table names other than exactly the changed files keeps this route closed,
    since that table says what Copilot read. So does a head no Copilot round covers yet, since
-   that round is still owed.
+   that round is still owed. The maintainer adopted one exception as a standing rule. It
+   applies to a develop -> main promotion whose newest head round's own table names only
+   changed files, and not all of them. There the attested pass still covers the head,
+   `coverage=local`. It does so where each file that table leaves out was read on the develop
+   pull request that last changed it. That read is an attestation of that pull request's merged
+   head against `develop`. A Copilot round on that head whose table names the file also counts,
+   where that round names no finding at all. A round on that pull request stating partial
+   coverage withdraws that table's read, though not an attestation's. A file only green Dependabot bumps changed, or one with no changed
+   line, need not be named, as above. `pr_review.py` reads this exception.
    `coverage=none` and `coverage=UNKNOWN` leave this item unsatisfied and decide no exit code,
    so read the field rather than the exit.
    The coverage this item requires is Copilot's, the attested local pass above, or that green
@@ -157,7 +165,11 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
      from the digest's lines. A `VERDICT WITH NO COUNTED FINDING` headline, exit `50`, is a second
      reason until it is answered under item 3, and not after. A `shapes=HELD` hold is another
      until its acknowledgment posts under item 4. A `title=HELD` hold is another until the
-     title is corrected, and not after.
+     title is corrected, and not after. A `status=CLOSING_KEYWORDS_MISSING` hold is another until
+     the body states each issue it names. Where the body states one and GitHub links no such
+     issue, that hold goes to the maintainer, as its line says. A `status=CLOSING_SET_UNREAD`
+     hold is another until a re-read reads the range whole. Where every re-read still prints it,
+     it goes to the maintainer, as its line says.
 
    The merge then runs with `--match-head-commit` set to the head those were checked on. The
    evidence names each constituent pull request and how its coverage was stated. A

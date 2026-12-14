@@ -10,7 +10,7 @@
         "[python]": {
             "editor.defaultFormatter": "charliermarsh.ruff",
             "editor.formatOnSave": true,
-            "editor.codeActionsOnSave": { "source.organizeImports": "explicit" }
+            "editor.codeActionsOnSave": { "source.organizeImports.ruff": "explicit" }
         },
         "files.encoding": "utf8",
         "git.alwaysSignOff": true

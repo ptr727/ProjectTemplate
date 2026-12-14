@@ -1008,6 +1008,51 @@ class InterruptCase(OrphanCase):
     than die by the signal.
     """
 
+    def interrupted(
+        self, sigs: tuple[signal.Signals, ...], dead_stderr: bool = False
+    ) -> tuple[subprocess.Popen[str], str]:
+        """Signal a prune held mid-write, returning the finished process and its stderr.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+        """
+        ready = self.outside / f"started-{'-'.join(s.name for s in sigs)}-{dead_stderr}"
+        env = {
+            **os.environ,
+            "CR_SCRIPT": str(SCRIPTS / "canonical_review.py"),
+            "CR_READY": str(ready),
+            "PYTHONIOENCODING": "utf-8",
+        }
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            child = subprocess.Popen(
+                [sys.executable, "-c", HELD_WRITE, "prune", "--unit", self.alpha],
+                cwd=str(self.tmp),
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                start_new_session=True,
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
+        try:
+            wait_until_started(child, ready)
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
+            for each in sigs:
+                child.send_signal(each)
+            _, stderr = child.communicate(timeout=60)
+        finally:
+            if reader != -1:
+                os.close(reader)
+            end_group(child)
+        assert_group_ended(child.pid)
+        return child, stderr or ""
+
     @unittest.skipIf(
         signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
         "the script keeps a SIGINT it inherits as ignored, as a background job's is",
@@ -1018,33 +1063,23 @@ class InterruptCase(OrphanCase):
         for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
             sig = sigs[0]
             with self.subTest(signals=[s.name for s in sigs]):
-                ready = self.outside / f"started-{'-'.join(s.name for s in sigs)}"
-                env = {
-                    **os.environ,
-                    "CR_SCRIPT": str(SCRIPTS / "canonical_review.py"),
-                    "CR_READY": str(ready),
-                    "PYTHONIOENCODING": "utf-8",
-                }
-                child = subprocess.Popen(
-                    [sys.executable, "-c", HELD_WRITE, "prune", "--unit", self.alpha],
-                    cwd=str(self.tmp),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    env=env,
-                    start_new_session=True,
-                )
-                try:
-                    wait_until_started(child, ready)
-                    for each in sigs:
-                        child.send_signal(each)
-                    _, stderr = child.communicate(timeout=60)
-                finally:
-                    end_group(child)
+                child, stderr = self.interrupted(sigs)
                 self.assertEqual(-sig, child.returncode, stderr)
                 self.assertEqual(f"canonical_review.py: interrupted by {sig.name}.\n", stderr)
-                assert_group_ended(child.pid)
+                self.assertEqual(self.ledger_bytes(), before, "the interrupted write landed")
+                self.assert_nothing_held()
+
+    @unittest.skipIf(
+        signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+        "the script keeps a SIGINT it inherits as ignored, as a background job's is",
+    )
+    def test_a_dead_stderr_pipe_still_releases_the_lock_and_ends_the_script_by_it(self) -> None:
+        """`script 2>&1 | tee` ends `tee` with the script, so the interrupt line meets a dead pipe."""
+        before = self.orphan_alpha()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                child, _ = self.interrupted((sig,), dead_stderr=True)
+                self.assertEqual(-sig, child.returncode)
                 self.assertEqual(self.ledger_bytes(), before, "the interrupted write landed")
                 self.assert_nothing_held()
 

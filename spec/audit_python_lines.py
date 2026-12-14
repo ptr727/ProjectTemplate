@@ -1,0 +1,98 @@
+"""The Python lines a default-leaf PyPI caller tests under against those it consumes its package under, per WORKFLOW.md D1.8.
+
+Each caller is read on its own, its validate job against each of its build-release-task.yml calls with PyPI on.
+An empty or absent input selects the root .python-version line, so it equals a one-line list naming that line.
+"""
+
+import json
+
+CALLERS = (
+    ".github/workflows/test-pull-request.yml",
+    ".github/workflows/publish-release.yml",
+)
+HOOK = ".github/actions/build-pypi/action.yml"
+VALIDATE = "validate-task.yml"
+BUILD = "build-release-task.yml"
+STRUCTURED = "a mapping or a sequence"
+
+
+def root_line(text):
+    """The root .python-version line, its first line neither blank nor a comment, or None."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return None
+
+
+def lines_of(value, root):
+    """The set of lines an input's text selects, or that text where it is not a JSON array of strings."""
+    text = (value or "").strip()
+    if not text:
+        return frozenset() if root is None else frozenset({root})
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(parsed, list) or not all(isinstance(v, str) for v in parsed):
+        return text
+    return frozenset(v.strip() for v in parsed)
+
+
+def _calls(text, task, helpers):
+    """`{job key: {input: text}}` for each job calling `task`, read through spec/audit.py's own YAML helpers."""
+    job_nodes, code_view, mapping, plain, scalar_text = helpers
+    out = {}
+    for key, job in job_nodes(text).items():
+        if task in code_view(job):
+            node = mapping(job).get("with")
+            inputs = None if node is None else plain(node)
+            inputs = inputs if isinstance(inputs, dict) else {}
+            texts = {k: scalar_text(v) for k, v in inputs.items()}
+            out[key] = {k: STRUCTURED if v is None else v for k, v in texts.items()}
+    return out
+
+
+def _pypi_on(inputs):
+    """Whether a build call leaves PyPI on, the task's default, where its input is not literal false."""
+    return inputs.get("enable_pypi", "true").strip().lower() != "false"
+
+
+def _shown(lines):
+    return sorted(lines) if isinstance(lines, frozenset) else repr(lines)
+
+
+def findings(path, text, root, helpers):
+    """DRIFT for each PyPI build call in `text` whose python-versions lines differ from its validate job's."""
+    if path not in CALLERS:
+        return []
+    validate = _calls(text, VALIDATE, helpers).get("validate")
+    builds = {k: v for k, v in _calls(text, BUILD, helpers).items() if _pypi_on(v)}
+    if validate is None or not builds:
+        return []
+    tested = lines_of(validate.get("python-versions"), root)
+    out = []
+    for key, inputs in sorted(builds.items()):
+        consumed = lines_of(inputs.get("python-versions"), root)
+        if consumed != tested:
+            out.append(
+                (
+                    "DRIFT",
+                    (
+                        f"python-versions: {path} job {key} consumes the package under {_shown(consumed)}, "
+                        f"and job validate tests under {_shown(tested)} (WORKFLOW.md D1.8)"
+                    ),
+                )
+            )
+    return out
+
+
+def check(run, path, fidelity, helpers):
+    """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own."""
+    text = run.content.get(path)
+    if fidelity != "interface" or text is None or path not in CALLERS:
+        return []
+    if run.tree is None or HOOK in run.tree:
+        return []
+    root = run.read_text(".python-version") if ".python-version" in run.tree else None
+    return findings(path, text, root_line(root), helpers)

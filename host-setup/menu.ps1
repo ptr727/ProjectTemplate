@@ -109,21 +109,36 @@ function Resolve-Pwsh {
     if ($command) { return $command.Source }
     $candidates = @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'PowerShell\7\pwsh.exe') }
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
     return $null
 }
 
+function Resolve-Winget {
+    if (Get-Command winget -ErrorAction SilentlyContinue) { return 'winget' }
+    $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+    if (Test-Path -LiteralPath $alias) { return $alias }
+    return $null
+}
+
 # PowerShell 7 is deliberately not a managed host tool: a host that cannot run these scripts cannot be repaired by them.
 function Install-Pwsh {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $winget = Resolve-Winget
+    if (-not $winget) {
         die 'pwsh (PowerShell 7) is not installed, and winget is not on this host to install it. Install "App Installer" from the Microsoft Store, or install PowerShell 7 directly from https://aka.ms/PSWindows, then run this again.'
     }
+    if ($winget -ne 'winget') { info "winget is reached through $winget, since its directory is not on Path." }
     step 'Installing PowerShell 7'
-    & winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
+    & $winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
     $wingetExit = $LASTEXITCODE
     $found = Resolve-Pwsh
+    $registrationDeadline = (Get-Date).AddSeconds(60)
+    while (-not $found -and $wingetExit -eq 0 -and (Get-Date) -lt $registrationDeadline) {
+        Start-Sleep -Seconds 2
+        $found = Resolve-Pwsh
+    }
     if (-not $found) {
         die "winget exited $wingetExit installing PowerShell 7, and pwsh could still not be found. Close this console and paste the setup lines again, or install it from https://aka.ms/PSWindows."
     }
