@@ -37,6 +37,7 @@ from test_hub_fetch_run import InterruptExitCases
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
+import interrupt
 import secrets_sync as ss
 
 REAL_RUN_OP = ss.run_op
@@ -2466,6 +2467,8 @@ esac
 """
 
 DRIVER = """import importlib.util, os, sys
+sys.path.insert(0, {scripts!r})
+import interrupt
 spec = importlib.util.spec_from_file_location("secrets_sync", {script!r})
 module = importlib.util.module_from_spec(spec)
 sys.modules["secrets_sync"] = module
@@ -2476,9 +2479,7 @@ module.stdin_is_tty = lambda: True
 module.ask = lambda question: True
 module.refuse_root = lambda: None
 status = module.run(sys.argv[1:])
-if isinstance(status, module.signal.Signals):
-    module.reraise(status)
-sys.exit(status)
+interrupt.exit_with(status)
 """
 
 
@@ -2534,7 +2535,12 @@ class TestInterrupt(unittest.TestCase):
         reader, stderr_target = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
         try:
             process = subprocess.Popen(
-                [sys.executable, "-c", DRIVER.format(script=str(SCRIPT)), *argv],
+                [
+                    sys.executable,
+                    "-c",
+                    DRIVER.format(script=str(SCRIPT), scripts=str(SCRIPT.parent)),
+                    *argv,
+                ],
                 env=self.env,
                 stdout=subprocess.PIPE,
                 stderr=stderr_target,
@@ -2634,13 +2640,14 @@ class TestInterruptExit(InterruptExitCases, unittest.TestCase):
         """Put back this suite's own handlers, since `run` installs its handler for both signals."""
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
-        for state in (ss.received, ss.held):
+        for state in (ss.received, ss.held, interrupt.received):
             state.clear()
             self.addCleanup(state.clear)
+        self.enterContext(unittest.mock.patch.object(ss, "reraise", interrupt.reraise, create=True))
         self.module = ss
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
-        return unittest.mock.patch.object(ss, "IS_WINDOWS", on)
+        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
 
     def test_a_signal_as_op_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.

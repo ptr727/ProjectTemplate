@@ -29,6 +29,7 @@ from typing import Any
 
 from host_capability import requires_symlink
 from test_hub_fetch_run import InterruptExitCases
+from test_interrupt import script_module
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -36,6 +37,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parent / "spec"))
 import audit
 import canonical_review as cr
+import interrupt
 
 
 def run(cwd: Path, *args: str) -> str:
@@ -1092,9 +1094,9 @@ class InterruptExitCase(InterruptExitCases, unittest.TestCase):
         """Put back this suite's own handlers, since `run` installs its handler for both signals."""
         for sig in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
-        cr.received.clear()
-        self.addCleanup(cr.received.clear)
-        self.module = cr
+        interrupt.received.clear()
+        self.addCleanup(interrupt.received.clear)
+        self.module = script_module("canonical_review.py")
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
         return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")

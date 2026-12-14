@@ -870,6 +870,16 @@ class TreeSourceRootCase(unittest.TestCase):
                 self.assertFalse(validate.reduces_to_repo_root(value))
 
 
+HOST_GATE_SCRIPTS = ("host_gate.py", "run_deadline.py")
+
+
+def copy_host_gate(root: Path) -> None:
+    """Put the scripts the gate reads a host tool's pattern through into a scratch tree."""
+    (root / "scripts").mkdir(exist_ok=True)
+    for module in HOST_GATE_SCRIPTS:
+        shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
+
+
 def run_gate_on_files(overrides: dict[str, object], make_tree=None) -> str:
     """Run the real spec gate against a scratch tree whose files.json carries `overrides`, returning its output.
 
@@ -881,7 +891,11 @@ def run_gate_on_files(overrides: dict[str, object], make_tree=None) -> str:
         shutil.copytree(validate.ROOT / "spec", root / "spec")
         shutil.copytree(validate.ROOT / "registry", root / "registry")
         (root / "scripts").mkdir()
-        for module in ("agent_policy.py", "pr_review_policy.py", "gh_graphql.py"):
+        for module in HOST_GATE_SCRIPTS + (
+            "agent_policy.py",
+            "pr_review_policy.py",
+            "gh_graphql.py",
+        ):
             shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
         (root / "real" / "sub").mkdir(parents=True)
         (root / "tests").mkdir()
@@ -1105,6 +1119,7 @@ class RegistryNameUniquenessCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             # The gate reads the schema's own property names to check for an unknown key, so the scratch tree carries it.
             shutil.copy(
@@ -1549,6 +1564,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             # The gate reads the schema's own property names to check for an unknown key, so the scratch tree carries it.
             shutil.copy(
@@ -1959,6 +1975,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             (root / "registry" / "repos.json").write_text(
                 json.dumps({"defaults": {}, "repos": [self.entry()]}), encoding="utf-8"
@@ -1982,6 +1999,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             (root / "registry" / "repos.json").write_text(
                 json.dumps({"defaults": {}, "repos": [self.entry()]}), encoding="utf-8"
@@ -3210,6 +3228,7 @@ class DroppedCarryWithoutLedgerCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             shutil.copy(
                 validate.ROOT / "registry" / "repos.schema.json",
@@ -3314,6 +3333,7 @@ class InvestigateTrackingWiringCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             shutil.copytree(validate.ROOT / "spec", root / "spec")
+            copy_host_gate(root)
             (root / "registry").mkdir()
             # The gate reads the schema's own property names to check for an unknown key, so the scratch tree carries it.
             shutil.copy(

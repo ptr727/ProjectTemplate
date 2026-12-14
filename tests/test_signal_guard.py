@@ -13,10 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SITES = (
     "catalog/snippets/hub_fetch_run.py",
-    "scripts/backlog_metrics.py",
-    "scripts/canonical_review.py",
     "scripts/docker_lint.py",
-    "scripts/pr_review.py",
+    "scripts/interrupt.py",
     "host-setup/agent-safety/global_rules.py",
     "host-setup/agent-safety/claude/install.py",
 )

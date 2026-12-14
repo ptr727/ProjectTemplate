@@ -240,7 +240,6 @@ Write Safety" for the rules these commands enforce.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import functools
 import io
 import itertools
@@ -248,7 +247,6 @@ import json
 import operator
 import os
 import re
-import signal
 import subprocess
 import sys
 import tarfile
@@ -257,9 +255,9 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from types import FrameType
 
 import gh_graphql as shared
+import interrupt
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
 import pr_review_side as side
@@ -2164,36 +2162,5 @@ def main(argv: list[str] | None = None) -> int:
     return run_wait(owner, repo, a)
 
 
-received: list[int] = []
-
-
-def on_signal(signum: int, frame: FrameType | None) -> None:
-    """Record the signal in `received` and raise `KeyboardInterrupt`, so both unwind one path.
-
-    A later signal is passed over, since it would cut the unwinding short. One is the copy `uv run`
-    forwards of a SIGTERM an outer `timeout` already sent this whole process group.
-    A later signal can start inside this handler, so a call from this frame returns too.
-    """
-    if received or (frame is not None and frame.f_code is on_signal.__code__):
-        return
-    received.append(signum)
-    raise KeyboardInterrupt
-
-
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, on_signal)
-    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-        signal.signal(signal.SIGINT, on_signal)
-    try:
-        sys.exit(main())
-    except KeyboardInterrupt:
-        signum = signal.Signals(received[0] if received else signal.SIGINT)
-        note = f"pr_review.py: interrupted by {signum.name}."
-    for write in (sys.stdout.flush, lambda: print(note, file=sys.stderr), sys.stderr.flush):
-        with contextlib.suppress(OSError):
-            write()
-    if os.name == "nt":
-        os._exit(130)
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
-    os._exit(128 + signum)
+    interrupt.exit_with(interrupt.run("pr_review.py", main))

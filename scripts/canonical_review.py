@@ -68,13 +68,11 @@ import json
 import os
 import pathlib
 import re
-import signal
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from types import FrameType
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,6 +83,7 @@ sys.path.insert(0, str(ROOT / "spec"))
 import build_dist
 import carry
 import fidelity_text
+import interrupt
 import local_review
 
 # Reused rather than restated.
@@ -1157,61 +1156,5 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CANNOT_RUN
 
 
-received: list[int] = []
-
-
-def on_signal(signum: int, frame: FrameType | None) -> None:
-    """Record the signal in `received` and raise KeyboardInterrupt, so both unwind one path.
-
-    A later signal is passed over, since it would cut the unwinding short. One is the SIGTERM that
-    `uv run` forwards to a process group the terminal's SIGINT already reached.
-    A later signal can start inside this handler, so a call from this frame returns too.
-    """
-    if received or (frame is not None and frame.f_code is on_signal.__code__):
-        return
-    received.append(signum)
-    raise KeyboardInterrupt
-
-
-def run(argv: list[str] | None = None) -> int | signal.Signals:
-    """Run main, returning its status, or the signal that interrupted it once the unwind ran.
-
-    The unwind releases the ledger lock and removes a ledger write not yet renamed into place. A
-    SIGINT inherited as ignored, as a background child's is, stays ignored.
-    Each interrupt write can reach a pipe whose reader the same signal ended.
-    So each has a suppression of its own, and one failing skips no other.
-    """
-    signal.signal(signal.SIGTERM, on_signal)
-    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
-        signal.signal(signal.SIGINT, on_signal)
-    try:
-        return main(argv)
-    except KeyboardInterrupt:
-        signum = signal.Signals(received[0] if received else signal.SIGINT)
-        with contextlib.suppress(OSError):
-            sys.stdout.flush()
-        with contextlib.suppress(OSError):
-            print(f"canonical_review.py: interrupted by {signum.name}.", file=sys.stderr)
-        with contextlib.suppress(OSError):
-            sys.stderr.flush()
-        return signum
-
-
-def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status.
-
-    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
-    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
-    """
-    if sys.platform == "win32":
-        os._exit(130)
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
-    os._exit(128 + signum)
-
-
 if __name__ == "__main__":
-    status = run()
-    if isinstance(status, signal.Signals):
-        reraise(status)
-    sys.exit(status)
+    interrupt.exit_with(interrupt.run("canonical_review.py", main))

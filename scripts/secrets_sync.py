@@ -49,6 +49,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from types import FrameType
 
+import interrupt
+
 VAULT_PREFIX = "Secrets "
 HOST_PREFIX = "host-"
 BUCKET = re.compile(r"[a-z0-9-]+")
@@ -1699,8 +1701,8 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 def run(argv: Sequence[str]) -> int | signal.Signals:
     """`main`, or the signal that interrupted it once every `finally` has released what it held.
 
-    Each interrupt write can reach a pipe whose reader the same signal ended.
-    So each has a suppression of its own, and one failing skips no other.
+    This keeps its own handler, since a signal that lands while `op` starts is held rather than raised.
+    The interrupt line and the exit are the shared ones in `interrupt`.
     """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
@@ -1708,31 +1710,8 @@ def run(argv: Sequence[str]) -> int | signal.Signals:
     try:
         return main(argv)
     except KeyboardInterrupt:
-        signum = signal.Signals(received[0] if received else signal.SIGINT)
-        with contextlib.suppress(OSError):
-            sys.stdout.flush()
-        with contextlib.suppress(OSError):
-            print(f"secrets_sync: interrupted by {signum.name}.", file=sys.stderr)
-        with contextlib.suppress(OSError):
-            sys.stderr.flush()
-        return signum
-
-
-def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status.
-
-    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
-    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
-    """
-    if IS_WINDOWS:
-        os._exit(130)
-    signal.signal(signum, signal.SIG_DFL)
-    os.kill(os.getpid(), signum)
-    os._exit(128 + signum)
+        return interrupt.announce("secrets_sync", received)
 
 
 if __name__ == "__main__":
-    status = run(sys.argv[1:])
-    if isinstance(status, signal.Signals):
-        reraise(status)
-    sys.exit(status)
+    interrupt.exit_with(run(sys.argv[1:]))

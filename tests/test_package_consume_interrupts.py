@@ -24,6 +24,7 @@ from types import ModuleType
 from unittest import mock
 
 from test_hub_fetch_run import InterruptExitCases
+from test_interrupt import script_module
 from test_pre_commit_hook import (
     WAIT_SECONDS,
     assert_group_ended,
@@ -189,11 +190,20 @@ class ActionInterruptExitTests(InterruptExitBase, unittest.TestCase):
     site = ACTION
 
 
-class NugetSelftestInterruptExitTests(InterruptExitBase, unittest.TestCase):
+class SelftestInterruptExitBase(InterruptExitBase):
+    """The self-tests run under the shared module, so their `run` is the shared one under their name."""
+
+    def setUp(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        self.module = script_module(Path(self.site).name)
+
+
+class NugetSelftestInterruptExitTests(SelftestInterruptExitBase, unittest.TestCase):
     site = NUGET_SELFTEST
 
 
-class PypiSelftestInterruptExitTests(InterruptExitBase, unittest.TestCase):
+class PypiSelftestInterruptExitTests(SelftestInterruptExitBase, unittest.TestCase):
     site = PYPI_SELFTEST
 
 
