@@ -64,8 +64,8 @@ def token_findings(
 
     `file_view` is the whole file's code view, and `job_views` each job's own, keyed by job.
     `calls` holds each job's `uses:` value, and `event_types` the values of each event's `types:`
-    list. A job absent from `job_views` is already a requiredJobKeys finding, so its tokens are not
-    reported.
+    list. A job absent from `job_views` is already a requiredJobKeys or PENDING finding, so its
+    tokens are not reported.
     """
     pending = pending_adoption(contract, calls)
     findings: list[tuple[str, str]] = [

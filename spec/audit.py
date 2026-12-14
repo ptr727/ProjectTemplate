@@ -2831,7 +2831,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
         w("")
     if pending:
         w(
-            "## Pending adoption\n\nA hub task the contract names and no job calls yet. Adopting it is a change of its own, and a renamed job adopts nothing.\n"
+            "## Pending adoption\n\nA hub task the contract names and no job calls yet. Only a job calling the task clears it, and a renamed job does not.\n"
         )
         out.extend([f"- {t}" for t in pending] + [""])
     if advisory:
