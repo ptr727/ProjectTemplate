@@ -109,6 +109,7 @@ function Resolve-Pwsh {
     if ($command) { return $command.Source }
     $candidates = @((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} 'PowerShell\7\pwsh.exe') }
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe')
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
@@ -124,6 +125,11 @@ function Install-Pwsh {
     & winget install --id Microsoft.PowerShell --exact --source winget --accept-source-agreements --accept-package-agreements --silent --disable-interactivity | Out-Host
     $wingetExit = $LASTEXITCODE
     $found = Resolve-Pwsh
+    $registrationDeadline = (Get-Date).AddSeconds(60)
+    while (-not $found -and $wingetExit -eq 0 -and (Get-Date) -lt $registrationDeadline) {
+        Start-Sleep -Seconds 2
+        $found = Resolve-Pwsh
+    }
     if (-not $found) {
         die "winget exited $wingetExit installing PowerShell 7, and pwsh could still not be found. Close this console and paste the setup lines again, or install it from https://aka.ms/PSWindows."
     }
