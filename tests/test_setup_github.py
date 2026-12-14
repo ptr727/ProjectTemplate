@@ -698,33 +698,17 @@ class TestWindowsGitHubCli(unittest.TestCase):
 
 
 PUBLIC_KEY = "ssh-ed25519 AAAAexampleconstructedkeybody"
-FINGERPRINT = "SHA256:exampleconstructedfingerprint"
 ADD_REFRESH = "gh auth refresh -h github.com -s admin:public_key,admin:ssh_signing_key"
-
-# What the isolated, non-prompting managed-key probe prints for each state it can meet, as `ssh -v` would.
-# The ssh client sends the public half first, as an offer, and loads the private half only after the server says it accepts the key.
-# So only "offered" is positive evidence of a key registered nowhere: the offer, then the refusal, and no accept line.
-# A registered key whose private half then fails to load prints the offer, the accept line, the load failure and the same refusal.
-# Under BatchMode ssh never prompts for a passphrase, so such a key with no agent prints the offer, the accept line and the refusal.
-DENIAL = "git@github.com: Permission denied (publickey)."
-OFFER = f"debug1: Offering public key: KEYPATH ED25519 {FINGERPRINT} explicit"
-ACCEPT = f"debug1: Server accepts key: KEYPATH ED25519 {FINGERPRINT} explicit"
-SSH_STATES: dict[str, str] = {
-    "offered": f"{OFFER}\n{DENIAL}",
-    "wrong-offer": f"debug1: Offering public key: KEYPATH ED25519 SHA256:other explicit\n{DENIAL}",
-    "passphrase": f"{OFFER}\n{ACCEPT}\n{DENIAL}",
-    "unprotected": f'{OFFER}\n{ACCEPT}\nLoad key "KEYPATH": bad permissions\n{DENIAL}',
-    "silent": "",
-}
-CANNOT_TELL = ("wrong-offer", "passphrase", "unprotected", "silent")
+AUTH_PASTE = 'Set the key type to "Authentication key"'
+SIGNING_PASTE = 'Set the key type to "Signing key"'
 HOST_MISMATCH = f"gh is logged in as {ACCOUNT}, while this host's ssh identity answers as {SECOND}"
 DEPLOY_KEY = "example-owner/example-repo"
+REPORTS = "rc=0\nreport_authentication || rc=$?\necho rc=$rc\n[[ $rc != 0 ]] || report_signing"
 
 # A gh answering the calls the registration makes, recording each, and keeping the registered kinds in $STATE.
 # Both gh and ssh are shell functions, so nothing reaches a real account and no real host is read.
-# The public key lists stay empty throughout, so a check that read them instead of gh's would report a missing key.
+# The public key lists stay empty unless a case fills them, so a check that read them instead of gh's would report a missing key.
 LINUX_REGISTER_BODY = r"""
-ssh-keygen() { printf '256 %s comment (ED25519)\n' "$FINGERPRINT"; }
 gh() {
     printf '%s\n' "$*" >>"$CALLS"
     case "$*" in
@@ -753,13 +737,6 @@ gh() {
 ssh() {
     printf 'ssh %s\n' "$*" >>"$CALLS"
     case "$*" in
-    *BatchMode=yes*)
-        if [[ -n $BATCH_USER ]]; then
-            printf 'Hi %s! You have successfully authenticated.\n' "$BATCH_USER"
-        else
-            printf '%s' "$SSH_OUTPUT"
-        fi
-        ;;
     *"-i "*) [[ -z $MANAGED ]] || printf 'Hi %s! You have successfully authenticated.\n' "$MANAGED" ;;
     *) [[ -z $GENERAL ]] || printf 'Hi %s! You have successfully authenticated.\n' "$GENERAL" ;;
     esac
@@ -767,6 +744,7 @@ ssh() {
 fetch() {
     [[ ${PUBLIC_ERROR:-no} == no ]] || return 1
     case "$1" in
+    *.keys) [[ $PUBLIC_AUTH == no ]] || printf '%s\n' "$PUB" ;;
     */ssh_signing_keys)
         if [[ $PUBLIC_SIGNING == yes ]]; then
             printf '[{"id": 1, "key": "%s", "title": "t"}]' "$PUB"
@@ -792,14 +770,13 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         dry_run: bool = False,
         managed: str = "",
         key: bool = True,
-        ssh_state: str = "offered",
-        batch_user: str | None = None,
         general: str = "",
         list_rc: int = 0,
         add_signing_rc: int | None = None,
         public_signing: bool = False,
         hide_signing: bool = False,
         public_error: bool = False,
+        public_auth: bool = False,
         list_title: str = "",
         then: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -826,19 +803,15 @@ class TestLinuxKeyRegistration(unittest.TestCase):
             "ACCOUNT": account,
             "ADD_RC": str(add_rc),
             "PUB": PUBLIC_KEY,
-            "FINGERPRINT": FINGERPRINT,
             "MANAGED": managed,
-            "BATCH_USER": managed if batch_user is None else batch_user,
             "GENERAL": general,
             "LIST_RC": str(list_rc),
             "ADD_SIGNING_RC": str(add_rc if add_signing_rc is None else add_signing_rc),
             "PUBLIC_SIGNING": "yes" if public_signing else "no",
             "HIDE_SIGNING": "yes" if hide_signing else "no",
             "PUBLIC_ERROR": "yes" if public_error else "no",
+            "PUBLIC_AUTH": "yes" if public_auth else "no",
             "LIST_TITLE": list_title,
-            "SSH_OUTPUT": SSH_STATES[ssh_state].replace(
-                "KEYPATH", str(home / ".ssh" / "id_ed25519")
-            ),
         }
         dry = "DRY_RUN=true\n" if dry_run else ""
         script = f'source "{functions}"\nMODE=configure\n{LINUX_REGISTER_BODY}\n{dry}register_keys_through_gh\n{then}\n'
@@ -918,11 +891,19 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertIn("--type signing", result.stdout)
         self.assertEqual(result.stderr, "")
 
-    def test_a_key_belonging_to_another_account_is_not_registered_through_gh(self) -> None:
+    def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
+        result, adds = self.register(managed=SECOND, add_rc=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(adds), 1, adds)
+        self.assertTrue(adds[0].endswith("--type authentication"), adds)
+        self.assertIn("in use on another account", result.stderr)
+
+    def test_registration_runs_no_managed_key_probe(self) -> None:
         result, adds = self.register(managed=SECOND)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(adds, [])
-        self.assertIn(f"the managed key belongs to {SECOND}", result.stderr)
+        self.assertEqual(len(adds), 2, adds)
+        calls = (self.tmp / "calls").read_text().splitlines()
+        self.assertFalse([c for c in calls if "IdentitiesOnly" in c], calls)
 
     def test_the_final_check_trusts_gh_s_listing_of_the_authentication_key(self) -> None:
         check = "rc=0\nreport_authentication || rc=$?\necho rc=$rc"
@@ -960,10 +941,13 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         result, _ = self.register(account="", then=check)
         self.assertIn("rc=1", result.stdout)
 
-    def test_a_probe_naming_gh_s_account_lets_both_keys_through(self) -> None:
-        result, adds = self.register(managed=ACCOUNT)
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_a_host_reaching_github_only_through_its_ssh_config_registers_through_gh(self) -> None:
+        result, adds = self.register(general=ACCOUNT, then=REPORTS)
         self.assertEqual(len(adds), 2, adds)
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn(f"gh lists the managed key as {ACCOUNT}'s authentication key", result.stdout)
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
 
     def test_a_key_authenticating_as_the_gh_account_is_registered(self) -> None:
         result, adds = self.register(managed=ACCOUNT, registered="auth")
@@ -988,20 +972,18 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertEqual(adds, [])
         self.assertIn(HOST_MISMATCH, result.stderr)
 
-    def test_gh_listing_the_authentication_key_proves_whose_it_is(self) -> None:
-        result, adds = self.register(registered="auth", batch_user="", ssh_state="passphrase")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(adds), 1, adds)
-        self.assertTrue(adds[0].endswith("--type signing"), adds)
-        self.assertNotIn("Could not tell", result.stderr)
-
     def test_a_configured_host_is_not_told_to_paste(self) -> None:
-        result, adds = self.register(
-            registered="auth signing", batch_user="", ssh_state="passphrase", general=SECOND
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(adds, [])
-        self.assertNotIn("paste", result.stderr)
+        for managed, general in ((ACCOUNT, ""), ("", ACCOUNT)):
+            with self.subTest(managed=managed, general=general):
+                result, adds = self.register(
+                    registered="auth signing", managed=managed, general=general, then=REPORTS
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(adds, [])
+                self.assertIn("rc=0", result.stdout)
+                self.assertIn("Registered as a signing key", result.stdout)
+                self.assertNotIn(AUTH_PASTE, result.stdout)
+                self.assertNotIn(SIGNING_PASTE, result.stdout)
 
     def test_a_listing_without_the_signing_scope_asks_the_public_list(self) -> None:
         result, adds = self.register(
@@ -1048,35 +1030,29 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertEqual(len(adds), 2, adds)
         self.assertNotIn("ssh identity answers as", result.stderr)
 
-    def test_a_denial_without_an_offer_of_this_key_registers_nothing(self) -> None:
-        for state in CANNOT_TELL:
-            with self.subTest(state=state):
-                result, adds = self.register(ssh_state=state)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(adds, [])
-                self.assertIn(
-                    "Could not tell which account the managed key belongs to", result.stderr
-                )
+    def test_another_identity_with_the_key_published_on_its_account_prints_no_paste(self) -> None:
+        check = "rc=0\nreport_authentication || rc=$?\necho rc=$rc"
+        result, _ = self.register(account="", general=ACCOUNT, public_auth=True, then=check)
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn(
+            f"GitHub publishes the managed key as {ACCOUNT}'s authentication key", result.stdout
+        )
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn("registered nowhere", result.stderr)
 
-    def test_only_the_evidence_probe_is_verbose_and_non_prompting(self) -> None:
-        result, _ = self.register(managed=ACCOUNT, then="resolve_github_user")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = (self.tmp / "calls").read_text().splitlines()
-        probes = [c for c in calls if "IdentitiesOnly" in c]
-        self.assertEqual(len(probes), 2, calls)
-        evidence = [c for c in probes if " -v " in c]
-        self.assertEqual(len(evidence), 1, probes)
-        self.assertIn("BatchMode=yes", evidence[0])
-        resolving = [c for c in probes if " -v " not in c]
-        self.assertNotIn("BatchMode=yes", resolving[0])
-
-    def test_a_passphrase_key_still_resolves_as_the_managed_key_through_the_prompting_probe(
+    def test_another_identity_with_an_unreadable_published_list_is_unknown_not_unregistered(
         self,
     ) -> None:
+        check = "rc=0\nreport_authentication || rc=$?\necho rc=$rc"
+        result, _ = self.register(account="", general=ACCOUNT, public_error=True, then=check)
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("GitHub could not be reached to read whether the managed key", result.stderr)
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn("registered nowhere", result.stderr)
+
+    def test_the_managed_key_s_account_is_preferred_over_the_host_s_identity(self) -> None:
         result, adds = self.register(
             managed=ACCOUNT,
-            batch_user="",
-            ssh_state="passphrase",
             general=SECOND,
             then='resolve_github_user\necho "user=$GITHUB_USER managed=$MANAGED_KEY_AUTHENTICATES"',
         )
@@ -1094,12 +1070,11 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertIn("rc=1", result.stdout)
 
     def test_a_listing_gh_cannot_read_names_the_scope_remedy_before_any_probe(self) -> None:
-        result, adds = self.register(list_rc=1, batch_user="", ssh_state="passphrase")
+        result, adds = self.register(list_rc=1)
         self.assertEqual(adds, [])
         self.assertIn(ADD_REFRESH, result.stderr)
-        self.assertNotIn("Could not tell", result.stderr)
         calls = (self.tmp / "calls").read_text().splitlines()
-        self.assertFalse([c for c in calls if "IdentitiesOnly" in c], calls)
+        self.assertFalse([c for c in calls if c.startswith("ssh ")], calls)
 
     def test_a_login_with_only_the_authentication_scope_falls_back_to_the_public_list(self) -> None:
         check = "GITHUB_USER=example-user\nrc=0\nsigning_registration_state || rc=$?\necho rc=$rc"
@@ -1142,6 +1117,7 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         body = function_body(LINUX_SCRIPT.read_text(encoding="utf-8"), "\nconfigure() {")
         self.assertIn("\n    register_keys_through_gh\n", body)
         self.assertLess(body.index("register_keys_through_gh"), body.index("report_authentication"))
+        self.assertIn("\n    report_signing\n", body)
 
 
 WINDOWS_REGISTER_FUNCTIONS = [
@@ -1155,7 +1131,6 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Get-GreetingUser",
     "Get-GeneralUser",
     "Resolve-GitHubUser",
-    "Test-ManagedKeyDenied",
     "Invoke-GhOnGitHubCom",
     "Get-GhKeyState",
     "Test-KeyRegistered",
@@ -1165,6 +1140,7 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Register-KeysThroughGh",
     "Show-RegistrationNeeded",
     "Test-Authentication",
+    "Show-SigningRegistration",
 ]
 WINDOWS_REGISTER_BODY = r"""
 function warn { param([string]$Message) Write-Host "WARNING: $Message" }
@@ -1178,22 +1154,12 @@ function Invoke-RestMethod {
         Write-Output -NoEnumerate @()
         return
     }
+    if ($script:Case.publicAuth) { return "$($script:Case.pub)`n" }
     return "`n"
 }
-function ssh-keygen { $global:LASTEXITCODE = 0; return "256 $($script:Case.fingerprint) comment (ED25519)" }
 function ssh {
     $line = ($args -join ' ')
     $script:SshCalls += $line
-    if ($line -like '*BatchMode=yes*') {
-        if ($script:Case.batchUser) { return "Hi $($script:Case.batchUser)! You have successfully authenticated." }
-        # Real ssh writes its verbose lines to stderr, which reach the script's 2>&1 as error records rather than strings.
-        # So a native process writes them here, and the script's own rendering of those records is what the evidence check reads.
-        if ($script:Case.sshOutput) {
-            $env:SETUP_GITHUB_FAKE_SSH = $script:Case.sshOutput
-            & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command '[Console]::Error.Write($env:SETUP_GITHUB_FAKE_SSH)'
-        }
-        return
-    }
     if ($line -like '*-i *') {
         if ($script:Case.managed) { return "Hi $($script:Case.managed)! You have successfully authenticated." }
         return
@@ -1268,6 +1234,7 @@ foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
             "state=$(Get-SigningRegistrationState)"
         }
         if ($case.auth) { $null = Test-Authentication }
+        if ($case.reports -and (Test-Authentication)) { Show-SigningRegistration }
         if ($case.paste) {
             $script:GITHUB_USER = 'example-user'
             if ((Get-SigningRegistrationState) -ne 'registered') { Show-RegistrationNeeded -Kind 'signing' -Type 'Signing' }
@@ -1289,8 +1256,6 @@ def windows_register_case(
     dry_run: bool = False,
     managed: str = "",
     no_key: bool = False,
-    ssh_state: str = "offered",
-    batch_user: str | None = None,
     general: str = "",
     list_rc: int = 0,
     add_signing_rc: int | None = None,
@@ -1301,6 +1266,8 @@ def windows_register_case(
     hide_signing: bool = False,
     auth: bool = False,
     public_error: bool = False,
+    public_auth: bool = False,
+    reports: bool = False,
     list_title: str = "",
     public_error_after: bool = False,
     check_user: str = "",
@@ -1312,20 +1279,19 @@ def windows_register_case(
         "addRc": add_rc,
         "dryRun": dry_run,
         "managed": managed,
-        "batchUser": managed if batch_user is None else batch_user,
         "general": general,
         "listRc": list_rc,
         "addSigningRc": add_rc if add_signing_rc is None else add_signing_rc,
         "publicSigning": public_signing,
         "noKey": no_key,
-        "sshOutput": SSH_STATES[ssh_state].replace("KEYPATH", "id_ed25519"),
-        "fingerprint": FINGERPRINT,
         "resolve": resolve,
         "check": check,
         "paste": paste,
         "hideSigning": hide_signing,
         "auth": auth,
         "publicError": public_error,
+        "publicAuth": public_auth,
+        "reports": reports,
         "listTitle": list_title,
         "publicErrorAfter": public_error_after,
         "checkUser": check_user,
@@ -1352,7 +1318,7 @@ class TestWindowsKeyRegistration(unittest.TestCase):
             windows_register_case("refused", add_rc=1),
             windows_register_case("dry-run", dry_run=True),
             windows_register_case("dry-run-no-key", dry_run=True, no_key=True),
-            windows_register_case("other-account", managed=SECOND, ssh_state="silent"),
+            windows_register_case("other-account", managed=SECOND, add_rc=1),
             windows_register_case("same-account", managed=ACCOUNT, registered=["authentication"]),
             windows_register_case("host-other", general=SECOND, paste=True, auth=True),
             windows_register_case(
@@ -1367,7 +1333,17 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 general=SECOND,
                 auth=True,
             ),
-            windows_register_case("probe-names-gh", managed=ACCOUNT),
+            windows_register_case("config-only-host", general=ACCOUNT, reports=True),
+            windows_register_case(
+                "other-identity-published", account="", general=ACCOUNT, public_auth=True, auth=True
+            ),
+            windows_register_case(
+                "other-identity-unreadable",
+                account="",
+                general=ACCOUNT,
+                public_error=True,
+                auth=True,
+            ),
             windows_register_case(
                 "unreachable-listed", registered=["authentication", "signing"], auth=True
             ),
@@ -1402,33 +1378,24 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 registered=["authentication"],
                 resolve=True,
             ),
-            windows_register_case("probe-once", managed=ACCOUNT, resolve=True),
-            windows_register_case(
-                "listed-auth-passphrase",
-                registered=["authentication"],
-                batch_user="",
-                ssh_state="passphrase",
-            ),
             windows_register_case(
                 "configured-host",
                 registered=["authentication", "signing"],
-                batch_user="",
-                ssh_state="passphrase",
-                general=SECOND,
+                managed=ACCOUNT,
+                reports=True,
             ),
             windows_register_case(
-                "passphrase-resolve",
-                managed=ACCOUNT,
-                batch_user="",
-                ssh_state="passphrase",
-                general=SECOND,
-                resolve=True,
+                "configured-config-only-host",
+                registered=["authentication", "signing"],
+                general=ACCOUNT,
+                reports=True,
+            ),
+            windows_register_case(
+                "managed-preferred-resolve", managed=ACCOUNT, general=SECOND, resolve=True
             ),
             windows_register_case("list-fails", list_rc=1, public_signing=True, check=True),
             windows_register_case("list-fails-empty", list_rc=1, check=True),
-            windows_register_case(
-                "list-fails-passphrase", list_rc=1, batch_user="", ssh_state="passphrase"
-            ),
+            windows_register_case("list-fails-before-probe", list_rc=1),
             windows_register_case("auth-scope-only", add_signing_rc=1, check=True),
             windows_register_case(
                 "auth-scope-only-listed", add_signing_rc=1, public_signing=True, check=True
@@ -1451,7 +1418,6 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 public_error_after=True,
                 check=True,
             ),
-            *(windows_register_case(f"tell-{state}", ssh_state=state) for state in CANNOT_TELL),
         ]
         with tempfile.TemporaryDirectory() as directory:
             harness = Path(directory, "harness.ps1")
@@ -1524,9 +1490,16 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertIn("--type signing", output)
         self.assertNotIn("WARNING", output)
 
-    def test_a_key_belonging_to_another_account_is_not_registered_through_gh(self) -> None:
-        self.assertEqual(self.adds("other-account"), [])
-        self.assertIn(f"the managed key belongs to {SECOND}", self.output("other-account"))
+    def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
+        adds = self.adds("other-account")
+        self.assertEqual(len(adds), 1, adds)
+        self.assertTrue(adds[0].endswith("--type authentication"), adds)
+        self.assertIn("in use on another account", self.output("other-account"))
+
+    def test_registration_runs_no_managed_key_probe(self) -> None:
+        for name in ("none", "other-account"):
+            with self.subTest(name=name):
+                self.assertEqual(self.listed(name, "probes"), [])
 
     def test_a_key_authenticating_as_the_gh_account_is_registered(self) -> None:
         adds = self.adds("same-account")
@@ -1546,8 +1519,26 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertIn(f"gh lists the managed key as {ACCOUNT}'s authentication key", output)
         self.assertNotIn('Set the key type to "Authentication key"', output)
 
-    def test_a_probe_naming_gh_s_account_lets_both_keys_through(self) -> None:
-        self.assertEqual(len(self.adds("probe-names-gh")), 2)
+    def test_a_host_reaching_github_only_through_its_ssh_config_registers_through_gh(self) -> None:
+        self.assertEqual(len(self.adds("config-only-host")), 2)
+        output = self.output("config-only-host")
+        self.assertIn(f"gh lists the managed key as {ACCOUNT}'s authentication key", output)
+        self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_another_identity_with_the_key_published_on_its_account_prints_no_paste(self) -> None:
+        output = self.output("other-identity-published")
+        self.assertIn(f"GitHub publishes the managed key as {ACCOUNT}'s authentication key", output)
+        self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn("registered nowhere", output)
+
+    def test_another_identity_with_an_unreadable_published_list_is_unknown_not_unregistered(
+        self,
+    ) -> None:
+        output = self.output("other-identity-unreadable")
+        self.assertIn("GitHub could not be reached to read whether the managed key", output)
+        self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn("registered nowhere", output)
 
     def test_an_unreachable_github_with_a_listed_key_prints_no_paste(self) -> None:
         output = self.output("unreachable-listed")
@@ -1584,15 +1575,14 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertEqual(self.adds("host-other-key-on-gh"), [])
         self.assertIn(HOST_MISMATCH, self.output("host-other-key-on-gh"))
 
-    def test_gh_listing_the_authentication_key_proves_whose_it_is(self) -> None:
-        adds = self.adds("listed-auth-passphrase")
-        self.assertEqual(len(adds), 1, adds)
-        self.assertTrue(adds[0].endswith("--type signing"), adds)
-        self.assertNotIn("Could not tell", self.output("listed-auth-passphrase"))
-
     def test_a_configured_host_is_not_told_to_paste(self) -> None:
-        self.assertEqual(self.adds("configured-host"), [])
-        self.assertNotIn("paste", self.output("configured-host"))
+        for name in ("configured-host", "configured-config-only-host"):
+            with self.subTest(name=name):
+                self.assertEqual(self.adds(name), [])
+                output = self.output(name)
+                self.assertIn("The signing key is registered", output)
+                self.assertNotIn(AUTH_PASTE, output)
+                self.assertNotIn(SIGNING_PASTE, output)
 
     def test_the_host_s_own_probe_is_asked_again_only_after_an_authentication_add(self) -> None:
         for name, probes in (
@@ -1617,29 +1607,9 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertEqual(len(self.adds("host-same")), 2)
         self.assertNotIn("ssh identity answers as", self.output("host-same"))
 
-    def test_a_denial_without_an_offer_of_this_key_registers_nothing(self) -> None:
-        for state in CANNOT_TELL:
-            with self.subTest(state=state):
-                self.assertEqual(self.adds(f"tell-{state}"), [])
-                self.assertIn(
-                    "Could not tell which account the managed key belongs to",
-                    self.output(f"tell-{state}"),
-                )
-
-    def test_only_the_evidence_probe_is_verbose_and_non_prompting(self) -> None:
-        probes = self.listed("probe-once", "probes")
-        self.assertEqual(len(probes), 2, probes)
-        evidence = [p for p in probes if "-v" in p.split()]
-        self.assertEqual(len(evidence), 1, probes)
-        self.assertIn("BatchMode=yes", evidence[0])
-        resolving = [p for p in probes if "-v" not in p.split()]
-        self.assertNotIn("BatchMode=yes", resolving[0])
-
-    def test_a_passphrase_key_still_resolves_as_the_managed_key_through_the_prompting_probe(
-        self,
-    ) -> None:
-        self.assertEqual(self.adds("passphrase-resolve"), [])
-        self.assertIn(f"user={ACCOUNT} managed=True", self.output("passphrase-resolve"))
+    def test_the_managed_key_s_account_is_preferred_over_the_host_s_identity(self) -> None:
+        self.assertEqual(self.adds("managed-preferred-resolve"), [])
+        self.assertIn(f"user={ACCOUNT} managed=True", self.output("managed-preferred-resolve"))
 
     def test_a_gh_listing_that_fails_registers_nothing_and_the_public_list_answers(self) -> None:
         self.assertEqual(self.adds("list-fails"), [])
@@ -1649,10 +1619,9 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertIn("state=missing", self.output("list-fails-empty"))
 
     def test_a_listing_gh_cannot_read_names_the_scope_remedy_before_any_probe(self) -> None:
-        output = self.output("list-fails-passphrase")
-        self.assertIn(ADD_REFRESH, output)
-        self.assertNotIn("Could not tell", output)
-        self.assertEqual(self.listed("list-fails-passphrase", "probes"), [])
+        self.assertIn(ADD_REFRESH, self.output("list-fails-before-probe"))
+        self.assertEqual(self.listed("list-fails-before-probe", "probes"), [])
+        self.assertEqual(self.listed("list-fails-before-probe", "host"), [])
 
     def test_a_login_with_only_the_authentication_scope_falls_back_to_the_public_list(self) -> None:
         self.assertEqual(len(self.adds("auth-scope-only")), 2)
@@ -1660,10 +1629,11 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertIn("state=registered", self.output("auth-scope-only-listed"))
 
     def test_the_signing_check_names_an_unknown_apart_from_a_registered_key(self) -> None:
-        body = function_body(
-            WINDOWS_SCRIPT.read_text(encoding="utf-8"), "\nfunction Invoke-Configure {"
-        )
+        text = WINDOWS_SCRIPT.read_text(encoding="utf-8")
+        body = function_body(text, "\nfunction Show-SigningRegistration {")
         self.assertIn("default { warn 'GitHub could not be reached", body)
+        configure = function_body(text, "\nfunction Invoke-Configure {")
+        self.assertIn("\n    Show-SigningRegistration\n", configure)
 
     def test_a_lagging_public_list_cannot_cause_a_false_paste_or_a_second_add(self) -> None:
         self.assertEqual(len(self.adds("lag")), 2)
