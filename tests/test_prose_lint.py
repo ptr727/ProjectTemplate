@@ -36,6 +36,7 @@ from unittest import mock
 
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
+from test_hub_fetch_run import InterruptExitCases
 from workflow_steps import step_script, yaml_step, yaml_value
 
 try:
@@ -3914,11 +3915,52 @@ class TestTocListExemption(BaitCase):
             self.assertEqual({5, 7}, self.lines(self.doc(self.ENTRY)))
 
     def test_the_toc_rule_still_reads_the_entry(self) -> None:
+        """The exemption runs only beside another rule, so `toc` is selected with the others.
+
+        The exempt line is gone from the other rules' findings, and a current list is not reported
+        stale, so the `toc` rule still read it. A stale list is reported on its heading.
+        """
+        rules = self.RULES | {"toc"}
         text = (
             "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
-            "- [Old](#old)\n\n## A\n"
+            f"{self.ENTRY}\n\n{self.HEAD}\n"
         )
-        self.assertEqual(["toc"], self.kinds(text, {"toc"}, name="DOC.md"))
+        self.assertEqual({7}, self.lines(text, rules))
+        stale = text.replace("tone)", "tune)")
+        self.assertIn((3, "toc"), self.found_kinds(stale, rules))
+
+    def found_kinds(self, text: str | bytes, rules: set[str] | None = None) -> set[tuple[int, str]]:
+        """Each line and kind the gate reports for `text`, written as bytes so no newline changes."""
+        path = self.tmp / "bait.md"
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
+        return {(n, kind) for n, kind, _msg in prose_lint.check_file(path, rules or self.RULES)}
+
+    def flagged(self, text: str | bytes) -> set[int]:
+        return {n for n, _kind in self.found_kinds(text)}
+
+    def test_a_nested_entry_is_not_read(self) -> None:
+        entries = f"{self.ENTRY}\n  - [Colour - the the hue](#colour---the-the-hue)"
+        text = self.doc(entries) + "\n### Colour - the the hue\n"
+        self.assertEqual({8, 12}, self.flagged(text))
+
+    def test_a_crlf_file_exempts_the_same_line(self) -> None:
+        self.assertEqual({7}, self.flagged(self.doc(self.ENTRY).replace("\n", "\r\n")))
+
+    def test_a_byte_order_mark_exempts_the_same_line(self) -> None:
+        self.assertEqual({7}, self.flagged(b"\xef\xbb\xbf" + self.doc(self.ENTRY).encode()))
+
+    def test_front_matter_shifts_the_exempt_line_with_it(self) -> None:
+        self.assertEqual({11}, self.flagged(f"---\ntitle: T\n---\n\n{self.doc(self.ENTRY)}"))
+
+    def test_each_entry_of_a_loose_list_is_not_read(self) -> None:
+        entries = f"{self.ENTRY}\n\n- [Colour - the the hue](#colour---the-the-hue)"
+        text = self.doc(entries) + "\n## Colour - the the hue\n"
+        self.assertEqual({9, 13}, self.flagged(text))
+
+    def test_a_second_anchor_list_under_the_heading_is_read(self) -> None:
+        """Only the first list is the generated one, so a later list is read whatever it holds."""
+        text = self.doc(f"{self.ENTRY}\n\nAlso.\n\n{self.ENTRY}")
+        self.assertEqual({9, 11}, self.flagged(text))
 
     def test_an_exempt_line_under_a_diff_is_not_reported(self) -> None:
         path = self.tmp / "DOC.md"
@@ -9313,41 +9355,73 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
     It sleeps in short steps, since a signal landing just before a long sleep waits it out.
     """
 
+    def interrupted(
+        self, sigs: tuple[signal.Signals, ...], dead_stderr: bool = False
+    ) -> tuple[subprocess.Popen[str], str]:
+        """Signal the gate once its git call blocks, returning the finished process and its stderr.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+        """
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ready = outside / "started"
+        launcher = outside / "launch.py"
+        launcher.write_text(INTERRUPT_LAUNCHER, encoding="utf-8")
+        (outside / "doc.md").write_text("A line.\n", encoding="utf-8")
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            gate = subprocess.Popen(
+                [sys.executable, str(launcher), str(PROSE_LINT_SCRIPT), str(ready)]
+                + [str(outside / "doc.md")],
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
+        try:
+            deadline = time.monotonic() + 60
+            while not ready.exists():
+                if gate.poll() is not None or time.monotonic() > deadline:
+                    raise AssertionError("the gate never reached git")
+                time.sleep(0.05)
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
+            for each in sigs:
+                gate.send_signal(each)
+            _, stderr = gate.communicate(timeout=60)
+        finally:
+            if reader != -1:
+                os.close(reader)
+            if gate.poll() is None:
+                gate.kill()
+                gate.communicate(timeout=60)
+        return gate, stderr or ""
+
     def test_a_signal_mid_run_ends_the_gate_by_it(self) -> None:
         """A SIGTERM straight after a SIGINT is the one `uv run` forwards, and the SIGINT decides."""
         for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
             sig = sigs[0]
             with self.subTest(signals=[s.name for s in sigs]):
-                outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                ready = outside / "started"
-                launcher = outside / "launch.py"
-                launcher.write_text(INTERRUPT_LAUNCHER, encoding="utf-8")
-                (outside / "doc.md").write_text("A line.\n", encoding="utf-8")
-                gate = subprocess.Popen(
-                    [sys.executable, str(launcher), str(PROSE_LINT_SCRIPT), str(ready)]
-                    + [str(outside / "doc.md")],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                )
-                try:
-                    deadline = time.monotonic() + 60
-                    while not ready.exists():
-                        if gate.poll() is not None or time.monotonic() > deadline:
-                            raise AssertionError("the gate never reached git")
-                        time.sleep(0.05)
-                    for each in sigs:
-                        gate.send_signal(each)
-                    _, stderr = gate.communicate(timeout=60)
-                finally:
-                    if gate.poll() is None:
-                        gate.kill()
-                        gate.communicate(timeout=60)
+                gate, stderr = self.interrupted(sigs)
                 self.assertEqual(-sig, gate.returncode, stderr)
                 self.assertIn(f"prose_lint.py: interrupted by {sig.name}.", stderr)
                 self.assertNotIn("Traceback", stderr)
+
+    def test_a_dead_stderr_pipe_still_ends_the_gate_by_the_signal(self) -> None:
+        """`prose_lint.py 2>&1 | tee` ends `tee` with the gate, so the interrupt line meets a dead pipe.
+
+        The write was once unsuppressed, so it raised before the signal was re-sent and the gate
+        exited 120 rather than dying by the signal.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                gate, _ = self.interrupted((sig,), dead_stderr=True)
+                self.assertEqual(-sig, gate.returncode)
 
     def test_a_signal_handled_as_the_first_handler_starts_is_passed_over(self) -> None:
         """A SIGTERM handled as the SIGINT's handler starts leaves the SIGINT first.
@@ -9370,6 +9444,21 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
         finally:
             sys.setprofile(None)
         self.assertEqual([signal.SIGINT], prose_lint.received)
+
+
+class InterruptExitTests(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        prose_lint.received.clear()
+        self.addCleanup(prose_lint.received.clear)
+        self.module = prose_lint
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 VOCABULARY_CAP = 5

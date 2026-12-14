@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,8 @@ SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
 from host_capability import requires_symlink
+from test_hub_fetch_run import InterruptExitCases
+from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 OMIT = "<!-- omit from toc -->"
 DOC = (
@@ -931,6 +934,119 @@ class TestCli(unittest.TestCase):
         done = self.run_cli(REPO, "--help")
         self.assertEqual(0, done.returncode)
         self.assertTrue(done.stdout.startswith("usage: toc_lint.py"))
+
+
+def load_toc_lint() -> ModuleType:
+    """The CLI script, imported from `scripts/` without leaving that directory on the path."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import toc_lint
+    finally:
+        sys.path.remove(str(REPO / "scripts"))
+    return toc_lint
+
+
+HELD_GIT = '#!/bin/sh\n: > "$GIT_READY"\nexec sleep 60\n'
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
+@unittest.skipIf(
+    signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+    "the script keeps a SIGINT it inherits as ignored, as a background job's is",
+)
+class TestInterrupt(unittest.TestCase):
+    """A signal mid-run prints one line and ends the script by the signal.
+
+    The script runs under this interpreter directly, since `uv run` would exit with a status
+    rather than die by the signal. The `git` it starts is `HELD_GIT`, a stub ahead of the real one
+    on PATH. The stub marks itself started and then holds the run open, so the signal lands mid-call.
+    The script leads a process group of its own, so the harness can read whether that `git`
+    outlived it.
+    """
+
+    def interrupted(
+        self, sigs: tuple[signal.Signals, ...], dead_stderr: bool = False
+    ) -> tuple[subprocess.Popen[str], str]:
+        """Signal the run once the stub `git` blocks, returning the finished process and its stderr.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+        """
+        bin_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git = bin_dir / "git"
+        git.write_text(HELD_GIT, encoding="utf-8")
+        git.chmod(0o755)
+        ready = bin_dir / "started"
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "GIT_READY": str(ready),
+            "PYTHONIOENCODING": "utf-8",
+        }
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            script = subprocess.Popen(
+                [sys.executable, str(SCRIPT), "--check"],
+                cwd=bin_dir,
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                start_new_session=True,
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
+        try:
+            wait_until_started(script, ready)
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
+            for each in sigs:
+                script.send_signal(each)
+            _, stderr = script.communicate(timeout=60)
+        finally:
+            if reader != -1:
+                os.close(reader)
+            end_group(script)
+        assert_group_ended(script.pid)
+        return script, stderr or ""
+
+    def test_a_signal_mid_run_ends_the_script_by_it(self) -> None:
+        """A SIGTERM straight after a SIGINT is the one `uv run` forwards, and the SIGINT decides."""
+        for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
+            sig = sigs[0]
+            with self.subTest(signals=[s.name for s in sigs]):
+                script, stderr = self.interrupted(sigs)
+                self.assertEqual(-sig, script.returncode, stderr)
+                self.assertEqual(f"toc_lint.py: interrupted by {sig.name}.\n", stderr)
+
+    def test_a_dead_stderr_pipe_still_ends_the_script_by_the_signal(self) -> None:
+        """`toc_lint.py 2>&1 | tee` ends `tee` with the script, so the interrupt line meets a dead pipe.
+
+        The write was once unsuppressed, so it raised before the signal was re-sent and the script
+        exited 120 rather than dying by the signal.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                script, _ = self.interrupted((sig,), dead_stderr=True)
+                self.assertEqual(-sig, script.returncode)
+
+
+class InterruptExitTests(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        self.module = load_toc_lint()
+        self.module.received.clear()
+        self.addCleanup(self.module.received.clear)
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class TestOneEntryPoint(unittest.TestCase):
