@@ -1,8 +1,9 @@
 """What holds a head's merge beyond its checks, for `wait` and `merge` in `pr_review.py`.
 
-This is a library module and has no command line, and nothing here makes a call. It reads a
-payload already fetched. Its importers are `pr_review.py`, `pr_review_answers.py`, and
-`pr_review_side.py`, which asks the reviewers whose asks and checks are read here.
+This is a library module and has no command line, and nothing here makes a call. It reads a payload
+already fetched. Its importers are `pr_review.py`, `pr_review_answers.py`, and `pr_review_side.py`,
+which asks the reviewers whose asks and checks are read here. Its one printer, `exit_holds`, prints
+the title's and closing set's holds on a `wait` exit no verdict reached.
 
 A hosted reviewer asked by comment registers its check only after the ask. Until then the rollup
 carries no check of its review, so a head whose other checks have all passed reads ready to
@@ -29,7 +30,9 @@ from pr_review_checks import (
     utc_instant,
 )
 from pr_review_payload import trusted_comment_nodes
+from pr_review_promotion import verdict
 from pr_review_rounds import READS_AS_REVIEWER
+from pr_review_title import title_status
 
 
 def side_command(name: str, command: str = "review") -> str:
@@ -187,3 +190,10 @@ def pending_line(
         + (f" (reviewing: {', '.join(hosted)})" if hosted else "")
         + (f" (registration grace until: {stamp(until)})" if until is not None else "")
     )
+
+
+def exit_holds(pr: dict, code: int) -> int:
+    """`verdict`'s code with a held title's line printed first, for a `wait` exit no verdict reached."""
+    if titled := title_status(pr):
+        print(titled)
+    return verdict(pr, code)
