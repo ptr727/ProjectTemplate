@@ -99,8 +99,7 @@ Subcommands
            no exit code and prints a note, since pr-review-conduct's Merge Gate item 2 reads it.
            A promotion re-reviews content its feature pull requests already carried, so the hosted
            review runs once per change, at the promotion. On a pull request into any other branch
-           the attested local pass covers every head, `review_on_head=local` where no Copilot
-           round covers it.
+           the attested local pass covers every head, `review_on_head=local` where no Copilot round covers it.
            `review_on_head` and `rounds=` name Copilot's own coverage, never "no review of any
            kind covers this head". `other_reviewed` names a tracked other reviewer that posted on
            the head, identity and commit only, or CodeRabbit where its summary records a clean
@@ -133,8 +132,8 @@ Subcommands
            `path:line` its code spans name. Each of these is owed the triage a suppressed finding
            gets, and none decides an exit code. `merge` refuses until a `comment --ack` answers
            each, and each noted part, by the `key=` printed beside it. On a pull request no longer open, `pr=` is
-           followed by `state=` with `merged_at=` and `merge_commit=`, or with `closed_at=`. Its
-           `merge=UNKNOWN` never clears.
+           followed by `state=` with `merged_at=` and `merge_commit=`, or with `closed_at=`. Its `merge=UNKNOWN` never clears.
+           An open pull request whose target moved after its head's checks ran prints `note: BASE_MOVED`, as `pr_review_base.py` states. It decides no exit code.
   reply    Answer one thread selected by its text, and resolve it on request. Exists
            because the hand-run form keeps failing the same way. The failure is a node id typed
            into a mutation. Such an id resolves globally and so writes to a real thread somewhere
@@ -265,6 +264,7 @@ import pr_review_policy as review_policy
 import pr_review_promotion as promotion
 import pr_review_side as side
 from pr_review_answers import ack_lines, report_verdict
+from pr_review_base import report_moved
 from pr_review_checks import (
     CHECK_GRACE,
     CHECK_STALL,
@@ -428,7 +428,7 @@ query($o:String!,$r:String!,$n:Int!){
 """.replace("__HELD_FIELDS__", HELD_FIELDS)
 Q_FULL = """
 query($o:String!,$r:String!,$n:Int!){
-  repository(owner:$o,name:$r){ pullRequest(number:$n){ __HELD_FIELDS__
+  repository(owner:$o,name:$r){ pullRequest(number:$n){ __HELD_FIELDS__ baseRefOid baseRef{ target{ oid } }
     reviewThreads(first:100){ nodes{ id isResolved isOutdated
       comments(first:1){ nodes{ author{login} path line startLine body fullDatabaseId pullRequestReview{ id } } } } pageInfo{ hasNextPage } }
     files(first:__FILES_WINDOW__){ pageInfo{ hasNextPage endCursor } nodes{ path additions deletions changeType } }
@@ -1527,7 +1527,7 @@ def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = N
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
-    return promotion.verdict(pr, report_verdict(pr))
+    return report_moved(pr, promotion.verdict(pr, report_verdict(pr)))
 
 
 def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = True) -> int:
