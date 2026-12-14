@@ -107,14 +107,14 @@ sets each of the three it configures to that line. A move edits `.python-version
 explicit `python-versions` entry together.
 
 A project deployed whole to a host that runs it on the system interpreter, outside uv, takes that
-interpreter's line, the oldest where hosts differ. That line can be older than the root's. It also
-sets the target version of each type checker that runs on it, mypy `python_version` or pyright
-`pythonVersion`, to that line. That is because CI runs each checker under the root's line. A comment
-beside those settings says a host's system interpreter runs the project and names that line, per
-`CODESTYLE.md` "Toolchain Versions". A move of the root's line leaves that project's settings in
-place. A single script that must run before the toolchain exists is the other form. It states a
-lower floor in the file itself, as `references/code-style.md` "Type hints" describes for the hub's
-own.
+interpreter's line, the oldest where hosts differ. Where that line is newer than the root's, it
+takes the root's instead. It also sets the target version of each type checker that runs on it, mypy
+`python_version` or pyright `pythonVersion`, to that line. That is because CI runs each checker
+under the root's line. A comment beside those settings says a host's system interpreter runs the
+project and names that line, per `CODESTYLE.md` "Toolchain Versions". A move of the root's line
+leaves that project's settings in place. A single script that must run before the toolchain exists
+is the other form. It states a lower floor in the file itself, as `references/code-style.md` "Type
+hints" describes for the hub's own.
 
 **A tree that runs on one OS names that platform in each type checker's config.** A type checker
 takes its target platform from the host it runs on unless its config names one. So a POSIX-only call
