@@ -21,7 +21,6 @@ on:
         required: false
         type: string
         default: ''
-      # Built into the unit-test matrix by the test-matrix job, and read raw by its python-versions check and the lint job's Resolve lint Python version step.
       python-versions:
         description: JSON array of the Python versions the pytest leg runs under, one leg per entry, for example ["3.13", "3.14"]. With test-matrix or test-matrix-file set, only the first entry is used, as the fallback interpreter. Quote each entry, since an unquoted one is a JSON number rather than a version string. Empty runs the one line the caller's root .python-version selects. Whatever this input holds, the lint job fails a caller with Python directories and no root .python-version.
         required: false
@@ -49,6 +48,11 @@ on:
         required: false
         type: string
         default: release
+      submodules:
+        description: Whether the validate job's checkout fetches the caller's git submodules before its validate hook runs, true for the top level or recursive for nested ones too. Empty fetches none. A private submodule also needs the SUBMODULES_TOKEN secret. No other job fetches a submodule.
+        required: false
+        type: string
+        default: ''
       # Handed to the caller's validate hook by the validate job's guarded hook step, never to the hub default.
       hook-input:
         description: Free-form string handed to the caller's validate hook as its hook-input input, only when non-empty, for example a change-gate result so an expensive domain check can skip a change that does not touch it. A hook receiving a non-empty value declares hook-input as an input. A caller carrying no validate hook runs the hub's no-op default, which never receives it.
@@ -57,6 +61,8 @@ on:
         default: ''
     secrets:
       CODECOV_TOKEN:
+        required: false
+      SUBMODULES_TOKEN:
         required: false
 
 jobs:
@@ -81,14 +87,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
-      - name: Select Python version step
-        id: python-version
-        if: ${{ inputs.python-versions == '' }}
-        uses: $/.github/actions/python-version
-        with:
-          require: 'false'
-
       # The action validates the input and reports the lines the .NET legs run, installing nothing here.
       - name: Validate dotnet-versions input step
         id: dotnet-sdk
@@ -103,6 +101,14 @@ jobs:
         uses: $/.github/actions/python-directories
         with:
           directories: ${{ inputs.python-directories }}
+
+      # The lint job fails a caller with Python and no selector, so this job takes the fallback silently.
+      - name: Select Python version step
+        id: python-version
+        if: ${{ inputs.python-versions == '' || steps.python-directories.outputs.any == 'true' }}
+        uses: $/.github/actions/python-version
+        with:
+          require: 'false'
 
       # Either input lands in one file here, so the check below and the build step read the same bytes whichever input the caller set.
       - name: Validate test-matrix input step
@@ -175,6 +181,18 @@ jobs:
             exit 1
           fi
 
+      - name: Validate first python-versions entry step
+        if: steps.python-directories.outputs.any == 'true'
+        env:
+          PYTHON_VERSIONS: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
+          SELECTED: ${{ steps.python-version.outputs.selected }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -n "${SELECTED:-}" ]] && ! jq -e --arg selected "$SELECTED" '.[0] == $selected' <<<"$PYTHON_VERSIONS" >/dev/null; then
+            echo "::error::The first python-versions entry differs from the line the root .python-version selects, which the release builds on."
+            exit 1
+          fi
+
       # A matrix built inline from inputs expands at planning time, before needs: runs, so a malformed value could not be named.
       - name: Build unit-test matrix step
         id: build
@@ -199,9 +217,11 @@ jobs:
 
   lint:
     name: Lint sources job
+    needs: test-matrix
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
 
     steps:
 
@@ -224,7 +244,7 @@ jobs:
 
       # The spell check covers README + HISTORY only, per CODESTYLE.md "Markdown and Spelling".
       - name: Spell check step
-        uses: streetsidesoftware/cspell-action@6775881c37fa4d293f36b318316d59d03c839b39 # v9.3.0
+        uses: streetsidesoftware/cspell-action@8b9cb07fd664a567beafb195df6be8dd0e0aa510 # v10.0.0
         with:
           files: |
             README.md
@@ -414,34 +434,22 @@ jobs:
         if: steps.python.outputs.any == 'true'
         uses: $/.github/actions/python-tool-pins
 
-      # Run whatever python-versions names, so a malformed selector the release reads fails here first.
+      # The test-matrix job takes the fallback where no root .python-version exists, so this step fails that caller.
       - name: Select Python version step
-        id: python-version
         if: steps.python.outputs.any == 'true'
         uses: $/.github/actions/python-version
         with:
           require: 'true'
 
       # The job's Python steps run under the first interpreter the caller names or selects, so a uv.lock whose floor is above the default still syncs.
-      # Read here rather than through fromJSON, which would fail this job on a malformed input with no cause named.
       - name: Resolve lint Python version step
         id: lint-python
         if: steps.python.outputs.any == 'true'
         env:
-          PYTHON_VERSIONS: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
-          SELECTED: ${{ steps.python-version.outputs.selected }}
+          VERSION: ${{ fromJSON(needs.test-matrix.outputs.versions)[0] }}
         run: |
           set -Eeuo pipefail
-          if ! version=$(jq -er -s 'if length == 1 and (.[0] | type == "array" and length > 0 and (.[0] | type == "string" and test("\\S"))) then .[0][0] else error("") end' <<< "$PYTHON_VERSIONS" 2> /dev/null); then
-            echo "::error::The python-versions input must be a non-empty JSON array of quoted version strings, whose first entry is the interpreter the lint job runs under."
-            exit 1
-          fi
-          # The release builds on the selected line, so validate refuses to test a different one first.
-          if [[ -n "${SELECTED:-}" && "$version" != "$SELECTED" ]]; then
-            echo "::error::The first python-versions entry differs from the line the root .python-version selects, which the release builds on."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # The other uvx tools run @latest, since a `uvx <tool>@<ver>` literal in a run: line is nothing Dependabot tracks and would silently go stale.
       # The setup-uv SHA here is Dependabot-tracked.
@@ -1141,10 +1149,30 @@ jobs:
 
     steps:
 
+      - name: Check submodule inputs step
+        env:
+          SUBMODULES: ${{ inputs.submodules }}
+          TOKEN_SET: ${{ secrets.SUBMODULES_TOKEN != '' }}
+        run: |
+          set -Eeuo pipefail
+          case "$SUBMODULES" in
+            '' | true | recursive) ;;
+            *)
+              echo "::error::The submodules input takes true, recursive, or an empty value."
+              exit 1
+              ;;
+          esac
+          if [ "$TOKEN_SET" = "true" ] && [ -z "$SUBMODULES" ]; then
+            echo "::error::The SUBMODULES_TOKEN secret is passed, but the submodules input it fetches for is empty."
+            exit 1
+          fi
+
       - name: Checkout code step
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: ${{ inputs.submodules }}
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
 
       # A local composite action resolves at step time from the workspace, which is what makes this fallback expressible at all.
       # It runs the caller's own hook when it carries one, else the hub's no-op default.

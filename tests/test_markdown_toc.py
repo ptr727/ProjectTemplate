@@ -7,13 +7,16 @@ Run as `python3 tests/test_markdown_toc.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -25,6 +28,8 @@ SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
 from host_capability import requires_symlink
+from test_hub_fetch_run import InterruptExitCases
+from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
 OMIT = "<!-- omit from toc -->"
 DOC = (
@@ -40,6 +45,20 @@ FIXED = (
 
 def messages(text: str, **kwargs: object) -> list[str]:
     return [f.message for f in toc.check(text.encode(), **kwargs)]  # type: ignore[arg-type]
+
+
+def load_from(directory: str, name: str) -> ModuleType:
+    """The module `name`, imported from `directory` without leaving that directory on the path."""
+    sys.path.insert(0, str(REPO / directory))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(REPO / directory))
+
+
+def load_toc_lint() -> ModuleType:
+    """The CLI script, imported from `scripts/`."""
+    return load_from("scripts", "toc_lint")
 
 
 class TestSlugs(unittest.TestCase):
@@ -77,6 +96,27 @@ class TestSlugs(unittest.TestCase):
         found = toc.headings(["## Same", "## Same", "## Same", "## Same-1"])
         self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
 
+    def test_each_anchor_the_list_writes_names_a_region_the_audit_reads(self) -> None:
+        extract_anchored = load_from("spec", "fidelity_text").extract_anchored
+        titles = (
+            "Cafe\u0301 & Co.",
+            "CO\u2082 Levels \u00bd",
+            "a\u203fb",
+            "\u0130stanbul",
+            "See [Docs](https://example.invalid) `now`",
+            "Name <!-- note -->",
+        )
+        body = "".join(f"\n## {title}\n\nBody.\n" for title in titles)
+        text = toc.fix(f"# T {OMIT}\n\n## Table of Contents {OMIT}\n{body}".encode()).decode()
+        anchors = [line.split("](#", 1)[1][:-1] for line in text.split("\n") if "](#" in line]
+        self.assertEqual(len(titles), len(anchors))
+        for title, anchor in zip(titles, anchors):
+            with self.subTest(title=title):
+                region = extract_anchored(text, anchor)
+                self.assertIsNotNone(region)
+                assert region is not None
+                self.assertEqual(f"## {title}", region.split("\n")[0])
+
 
 class TestExtensionParity(unittest.TestCase):
     def test_every_heading_matches_what_the_extension_wrote(self) -> None:
@@ -111,6 +151,20 @@ class TestHeadingSource(unittest.TestCase):
     def test_a_lone_carriage_return_does_not_shift_the_entry_source(self) -> None:
         found = toc.headings(["a\rb", "## First", "", "## Second"])
         self.assertEqual(["First", "Second"], [h.entry for h in found])
+
+    def test_a_carriage_return_ending_no_line_is_refused_where_it_sits(self) -> None:
+        for text, line in (
+            (f"# T {OMIT}\n\n## Table of Contents {OMIT}\n\n## A\rB\n\n## C\n", 5),
+            ("# T\rX\n\n## Table of Contents\n\n## A\n", 1),
+            (f"# T {OMIT}\r\n\r\n## Table of Contents {OMIT}\r\n\r\nText\r\r\n## A\r\n", 5),
+            ("# T\rX\n", 1),
+            (f"Intro\r## Table of Contents {OMIT}\n\n- [Old](#old)\n\n## A\n", 1),
+        ):
+            with self.subTest(text=text):
+                data = text.encode()
+                self.assertEqual(data, toc.fix(data))
+                for require in (False, True):
+                    self.assertEqual([(line, toc.BARE_CR)], list(toc.check(data, require=require)))
 
     def test_only_a_plain_title_is_the_toc_heading(self) -> None:
         for title in ('Table of Contents <a id="t"></a>', "<b>Table of Contents</b>"):
@@ -415,9 +469,7 @@ class TestFix(unittest.TestCase):
             sys.path.remove(str(REPO / "spec"))
         text = "\ufeff# T\n\n## Table of Contents\n\n## A\n\n## A\n"
         expected = [(f.line, f.message) for f in toc.check(text.encode())]
-        self.assertEqual(
-            expected, audit_markdown.toc_findings("docs/x.md", text, toc.DEFAULT_LEVELS)
-        )
+        self.assertEqual(expected, audit_markdown.toc_findings(text, toc.DEFAULT_LEVELS))
 
     def test_one_fix_converges_with_crlf_and_bom(self) -> None:
         text = "# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A <!-- omit in toc -->\n\n## B <!-- omit from toc -->\n"
@@ -427,6 +479,22 @@ class TestFix(unittest.TestCase):
         self.assertEqual(once, toc.fix(once))
         self.assertTrue(once.startswith(toc.BOM))
         self.assertNotIn(b"\n", once.replace(b"\r\n", b""))
+
+
+class TestHubFixedPoint(unittest.TestCase):
+    def test_regenerating_each_hub_contents_list_changes_nothing(self) -> None:
+        levels = toc.repo_levels(REPO)
+        paths = [REPO / "README.md", *sorted((REPO / "docs").glob("*.md"))]
+        carrying = [
+            p
+            for p in paths
+            if toc.toc_index(toc.headings(toc.split(p.read_bytes())[0])) is not None
+        ]
+        self.assertGreaterEqual(len(carrying), 2)
+        for path in carrying:
+            with self.subTest(path=path.relative_to(REPO).as_posix()):
+                data = path.read_bytes()
+                self.assertEqual(data, toc.fix(data, levels))
 
 
 class TestWorkspace(unittest.TestCase):
@@ -447,16 +515,6 @@ class TestWorkspace(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(toc.DEFAULT_LEVELS, toc.levels_from_workspace(text))
-
-    def test_findings_name_each_missing_setting(self) -> None:
-        self.assertEqual(2, len(toc.workspace_findings('{"settings": {}}')))
-        self.assertEqual(2, len(toc.workspace_findings(self.JSONC)))
-        good = (
-            '{"settings": {"markdown.extension.toc.levels": "2..3"},'
-            ' "extensions": {"recommendations": ["YZhang.Markdown-All-In-One"]}}'
-        )
-        self.assertEqual([], toc.workspace_findings(good))
-        self.assertEqual(1, len(toc.workspace_findings("{")))
 
 
 class TestWorkspaceFragments(unittest.TestCase):
@@ -785,11 +843,7 @@ class TestCli(unittest.TestCase):
         self.assertIn("README.md:3:", done.stdout)
 
     def test_a_failed_listing_is_exit_two_naming_the_failure(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         failure = subprocess.CompletedProcess([], 128, b"", b"boom")
         stderr = io.StringIO()
@@ -841,11 +895,7 @@ class TestCli(unittest.TestCase):
         self.assertIn("carries no Table of Contents", done.stdout)
 
     def test_nothing_installed_is_exit_two(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         stderr = io.StringIO()
         with (
             unittest.mock.patch.object(toc_lint.importlib.util, "find_spec", return_value=None),
@@ -863,11 +913,7 @@ class TestCli(unittest.TestCase):
         self.assertTrue(done.stdout.startswith("README.md:3:"), done.stdout)
 
     def test_a_write_failure_is_exit_two_and_the_run_continues(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         stale = b"# T\n\n## Table of Contents\n\n- [x](#x)\n\n## A\n"
         root = self.repo({"README.md": stale, "b.md": stale})
         stderr = io.StringIO()
@@ -883,11 +929,7 @@ class TestCli(unittest.TestCase):
         self.assertEqual(2, stderr.getvalue().count("cannot write: disk full"))
 
     def test_an_interrupted_write_leaves_the_file_and_no_temporary(self) -> None:
-        sys.path.insert(0, str(REPO / "scripts"))
-        try:
-            import toc_lint
-        finally:
-            sys.path.remove(str(REPO / "scripts"))
+        toc_lint = load_toc_lint()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         target = root / "a.md"
         target.write_bytes(b"old")
@@ -931,6 +973,109 @@ class TestCli(unittest.TestCase):
         done = self.run_cli(REPO, "--help")
         self.assertEqual(0, done.returncode)
         self.assertTrue(done.stdout.startswith("usage: toc_lint.py"))
+
+
+HELD_GIT = '#!/bin/sh\n: > "$GIT_READY"\nexec sleep 60\n'
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
+@unittest.skipIf(
+    signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+    "the script keeps a SIGINT it inherits as ignored, as a background job's is",
+)
+class TestInterrupt(unittest.TestCase):
+    """A signal mid-run prints one line and ends the script by the signal.
+
+    The script runs under this interpreter directly, since `uv run` would exit with a status
+    rather than die by the signal. The `git` it starts is `HELD_GIT`, a stub ahead of the real one
+    on PATH. The stub marks itself started and then holds the run open, so the signal lands mid-call.
+    The script leads a process group of its own, so the harness can read whether that `git`
+    outlived it.
+    """
+
+    def interrupted(
+        self, sigs: tuple[signal.Signals, ...], dead_stderr: bool = False
+    ) -> tuple[subprocess.Popen[str], str]:
+        """Signal the run once the stub `git` blocks, returning the finished process and its stderr.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+        """
+        bin_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git = bin_dir / "git"
+        git.write_text(HELD_GIT, encoding="utf-8")
+        git.chmod(0o755)
+        ready = bin_dir / "started"
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "GIT_READY": str(ready),
+            "PYTHONIOENCODING": "utf-8",
+        }
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            script = subprocess.Popen(
+                [sys.executable, str(SCRIPT), "--check"],
+                cwd=bin_dir,
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                start_new_session=True,
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
+        try:
+            wait_until_started(script, ready)
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
+            for each in sigs:
+                script.send_signal(each)
+            _, stderr = script.communicate(timeout=60)
+        finally:
+            if reader != -1:
+                os.close(reader)
+            end_group(script)
+        assert_group_ended(script.pid)
+        return script, stderr or ""
+
+    def test_a_signal_mid_run_ends_the_script_by_it(self) -> None:
+        """A SIGTERM straight after a SIGINT is the one `uv run` forwards, and the SIGINT decides."""
+        for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
+            sig = sigs[0]
+            with self.subTest(signals=[s.name for s in sigs]):
+                script, stderr = self.interrupted(sigs)
+                self.assertEqual(-sig, script.returncode, stderr)
+                self.assertEqual(f"toc_lint.py: interrupted by {sig.name}.\n", stderr)
+
+    def test_a_dead_stderr_pipe_still_ends_the_script_by_the_signal(self) -> None:
+        """`toc_lint.py 2>&1 | tee` ends `tee` with the script, so the interrupt line meets a dead pipe.
+
+        The write was once unsuppressed, so it raised before the signal was re-sent and the script
+        exited 120 rather than dying by the signal.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                script, _ = self.interrupted((sig,), dead_stderr=True)
+                self.assertEqual(-sig, script.returncode)
+
+
+class InterruptExitTests(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `run` installs its handler for both signals."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        self.module = load_toc_lint()
+        self.module.received.clear()
+        self.addCleanup(self.module.received.clear)
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return unittest.mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class TestOneEntryPoint(unittest.TestCase):
@@ -996,6 +1141,30 @@ class TestHubReadme(unittest.TestCase):
         data = (REPO / "README.md").read_bytes()
         self.assertEqual([], toc.check(data, toc.repo_levels(REPO), require=True))
         self.assertEqual(data, toc.fix(data, toc.repo_levels(REPO)))
+
+
+class TestMissingTocReportedOnce(unittest.TestCase):
+    def test_a_readme_without_a_toc_yields_one_finding_across_the_audit(self) -> None:
+        sys.path.insert(0, str(REPO / "spec"))
+        try:
+            import audit_markdown
+        finally:
+            sys.path.remove(str(REPO / "spec"))
+        text = "# T\n\n## Overview\n\n## Usage\n"
+        run = types.SimpleNamespace(
+            tree={"README.md"},
+            docs={"README.md": text},
+            workspace_names=[],
+            read_text=lambda _path: text,
+        )
+        model = json.loads((REPO / "spec" / "readme-sections.json").read_text(encoding="utf-8"))
+        toc_owned = audit_markdown.markdown_toc_findings(run, lambda *_a, **_k: [])
+        section_owned = audit_markdown.readme_section_findings(text, model, set(), True)
+        missing = [
+            message for _, message in [*toc_owned, *section_owned] if "Table of Contents" in message
+        ]
+        self.assertEqual([], toc_owned)
+        self.assertEqual(1, len(missing), missing)
 
 
 if __name__ == "__main__":

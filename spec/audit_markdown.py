@@ -1,7 +1,5 @@
 """The audit's Markdown reading and its README checks, read with markdown-it-py."""
 
-import functools
-import importlib.util
 import itertools
 import json
 import pathlib
@@ -15,15 +13,6 @@ import markdown_it
 import validate
 from fidelity_text import extract_section, normalize, section_key, strip_sections
 
-TOC_CORE = (
-    pathlib.Path(__file__).resolve().parents[1]
-    / ".github"
-    / "actions"
-    / "prose-gate"
-    / "markdown_toc.py"
-)
-
-
 VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
 
 WORKSPACE_FRAGMENTS = (
@@ -33,22 +22,27 @@ WORKSPACE_FRAGMENTS = (
     ("docker.jsonc", ["docker"]),
 )
 
+CONTAINER_LANGUAGES = {"dotnet": "dotnet.jsonc", "python": "python.jsonc"}
+DEVCONTAINER_PATH = re.compile(
+    r"\.devcontainer(?:/(?:([^/]+)/)?devcontainer)?\.json|\.devcontainer/[^/]+\.code-workspace"
+)
 
-@functools.cache
+FRAGMENT_LEFTOVERS = {
+    "python.jsonc": (("[python]", "editor.codeActionsOnSave", "source.organizeImports"),),
+}
+
+
 def toc_core():
-    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate."""
-    spec = importlib.util.spec_from_file_location("markdown_toc_core", TOC_CORE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """The action-owned Table of Contents module, as `fidelity_text` loads it, so the audit holds one copy."""
+    return fidelity_text.toc_core()
 
 
-def toc_findings(path, text, levels):
-    """`(line, message)` for each Table of Contents finding in one Markdown file, README.md at the root requiring one."""
-    return [
-        (f.line, f.message)
-        for f in toc_core().check_text(text, levels, require=path == "README.md")
-    ]
+def toc_findings(text, levels):
+    """`(line, message)` for each Table of Contents finding in one Markdown file.
+
+    A missing Table of Contents is not one: `readme.sections` reports it for the root README.
+    """
+    return [(f.line, f.message) for f in toc_core().check_text(text, levels)]
 
 
 def root_workspaces(run, gh):
@@ -81,7 +75,7 @@ def markdown_toc_findings(run, gh):
             continue
         findings.extend(
             ("LETTER", f"markdown: {path}:{line}: {message}")
-            for line, message in toc_findings(path, text, levels)
+            for line, message in toc_findings(text, levels)
         )
     return findings
 
@@ -125,30 +119,26 @@ def checkout_fragment(rel_path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def workspace_fragment_findings(
-    text, sel, applies, read_fragment=checkout_fragment, unreadable=None
-):
-    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
+def nested(doc, *keys):
+    """The object at the nested key path `keys`, or an empty one where a step is absent or not an object."""
+    for key in keys:
+        doc = doc.get(key) if isinstance(doc, dict) else None
+    return doc if isinstance(doc, dict) else {}
+
+
+def lower_strings(value):
+    """The lowercased strings of a JSON list, or an empty set for anything else."""
+    return {v.lower() for v in value if isinstance(v, str)} if isinstance(value, list) else set()
+
+
+def fragment_findings(names, settings, extensions, read_fragment, unreadable, ext_key):
+    """What a parsed file lacks of each named fragment, as messages, its settings skipped where `settings` is None.
 
     A fragment the reader returns no text for, or whose text does not parse, is added to `unreadable` and skipped.
     Without that list it raises `ValueError` naming the fragment.
     """
-    doc = toc_core().workspace_settings(text)
-    if doc is None:
-        return ["the workspace file does not parse as JSON with comments"]
-    settings = doc.get("settings")
-    settings = settings if isinstance(settings, dict) else {}
-    extensions = doc.get("extensions")
-    recommended = extensions.get("recommendations") if isinstance(extensions, dict) else None
-    have_ext = (
-        {r.lower() for r in recommended if isinstance(r, str)}
-        if isinstance(recommended, list)
-        else set()
-    )
     out = []
-    for name, applies_to in WORKSPACE_FRAGMENTS:
-        if not applies(applies_to, sel):
-            continue
+    for name in names:
         fragment = read_fragment(f"catalog/snippets/vscode/{name}")
         try:
             if fragment is None:
@@ -160,14 +150,68 @@ def workspace_fragment_findings(
             if name not in unreadable:
                 unreadable.append(name)
             continue
-        for path, value in missing_settings(want_settings, settings):
-            out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
+        if settings is not None:
+            for path, value in missing_settings(want_settings, settings):
+                out.append(f"settings{path} must be {json.dumps(value)} (from {name})")
+            out.extend(
+                f"settings{''.join(f'[{json.dumps(k)}]' for k in keys)} must be removed (from {name})"
+                for keys in FRAGMENT_LEFTOVERS.get(name, ())
+                if keys[-1] in nested(settings, *keys[:-1])
+            )
         out.extend(
-            f"extensions.recommendations must list {ext} (from {name})"
+            f"{ext_key} must list {ext} (from {name})"
             for ext in want_ext
-            if ext.lower() not in have_ext
+            if ext.lower() not in extensions
         )
     return out
+
+
+def workspace_fragment_findings(
+    text, sel, applies, read_fragment=checkout_fragment, unreadable=None
+):
+    """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
+
+    A key path a fragment replaced is reported where the file still holds it. Unreadable fragments go as `fragment_findings` says.
+    """
+    doc = toc_core().workspace_settings(text)
+    if doc is None:
+        return ["the workspace file does not parse as JSON with comments"]
+    return fragment_findings(
+        [name for name, applies_to in WORKSPACE_FRAGMENTS if applies(applies_to, sel)],
+        nested(doc, "settings"),
+        lower_strings(nested(doc, "extensions").get("recommendations")),
+        read_fragment,
+        unreadable,
+        "extensions.recommendations",
+    )
+
+
+def devcontainer_findings(
+    path, text, sel, applies, read_fragment=checkout_fragment, unreadable=None
+):
+    """What a devcontainer file's extension list lacks of its fragments' recommendations, as messages.
+
+    It takes the base fragment, and `docker.jsonc` where the selectors apply it. One under `.devcontainer/<language>/` takes
+    that language's fragment alone, and any other each language fragment the selectors apply. Settings are not compared.
+    """
+    doc = toc_core().workspace_settings(text)
+    if doc is None:
+        return ["the devcontainer file does not parse as JSON with comments"]
+    match = DEVCONTAINER_PATH.fullmatch(path)
+    own = CONTAINER_LANGUAGES.get(match.group(1)) if match else None
+    return fragment_findings(
+        [
+            name
+            for name, applies_to in WORKSPACE_FRAGMENTS
+            if name == own
+            or (applies(applies_to, sel) and not (own and name in CONTAINER_LANGUAGES.values()))
+        ],
+        None,
+        lower_strings(nested(doc, "customizations", "vscode").get("extensions")),
+        read_fragment,
+        unreadable,
+        "customizations.vscode.extensions",
+    )
 
 
 MISSING_WORKSPACE = (
@@ -184,21 +228,26 @@ def root_workspace_in_tree(tree):
     return any("/" not in path and path.endswith(".code-workspace") for path in tree)
 
 
-def workspace_fragment_run_findings(run, gh, applies, read_fragment):
-    """Each root workspace file carries every setting and recommendation of the base fragment and of the per-type fragments its types apply."""
+def workspace_fragment_run_findings(run, gh, applies, read_fragment, devcontainer_paths=()):
+    """Each root workspace file, and each `devcontainer_paths` file, carries what its fragments ask of it."""
     findings = []
     unreadable = []
     workspaces = root_workspaces(run, gh)
     if not workspaces and run.tree is not None and not root_workspace_in_tree(run.tree):
         findings.append(("LETTER", MISSING_WORKSPACE))
-    for ws_name in workspaces:
+    for ws_name in [*workspaces, *devcontainer_paths]:
         ws_text = run.read_text(ws_name)
         if ws_text is None:
             findings.append(
                 run.unread("markdown", ws_name, "check it against the workspace fragments")
             )
             continue
-        whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment, unreadable)
+        if ws_name.endswith(".code-workspace"):
+            whys = workspace_fragment_findings(ws_text, run.sel, applies, read_fragment, unreadable)
+        else:
+            whys = devcontainer_findings(
+                ws_name, ws_text, run.sel, applies, read_fragment, unreadable
+            )
         findings.extend(("LETTER", f"markdown: {ws_name}: {why}") for why in whys)
     findings.extend(
         (
@@ -208,6 +257,12 @@ def workspace_fragment_run_findings(run, gh, applies, read_fragment):
         for name in unreadable
     )
     return findings
+
+
+def workspace_check_findings(run, gh, applies, read_fragment):
+    """The `workspace.fragments` check, over the root workspaces and each devcontainer file a readable tree holds."""
+    paths = sorted(p for p in run.tree or () if DEVCONTAINER_PATH.fullmatch(p))
+    return workspace_fragment_run_findings(run, gh, applies, read_fragment, paths)
 
 
 def toc_selftest_cases():
@@ -224,7 +279,7 @@ def toc_selftest_cases():
     return [
         (
             "a stale Table of Contents",
-            toc_findings("README.md", stale, toc_core().DEFAULT_LEVELS),
+            toc_findings(stale, toc_core().DEFAULT_LEVELS),
             [(3, "Table of Contents is stale, run toc_lint.py --fix")],
         ),
         (

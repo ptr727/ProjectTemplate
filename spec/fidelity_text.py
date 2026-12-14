@@ -5,6 +5,8 @@ under `uv run --no-project --script`, or imports it only on the path that reads 
 """
 
 import functools
+import importlib.util
+import pathlib
 import re
 from typing import NamedTuple
 
@@ -31,6 +33,14 @@ _BLOCKS = (
 )
 
 _LINKS = markdown_it.MarkdownIt("commonmark").enable("table")
+
+_TOC_CORE = (
+    pathlib.Path(__file__).resolve().parents[1]
+    / ".github"
+    / "actions"
+    / "prose-gate"
+    / "markdown_toc.py"
+)
 
 _DESTINATION = re.compile(
     r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*\n?[ \t>]*(?:<((?:[^<>\n\\]|\\.)*)>|(\S+))"
@@ -228,9 +238,26 @@ def extract_section(text, heading):
     return "\n".join(base.split("\n")[span[0] : span[1]])
 
 
+@functools.cache
+def toc_core():
+    """The action-owned Table of Contents module, which ships to downstream repositories beside the gate.
+
+    It also holds the slug rule a generated list links by, and the audit reads it through this loader.
+    """
+    spec = importlib.util.spec_from_file_location("markdown_toc_core", _TOC_CORE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def heading_slug(text):
-    """The anchor GitHub derives from a heading's text: lowercased, punctuation other than `-` and `_` dropped, each space a `-`."""
-    return re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
+    """The anchor GitHub derives from a heading's text, read as the Table of Contents tooling reads it.
+
+    The markup is reduced to its plain text first, so an anchor read here is the anchor a generated list links to.
+    Markup that resolves against the document's reference definitions, such as a reference link or image, is the exception.
+    """
+    core = toc_core()
+    return core.slug_base(core.reduce_heading(text, {})[1])
 
 
 def heading_regions(text, key, want):

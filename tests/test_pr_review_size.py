@@ -26,9 +26,11 @@ CEILINGS = {
     "pr_review_policy.py": 350,
     "pr_review_payload.py": 100,
     "pr_review_promotion.py": 250,
+    "pr_review_closing.py": 250,
     "pr_review_hold.py": 200,
     "pr_review_summary.py": 100,
     "pr_review_title.py": 200,
+    "pr_review_base.py": 100,
 }
 
 

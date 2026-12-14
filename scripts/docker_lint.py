@@ -368,11 +368,13 @@ def has_shell_shebang(root: Path, relative_path: str) -> bool:
     """Report whether a tracked file's shebang directly names bash or sh.
 
     Never follows a tracked symlink: `is_symlink()` uses `lstat`, keeping the target unreached.
+    A submodule's one tracked entry is a directory, never a script, so only a regular file is read.
+    That matches CI's `-f` test, where a directory opened here would fail the whole run.
     A read failure raises `CommandFailed` instead of returning `False`.
     That keeps a tracked file this cannot open from silently dropping out of the target list.
     """
     path = root / relative_path
-    if path.is_symlink():
+    if path.is_symlink() or not path.is_file():
         return False
     try:
         with path.open("rb") as handle:
@@ -619,26 +621,6 @@ def file_batches(linter: Linter, files: Sequence[str]) -> list[list[str]]:
     return batches
 
 
-def resolve_digest(
-    name: str,
-    image: str,
-    timeout: int,
-    runner: Callable[..., subprocess.CompletedProcess[str]],
-) -> str:
-    """Resolve the pulled image to its immutable repository digest."""
-    result = run_step(
-        f"inspect {name}",
-        ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image],
-        timeout,
-        runner,
-        capture_output=True,
-    )
-    digest = (result.stdout or "").strip()
-    if not digest:
-        raise CommandFailed("container failure (image has no repository digest)")
-    return digest
-
-
 def run_step(
     label: str,
     command: Sequence[str],
@@ -748,7 +730,7 @@ def powershell_command(files: Sequence[str]) -> str:
     )
 
 
-def container_command(root: Path, linter: Linter, digest: str, files: Sequence[str]) -> list[str]:
+def container_command(root: Path, linter: Linter, image: str, files: Sequence[str]) -> list[str]:
     """Build a network-disabled, read-only lint invocation."""
     command = [
         "docker",
@@ -767,7 +749,7 @@ def container_command(root: Path, linter: Linter, digest: str, files: Sequence[s
             [
                 "--mount",
                 f"source={PSSCRIPTANALYZER_VOLUME},target=/root/.local/share/powershell/Modules,readonly",
-                digest,
+                image,
                 "pwsh",
                 "-NoProfile",
                 "-Command",
@@ -775,7 +757,7 @@ def container_command(root: Path, linter: Linter, digest: str, files: Sequence[s
             ]
         )
     else:
-        command.extend([digest, *linter.arguments])
+        command.extend([image, *linter.arguments])
         if linter.name in {"markdownlint", "cspell", "shellcheck", "shfmt"}:
             command.append("--")
             command.extend(files)
@@ -783,7 +765,7 @@ def container_command(root: Path, linter: Linter, digest: str, files: Sequence[s
 
 
 def install_psscriptanalyzer(
-    digest: str,
+    image: str,
     timeout: int,
     runner: Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
@@ -804,7 +786,7 @@ def install_psscriptanalyzer(
             f"projecttemplate-lint-psscriptanalyzer-setup-{os.getpid()}",
             "--mount",
             f"source={PSSCRIPTANALYZER_VOLUME},target=/root/.local/share/powershell/Modules",
-            digest,
+            image,
             "pwsh",
             "-NoProfile",
             "-Command",
@@ -829,6 +811,7 @@ def lint(
     """Pull applicable images, then run every selected linter.
 
     The pins default to the manifest at its hub-relative path from this script.
+    Each pin is `tag@sha256:...`, so a container started from it runs the content the pull fetched.
     """
     try:
         if pins is None:
@@ -853,11 +836,8 @@ def lint(
             return 0
 
         print("PHASE pull", flush=True)
-        digests: dict[str, str] = {}
         for linter, _ in applicable:
-            image = pins[linter.stage]
-            pull_image(linter.name, image, timeout, runner)
-            digests[linter.name] = resolve_digest(linter.name, image, timeout, runner)
+            pull_image(linter.name, pins[linter.stage], timeout, runner)
 
         print("PHASE execution: pulls complete, repository mounts begin", flush=True)
         with owned_snapshot(parent) as snapshot:
@@ -865,7 +845,7 @@ def lint(
             print(f"SNAPSHOT {staged} tracked or unignored path(s) staged to mount", flush=True)
             for linter, files in applicable:
                 if linter.name == "PSScriptAnalyzer":
-                    install_psscriptanalyzer(digests[linter.name], timeout, runner)
+                    install_psscriptanalyzer(pins[linter.stage], timeout, runner)
                 batches = file_batches(linter, files)
                 for index, batch in enumerate(batches, start=1):
                     label = f"lint {linter.name} ({len(files)} file(s))"
@@ -876,7 +856,7 @@ def lint(
                         )
                     run_step(
                         label,
-                        container_command(snapshot, linter, digests[linter.name], batch),
+                        container_command(snapshot, linter, pins[linter.stage], batch),
                         timeout,
                         runner,
                     )
@@ -918,48 +898,61 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int | signal.Signals:
-    """Run the command-line entry point, returning its status, or the signal that interrupted it.
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command-line entry point, returning its status."""
+    args = parse_args(argv)
+    if args.timeout <= 0:
+        raise SystemExit("--timeout must be greater than zero")
+    root = args.root.resolve()
+    selected = set(args.linter or (linter.name for linter in LINTERS))
+    if args.pin:
+        return print_pins(args.pin)
+    if args.pull:
+        return pull(args.pull, args.timeout)
+    return lint(root, args.timeout, selected)
+
+
+def run(argv: Sequence[str] | None = None) -> int | signal.Signals:
+    """Run main, returning its status, or the signal that interrupted it once the unwind ran.
 
     A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
     """
-    args = parse_args(argv)
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, on_signal)
     # Closing a VS Code task's terminal sends SIGHUP rather than SIGTERM.
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, on_signal)
-    if args.timeout <= 0:
-        raise SystemExit("--timeout must be greater than zero")
-    root = args.root.resolve()
-    selected = set(args.linter or (linter.name for linter in LINTERS))
     try:
-        if args.pin:
-            return print_pins(args.pin)
-        if args.pull:
-            return pull(args.pull, args.timeout)
-        return lint(root, args.timeout, selected)
+        return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        print(f"docker_lint.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"docker_lint.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":
-    status = main()
+    status = run()
     if isinstance(status, signal.Signals):
         reraise(status)
     sys.exit(status)

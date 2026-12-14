@@ -96,6 +96,10 @@ on:
         required: false
         type: string
         default: ''
+      dotnet_publish_framework:
+        required: false
+        type: string
+        default: ''
       nuget_project:
         required: false
         type: string
@@ -215,6 +219,7 @@ jobs:
           assembly-informational-version: ${{ needs.get-version.outputs.AssemblyInformationalVersion }}
           project-file: ${{ inputs.dotnet_publish_project }}
           asset-name: ${{ inputs.dotnet_publish_asset_name }}
+          framework: ${{ inputs.dotnet_publish_framework }}
 
   # NuGet publishing happens in the caller stub's own publish-nuget job, since a push from here carries this hub's job_workflow_ref claim.
   # This job just builds and uploads the artifact for that job to download, plus the GitHub release asset.

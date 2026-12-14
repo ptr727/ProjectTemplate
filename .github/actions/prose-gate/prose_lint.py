@@ -1691,9 +1691,11 @@ TOC_MODULE = Path(__file__).resolve().with_name("markdown_toc.py")
 
 
 def toc_module() -> Any:
-    """The sibling Table of Contents module, imported only when the `toc` rule runs.
+    """The sibling Table of Contents module, imported for the `toc` rule and the generated-list exemption.
 
+    The exemption reads it for each Markdown file any other rule judges, so most runs import it.
     A downstream copy of the gate may sit beside its data file alone, and every other rule must run there.
+    So the exemption reads an import that fails as no exempt line.
     """
     import markdown_toc
 
@@ -2917,30 +2919,40 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def run() -> int | signal.Signals:
-    """Run main, returning its status, or the signal that interrupted it once its cleanup ran."""
+def run(argv: list[str] | None = None) -> int | signal.Signals:
+    """Run main, returning its status, or the signal that interrupted it once its cleanup ran.
+
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
+    """
     signal.signal(signal.SIGTERM, on_signal)
     # A SIGINT inherited as ignored, as a background child's is, stays ignored.
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
         signal.signal(signal.SIGINT, on_signal)
     try:
-        return main()
+        return main(argv)
     except KeyboardInterrupt:
         signum = signal.Signals(received[-1] if received else signal.SIGINT)
-        print(f"prose_lint.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"prose_lint.py: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `run` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":

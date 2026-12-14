@@ -344,7 +344,11 @@ class TestLinuxHeldPackages(LinuxFunctionsCase):
         body = """IS_WSL=false
 CODENAME=trixie
 run_root() { printf 'ROOT %s\\n' "$*"; }
-ensure_prerequisites() { printf 'PAST REMOVAL\\n'; exit 0; }
+ensure_prerequisites() { :; }
+register_apt_source() { :; }
+apt_refresh() { :; }
+apt_lists_hold() { :; }
+apt_install() { printf 'PAST REMOVAL\\n'; exit 0; }
 if docker_install; then printf 'RC 0\\n'; else printf 'RC %s\\n' "$?"; fi"""
         return self.run_with_table(rows, body)
 
@@ -371,6 +375,8 @@ if docker_install; then printf 'RC 0\\n'; else printf 'RC %s\\n' "$?"; fi"""
             ],
         )
 
+
+APT_UPDATE = "apt-get update -o APT::Update::Error-Mode=any"
 
 APT_RETRY_STUB = """declare -A SEEN=()
 run_root() {
@@ -424,10 +430,10 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
             ],
         )
@@ -438,10 +444,10 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
             ],
         )
@@ -451,9 +457,7 @@ printf 'STATUS %s\\n' "$status"
     ) -> None:
         status, calls = self.run_apt("apt_install jq", fail={"install": "1", "update": "2"})
         self.assertEqual(status, 100)
-        self.assertEqual(
-            calls, ["apt-get update", "apt-get install -y jq", "sleep 90", "apt-get update"]
-        )
+        self.assertEqual(calls, [APT_UPDATE, "apt-get install -y jq", "sleep 90", APT_UPDATE])
 
     def test_an_unattended_list_read_that_fails_once_is_retried_alone(self) -> None:
         status, calls = self.run_apt(
@@ -461,7 +465,7 @@ printf 'STATUS %s\\n' "$status"
             fail={"update": "1"},
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls, ["apt-get update", "sleep 90", "apt-get update", "REFRESHED true"])
+        self.assertEqual(calls, [APT_UPDATE, "sleep 90", APT_UPDATE, "REFRESHED true"])
 
     def test_a_list_read_that_fails_twice_is_read_once_and_each_tool_carries_on(self) -> None:
         status, calls = self.run_apt(
@@ -472,9 +476,9 @@ printf 'STATUS %s\\n' "$status"
         self.assertEqual(
             calls,
             [
-                "apt-get update",
+                APT_UPDATE,
                 "sleep 90",
-                "apt-get update",
+                APT_UPDATE,
                 "apt-get install -y jq",
                 "apt-get install -y rg",
                 "LISTS true",
@@ -491,7 +495,7 @@ apply""",
         )
         self.assertEqual(status, 1)
         commands = [line for line in calls if not line.startswith("WARN ")]
-        self.assertEqual(commands, ["apt-get update", "sleep 90", "apt-get update"])
+        self.assertEqual(commands, [APT_UPDATE, "sleep 90", APT_UPDATE])
         self.assertEqual(calls[-1], "WARN Failed: apt-get update")
 
     def test_a_later_list_read_that_succeeds_clears_the_failure(self) -> None:
@@ -499,9 +503,9 @@ apply""",
             (
                 "apt_install jq",
                 {"update": "1 2", "install": "1"},
-                ["apt-get install -y jq", "sleep 90", "apt-get update", "apt-get install -y jq"],
+                ["apt-get install -y jq", "sleep 90", APT_UPDATE, "apt-get install -y jq"],
             ),
-            ("apt_refresh; APT_DIRTY=true; apt_refresh", {"update": "1 2"}, ["apt-get update"]),
+            ("apt_refresh; APT_DIRTY=true; apt_refresh", {"update": "1 2"}, [APT_UPDATE]),
         ]:
             with self.subTest(call=call):
                 (self.dir / "calls").unlink(missing_ok=True)
@@ -512,7 +516,7 @@ apply""",
                     fail=fail,
                 )
                 self.assertEqual(status, 0)
-                self.assertEqual(calls[:3], ["apt-get update", "sleep 90", "apt-get update"])
+                self.assertEqual(calls[:3], [APT_UPDATE, "sleep 90", APT_UPDATE])
                 self.assertEqual(calls[3:], tail)
 
     def test_an_attended_list_read_failure_is_not_retried_and_fails_the_run(self) -> None:
@@ -527,7 +531,7 @@ apply""",
         )
         self.assertEqual(status, 1)
         commands = [line for line in calls if not line.startswith("WARN ")]
-        self.assertEqual(commands, ["apt-get update", "apt-get install -y jq"])
+        self.assertEqual(commands, [APT_UPDATE, "apt-get install -y jq"])
         self.assertEqual(calls[-1], "WARN Failed: apt-get update")
 
     def test_a_prerequisite_install_that_fails_twice_ends_the_run_with_apt_s_status(
@@ -577,19 +581,21 @@ git_restore_mtime_install""",
             "apt_missing() { printf 'curl\\n'; }; ensure_prerequisites", fail={"install": "1"}
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls[-3:], ["sleep 90", "apt-get update", "apt-get install -y curl"])
+        self.assertEqual(calls[-3:], ["sleep 90", APT_UPDATE, "apt-get install -y curl"])
 
         (self.dir / "calls").unlink()
         status, calls = self.run_apt(
-            "apt-get() { :; }; apt_install_displacing nodejs", fail={"install": "1"}
+            "apt-get() { [[ $1 != indextargets ]] || printf 'https://n.test/\\n'; }\n"
+            "apt_install_displacing nodejs https://n.test",
+            fail={"install": "1"},
         )
         self.assertEqual(status, 0)
-        self.assertEqual(calls[-3:], ["sleep 90", "apt-get update", "apt-get install -y nodejs"])
+        self.assertEqual(calls[-3:], ["sleep 90", APT_UPDATE, "apt-get install -y nodejs"])
 
     def test_an_attended_install_is_not_retried(self) -> None:
         status, calls = self.run_apt("apt_install jq", assume_yes=False, fail={"install": "1"})
         self.assertEqual(status, 100)
-        self.assertEqual(calls, ["apt-get update", "apt-get install -y jq"])
+        self.assertEqual(calls, [APT_UPDATE, "apt-get install -y jq"])
 
     def test_every_root_apt_get_call_but_the_retry_helper_s_own_is_a_deliberate_choice(
         self,
@@ -608,11 +614,267 @@ git_restore_mtime_install""",
             lines,
             [
                 'run_root apt-get "$@" || status=$?',
-                "run_root apt-get update || return",
+                'run_root apt-get update "${APT_UPDATE_STRICT[@]}" || return',
                 'run_root apt-get "$@"',
                 'run_root apt-get remove -y "${present[@]}"',
             ],
         )
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
+class TestLinuxAptListsHold(LinuxFunctionsCase):
+    """A tool installs from a repository this script manages only where the package lists hold it.
+
+    The stub's `apt-get indextargets` answers from HELD, the repositories apt holds an index for.
+    Under --no-release-info it answers from CONFIGURED instead, each sources entry and its repository.
+    Every root command goes through the retry stub, so an install that ran is a recorded line.
+    Each body runs the installs with errexit off, as apply_tool runs them.
+    """
+
+    MICROSOFT = "https://packages.microsoft.com/debian/13/prod"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.sources = self.redirect_sources_dir("sources.d", [])
+
+    def run_held(
+        self,
+        body: str,
+        held: list[str],
+        fail_update: str = "",
+        configured: dict[str, str] | None = None,
+    ) -> tuple[list[str], list[str], str]:
+        """Run `body` with apt holding an index for each repository in `held`.
+
+        `configured` maps a sources file name to the repository its entry names.
+        Returns the STATUS lines the body prints, the root commands it ran, and its stderr.
+        """
+        calls = self.dir / "calls"
+        calls.unlink(missing_ok=True)
+        (self.dir / "held").write_text("".join(f"{uri}/\n" for uri in held), encoding="utf-8")
+        (self.dir / "configured").write_text(
+            "".join(
+                f"{self.sources / name}:1 {uri}/\n" for name, uri in (configured or {}).items()
+            ),
+            encoding="utf-8",
+        )
+        result = self.run_bash(f"""CALLS="{calls}"
+HELD="{self.dir / "held"}"
+CONFIGURED="{self.dir / "configured"}"
+ASSUME_YES=true
+MODE=upgrade
+ARCH=amd64
+{APT_RETRY_STUB}FAIL_update='{fail_update}'
+apt-get() {{
+    case "$1 $2" in
+    "indextargets --no-release-info") cat "$CONFIGURED" ;;
+    "indextargets --format") cat "$HELD" ;;
+    "-s install") : ;;
+    *) return 99 ;;
+    esac
+}}
+apt_installed_version() {{ :; }}
+{body}
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        statuses = [line for line in result.stdout.splitlines() if line.startswith("STATUS ")]
+        return statuses, recorded, result.stderr
+
+    def test_the_check_matches_the_whole_repository_and_fails_where_apt_cannot_answer(
+        self,
+    ) -> None:
+        body = """for uri in https://example.test/a https://example.test/b ""; do
+    if apt_lists_hold "$uri" pkg; then echo "STATUS 0"; else echo "STATUS $?"; fi
+done"""
+        statuses, _, stderr = self.run_held(
+            body, ["https://example.test/a", "https://example.test/bc"]
+        )
+        self.assertEqual(statuses, ["STATUS 0", "STATUS 1", "STATUS 1"])
+        self.assertIn("hold nothing read from https://example.test/b, so pkg", stderr)
+        self.assertIn("Cannot tell which repository pkg comes from", stderr)
+
+        statuses, _, stderr = self.run_held(
+            f"apt-get() {{ return 100; }}\n{body}",
+            ["https://example.test/a", "https://example.test/b"],
+        )
+        self.assertEqual(statuses, ["STATUS 1", "STATUS 1", "STATUS 1"])
+        self.assertIn("Cannot ask apt which repositories", stderr)
+
+        statuses, _, _ = self.run_held(f"DRY_RUN=true\n{body}", [])
+        self.assertEqual(statuses, ["STATUS 0", "STATUS 0", "STATUS 0"])
+
+    def test_each_vendor_tool_installs_only_where_the_lists_hold_its_repository(self) -> None:
+        """Where the lists lack it, the sources file is left unchanged and this run's list read fails.
+
+        That is what a run after one whose list read failed finds, so only apt's state can tell.
+        """
+        stubs = """register_apt_source() { printf 'REGISTER %s %s\\n' "$1" "$6" >>"$CALLS"; }
+ensure_prerequisites() { :; }
+node_lts_major() { printf '24'; }
+package_installed() { return 1; }
+op_version() { :; }
+op_remove_download() { :; }
+CODENAME=trixie
+DISTRO_ID=debian"""
+        tools = {
+            "gh": ("github-cli", "https://cli.github.com/packages", "gh"),
+            "node": ("nodesource", "https://deb.nodesource.com/node_24.x", "nodejs"),
+            "docker": ("docker", "https://download.docker.com/linux/debian", "docker-ce"),
+            "op": (
+                "1password",
+                "https://downloads.1password.com/linux/debian/amd64",
+                "1password-cli",
+            ),
+        }
+        for tool, (name, uri, package) in tools.items():
+            body = f"""{stubs}
+if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+            with self.subTest(tool=tool, held=True):
+                statuses, calls, _ = self.run_held(body, [uri])
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertIn(f"REGISTER {name} {uri}", calls)
+                self.assertTrue(
+                    any(call.startswith(f"apt-get install -y {package}") for call in calls), calls
+                )
+            with self.subTest(tool=tool, held=False):
+                statuses, calls, stderr = self.run_held(
+                    body, ["https://example.test/unrelated"], fail_update="1 2"
+                )
+                self.assertEqual(statuses, ["STATUS 1"])
+                self.assertEqual(calls[-3:], [APT_UPDATE, "sleep 90", APT_UPDATE])
+                self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
+                self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
+
+    def test_an_unread_repository_leaves_what_the_install_would_replace(self) -> None:
+        """docker's conflicting distro packages and a standalone pwsh go only once the lists hold the repository.
+
+        Under --install, with the package in place and nothing to remove, an unread repository fails nothing.
+        """
+        docker = """register_apt_source() { :; }
+ensure_prerequisites() { :; }
+dpkg-query() { printf 'install'; }
+CODENAME=trixie
+DISTRO_ID=debian
+if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        powershell = f""": >"{self.sources}/microsoft-prod.sources"
+if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        microsoft = {"microsoft-prod.sources": self.MICROSOFT}
+        removing = {
+            "docker": (
+                f"package_installed() {{ [[ $1 == docker.io ]]; }}\n{docker}",
+                "https://download.docker.com/linux/debian",
+                {},
+                "apt-get remove -y docker.io",
+            ),
+            "powershell": (
+                f"""powershell_non_apt_paths() {{ printf '/opt/microsoft/powershell/7\\n'; }}
+eval "stub_$(declare -f run_root)"
+run_root() {{ [[ $1 != rm ]] || {{ printf '%s\\n' "$*" >>"$CALLS"; return 0; }}; stub_run_root "$@"; }}
+{powershell}""",
+                self.MICROSOFT,
+                microsoft,
+                "rm -rf /opt/microsoft/powershell/7",
+            ),
+        }
+        for tool, (body, uri, configured, removal) in removing.items():
+            with self.subTest(tool=tool, held=False):
+                statuses, calls, _ = self.run_held(body, [], configured=configured)
+                self.assertEqual(statuses, ["STATUS 1"])
+                self.assertNotIn(removal, calls)
+            with self.subTest(tool=tool, held=True):
+                statuses, calls, _ = self.run_held(body, [uri], configured=configured)
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertIn(removal, calls)
+                self.assertLess(
+                    calls.index(removal),
+                    next(i for i, call in enumerate(calls) if call.startswith("apt-get install")),
+                )
+
+        installed = """MODE=install
+package_installed() { return 1; }
+powershell_non_apt_paths() { :; }
+apt_installed_version() { printf '1.0-1'; }"""
+        for tool, body, configured in (
+            ("docker", docker, {}),
+            ("powershell", powershell, microsoft),
+        ):
+            with self.subTest(tool=tool, installed=True):
+                statuses, calls, _ = self.run_held(
+                    f"{installed}\n{body}", [], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
+
+    def test_the_shared_microsoft_feed_fails_both_tools_until_the_lists_hold_it(self) -> None:
+        """The first tool writes the feed in this run, so the second finds it configured.
+
+        apt credits a repository two sources files name to the first it reads, the vendor's .list here.
+        """
+        body = """DISTRO_ID=debian
+DISTRO_VERSION=13
+fetch() { :; }
+run_root() {
+    printf '%s\\n' "$*" >>"$CALLS"
+    [[ $1 != dpkg ]] || : >"$SOURCES_DIR/microsoft-prod.sources"
+    [[ "$1 $2" != "apt-get update" || ! -e $FAIL_LISTS ]]
+}
+dotnet_sdk_packages() { [[ -e $SOURCES_DIR/microsoft-prod.sources ]] && printf 'dotnet-sdk-10.0\\n'; return 0; }
+powershell_remove_non_apt() { :; }
+for tool in dotnet powershell; do
+    if "${tool}_install"; then echo "STATUS $tool 0"; else echo "STATUS $tool $?"; fi
+done"""
+        configured = {"microsoft-prod.list": self.MICROSOFT}
+        fail = self.dir / "fail-lists"
+        fail.write_text("", encoding="utf-8")
+        statuses, calls, stderr = self.run_held(
+            f'FAIL_LISTS="{fail}"\n{body}', [], configured=configured
+        )
+        self.assertEqual(statuses, ["STATUS dotnet 1", "STATUS powershell 1"])
+        self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
+        for package in ("dotnet-sdk-10.0", "powershell"):
+            self.assertIn(f"hold nothing read from {self.MICROSOFT}/, so {package}", stderr)
+
+        (self.sources / "microsoft-prod.sources").unlink()
+        fail.unlink()
+        statuses, calls, _ = self.run_held(
+            f'FAIL_LISTS="{fail}"\n{body}', [self.MICROSOFT], configured=configured
+        )
+        self.assertEqual(statuses, ["STATUS dotnet 0", "STATUS powershell 0"])
+        self.assertIn("apt-get install -y dotnet-sdk-10.0", calls)
+        self.assertIn("apt-get install -y powershell", calls)
+
+    def test_dotnet_takes_no_distro_sdk_while_a_configured_microsoft_feed_is_unread(
+        self,
+    ) -> None:
+        """The optional set is checked too, where --install leaves the default set as it stands."""
+        (self.sources / "microsoft-prod.list").write_text("", encoding="utf-8")
+        configured = {"microsoft-prod.list": self.MICROSOFT}
+        default = """dotnet_sdk_packages() { printf 'dotnet-sdk-10.0\\n'; }
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        optional = """MODE=install
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+dotnet_sdk_packages() { printf '%s\\n' dotnet-sdk-9.0 dotnet-sdk-10.0; }
+apt_installed_version() { [[ $1 != dotnet-sdk-10.0 ]] || printf '10.0.100-1'; }
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        for name, body, package in (
+            ("default", default, "dotnet-sdk-10.0"),
+            ("optional", optional, "dotnet-sdk-9.0"),
+        ):
+            with self.subTest(set=name, held=False):
+                statuses, calls, stderr = self.run_held(
+                    body, ["https://deb.debian.org/debian"], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 1"])
+                self.assertFalse(any(call.startswith("apt-get install") for call in calls), calls)
+                self.assertIn(f"hold nothing read from {self.MICROSOFT}/, so {package}", stderr)
+            with self.subTest(set=name, held=True):
+                statuses, calls, _ = self.run_held(
+                    body, ["https://deb.debian.org/debian", self.MICROSOFT], configured=configured
+                )
+                self.assertEqual(statuses, ["STATUS 0"])
+                self.assertIn(f"apt-get install -y {package}", calls)
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
@@ -628,6 +890,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         selected = self.selection("")
         self.assertNotIn("powershell", selected)
         self.assertNotIn("op", selected)
+        self.assertNotIn("mc", selected)
         self.assertIn("gh", selected)
         self.assertIn("dotnet", selected)
 
@@ -635,6 +898,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         selected = self.selection("WITH_OPTIONAL=true")
         self.assertIn("powershell", selected)
         self.assertIn("op", selected)
+        self.assertIn("mc", selected)
 
     def test_naming_an_optional_tool_selects_it_without_the_flag(self) -> None:
         self.assertEqual(self.selection("REQUESTED=(op)"), ["op"])
@@ -643,7 +907,7 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
         result = self.run_bash("list_tools")
         self.assertEqual(result.returncode, 0, result.stderr)
         marked = [line.split()[0] for line in result.stdout.splitlines() if "(optional)" in line]
-        self.assertEqual(marked, ["powershell", "op"])
+        self.assertEqual(marked, ["powershell", "op", "mc"])
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
@@ -694,7 +958,7 @@ op_version() { :; }
                 f"KEYRING {site}/keys/1password.asc {keyring} {site}/debian/arm64/dists/stable/InRelease true",
                 f"SOURCES 1password {site}/debian/arm64 stable main {keyring}",
                 f"STALE /etc/apt/sources.list.d/1password.list {vendor_keyring}",
-                "APT 1password-cli",
+                "APT --from https://downloads.1password.com/linux/debian/arm64 1password-cli",
                 "REMOVE",
             ],
         )
@@ -1084,6 +1348,7 @@ class TestLinuxDotnetSets(LinuxFunctionsCase):
         self.fleet = f"dotnet-sdk-{major}.{minor}"
         self.older = f"dotnet-sdk-{major - 1}.0"
         self.newer = f"dotnet-sdk-{major + 1}.0"
+        self.redirect_sources_dir("sources.d", [])
 
     def install(
         self,
@@ -1091,9 +1356,11 @@ class TestLinuxDotnetSets(LinuxFunctionsCase):
         optional: bool = False,
         apt_install: str = 'echo "INSTALL $*"',
         source: str = "distro",
+        requested: str = "dotnet",
     ) -> subprocess.CompletedProcess[str]:
         """Run `dotnet_install` with `feed` as the packages apt sees and `apt_install` as its body.
 
+        `requested` is the tools the command line named, which the optional set needs dotnet among.
         It runs inside an `if`, as apply_tool runs it, where set -e is off.
         So the run's exit status is the function's own return, not an errexit stop at a failed call.
         """
@@ -1104,6 +1371,7 @@ dotnet_source() {{ printf '%s' "{source}"; }}
 apt_install() {{ {apt_install}; }}
 dotnet_sdk_packages() {{ printf '%s\\n' {" ".join(feed)}; }}
 WITH_OPTIONAL={"true" if optional else "false"}
+REQUESTED=({requested})
 DISTRO_ID=debian
 DISTRO_VERSION=13
 if dotnet_install; then exit 0; else exit "$?"; fi
@@ -1155,6 +1423,7 @@ apt_install() {{ [[ " $* " != *" {self.older} "* ]] || return 1; INSTALLED="$INS
 apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
 dotnet_sdk_packages() {{ printf '%s\\n' {self.older} {self.fleet} {self.newer}; }}
 WITH_OPTIONAL=true
+REQUESTED=(dotnet)
 DISTRO_ID=debian
 DISTRO_VERSION=13
 CHANGED=()
@@ -1165,6 +1434,94 @@ printf '%s\\n' "${{CHANGED[@]}}"
         self.assertEqual(
             result.stdout.splitlines(),
             ["STATUS 1", f"{self.newer} - -> 1.0", "dotnet - -> 1.0"],
+        )
+
+    def test_an_optional_line_install_is_recorded_as_a_change(self) -> None:
+        """The row reads the fleet line, so a host current on the default lines still changed when an older line landed."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED="{self.fleet} {self.newer}"
+apt_install() {{ INSTALLED="$INSTALLED $*"; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.older} {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+[[ ${{#CHANGED[@]}} -eq 0 ]] || printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 0", f"{self.older} - -> 1.0"])
+
+    def test_a_default_set_failure_still_records_the_line_that_landed(self) -> None:
+        """apt can land the newest line and then fail on the fleet line, and apply_tool records nothing for a failed tool."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ INSTALLED="$INSTALLED {self.newer}"; return 1; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1", f"{self.newer} - -> 1.0"])
+
+    def test_a_default_set_failure_still_records_the_row_move_when_the_fleet_line_landed(
+        self,
+    ) -> None:
+        """apt can land the fleet line and then fail on the newest line, so the row it reads still moved."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ INSTALLED="$INSTALLED {self.fleet}"; return 1; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1", "dotnet - -> 1.0"])
+
+    def test_an_optional_set_failure_still_records_the_lines_that_landed(self) -> None:
+        """apt can land the first older line and then fail on the second, so only the first is a change."""
+        result = self.run_bash(f"""
+apt_refresh() {{ :; }}
+dotnet_feed() {{ return 0; }}
+INSTALLED=""
+apt_install() {{ if [[ " $* " == *" {self.older} "* ]]; then INSTALLED="$INSTALLED {self.older}"; return 1; fi; INSTALLED="$INSTALLED $*"; }}
+apt_installed_version() {{ [[ " $INSTALLED " == *" $1 "* ]] && printf '1.0'; return 0; }}
+dotnet_version() {{ apt_installed_version {self.fleet}; }}
+dotnet_sdk_packages() {{ printf '%s\\n' {self.older} dotnet-sdk-7.0 {self.fleet} {self.newer}; }}
+WITH_OPTIONAL=true
+REQUESTED=(dotnet)
+DISTRO_ID=debian
+DISTRO_VERSION=13
+CHANGED=()
+if dotnet_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
+printf '%s\\n' "${{CHANGED[@]}}"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["STATUS 1", f"{self.newer} - -> 1.0", f"{self.older} - -> 1.0", "dotnet - -> 1.0"],
         )
 
     def test_an_empty_feed_fails_the_tool_and_lets_the_run_carry_on(self) -> None:
@@ -1185,6 +1542,16 @@ printf '%s\\n' "${{CHANGED[@]}}"
             result.stdout.splitlines(),
             [f"INSTALL {self.fleet} {self.newer}", f"INSTALL {self.older}"],
         )
+
+    def test_optional_without_dotnet_named_installs_only_the_default_lines(self) -> None:
+        """--optional alone selects every optional tool, and the older lines also need dotnet named."""
+        for requested in ("", "python"):
+            with self.subTest(requested=requested):
+                result = self.install(
+                    [self.older, self.fleet, self.newer], optional=True, requested=requested
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [f"INSTALL {self.fleet} {self.newer}"])
 
     def test_a_failed_default_install_fails_the_tool(self) -> None:
         """apply_tool runs the install with set -e off, so the status has to be the function's own."""
@@ -1323,6 +1690,7 @@ function Get-ToolState {
 function Add-ToolNote { param([hashtable]$Tool, [hashtable]$State) if ($Tool.Name -eq 'jq') { note 'jq' $Awkward } }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $env:FIXTURE_WINGET_NOTE
 $JSON_OUTPUT = $true
 $ELEVATED = $true
 $SELECTED = @('jq', 'uv', 'dotnet')
@@ -1471,7 +1839,9 @@ apply_tool gh
 class TestWindowsJsonReport(unittest.TestCase):
     """`install-tools.ps1 -Json`, driven through the script's own functions with winget stubbed."""
 
-    def run_harness(self, mode: str = "") -> subprocess.CompletedProcess[str]:
+    def run_harness(
+        self, mode: str = "", winget_note: str = ""
+    ) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             harness = Path(directory, "harness.ps1")
             harness.write_text(WINDOWS_HARNESS, encoding="utf-8")
@@ -1494,7 +1864,16 @@ class TestWindowsJsonReport(unittest.TestCase):
                 encoding="utf-8",
                 check=False,
                 timeout=120,
+                env={**os.environ, "FIXTURE_WINGET_NOTE": winget_note},
             )
+
+    def test_a_winget_reached_off_path_is_the_reports_first_note(self) -> None:
+        result = self.run_harness(winget_note="winget is reached through WINGET-PATH")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["notes"][0], "winget is reached through WINGET-PATH")
+        self.assertEqual(len(report["notes"]), 2)
+        self.assertEqual([row["notes"] for row in report["tools"]], [[AWKWARD], [], []])
 
     def test_report_writes_each_row_and_files_each_note(self) -> None:
         result = self.run_harness()
@@ -1601,6 +1980,7 @@ function Invoke-WingetInstall { param([string]$Id) Write-Host "INSTALL $Id"; ret
 function Invoke-WingetUpgrade { param([string]$Id) Write-Host "UPGRADE $Id"; return 0 }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $JSON_OUTPUT = $false
 $ELEVATED = $true
 $SELECTED = @('jq')
@@ -1884,6 +2264,7 @@ foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 $WITH_OPTIONAL = $true
+$WANT_TOOLS = @('dotnet')
 $tool = @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet'; Optional = @() }
 $results = [ordered]@{}
 foreach ($case in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json).PSObject.Properties) {
@@ -2475,6 +2856,8 @@ function Invoke-ToolApply { param([string]$ToolName) $script:GROWN = $true }
 function Invoke-PackageUpgrade { $script:GROWN = $true }
 function Invoke-PackageRelink { }
 function Get-RelinkCandidate { , @() }
+function Read-RelinkRecord { @{} }
+function Split-RelinkCandidate { param([object[]]$Candidates, [hashtable]$Record) @{ Due = @($Candidates); Recorded = @() } }
 function Get-PowerShellInstallKind { 'msix' }
 function Show-HelperOutcome { }
 function Invoke-PowerShellHandoff { }
@@ -2493,6 +2876,7 @@ if ($case.action -notin @('read', 'text')) {
 }
 $NOTES = @()
 $NOTE_TEXTS = @()
+$WINGET_NOTE = $null
 $JSON_OUTPUT = $true
 $ELEVATED = $false
 $SELECTED = if ($case.action -eq 'Invoke-Apply') { @('jq') } else { @() }
@@ -2794,6 +3178,118 @@ $MODE = $case.mode
 $code = Invoke-Apply
 Write-Host "EXIT $code"
 """
+
+
+def dotnet_apply_harness(
+    optional: bool, want: list[str], status: str = "outdated", missing: tuple[str, ...] = ()
+) -> str:
+    """`HELD_BACK_HARNESS` applying a dotnet at `status` whose optional set is one older major.
+
+    winget lists every package as installed but the ids in `missing`.
+    """
+    names = ", ".join(f"'{name}'" for name in want)
+    absent = ", ".join(f"'{name}'" for name in missing)
+    harness = HELD_BACK_HARNESS
+    for old, new in (
+        (
+            "@{ Name = $Name; Package = 'Example.Cli'; Probe = 'example'; Optional = @() }",
+            (
+                "@{ Name = $Name; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet';"
+                " Optional = @('Microsoft.DotNet.SDK.9') }"
+            ),
+        ),
+        (
+            "@{ Package = 'Example.Cli'; Installed",
+            "@{ Package = 'Microsoft.DotNet.SDK.10'; Installed",
+        ),
+        ("Status = 'outdated' }", f"Status = '{status}' }}"),
+        (
+            "function Get-WingetInstalled { param([string]$Id) return '1.1' }",
+            (
+                "function Get-WingetInstalled { param([string]$Id)"
+                f" if (@({absent}) -contains $Id) {{ return , @() }} return , @('1.1') }}"
+            ),
+        ),
+        ("$SELECTED = @('example')", "$SELECTED = @('dotnet')"),
+        ('Write-Host "EXIT $code"', "Write-Host \"CHANGED $($CHANGED -join '|')\""),
+        (
+            "$WITH_OPTIONAL = $false",
+            f"$WITH_OPTIONAL = ${'true' if optional else 'false'}\n$WANT_TOOLS = @({names})",
+        ),
+    ):
+        if harness.count(old) != 1:
+            raise AssertionError(f"HELD_BACK_HARNESS no longer holds {old!r} once")
+        harness = harness.replace(old, new)
+    return harness
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
+)
+class TestWindowsDotnetOptionalSet(unittest.TestCase):
+    """The older dotnet majors join an apply only under -Optional with dotnet named, as on Linux."""
+
+    def winget_calls(
+        self,
+        optional: bool,
+        want: list[str],
+        mode: str = "upgrade",
+        status: str = "outdated",
+        missing: tuple[str, ...] = (),
+        prefixes: tuple[str, ...] = ("INSTALL", "UPGRADE"),
+    ) -> list[str]:
+        result = run_pwsh_harness(
+            dotnet_apply_harness(optional, want, status, missing), {"mode": mode, "holders": []}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [line for line in result.stdout.splitlines() if line.startswith(prefixes)]
+
+    def test_a_dotnet_left_alone_records_the_older_major_it_installed(self) -> None:
+        """The summary names the optional install, so it never reads as nothing changed."""
+        self.assertEqual(
+            self.winget_calls(
+                True,
+                ["dotnet"],
+                "install",
+                "current",
+                missing=("Microsoft.DotNet.SDK.9",),
+                prefixes=("CHANGED",),
+            ),
+            ["CHANGED Microsoft.DotNet.SDK.9 - -> -"],
+        )
+
+    def test_optional_with_dotnet_named_installs_the_older_major(self) -> None:
+        self.assertEqual(
+            self.winget_calls(True, ["dotnet"]),
+            ["UPGRADE Microsoft.DotNet.SDK.10", "INSTALL Microsoft.DotNet.SDK.9"],
+        )
+
+    def test_optional_alone_or_dotnet_named_alone_leaves_the_older_major_out(self) -> None:
+        for optional, want in ((True, []), (True, ["jq"]), (False, ["dotnet"])):
+            with self.subTest(optional=optional, want=want):
+                self.assertEqual(
+                    self.winget_calls(optional, want), ["UPGRADE Microsoft.DotNet.SDK.10"]
+                )
+
+    def test_a_dotnet_left_alone_still_gets_a_missing_older_major(self) -> None:
+        """A current dotnet, or an outdated one under -Install, still takes the optional set it lacks."""
+        for mode, status in (
+            ("install", "current"),
+            ("upgrade", "current"),
+            ("install", "outdated"),
+        ):
+            with self.subTest(mode=mode, status=status):
+                self.assertEqual(
+                    self.winget_calls(
+                        True, ["dotnet"], mode, status, missing=("Microsoft.DotNet.SDK.9",)
+                    ),
+                    ["INSTALL Microsoft.DotNet.SDK.9"],
+                )
+
+    def test_a_dotnet_left_alone_with_its_older_major_installed_runs_nothing(self) -> None:
+        for optional, want in ((True, ["dotnet"]), (True, []), (False, ["dotnet"])):
+            with self.subTest(optional=optional, want=want):
+                self.assertEqual(self.winget_calls(optional, want, "install", "current"), [])
 
 
 @unittest.skipUnless(

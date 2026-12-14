@@ -1225,7 +1225,7 @@ cmd_apply() {
         echo "Writing the agent policy files into $checkout (not staged or committed)"
         uv run --no-project --script "$agent_policy" write "${agent_policy_args[@]}" --repo "$repo" --checkout "$checkout"
     else
-        echo "Note: the agent policy files were not written. Run '$0 apply${repo_arg:+ $repo} --checkout <path>' to write them into a checkout, then commit them through a pull request."
+        echo "Note: the agent policy files were not written. Run '$0 apply${repo_arg:+ $repo} --checkout \"<path>\"' to write them into a checkout, then commit them through a pull request."
     fi
     # ----- Secrets, read from the host's ~/.secrets/ and written last -----
     # A failing secrets group ends the run with its own summary, so a held group is reported before it rather than after.
@@ -1810,7 +1810,7 @@ cmd_secrets_only() {
     echo "Applying the secrets only to $repo (model: $model)"
     apply_secrets "$HOME/.secrets" "The secrets listed above were not set on $repo."
     # In a standup a check fails at this point, so the line names the full apply rather than check.
-    echo "Secrets applied to $repo, and no other group ran. Run the full '$0 apply${repo_arg:+ $repo}' where STANDUP.md section 4 places it."
+    echo "Secrets applied to $repo, and no other group ran. Run the full '$0 apply${repo_arg:+ $repo} --checkout "'"<feature-checkout>"'"' where STANDUP.md section 4 places it."
 }
 
 case "$cmd" in

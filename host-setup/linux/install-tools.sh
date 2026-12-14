@@ -26,13 +26,17 @@ readonly SUDOERS_FILE="/etc/sudoers.d/90-host-setup-sudo-timestamp"
 readonly SUDO_TIMESTAMP_TIMEOUT=60
 
 readonly APT_RETRY_DELAY=90
+# Under apt's default error mode a failed DNS or connection lookup on a list read only warns and exits 0, so no retry follows.
+# This mode makes it exit non-zero.
+# Every list read here is retried and reported, so each passes it.
+readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 # Managed tools, in dependency order: node asks jq to read the upstream release index.
-readonly TOOLS=(git gh jq git-restore-mtime node python ripgrep uv docker dotnet powershell op)
+readonly TOOLS=(git gh jq git-restore-mtime node python ripgrep uv docker dotnet powershell op mc)
 MANAGED_TOOLS=("${TOOLS[@]}")
 
 # Managed tools left out of the default selection unless --optional is given or the tool is named.
-readonly OPTIONAL_TOOLS=(powershell op)
+readonly OPTIONAL_TOOLS=(powershell op mc)
 
 # Package sets.
 # The default set is what a tool needs to be useful.
@@ -224,7 +228,8 @@ Options:
   -n, --dry-run     Print the commands instead of running them
   -y, --yes         Do not prompt before changing the host, and retry a failed apt-get list read or
                     install once
-  -o, --optional    Include the optional tools and the optional package sets, where a tool has one
+  -o, --optional    Include the optional tools and the optional package sets, where a tool has one,
+                    the older .NET SDK lines only where dotnet is also named
       --repo PATH   Include apt packages declared by PATH/host-tools.json
 
 Versions read as apt versions for an apt-managed tool and as upstream versions for a standalone
@@ -347,7 +352,7 @@ apt_retry() {
     info "Waiting ${APT_RETRY_DELAY}s, then retrying once"
     sleep "$APT_RETRY_DELAY"
     if [[ $1 != "update" ]]; then
-        run_root apt-get update || return
+        run_root apt-get update "${APT_UPDATE_STRICT[@]}" || return
         APT_LISTS_FAILED=false
     fi
     run_root apt-get "$@"
@@ -356,7 +361,7 @@ apt_retry() {
 # Refresh the apt lists, once per run, and again after a sources file changes.
 apt_refresh() {
     [[ $APT_REFRESHED == true && $APT_DIRTY == false ]] && return 0
-    if apt_retry update; then
+    if apt_retry update "${APT_UPDATE_STRICT[@]}"; then
         APT_LISTS_FAILED=false
     else
         warn "The package lists could not be read, so tools install from the lists already on disk until a later read succeeds"
@@ -366,11 +371,39 @@ apt_refresh() {
     APT_DIRTY=false
 }
 
+# Whether the package lists hold an index read from a repository, since apt otherwise takes the package from another source.
+# The indextargets listing names only an index apt holds, so the answer holds across runs and for a repository two tools share.
+apt_lists_hold() {
+    local uri="$1" entries entry
+    shift
+    [[ $DRY_RUN == true ]] && return 0
+    if [[ -z $uri ]]; then
+        warn "Cannot tell which repository $* comes from, so it is not installed"
+        return 1
+    fi
+    # shellcheck disable=SC2016  # $(REPO_URI) is apt's own format field, not a shell expansion.
+    if ! entries=$(apt-get indextargets --format '$(REPO_URI)' 'Identifier: Packages'); then
+        warn "Cannot ask apt which repositories its package lists hold, so $* is not installed"
+        return 1
+    fi
+    while IFS= read -r entry; do
+        [[ ${entry%/} == "${uri%/}" ]] && return 0
+    done <<<"$entries"
+    warn "The package lists hold nothing read from $uri, so $* is not installed from another source in its place. Run apt-get update, then run this again"
+    return 1
+}
+
 # Install packages.
 # Installing leaves an installed package at its version.
 # So an apt upgrade of a tool the caller did not ask to upgrade cannot ride along.
 # Upgrading passes everything to apt.
 apt_install() {
+    local from="" checked=false
+    if [[ ${1:-} == "--from" ]]; then
+        from="$2"
+        checked=true
+        shift 2
+    fi
     local -a wanted=()
     local package
     for package in "$@"; do
@@ -382,6 +415,9 @@ apt_install() {
     [[ ${#wanted[@]} -eq 0 ]] && return 0
 
     apt_refresh
+    if [[ $checked == true ]]; then
+        apt_lists_hold "$from" "${wanted[@]}" || return 1
+    fi
     apt_retry install -y "${wanted[@]}"
 }
 
@@ -478,8 +514,9 @@ remove_unowned_command() {
 # Asking apt beats naming the conflicts here, because the conflict set belongs to the upstream package and changes without notice.
 # Orphaned dependencies are left for a later apt autoremove rather than swept here, since autoremove reaches the whole host.
 apt_install_displacing() {
-    local package="$1"
+    local package="$1" from="$2"
     apt_refresh
+    apt_lists_hold "$from" "$package" || return 1
 
     if [[ $DRY_RUN == true ]]; then
         info "[dry run] apt-get install -y $package, removals cannot be previewed until the repository is read"
@@ -629,13 +666,14 @@ gh_target() { apt_candidate_version gh; }
 gh_install() {
     ensure_prerequisites
 
+    local uri="https://cli.github.com/packages"
     # The keyring moved to /etc/apt/keyrings and the sources file to deb822, so both predecessors are cleared.
-    register_apt_source "github-cli" "https://cli.github.com/packages/githubcli-archive-keyring.gpg" \
-        "$KEYRING_DIR/githubcli-archive-keyring.gpg" "https://cli.github.com/packages/dists/stable/InRelease" false \
-        "https://cli.github.com/packages" "stable" "main" \
+    register_apt_source "github-cli" "$uri/githubcli-archive-keyring.gpg" \
+        "$KEYRING_DIR/githubcli-archive-keyring.gpg" "$uri/dists/stable/InRelease" false \
+        "$uri" "stable" "main" \
         "$SOURCES_DIR/github-cli.list" "/usr/share/keyrings/githubcli-archive-keyring.gpg"
 
-    apt_install gh
+    apt_install --from "$uri" gh
 }
 
 # --- jq ---
@@ -747,12 +785,13 @@ node_install() {
     local major
     major=$(node_lts_major) || die "Cannot read the current LTS line from the upstream release index"
 
+    local uri="https://deb.nodesource.com/node_$major.x"
     register_apt_source "nodesource" "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
-        "$KEYRING_DIR/nodesource.gpg" "https://deb.nodesource.com/node_$major.x/dists/nodistro/InRelease" true \
-        "https://deb.nodesource.com/node_$major.x" "nodistro" "main"
+        "$KEYRING_DIR/nodesource.gpg" "$uri/dists/nodistro/InRelease" true \
+        "$uri" "nodistro" "main"
 
     # The upstream package carries npm itself and conflicts with the distro npm and nodejs-doc, so installing it displaces them.
-    apt_install_displacing nodejs
+    apt_install_displacing nodejs "$uri"
 }
 
 # --- python ---
@@ -904,19 +943,23 @@ docker_install() {
         warn "Conflicting package(s) ${held[*]} are held, so nothing is removed and docker is not installed. Release the hold with apt-mark unhold ${held[*]}, or remove them by hand, then run this again."
         return 1
     fi
+    ensure_prerequisites
+
+    local uri="https://download.docker.com/linux/$DISTRO_ID"
+    register_apt_source "docker" "$uri/gpg" \
+        "$KEYRING_DIR/docker.gpg" "$uri/dists/$CODENAME/InRelease" true \
+        "$uri" "$CODENAME" "stable" \
+        "$SOURCES_DIR/docker.list"
+
     if [[ ${#present[@]} -gt 0 ]]; then
+        # Checked before the removal, so an unread repository leaves the distro's packages in place.
+        apt_refresh
+        apt_lists_hold "$uri" docker-ce || return 1
         log "  Removing ${#present[@]} conflicting package(s): ${present[*]}"
         run_root apt-get remove -y "${present[@]}"
     fi
 
-    ensure_prerequisites
-
-    register_apt_source "docker" "https://download.docker.com/linux/$DISTRO_ID/gpg" \
-        "$KEYRING_DIR/docker.gpg" "https://download.docker.com/linux/$DISTRO_ID/dists/$CODENAME/InRelease" true \
-        "https://download.docker.com/linux/$DISTRO_ID" "$CODENAME" "stable" \
-        "$SOURCES_DIR/docker.list"
-
-    apt_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    apt_install --from "$uri" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
     # Non-root use (usermod -aG docker $USER) is left to the operator, the same way this file leaves orphaned dependencies to a later apt autoremove.
     # This is because non-root use is a user/group choice rather than a question of whether the tool is present and current.
@@ -926,6 +969,19 @@ docker_install() {
 
 microsoft_feed_configured() {
     [[ -f "$SOURCES_DIR/microsoft-prod.sources" || -f "$SOURCES_DIR/microsoft-prod.list" ]]
+}
+
+# The repository Microsoft's own package configured, as apt reads it, or nothing while the feed is unconfigured.
+microsoft_feed_uri() {
+    local entries entry uri
+    # shellcheck disable=SC2016  # $(SOURCESENTRY) and $(REPO_URI) are apt's own format fields, not shell expansions.
+    entries=$(apt-get indextargets --no-release-info --format '$(SOURCESENTRY) $(REPO_URI)' 'Identifier: Packages') || return 0
+    while read -r entry uri; do
+        if [[ ${entry%:*} == "$SOURCES_DIR/microsoft-prod."* ]]; then
+            printf '%s' "$uri"
+            return 0
+        fi
+    done <<<"$entries"
 }
 
 microsoft_feed_arch() { [[ $ARCH == "amd64" ]]; }
@@ -1049,6 +1105,11 @@ dotnet_install() {
         return 1
     fi
 
+    local -a from=()
+    if microsoft_feed_configured; then
+        from=(--from "$(microsoft_feed_uri)")
+    fi
+
     local latest
     latest=$(dotnet_sdk_latest)
     if [[ -z $latest ]]; then
@@ -1085,15 +1146,22 @@ dotnet_install() {
 
     # Each set is one apt_install, so apt's exit status is the function's.
     # That matters because apply_tool runs this function with set -e off, where a failed call in a sequence would be passed over.
-    apt_install "${packages[@]}" || return 1
+    local default_status=0
+    apt_install "${from[@]}" "${packages[@]}" || default_status=$?
 
     if [[ -n $fleet && $latest != "$fleet" ]]; then
         local now
         now=$(apt_installed_version "$latest")
         [[ $now == "$before" ]] || CHANGED+=("$latest ${before:--} -> ${now:--}")
     fi
+    if [[ $default_status -ne 0 ]]; then
+        local default_row_now
+        default_row_now=$(dotnet_version)
+        [[ $default_row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${default_row_now:--}")
+        return 1
+    fi
 
-    if [[ $WITH_OPTIONAL == true ]]; then
+    if dotnet_optional_selected; then
         local -a optional=()
         local package
         while read -r package; do
@@ -1101,14 +1169,35 @@ dotnet_install() {
                 optional+=("$package")
             fi
         done < <(dotnet_sdk_packages)
-        if [[ ${#optional[@]} -gt 0 ]] && ! apt_install "${optional[@]}"; then
-            # A failed tool gets no change recorded by apply_tool, so the default set's move is recorded before failing.
-            local row_now
-            row_now=$(dotnet_version)
-            [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
-            return 1
+        if [[ ${#optional[@]} -gt 0 ]]; then
+            local -a optional_before=()
+            for package in "${optional[@]}"; do
+                optional_before+=("$(apt_installed_version "$package")")
+            done
+            local optional_status=0
+            apt_install "${from[@]}" "${optional[@]}" || optional_status=$?
+            local index now
+            for index in "${!optional[@]}"; do
+                now=$(apt_installed_version "${optional[$index]}")
+                [[ $now == "${optional_before[$index]}" ]] || CHANGED+=("${optional[$index]} ${optional_before[$index]:--} -> ${now:--}")
+            done
+            if [[ $optional_status -ne 0 ]]; then
+                local row_now
+                row_now=$(dotnet_version)
+                [[ $row_now == "$row_before" ]] || CHANGED+=("dotnet ${row_before:--} -> ${row_now:--}")
+                return 1
+            fi
         fi
     fi
+}
+
+dotnet_optional_selected() {
+    [[ $WITH_OPTIONAL == true ]] || return 1
+    local requested
+    for requested in "${REQUESTED[@]}"; do
+        [[ $requested == "dotnet" ]] && return 0
+    done
+    return 1
 }
 
 # --- powershell ---
@@ -1127,13 +1216,16 @@ powershell_install() {
 
     microsoft_feed || return 1
 
+    local uri
+    uri=$(microsoft_feed_uri)
+
     # A pwsh path that no dpkg package owns is a non-apt install.
     # The portable tar.gz build and the apt package share /opt/microsoft/powershell/7.
     # Remove the direct-download copy before installing the apt package.
     # This is the reverse of docker_install removing conflicting apt packages before a native install.
-    powershell_remove_non_apt
+    powershell_remove_non_apt "$uri" || return 1
 
-    apt_install powershell
+    apt_install --from "$uri" powershell
 }
 
 # The direct-download layout installs /opt/microsoft/powershell/7 and a /usr/local/bin/pwsh symlink.
@@ -1179,6 +1271,9 @@ powershell_remove_non_apt() {
     [[ -z $listing ]] && return 0
     readarray -t paths <<<"$listing"
 
+    # Checked before the removal, so an unread feed leaves the standalone install in place.
+    apt_refresh
+    apt_lists_hold "$1" powershell || return 1
     log "  Removing ${#paths[@]} non-apt pwsh install(s): ${paths[*]}"
     confirm "  Remove these paths?" || die "Declined, PowerShell install left as it is"
     run_root rm -rf "${paths[@]}"
@@ -1216,20 +1311,28 @@ op_install() {
     had=$(op_version)
     ensure_prerequisites
 
+    local uri="https://downloads.1password.com/linux/debian/$ARCH"
     # The vendor's one-line file names another keyring, and apt refuses two Signed-By values for one repository.
     register_apt_source "1password" "https://downloads.1password.com/linux/keys/1password.asc" \
         "$KEYRING_DIR/1password-archive-keyring.gpg" \
-        "https://downloads.1password.com/linux/debian/$ARCH/dists/stable/InRelease" true \
-        "https://downloads.1password.com/linux/debian/$ARCH" "stable" "main" \
+        "$uri/dists/stable/InRelease" true \
+        "$uri" "stable" "main" \
         "$SOURCES_DIR/1password.list" "/usr/share/keyrings/1password-archive-keyring.gpg"
 
-    apt_install 1password-cli || return 1
+    apt_install --from "$uri" 1password-cli || return 1
     # Removed only once the package is in place, and under --install only where this run added it.
     # So a failed install leaves the working copy, and --install never removes a newer one beside an existing package.
     if [[ -z $had || $MODE == "upgrade" ]]; then
         op_remove_download
     fi
 }
+
+# --- mc ---
+
+mc_source() { printf 'distro'; }
+mc_version() { apt_installed_version mc; }
+mc_target() { apt_candidate_version mc; }
+mc_install() { apt_install mc; }
 
 # --- Tool dispatch ---
 
@@ -1434,8 +1537,7 @@ tool_note() {
         fi
         ;;
     powershell)
-        # A host without the feed reads no candidate at all, since the distro never carries a powershell package.
-        # So the note says why rather than reading as absent.
+        # Without the feed apt reads no powershell candidate, since the distro never carries the package, so the note says why no version is available.
         if ! microsoft_feed_arch; then
             note "powershell" "Microsoft's feed carries amd64 only, so no package is available on $ARCH"
         elif ! microsoft_feed_configured; then
@@ -1745,7 +1847,7 @@ list_tools() {
     info "python default  : ${PYTHON_PACKAGES[*]}"
     info "python optional : ${PYTHON_OPTIONAL[*]}"
     info "dotnet default  : dotnet-sdk-$DOTNET_FLEET_LINE, the fleet default line, and the newest line the feed carries"
-    info "dotnet optional : every other SDK line the feed carries"
+    info "dotnet optional : every other SDK line the feed carries, with --optional and dotnet named"
 }
 
 load_repo_tools() {

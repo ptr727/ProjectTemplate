@@ -100,8 +100,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    or the prose gate refuses it. A repository lacking the label can refuse that create, which is
    why the check above comes first. A label added after the create is missing from the
    opened event's payload. Where the lint log lacks "Read the pull request's labels live", that
-   payload decides. A private repository's log always lacks it until the lint job holds
-   `pull-requests: read`. A label given at the create is still missed there now and then, so read
+   payload decides. A private repository's log lacks it unless its validate caller grants
+   `pull-requests: read` to a lint job declaring that scope. A label given at the create is still
+   missed there now and then, so read
    the first lint run. Where a later push first writes a comment line, add the label with
    `gh pr edit` before that push, so the push's event carries it. Where the log reads the labels
    live, a rerun of the failed job picks up a label added late. Otherwise a rerun replays the
@@ -127,7 +128,30 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    promotion in step 6. `wait` sends each request the repository's review policy asks for, so
    the drive never asks whether a reviewer starts on its own.
 4. Run this step's merge and post-merge `cleanup` only on the go-ahead "What Invoking This Skill
-   Authorizes" states. Merge the feature PR into
+   Authorizes" states. Before each `merge` run, read whether a develop -> main promotion is open,
+   with `gh pr list --repo "<owner>/<repo>" --base main --head develop --state open --json number --jq '.[].number'`.
+   A read that fails stops the merge and is reported, never taken as none open.
+   The merge moves such a promotion's head, which restarts its review and makes a ready report
+   on it stale. Where this drive or the seat that dispatched it already drives that promotion,
+   merge as usual. Otherwise, where this seat knows the session driving it and can exchange
+   messages with it directly, ask that session whether to merge now or hold. A comment on a pull
+   request or an issue is not such a channel. Wait for its answer for at most 30 minutes, the bound
+   of the checks watch below. Merge only on "merge now". That answer stands for a rerun while the
+   same promotion is open. Any other answer, or none, ends the drive at the ready feature PR. Report
+   it as held behind that promotion, naming its number and whether the session answered. Where no
+   driving session is both known and reachable, merge as usual. Then say in the merge report that
+   the promotion's head moved, naming its number.
+   Merges into one branch go one at a time. Run `status` on the pull request immediately before
+   each `merge`, and where this seat holds several, after the previous merge into that branch.
+   Each pull request's checks ran against the branch as it stood at that pull request's last push.
+   So two that each meet the gate can still leave the branch failing once both merge, with no file
+   conflict between them. `status` prints `note: BASE_MOVED` where the branch moved after the
+   head's checks ran, naming the range that landed since, and `merge` does not print it. The note
+   decides no exit code and holds no merge, so the seat merges as usual and names that range in
+   its merge report. Where a promotion to `main` follows, a break it lets through still fails that
+   promotion's checks before it reaches `main`. An operational repository's live `develop` has no
+   such backstop.
+   Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
    primary clone. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. Spell every `scripts/pr_review.py` call this skill prints as `pr-review-conduct`
@@ -221,8 +245,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    the promotion PR directly, since its head is develop. So land the fix as a fresh pass through
    steps 1 to 4 in its own worktree and branch. Then return here.
    The promotion's head can read `coverage=none` where a Copilot round covers it and none
-   covering it carries a file table. Then run the local strict review at the `frontier` tier from
-   a clean checkout of that head, `main...develop`. Its target is `main` in every command that
+   covering it carries a file table. It reads so too where the newest one's table names only some
+   changed files. Then run the local strict review at the `frontier` tier from a clean checkout
+   of that head, `main...develop`. Its target is `main` in every command that
    skill runs, the `status` and `record` calls included. Then run `pr_review.py attest` from that
    checkout on the promotion pull request. Merge Gate item 2 in
    pr-review-conduct then reads `coverage=local`, on the further terms that item states. Each new

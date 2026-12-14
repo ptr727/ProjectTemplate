@@ -9,7 +9,10 @@ neither was visible from reading the code.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -214,6 +217,69 @@ class TestMainProbeDirectory(unittest.TestCase):
     def test_a_repo_that_is_not_a_directory_still_runs_the_probes(self):
         code, out = self.run_main(lambda repo: ["--repo", str(Path(repo, "marker-a"))])
         self.assertEqual(code, 0, out)
+
+
+@unittest.skipIf(
+    os.name == "nt" or os.geteuid() == 0,
+    "a mode-0 directory stays enterable on Windows and for root",
+)
+class TestUnenterableRepo(unittest.TestCase):
+    """A --repo the probes cannot run in is refused, rather than read as every tool not installed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.locked = Path(tmp.name, "locked")
+        self.locked.mkdir()
+        self.resolved = self.locked.resolve()
+        self.locked.chmod(0)
+        self.addCleanup(self.locked.chmod, 0o700)
+        self.spec = Path(tmp.name, "host-tools.json")
+        self.spec.write_text(
+            json.dumps({"tools": [tool("present", minimum="1.0")]}), encoding="utf-8"
+        )
+
+    def run_main(self, args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = host_gate.main(["--spec", str(self.spec), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_an_unenterable_repo_is_refused_with_its_path_and_remedy(self):
+        code, out, err = self.run_main(["--repo", str(self.locked), "--no-local"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn(f"cannot enter --repo {self.resolved}", err)
+        self.assertIn("then re-run", err)
+
+    def test_the_overlay_read_is_refused_too_rather_than_raising(self):
+        code, _, err = self.run_main(["--repo", str(self.locked)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot enter --repo", err)
+
+    def test_a_repo_under_an_unenterable_directory_is_refused(self):
+        code, _, err = self.run_main(["--repo", str(self.locked / "sub")])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot enter --repo", err)
+
+    def test_the_check_leaves_the_working_directory_where_it_was(self):
+        here = os.getcwd()
+        self.assertIsNotNone(host_gate.enter_problem(self.locked))
+        self.assertEqual(os.getcwd(), here)
+
+
+class TestEnterableRepo(unittest.TestCase):
+    """Only a directory that cannot be entered is refused, and entering one changes nothing for the caller."""
+
+    def test_an_enterable_directory_is_not_refused_and_the_directory_is_restored(self):
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(host_gate.enter_problem(Path(d)))
+        self.assertEqual(os.getcwd(), here)
+
+    def test_a_missing_path_is_not_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(host_gate.enter_problem(Path(d, "missing")))
 
 
 class TestCheck(unittest.TestCase):
@@ -522,6 +588,14 @@ class TestMerge(unittest.TestCase):
         self.assertNotIn("ffmpeg", [t["name"] for t in merged])
         self.assertIn("does not compile", rejected[0])
 
+    def test_a_pattern_with_no_capturing_group_is_refused(self):
+        """It compiles and matches, so only the group count tells it from a usable pattern."""
+        for pattern in ("Python", "(?:v)\\d+"):
+            entry = tool("ffmpeg", minimum="6.0", pattern=pattern)
+            merged, rejected = host_gate.merge(self.base(), [entry])
+            self.assertNotIn("ffmpeg", [t["name"] for t in merged], pattern)
+            self.assertIn("no capturing group", rejected[0], pattern)
+
     def test_arbitrary_install_commands_are_not_valid_metadata(self):
         entry = tool(
             "ffmpeg",
@@ -716,6 +790,8 @@ class TestUnmatchedPattern(unittest.TestCase):
         issues = host_gate.check([entry])
         self.assertEqual(len(issues), 1)
         self.assertIn("declared pattern read no version", issues[0])
+        self.assertIn("CAUSE: pattern does not compile", issues[0])
+        self.assertIn("REMEDY: fix the pattern of odd in the host-tools.json", issues[0])
         self.assertNotIn("WHY:", issues[0])
 
 
@@ -752,6 +828,30 @@ class TestDotnetSnippet(unittest.TestCase):
         self.assertEqual(entry["probes"], [["dotnet", "--version"]])
         self.assertEqual(int(entry["minimum"].split(".")[0]), baseline_line()[0])
 
+    def winget_lines(self, entry, kind):
+        """Every line a `Microsoft.DotNet.<kind>.<N>` winget package in the entry's sources names."""
+        found = re.findall(rf"Microsoft\.DotNet\.{kind}\.(\d+)\b", json.dumps(entry["source"]))
+        self.assertTrue(found, f"{entry['name']} names no Microsoft.DotNet.{kind} package")
+        return {int(n) for n in found}
+
+    def test_the_sdk_winget_package_is_the_baseline_line(self):
+        """A floor moved to a new line still tells a Windows host to install the old SDK unless this holds the name."""
+        from sdk_baseline import baseline_line
+
+        entry = next(t for t in self.snippet["tools"] if t["name"] == "dotnet")
+        self.assertEqual(self.winget_lines(entry, "SDK"), {baseline_line()[0]})
+
+    def test_the_runtime_example_names_its_own_floor_line_throughout(self):
+        """The example's name, pattern, and winget package each carry its line, and the note says it equals the SDK floor."""
+        sdk = next(t for t in self.snippet["tools"] if t["name"] == "dotnet")
+        entry = next(t for t in self.snippet["tools"] if t["name"].startswith("dotnet-runtime-"))
+        line = int(entry["minimum"].split(".")[0])
+        self.assertEqual(entry["name"], f"dotnet-runtime-{line}")
+        self.assertTrue(entry["pattern"].startswith(f"Microsoft\\.NETCore\\.App ({line}\\."))
+        self.assertEqual(self.winget_lines(entry, "Runtime"), {line})
+        self.assertIn("Its line equals the SDK floor above", self.snippet["note"])
+        self.assertEqual(line, int(sdk["minimum"].split(".")[0]))
+
     def test_the_runtime_pattern_reads_one_line_alone(self):
         entry = next(t for t in self.snippet["tools"] if t["name"].startswith("dotnet-runtime-"))
         listing = "Microsoft.NETCore.App 10.0.7 [/x]\nMicrosoft.NETCore.App 11.0.0 [/x]"
@@ -771,6 +871,36 @@ class TestUncompilablePatternAtReadTime(unittest.TestCase):
         entry = tool("odd", pattern="(unclosed", probes=[[sys.executable, "-c", 'print("v1.0")']])
         status, version, _ = host_gate.read_tool(entry)
         self.assertEqual((status, version), ("unreadable", None))
+
+    def test_a_pattern_with_no_capturing_group_reports_unreadable_rather_than_raising(self):
+        entry = tool("odd", pattern="v", probes=[[sys.executable, "-c", 'print("v1.0")']])
+        status, version, _ = host_gate.read_tool(entry)
+        self.assertEqual((status, version), ("unreadable", None))
+
+    def test_a_pattern_with_no_capturing_group_is_unreadable_even_where_it_matches_nothing(self):
+        """Otherwise it reads as unmatched, whose finding points at installing a tool rather than at the declaration."""
+        entry = tool("odd", pattern="absent", probes=[[sys.executable, "-c", 'print("v1.0")']])
+        status, version, _ = host_gate.read_tool(entry)
+        self.assertEqual((status, version), ("unreadable", None))
+
+    def test_a_hub_pattern_with_no_capturing_group_is_a_finding_through_main(self):
+        """The hub file is not run through field_problems, so the read-time backstop is what answers."""
+        with tempfile.TemporaryDirectory() as d:
+            spec = Path(d, "host-tools.json")
+            entry = tool(
+                "odd",
+                minimum="1.0",
+                pattern="v",
+                source={"linux": "x", "macos": "x", "windows": "x"},
+            )
+            spec.write_text(json.dumps({"tools": [entry]}), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = host_gate.main(["--spec", str(spec), "--no-local", "--repo", d])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("odd ran via", out.getvalue())
+        self.assertIn("declared pattern read no version", out.getvalue())
+        self.assertIn("CAUSE: pattern has no capturing group", out.getvalue())
 
 
 class TestBareRunOverlayWarning(unittest.TestCase):

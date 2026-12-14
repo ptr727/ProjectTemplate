@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prove the step reader stays inside its step, the promotion history step reads main right, and hook-input reaches a hook only when set."""
+"""Prove the workflow step readers and the guards they read: promotion history, hook-input, and the submodules input."""
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from host_capability import bash_or_skip
-from workflow_steps import step_script, step_script_text, yaml_step, yaml_value
+from test_release_guards import run_step_script
+from workflow_steps import job_texts, step_script, step_script_text, yaml_step, yaml_value
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "spec"))
@@ -188,6 +190,155 @@ class HookInputCase(unittest.TestCase):
                 self.assertEqual(
                     "false", yaml_value(action.read_text(), "inputs", "hook-input", "required")
                 )
+
+
+SUBMODULE_CHECK_STEP = "Check submodule inputs step"
+
+
+def submodule_violations(text: str) -> list[str]:
+    """What keeps the validate job from fetching submodules only where the caller asked for them."""
+    found = []
+    inputs = ("on", "workflow_call", "inputs", "submodules")
+    declared = tuple(yaml_value(text, *inputs, key) for key in ("required", "type", "default"))
+    if declared != ("false", "string", "''"):
+        found.append("submodules is not an optional string input defaulting to empty")
+    secret = ("on", "workflow_call", "secrets", "SUBMODULES_TOKEN", "required")
+    if yaml_value(text, *secret) != "false":
+        found.append("SUBMODULES_TOKEN is not an optional secret")
+    jobs = job_texts(text)
+    validate = jobs["validate"]
+    try:
+        check = yaml_step(validate, SUBMODULE_CHECK_STEP)
+    except AssertionError:
+        return [*found, f"the validate job has no {SUBMODULE_CHECK_STEP}"]
+    expected_env = {
+        "SUBMODULES": "${{ inputs.submodules }}",
+        "TOKEN_SET": "${{ secrets.SUBMODULES_TOKEN != '' }}",
+    }
+    for name, value in expected_env.items():
+        if yaml_value(check, "env", name) != value:
+            found.append(f"{SUBMODULE_CHECK_STEP} does not read {name} as {value}")
+    checkout = yaml_step(validate, "Checkout code step")
+    if validate.index(f"- name: {SUBMODULE_CHECK_STEP}") > validate.index(
+        "- name: Checkout code step"
+    ):
+        found.append(f"{SUBMODULE_CHECK_STEP} runs after the checkout")
+    expected_with = {
+        "persist-credentials": "false",
+        "submodules": "${{ inputs.submodules }}",
+        "token": "${{ secrets.SUBMODULES_TOKEN || github.token }}",
+    }
+    for name, value in expected_with.items():
+        if yaml_value(checkout, "with", name) != value:
+            found.append(f"the validate checkout does not pass {name} as {value}")
+    for job, body in jobs.items():
+        if job != "validate" and re.search(r"(?m)^ +submodules:|SUBMODULES_TOKEN", body):
+            found.append(f"the {job} job fetches submodules or reads their token")
+    return found
+
+
+class SubmoduleInputCase(unittest.TestCase):
+    """The validate job alone fetches submodules, and a caller passing neither input checks out as before."""
+
+    def setUp(self) -> None:
+        self.text = VALIDATE_TASK_WORKFLOW.read_text(encoding="utf-8")
+
+    def test_the_task_is_clean(self) -> None:
+        self.assertEqual([], submodule_violations(self.text))
+
+    def test_each_mutation_is_caught(self) -> None:
+        check_start = self.text.index(f"      - name: {SUBMODULE_CHECK_STEP}\n")
+        check_end = self.text.index("      - name: Checkout code step\n", check_start)
+        token = "          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}\n"
+        fetch = "          submodules: ${{ inputs.submodules }}\n"
+        mutations = {
+            "check step removed": (
+                self.text[:check_start] + self.text[check_end:],
+                f"the validate job has no {SUBMODULE_CHECK_STEP}",
+            ),
+            "input required": (
+                self.text.replace(
+                    "        required: false\n        type: string\n        default: ''\n"
+                    "      # Handed to the caller's validate hook",
+                    "        required: true\n        type: string\n        default: ''\n"
+                    "      # Handed to the caller's validate hook",
+                    1,
+                ),
+                "submodules is not an optional string input",
+            ),
+            "secret required": (
+                self.text.replace(
+                    "      SUBMODULES_TOKEN:\n        required: false",
+                    "      SUBMODULES_TOKEN:\n        required: true",
+                    1,
+                ),
+                "SUBMODULES_TOKEN is not an optional secret",
+            ),
+            "token always replaces the default": (
+                self.text.replace(token, token.replace(" || github.token", ""), 1),
+                "the validate checkout does not pass token",
+            ),
+            "submodules always fetched": (
+                self.text.replace(fetch, fetch.replace("${{ inputs.submodules }}", "recursive"), 1),
+                "the validate checkout does not pass submodules",
+            ),
+            "lint job fetches submodules": (
+                self.text.replace(
+                    "          fetch-depth: 0\n          persist-credentials: false\n",
+                    "          fetch-depth: 0\n          persist-credentials: false\n" + fetch,
+                    1,
+                ),
+                "the lint job fetches submodules",
+            ),
+            "lint job fetches submodules by a literal": (
+                self.text.replace(
+                    "          fetch-depth: 0\n          persist-credentials: false\n",
+                    "          fetch-depth: 0\n          persist-credentials: false\n"
+                    "          submodules: recursive\n",
+                    1,
+                ),
+                "the lint job fetches submodules",
+            ),
+        }
+        for label, (mutated, expected) in mutations.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(self.text, mutated)
+                self.assertTrue(
+                    any(v.startswith(expected) for v in submodule_violations(mutated)),
+                    submodule_violations(mutated),
+                )
+
+    def run_check(self, submodules: str, token_set: str) -> tuple[int, str, str]:
+        """The step's exit status, its stdout where its workflow commands go, and its stderr."""
+        script = step_script_text(job_texts(self.text)["validate"], SUBMODULE_CHECK_STEP)
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = {"SUBMODULES": submodules, "TOKEN_SET": token_set}
+        returncode, stdout, stderr, _ = run_step_script(script, workspace, env)
+        return returncode, stdout, stderr
+
+    def test_passing_neither_input_passes_silently(self) -> None:
+        returncode, stdout, stderr = self.run_check("", "false")
+        self.assertEqual(0, returncode, stdout + stderr)
+        self.assertEqual("", stdout)
+
+    def test_each_accepted_value_passes(self) -> None:
+        for submodules, token_set in (("true", "false"), ("true", "true"), ("recursive", "true")):
+            with self.subTest(submodules=submodules, token_set=token_set):
+                returncode, stdout, stderr = self.run_check(submodules, token_set)
+                self.assertEqual(0, returncode, stdout + stderr)
+
+    def test_an_unrecognized_value_fails_without_echoing_it(self) -> None:
+        for value in ("yes", "TRUE", "::warning::x"):
+            with self.subTest(value=value):
+                returncode, stdout, _ = self.run_check(value, "false")
+                self.assertEqual(1, returncode)
+                self.assertIn("::error::The submodules input takes true, recursive", stdout)
+                self.assertNotIn(value, stdout)
+
+    def test_a_token_with_no_submodules_value_fails(self) -> None:
+        returncode, stdout, _ = self.run_check("", "true")
+        self.assertEqual(1, returncode)
+        self.assertIn("::error::The SUBMODULES_TOKEN secret is passed", stdout)
 
 
 class PromotionHistoryCase(unittest.TestCase):

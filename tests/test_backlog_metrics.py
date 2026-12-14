@@ -2210,6 +2210,55 @@ class InterruptTests(unittest.TestCase):
     whether its `gh` outlived it.
     """
 
+    def interrupted(
+        self, sigs: tuple[signal.Signals, ...], dead_stderr: bool = False
+    ) -> tuple[subprocess.Popen[str], str]:
+        """Signal the run once the stub `gh` blocks, returning the finished process and its stderr.
+
+        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
+        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+        """
+        bin_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        gh = bin_dir / "gh"
+        gh.write_text(HELD_GH, encoding="utf-8")
+        gh.chmod(0o755)
+        ready = bin_dir / "started"
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "GH_READY": str(ready),
+            "PYTHONIOENCODING": "utf-8",
+        }
+        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+        try:
+            script = subprocess.Popen(
+                [sys.executable, str(SCRIPTS / "backlog_metrics.py"), "--owner", "o"]
+                + ["--repo", "alpha"],
+                stdout=subprocess.PIPE,
+                stderr=writer,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                start_new_session=True,
+            )
+        finally:
+            if dead_stderr:
+                os.close(writer)
+        try:
+            wait_until_started(script, ready)
+            if dead_stderr:
+                os.close(reader)
+                reader = -1
+            for each in sigs:
+                script.send_signal(each)
+            _, stderr = script.communicate(timeout=60)
+        finally:
+            if reader != -1:
+                os.close(reader)
+            end_group(script)
+        assert_group_ended(script.pid)
+        return script, stderr or ""
+
     @unittest.skipIf(
         signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
         "the script keeps a SIGINT it inherits as ignored, as a background job's is",
@@ -2219,37 +2268,24 @@ class InterruptTests(unittest.TestCase):
         for sigs in ((signal.SIGINT,), (signal.SIGTERM,), (signal.SIGINT, signal.SIGTERM)):
             sig = sigs[0]
             with self.subTest(signals=[s.name for s in sigs]):
-                bin_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                gh = bin_dir / "gh"
-                gh.write_text(HELD_GH, encoding="utf-8")
-                gh.chmod(0o755)
-                ready = bin_dir / "started"
-                env = {
-                    **os.environ,
-                    "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-                    "GH_READY": str(ready),
-                    "PYTHONIOENCODING": "utf-8",
-                }
-                script = subprocess.Popen(
-                    [sys.executable, str(SCRIPTS / "backlog_metrics.py"), "--owner", "o"]
-                    + ["--repo", "alpha"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    env=env,
-                    start_new_session=True,
-                )
-                try:
-                    wait_until_started(script, ready)
-                    for each in sigs:
-                        script.send_signal(each)
-                    _, stderr = script.communicate(timeout=60)
-                finally:
-                    end_group(script)
+                script, stderr = self.interrupted(sigs)
                 self.assertEqual(-sig, script.returncode, stderr)
                 self.assertEqual(f"backlog_metrics.py: interrupted by {sig.name}.\n", stderr)
-                assert_group_ended(script.pid)
+
+    @unittest.skipIf(
+        signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+        "the script keeps a SIGINT it inherits as ignored, as a background job's is",
+    )
+    def test_a_dead_stderr_pipe_still_ends_the_script_by_the_signal(self) -> None:
+        """`script 2>&1 | tee` ends `tee` with the script, so the interrupt line meets a dead pipe.
+
+        The write was once unsuppressed, so it raised before the signal was re-sent and the script
+        exited 120 rather than dying by the signal.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                script, _ = self.interrupted((sig,), dead_stderr=True)
+                self.assertEqual(-sig, script.returncode)
 
 
 METADATA_BLOCK = re.compile(

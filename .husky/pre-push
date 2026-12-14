@@ -7,9 +7,10 @@ set -Eeuo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # An interrupt stops the review engine and re-raises the signal, per CODESTYLE.md "Interrupts in Shell".
-pids=()
 # shellcheck disable=SC2317,SC2329  # The INT and TERM traps run it.
 interrupted() {
+    local pids=()
+    mapfile -t pids < <(jobs -pr)
     if [ "${#pids[@]}" -ne 0 ]; then
         kill "${pids[@]}" 2>/dev/null || :
         local polls=0
@@ -18,7 +19,11 @@ interrupted() {
             polls=$((polls + 1))
         done
         if kill -0 "${pids[@]}" 2>/dev/null; then
-            kill -s KILL "${pids[@]}" 2>/dev/null || :
+            local survivors=()
+            mapfile -t survivors < <(jobs -pr)
+            if [ "${#survivors[@]}" -ne 0 ]; then
+                kill -s KILL "${survivors[@]}" 2>/dev/null || :
+            fi
         fi
         wait "${pids[@]}" || :
     fi
@@ -26,8 +31,8 @@ interrupted() {
     trap - "$1"
     kill -s "$1" "$$"
 }
-trap 'interrupted INT; exit 130' INT
-trap 'interrupted TERM; exit 143' TERM
+trap "trap '' INT TERM; interrupted INT; exit 130" INT
+trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 
 # A branch update whose object id is not HEAD is content this checkout does not hold.
 # The all-zero id is a delete, whose length differs between a SHA-1 and a SHA-256 repository.
@@ -123,10 +128,8 @@ fi
 # No --target: a target read from the environment is set inline on the very command being gated.
 # It runs in the background and is waited for, since bash runs a trap only once a foreground command returns.
 "${py[@]}" scripts/local_review.py check &
-pids=("$!")
 diff_status=0
-wait "${pids[0]}" || diff_status=$?
-pids=()
+wait "$!" || diff_status=$?
 if [ "$diff_status" -eq 0 ]; then
     exit 0
 fi
