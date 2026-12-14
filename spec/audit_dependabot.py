@@ -139,7 +139,8 @@ def python_findings(
 ) -> list[Finding]:
     """DRIFT for each Python directory no entry of an ecosystem it implies names, given `doc`'s dependabot.yml.
 
-    `exempt` holds each driftNote's code spans, a directory each. One the check does not report is stale.
+    `exempt` holds each driftNote's code spans, each naming one directory. A named directory the
+    check does not report is a stale exemption.
     """
     declared = declared_directories(doc)
     needs, findings = python_needs(tree, read)
