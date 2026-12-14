@@ -122,10 +122,10 @@ tree that runs on several OSes either pins the platform CI checks it on, as the 
 `pyproject.toml` does, or leaves it unset. Pinned, a hook gives the same result on any host, and a
 Windows-only defect is left to runtime. Left unset, its pre-commit hook checks each platform the
 tree runs on, such as pyright once per `--pythonplatform` value. Every host then gets the same
-result. Pinned or not, a call that a checked platform does not provide sits under an inline
-`sys.platform` comparison, which each checker narrows. A skip decorator or a flag holding that
-comparison is not narrowed. The hub's validate action checks `catalog/snippets/hub_fetch_run.py`
-against each platform that way.
+result. The hub's validate action runs that per-platform check on
+`catalog/snippets/hub_fetch_run.py`. Pinned or not, a call that a checked platform does not provide
+sits under an inline `sys.platform` comparison, which each checker narrows. A skip decorator or a
+flag holding that comparison is not narrowed.
 
 ## Local development loop
 
