@@ -132,12 +132,14 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    A read that fails stops the merge and is reported, never taken as none open.
    The merge moves such a promotion's head, which restarts its review and makes a ready report
    on it stale. Where this drive or the seat that dispatched it already drives that promotion,
-   merge as usual. Otherwise, where this seat knows the session driving it and can send it a
-   message, ask that session whether to merge now or hold. Wait for its answer for at most 30
-   minutes, the bound of the checks watch below. Merge only on "merge now". Any other answer, or
-   none, ends the drive at the ready feature PR. Report it as held behind that promotion, naming
-   its number. Where no driving session is both known and reachable, merge as usual. Then say in
-   the merge report that the promotion's head moved, naming its number.
+   merge as usual. Otherwise, where this seat knows the session driving it and can exchange
+   messages with it directly, ask that session whether to merge now or hold. A comment on a pull
+   request or an issue is not such a channel. Wait for its answer for at most 30 minutes, the bound
+   of the checks watch below. Merge only on "merge now". That answer stands for a rerun while the
+   same promotion is open. Any other answer, or none, ends the drive at the ready feature PR. Report
+   it as held behind that promotion, naming its number and whether the session answered. Where no
+   driving session is both known and reachable, merge as usual. Then say in the merge report that
+   the promotion's head moved, naming its number.
    Merge the feature PR into
    develop with `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`,
    run from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
