@@ -130,7 +130,8 @@ Options:
   -j, -Json         Write the report as JSON rather than a table, for a program to read
   -n, -DryRun       Print the commands instead of running them
   -y, -Yes          Do not prompt before changing the host
-  -o, -Optional     Include the optional tools and the optional package sets, where a tool has one
+  -o, -Optional     Include the optional tools and the optional package sets, where a tool has one,
+                    the older dotnet majors only where dotnet is also named
       -Scope        Name a scope, either user or machine, for the copy to act on
       -Repo PATH    Include winget packages declared by PATH\host-tools.json
 
@@ -928,7 +929,7 @@ function Add-ToolNote {
     if ($State.Status -eq 'self-updating') {
         note $Tool.Name 'updates itself, so the version winget reports is the one it was installed at rather than the one it runs'
     }
-    if ($Tool.Name -eq 'dotnet' -and -not $script:WITH_OPTIONAL) {
+    if ($Tool.Name -eq 'dotnet' -and -not ($script:WITH_OPTIONAL -and $script:WANT_TOOLS -contains 'dotnet')) {
         note 'dotnet' "optional set not selected: $($Tool.Optional -join ', ')"
     }
     if ($Tool.Name -eq 'dotnet') {
@@ -1727,6 +1728,10 @@ function Invoke-ToolApply {
         return
     }
 
+    $optional = @()
+    if ($script:WITH_OPTIONAL -and ($record.Name -ne 'dotnet' -or $script:WANT_TOOLS -contains 'dotnet')) { $optional = @($record.Optional) }
+    $leaveTool = $false
+
     # Collected rather than fatal, on the same rule as a failed install, and never installed past.
     # Installing against a state nobody could read is how a second copy lands beside a first one that was there all along.
     if ($state.Status -eq 'unreadable') {
@@ -1767,7 +1772,8 @@ function Invoke-ToolApply {
         }
     } elseif ($state.Status -eq 'current') {
         log "${ToolName}: current at $($state.Installed), leaving it alone"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif ($state.Status -eq 'self-updating') {
         log "${ToolName}: updates itself, and winget does not move it"
         return
@@ -1781,10 +1787,27 @@ function Invoke-ToolApply {
         return
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'outdated') {
         log "${ToolName}: at $($state.Installed), the source carries $($state.Available), -Upgrade moves it"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'unknown' -and $state.Rows.Count -gt 0) {
         log "${ToolName}: winget lists $($state.Rows -join ', ') and no version comparison is possible, -Upgrade or -Reinstall acts on it"
         return
+    }
+
+    # A tool left alone above still gets the optional packages it is missing, as a Linux package set does.
+    $packages = @($target) + $optional
+    if ($leaveTool) {
+        $packages = @()
+        foreach ($package in $optional) {
+            $rows = Get-WingetInstalled -Id $package
+            if ($null -eq $rows) {
+                warn "$ToolName skipped $package, winget did not answer whether it is installed"
+                $script:FAILED += $ToolName
+                return
+            }
+            if ($rows.Count -eq 0) { $packages += $package }
+        }
+        if ($packages.Count -eq 0) { return }
     }
 
     # A reinstall asked for this above, before it removed anything.
@@ -1814,12 +1837,9 @@ function Invoke-ToolApply {
         }
     }
 
-    if ($script:MODE -ne 'reinstall') {
+    if ($script:MODE -ne 'reinstall' -and -not $leaveTool) {
         log "${ToolName}: $($state.Status)$(if ($state.Available) { ", the source carries $($state.Available)" })"
     }
-
-    $packages = @($target)
-    if ($script:WITH_OPTIONAL) { $packages += $record.Optional }
 
     foreach ($package in $packages) {
         $started = Get-Date
@@ -1840,6 +1860,14 @@ function Invoke-ToolApply {
             if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
             return
         }
+    }
+
+    if ($leaveTool) {
+        foreach ($package in $packages) {
+            $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
+            $script:CHANGED += "$package - -> $(if ($now) { $now } else { '-' })"
+        }
+        return
     }
 
     $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $target)

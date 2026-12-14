@@ -32,11 +32,11 @@ readonly APT_RETRY_DELAY=90
 readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 # Managed tools, in dependency order: node asks jq to read the upstream release index.
-readonly TOOLS=(git gh jq git-restore-mtime node python ripgrep uv docker dotnet powershell op)
+readonly TOOLS=(git gh jq git-restore-mtime node python ripgrep uv docker dotnet powershell op mc)
 MANAGED_TOOLS=("${TOOLS[@]}")
 
 # Managed tools left out of the default selection unless --optional is given or the tool is named.
-readonly OPTIONAL_TOOLS=(powershell op)
+readonly OPTIONAL_TOOLS=(powershell op mc)
 
 # Package sets.
 # The default set is what a tool needs to be useful.
@@ -228,7 +228,8 @@ Options:
   -n, --dry-run     Print the commands instead of running them
   -y, --yes         Do not prompt before changing the host, and retry a failed apt-get list read or
                     install once
-  -o, --optional    Include the optional tools and the optional package sets, where a tool has one
+  -o, --optional    Include the optional tools and the optional package sets, where a tool has one,
+                    the older .NET SDK lines only where dotnet is also named
       --repo PATH   Include apt packages declared by PATH/host-tools.json
 
 Versions read as apt versions for an apt-managed tool and as upstream versions for a standalone
@@ -1153,7 +1154,7 @@ dotnet_install() {
         [[ $now == "$before" ]] || CHANGED+=("$latest ${before:--} -> ${now:--}")
     fi
 
-    if [[ $WITH_OPTIONAL == true ]]; then
+    if dotnet_optional_selected; then
         local -a optional=()
         local package
         while read -r package; do
@@ -1169,6 +1170,15 @@ dotnet_install() {
             return 1
         fi
     fi
+}
+
+dotnet_optional_selected() {
+    [[ $WITH_OPTIONAL == true ]] || return 1
+    local requested
+    for requested in "${REQUESTED[@]}"; do
+        [[ $requested == "dotnet" ]] && return 0
+    done
+    return 1
 }
 
 # --- powershell ---
@@ -1297,6 +1307,13 @@ op_install() {
         op_remove_download
     fi
 }
+
+# --- mc ---
+
+mc_source() { printf 'distro'; }
+mc_version() { apt_installed_version mc; }
+mc_target() { apt_candidate_version mc; }
+mc_install() { apt_install mc; }
 
 # --- Tool dispatch ---
 
@@ -1501,8 +1518,7 @@ tool_note() {
         fi
         ;;
     powershell)
-        # A host without the feed reads no candidate at all, since the distro never carries a powershell package.
-        # So the note says why rather than reading as absent.
+        # Without the feed apt reads no powershell candidate, since the distro never carries the package, so the note says why no version is available.
         if ! microsoft_feed_arch; then
             note "powershell" "Microsoft's feed carries amd64 only, so no package is available on $ARCH"
         elif ! microsoft_feed_configured; then
@@ -1812,7 +1828,7 @@ list_tools() {
     info "python default  : ${PYTHON_PACKAGES[*]}"
     info "python optional : ${PYTHON_OPTIONAL[*]}"
     info "dotnet default  : dotnet-sdk-$DOTNET_FLEET_LINE, the fleet default line, and the newest line the feed carries"
-    info "dotnet optional : every other SDK line the feed carries"
+    info "dotnet optional : every other SDK line the feed carries, with --optional and dotnet named"
 }
 
 load_repo_tools() {
