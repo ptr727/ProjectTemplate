@@ -283,16 +283,16 @@ INTERFACE_CASES = [
         0,
     ),
     (
-        "PR stub validate job still carrying an inline lint job",
+        "PR stub validate job still carrying an inline lint job is pending adoption",
         PR_VALIDATE_INLINE + PR_CHECK_VALIDATE,
         PR_STUB_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "PR stub dropping the validate job entirely",
+        "PR stub dropping the validate job entirely is pending adoption",
         PR_HEAD + PR_CHECK,
         PR_STUB_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     ("conformant release task", REL_OK, REL_CONTRACT, 0),
     (
@@ -355,16 +355,16 @@ INTERFACE_CASES = [
             "./.github/workflows/merge-bot-task.yml",
         ),
         BOT_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "merge-bot copy still carrying the job bodies reports the missing caller job once",
+        "merge-bot copy still carrying the job bodies is pending adoption once",
         (
             "jobs:\n  merge-dependabot:\n    runs-on: ubuntu-latest\n    steps: []\n"
             "  disable-auto-merge-on-maintainer-push:\n    runs-on: ubuntu-latest\n    steps: []\n"
         ),
         BOT_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
         "merge-bot caller stub that maps only one secret",
@@ -390,10 +390,10 @@ INTERFACE_CASES = [
             "./.github/workflows/build-release-task.yml",
         ),
         PUBLISH_CONTRACT,
-        2,
+        ["PENDING", "PENDING"],
     ),
     (
-        "publish-release.yml stub missing the plan job reports it once",
+        "publish-release.yml stub missing the plan job is pending adoption once",
         "jobs:\n"
         "  validate:\n"
         "    name: Validate sources job\n"
@@ -404,10 +404,10 @@ INTERFACE_CASES = [
         "    if: ${{ needs.validate.result == 'success' }}\n"
         "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n",
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
-        "publish-release.yml stub missing the validate job reports it once",
+        "publish-release.yml stub missing the validate job is pending adoption once",
         "jobs:\n"
         "  plan:\n"
         "    name: Plan release job\n"
@@ -418,7 +418,7 @@ INTERFACE_CASES = [
         "    if: ${{ needs.validate.result == 'success' }}\n"
         "    uses: acme/hub/.github/workflows/build-release-task.yml@" + "a" * 40 + " # 2.0.1\n",
         PUBLISH_CONTRACT,
-        1,
+        ["PENDING"],
     ),
     (
         "publish-release.yml stub whose publish job never names build-release-task.yml is pending",
@@ -655,10 +655,10 @@ INTERFACE_CASES += [
     for case in (
         (f"{prefix} caller stub reaching the hub task with secrets mapped", stub, contract, 0),
         (
-            f"{prefix} copy still carrying the job body reports the missing caller job",
+            f"{prefix} copy still carrying the job body is pending adoption",
             "jobs:\n  some-other-job:\n    runs-on: ubuntu-latest\n    steps: []\n",
             contract,
-            1,
+            ["PENDING"],
         ),
     )
 ]
