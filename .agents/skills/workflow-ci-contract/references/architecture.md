@@ -95,15 +95,16 @@ Each repository runs one publishing model. Its registry `releaseTrigger` declare
 | --- | --- | --- | --- | --- |
 | `dispatch-only` | `workflow_dispatch`, optionally a weekly `schedule` | Publishes nothing | Retests the shipped `main` and publishes nothing, since each job calling `build-release-task.yml` gates on a dispatch (D4.1) | Nothing downstream pulls automatically, or the consumer pulls on its own schedule, so the maintainer ships on demand. |
 | `scheduled` | `workflow_dispatch` and a weekly `schedule` | Publishes nothing, and ships in the next scheduled run | Publishes | A dependency bump cannot cheaply be told apart as affecting the image or not. So bot merges batch into one weekly build, which also refreshes the base image. |
-| `scheduled-upstream-pin` | The `scheduled` set, plus a `push` to `main` whose `paths` name only the upstream pin file | Publishes when it moves the pin, and otherwise ships in the next scheduled run | Publishes | A new upstream version ships at once, while every other change still batches. The pin moves only through the D8.3 tracker. |
+| `scheduled-upstream-pin` | The `scheduled` set, plus a `push` to `main` whose `paths` name only the upstream pin file | Publishes when it moves the pin, and otherwise ships in the next scheduled run | Publishes | A new upstream version ships at once, while every other change still batches. The pin moves only by a bot merge, from the D8.3 tracker or from codegen (D8.2). |
 | `bot-push` | `workflow_dispatch` and a `push` to `main` whose `paths` name the shipped inputs | Publishes when it touches a shipped input | None | A registry version cannot be re-pushed, and a dependency bump republishes to keep the package's declared dependencies current. |
 
-Choose a model by asking these questions in order, and take the first that answers yes:
+Choose a model by asking these questions in order, and take the first that answers yes. Where none does, choose `dispatch-only`:
 
-1. Does the project ship only on demand, or does its consumer pull on its own schedule? Choose `dispatch-only`. A source-only repository and every operational repository take it.
-2. Does it wrap an upstream product whose new version should ship at once? Choose `scheduled-upstream-pin`.
-3. Is it an image whose dependency bumps can wait for a weekly rebuild? Choose `scheduled`.
-4. Does a package registry need every dependency bump shipped? Choose `bot-push`.
+1. Does it wrap an upstream product whose new version should ship at once? Choose `scheduled-upstream-pin`.
+2. Is it an image whose dependency bumps can wait for a weekly rebuild? Choose `scheduled`.
+3. Does every code or dependency change to its shipped inputs have to ship, as for a package or a library asset consumers take by version? Choose `bot-push`.
+
+`dispatch-only` is then the model of a project that ships only on demand. A source-only repository, a Home Assistant integration, and every operational repository take it.
 
 A `bot-push` publisher decides what is code-affecting through its `on.push.paths` list. The list is inclusion-only, and a path joins it when it starts affecting the shipped output. So an Actions bump matches no path and publishes nothing. One imprecision is an open question rather than a requirement. `Directory.Packages.props` and `uv.lock` also pin test-only dependencies, so a test-only bump republishes.
 

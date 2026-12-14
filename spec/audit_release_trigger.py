@@ -30,9 +30,10 @@ def header_model(text):
 
 def findings(path, text, model, helpers):
     """DRIFT for each way the publisher `text` disagrees with the declared `model`."""
-    load, workflow_events, schedule_never_publishes = helpers
-    doc, parsed = load(text)
-    if not parsed or not isinstance(doc, dict):
+    compose, mapping, plain, workflow_events, schedule_never_publishes = helpers
+    root = compose(text)
+    doc = None if root is None else plain(root)
+    if not isinstance(doc, dict):
         return []
     needs, forbids, schedule_publishes = MODELS[model]
     events = workflow_events(doc)
@@ -45,11 +46,11 @@ def findings(path, text, model, helpers):
         ("DRIFT", f'{where} its on: carries {event} (WORKFLOW.md "Release Model")')
         for event in sorted(forbids & events)
     ]
-    on = doc.get("on", doc.get(True))
-    push = on.get("push") if isinstance(on, dict) else None
-    if "push" in events and not (isinstance(push, dict) and "paths" in push):
+    push = mapping(mapping(root).get("on")).get("push")
+    if "push" in events and "paths" not in mapping(push):
         out.append(("DRIFT", f"{where} its push carries no paths: filter of the shipped inputs"))
-    scheduled = "schedule" in events and schedule_publishes is not None
+    # A push already reads as forbidden, and it alone makes every schedule read as publishing.
+    scheduled = "schedule" in events and "push" not in events and schedule_publishes is not None
     if scheduled and schedule_never_publishes(doc) == schedule_publishes:
         gate = "carries" if schedule_publishes else "lacks"
         out.append(

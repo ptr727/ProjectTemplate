@@ -2374,7 +2374,7 @@ def check_interface_workflow_model(run, path):
 
 
 def check_interface_release_trigger(run, path):
-    helpers = (_yaml, workflow_events, _schedule_never_publishes)
+    helpers = (_compose, _mapping, _plain, workflow_events, _schedule_never_publishes)
     return audit_release_trigger.check(run, path, _fidelity(run, path)[1], helpers)
 
 

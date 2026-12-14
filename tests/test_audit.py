@@ -466,7 +466,13 @@ class RepoTreeEmptyRootCase(unittest.TestCase):
         self.assertEqual(reads, [f"repos/{SLUG}/git/trees/feed?recursive=1"])
 
 
-TRIGGER_HELPERS = (audit._yaml, audit.workflow_events, audit._schedule_never_publishes)
+TRIGGER_HELPERS = (
+    audit._compose,
+    audit._mapping,
+    audit._plain,
+    audit.workflow_events,
+    audit._schedule_never_publishes,
+)
 DISPATCH_GATE = (
     "${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.publish == 'true' }}"
 )
@@ -534,6 +540,13 @@ class ReleaseTriggerCase(unittest.TestCase):
         self.assertIn("lacks the github.event_name == 'workflow_dispatch' gate", ungated[0])
         self.assertEqual(len(gated), 1)
         self.assertIn("carries the github.event_name == 'workflow_dispatch' gate", gated[0])
+
+    def test_a_forbidden_push_does_not_also_read_as_a_missing_dispatch_gate(self) -> None:
+        """A push makes every schedule read as publishing, so only the push is reported."""
+        on = DISPATCH + SCHEDULE + PIN_PUSH
+        found = trigger_drift("dispatch-only", publisher("dispatch-only", on, DISPATCH_GATE))
+        self.assertEqual(len(found), 1)
+        self.assertIn("its on: carries push", found[0])
 
     def test_the_header_line_names_the_declared_model(self) -> None:
         for named, shown in ((None, "no model"), ("bot-push", "bot-push")):
