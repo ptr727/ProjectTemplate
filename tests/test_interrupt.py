@@ -33,6 +33,7 @@ SHARED = (
     "pr_review.py",
     "package_consume_nuget_selftest.py",
     "package_consume_pypi_selftest.py",
+    "secrets_sync.py",
 )
 
 
@@ -167,7 +168,7 @@ class WiringTests(unittest.TestCase):
         ]
 
     def test_each_script_enters_through_the_shared_module(self) -> None:
-        for name in (*SHARED, "secrets_sync.py"):
+        for name in SHARED:
             with self.subTest(script=name):
                 self.assertIn("interrupt.exit_with", self.entry_calls(name))
 

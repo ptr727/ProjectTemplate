@@ -1,9 +1,10 @@
 """The shared SIGINT and SIGTERM path for the scripts beside this one, per CODESTYLE.md "Interrupts in Python".
 
 This is a library module and has no command line. A script calls `run` with its name and its main, then
-passes the result to `exit_with`. A script whose handler must differ keeps its own `on_signal`, and
-uses `announce` and `exit_with` here. `docker_lint.py`, `enable_hooks.py`, and `toc_lint.py` keep
-their own copies, since a carrying repository fetches each of them with no sibling beside it.
+passes the result to `exit_with`. A copy of this path stays only where this module cannot be imported.
+A carrying repository fetches `docker_lint.py`, `enable_hooks.py`, and `toc_lint.py` with no sibling
+beside them. The installers under `host-setup/agent-safety/` run from their own tree, which imports
+nothing from `scripts/`. Each script under `.github/actions/` ships inside its own action.
 """
 
 from __future__ import annotations
@@ -32,29 +33,14 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def announce(name: str, recorded: list[int]) -> signal.Signals:
-    """Print the one interrupt line for the first signal in `recorded`, and return that signal.
-
-    A KeyboardInterrupt with nothing recorded is a SIGINT the default handler raised.
-    Each interrupt write can reach a pipe whose reader the same signal ended.
-    So each has a suppression of its own, and one failing skips no other.
-    """
-    signum = signal.Signals(recorded[0] if recorded else signal.SIGINT)
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-    with contextlib.suppress(OSError):
-        print(f"{name}: interrupted by {signum.name}.", file=sys.stderr)
-    with contextlib.suppress(OSError):
-        sys.stderr.flush()
-    return signum
-
-
 def run(name: str, main: Callable[[], int]) -> int | signal.Signals:
     """Run `main`, returning its status, or the signal that interrupted it once the unwind ran.
 
     The unwind runs every `finally` the script holds, such as a child's stop or a lock's release.
     A SIGINT inherited as ignored, as a background child's is, stays ignored.
-    The interrupt line names the script by `name`.
+    The interrupt line names the script by `name`, and a KeyboardInterrupt with nothing recorded is a
+    SIGINT the default handler raised. Each interrupt write can reach a pipe whose reader the same
+    signal ended. So each has a suppression of its own, and one failing skips no other.
     """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
@@ -62,7 +48,14 @@ def run(name: str, main: Callable[[], int]) -> int | signal.Signals:
     try:
         return main()
     except KeyboardInterrupt:
-        return announce(name, received)
+        signum = signal.Signals(received[0] if received else signal.SIGINT)
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            print(f"{name}: interrupted by {signum.name}.", file=sys.stderr)
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
+        return signum
 
 
 def reraise(signum: signal.Signals) -> NoReturn:

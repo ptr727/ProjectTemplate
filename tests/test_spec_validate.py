@@ -890,12 +890,8 @@ def run_gate_on_files(overrides: dict[str, object], make_tree=None) -> str:
         root = Path(d)
         shutil.copytree(validate.ROOT / "spec", root / "spec")
         shutil.copytree(validate.ROOT / "registry", root / "registry")
-        (root / "scripts").mkdir()
-        for module in HOST_GATE_SCRIPTS + (
-            "agent_policy.py",
-            "pr_review_policy.py",
-            "gh_graphql.py",
-        ):
+        copy_host_gate(root)
+        for module in ("agent_policy.py", "pr_review_policy.py", "gh_graphql.py"):
             shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
         (root / "real" / "sub").mkdir(parents=True)
         (root / "tests").mkdir()
