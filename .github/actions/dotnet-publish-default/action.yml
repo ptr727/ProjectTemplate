@@ -29,6 +29,10 @@ inputs:
     description: Name of the release archive without its .7z extension, so Widget produces Widget.7z. Empty derives it from the project file's stem, so ./Widget/Widget.csproj also produces Widget.7z. Letters, digits, dot, underscore and hyphen only, given or derived, and anything else fails the step.
     required: false
     default: ''
+  framework:
+    description: The one target framework to publish, such as net10.0, passed as --framework. A project carrying more than one TargetFrameworks entry needs it, since the SDK refuses to publish a multi-targeted project without one (NETSDK1129). Empty passes no --framework, which publishes a single-targeted project.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -52,8 +56,13 @@ runs:
         ASSEMBLY_FILE_VERSION: ${{ inputs.assembly-file-version }}
         ASSEMBLY_INFORMATIONAL_VERSION: ${{ inputs.assembly-informational-version }}
         PROJECT_FILE: ${{ inputs.project-file }}
+        FRAMEWORK: ${{ inputs.framework }}
       run: |
         set -Eeuo pipefail
+        framework=()
+        if [[ -n "$FRAMEWORK" ]]; then
+          framework=(--framework "$FRAMEWORK")
+        fi
         if [[ "$SMOKE" == "true" ]]; then
           runtimes=(linux-x64 win-x64)
         else
@@ -62,9 +71,10 @@ runs:
         configuration=Debug
         [[ "$BRANCH" == "main" ]] && configuration=Release
         for runtime in "${runtimes[@]}"; do
-          echo "Publishing $runtime ($configuration)"
+          echo "Publishing $runtime ($configuration${FRAMEWORK:+, $FRAMEWORK})"
           dotnet publish "$PROJECT_FILE" \
             --runtime "$runtime" \
+            "${framework[@]}" \
             -property:PublishDir="$RUNNER_TEMP/publish/$runtime/" \
             --configuration "$configuration" \
             -property:PublishAot=false \
