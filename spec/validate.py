@@ -1603,10 +1603,9 @@ def main(argv=()):
                 )
             # Type-checked rather than read for truthiness, since the string "false" is true and would fail every host on a tool nobody requires.
             # CI runs no JSON-schema validation, so this file is the only thing that reads the declaration before the gate trusts it.
-            if "required" in t and not isinstance(t["required"], bool):
-                errors.append(
-                    f"host-tools.json: '{name}' required must be true or false, not {t['required']!r}"
-                )
+            if "required" in t:
+                for problem in host_gate.field_problems({"required": t["required"]}):
+                    errors.append(f"host-tools.json: '{name}' {problem}")
             # Compiled rather than only type-checked, since scripts/host_gate.py names this file as what covers the hub declaration.
             # An uncompilable pattern would otherwise ship and surface at gate runtime, which is the reader that cannot fix it.
             if not isinstance(t.get("pattern"), str) or not t.get("pattern"):

@@ -3,7 +3,7 @@
 This is a library module and has no command line. A script calls `run` with its name and its main, then
 passes the result to `exit_with`. A copy of this path stays only where this module cannot be imported.
 A carrying repository fetches `docker_lint.py`, `enable_hooks.py`, and `toc_lint.py` with no sibling
-beside them. The installers under `host-setup/agent-safety/` run from their own tree, which imports
+beside them, and `catalog/snippets/hub_fetch_run.py` is carried into it. The installers under `host-setup/agent-safety/` run from their own tree, which imports
 nothing from `scripts/`. Each script under `.github/actions/` ships inside its own action.
 """
 
