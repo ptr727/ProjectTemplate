@@ -12,22 +12,20 @@ Run as `python3 tests/test_package_consume_interrupts.py`, or under `python3 -m 
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import os
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
+from test_signal_guard import ROOT, load
 
 ACTION = ".github/actions/package-consume-nuget/package_consume_nuget.py"
 NUGET_SELFTEST = "scripts/package_consume_nuget_selftest.py"
@@ -36,18 +34,60 @@ FIRST_TOOL = {ACTION: "dotnet", NUGET_SELFTEST: "dotnet", PYPI_SELFTEST: "uv"}
 HELD_TOOL = '#!/bin/sh\n: > "$STUB_READY"\nexec sleep 60\n'
 
 
-def load(relative: str) -> ModuleType:
-    """Load a script under a name of its own, so no other suite's copy of it is touched.
+def signal_mid_run(
+    argv: Sequence[str],
+    env: dict[str, str],
+    ready: Path,
+    sig: signal.Signals,
+    dead_stderr: bool,
+    cwd: Path | None = None,
+) -> tuple[subprocess.Popen[str], str]:
+    """Start `argv` in a process group of its own, signal it once `ready` exists, and return it ended.
 
-    It is registered under that name first, since a dataclass reads its module from `sys.modules`.
+    With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C ends
+    `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
+    It fails where anything in the group outlived the script.
     """
-    path = ROOT / relative
-    spec = importlib.util.spec_from_file_location(f"interrupts_{path.stem}", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
+    try:
+        script = subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=writer,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            start_new_session=True,
+        )
+    finally:
+        if dead_stderr:
+            os.close(writer)
+    try:
+        wait_until_started(script, ready)
+        if dead_stderr:
+            os.close(reader)
+            reader = -1
+        script.send_signal(sig)
+        _, stderr = script.communicate(timeout=60)
+    finally:
+        if reader != -1:
+            os.close(reader)
+        end_group(script)
+    assert_group_ended(script.pid)
+    return script, stderr or ""
+
+
+def entry_as_run(module: ModuleType) -> ModuleType:
+    """`module` as the shared cases call it, with `entry` as `run`, since its own `run` runs a command."""
+    shim = ModuleType(f"{module.__name__}_entry")
+
+    def run(argv: Sequence[str]) -> int:
+        with mock.patch.object(module, "main", shim.main):
+            return module.entry(argv)
+
+    vars(shim).update(main=module.main, run=run, reraise=module.reraise)
+    return shim
 
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
@@ -61,11 +101,7 @@ class SignalMidRunTests(unittest.TestCase):
     def interrupted(
         self, relative: str, sig: signal.Signals, dead_stderr: bool
     ) -> tuple[subprocess.Popen[str], str, Path]:
-        """Signal the script once its stub blocks, returning the process, its stderr, and its temp root.
-
-        With `dead_stderr`, the reader of its stderr closes just before the signal, as a Ctrl-C
-        ends `tee` too. The interrupt line then meets a dead pipe, so the returned text is empty.
-        """
+        """Signal the script once its stub blocks, returning the process, its stderr, and its temp root."""
         scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bin_dir, temp_root, packages = scratch / "bin", scratch / "tmp", scratch / "packages"
         for each in (bin_dir, temp_root, packages):
@@ -84,34 +120,9 @@ class SignalMidRunTests(unittest.TestCase):
             "PROJECT_FILE": "Contoso.Widget.csproj",
             "PACKAGE_DIR": str(packages),
         }
-        reader, writer = os.pipe() if dead_stderr else (-1, subprocess.PIPE)
-        try:
-            script = subprocess.Popen(
-                [sys.executable, str(ROOT / relative)],
-                cwd=scratch,
-                stdout=subprocess.PIPE,
-                stderr=writer,
-                text=True,
-                encoding="utf-8",
-                env=env,
-                start_new_session=True,
-            )
-        finally:
-            if dead_stderr:
-                os.close(writer)
-        try:
-            wait_until_started(script, ready)
-            if dead_stderr:
-                os.close(reader)
-                reader = -1
-            script.send_signal(sig)
-            _, stderr = script.communicate(timeout=60)
-        finally:
-            if reader != -1:
-                os.close(reader)
-            end_group(script)
-        assert_group_ended(script.pid)
-        return script, stderr or "", temp_root
+        argv = [sys.executable, str(ROOT / relative)]
+        script, stderr = signal_mid_run(argv, env, ready, sig, dead_stderr, cwd=scratch)
+        return script, stderr, temp_root
 
     @unittest.skipIf(
         signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
@@ -136,11 +147,7 @@ class SignalMidRunTests(unittest.TestCase):
 
 
 class InterruptExitBase(InterruptExitCases):
-    """The interrupt line's writes and the exit after them, for one script driven in this process.
-
-    The shared cases call the entry point `run`, which here is `entry`. Each of these scripts
-    already has a `run` that starts a command, so the cases see `entry` under that name instead.
-    """
+    """The interrupt line's writes and the exit after them, for one script driven in this process."""
 
     site: str
 
@@ -148,9 +155,7 @@ class InterruptExitBase(InterruptExitCases):
         """Put back this suite's own handlers, since `entry` installs its handler for both signals."""
         for sig in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))  # type: ignore[attr-defined]
-        module = load(self.site)
-        self.enterContext(mock.patch.object(module, "run", module.entry))  # type: ignore[attr-defined]
-        self.module = module
+        self.module = entry_as_run(load(self.site))
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
         return mock.patch.object(sys, "platform", "win32" if on else "linux")
