@@ -1912,6 +1912,7 @@ function Read-RelinkRecord {
     try {
         $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
     } catch {
+        warn "The re-link record at $path could not be read, so every package in it counts as due a reinstall: $($_.Exception.Message)"
         return $record
     }
     if ($null -eq $data) { return $record }

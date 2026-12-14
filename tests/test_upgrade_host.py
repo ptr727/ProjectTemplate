@@ -191,6 +191,7 @@ function Get-FolderFile {
 function Get-LinkEntryList {
     param([string]$Links)
     if ($script:case.linksUnreadable) { return $null }
+    if ($script:case.linksUnreadableAfter -and $script:COMMANDS.Count -gt 0) { return $null }
     $entries = @()
     $sources = @($script:case.links)
     if ($script:COMMANDS.Count -gt 0) { $sources += $script:case.linksAfter }
@@ -344,6 +345,7 @@ def drive(
         "links": options.get("links", {}),
         "linksUnreadable": options.get("links_unreadable", False),
         "linksAfter": options.get("links_after", {}),
+        "linksUnreadableAfter": options.get("links_unreadable_after", False),
         "psKind": options.get("ps_kind", "msix"),
         "productCode": options.get("product_code"),
         "msixRegistered": options.get("msix_registered"),
@@ -1207,6 +1209,21 @@ class TestPackageRelink(unittest.TestCase):
         self.assertIn("two (process 7), started by pwsh", text)
         self.assertIn("Vendor.Three  winget exited 0x8A15002B", text)
         self.assertIn("WARNING: 1 package(s) did not re-link", text)
+        self.assertEqual(result["record"], {})
+
+    def test_a_reinstall_whose_link_cannot_be_confirmed_leaves_the_record_alone(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record={"Vendor.One": "0.9"},
+            links_unreadable_after=True,
+        )
+        self.assertEqual(len(result["commands"]), 3)
+        self.assertIn(
+            "Reinstalled, but the WinGet\\Links directory could not be read to confirm a link",
+            "\n".join(result["lines"]),
+        )
+        self.assertEqual(result["record"], {"Vendor.One": "0.9"})
 
     def test_a_package_whose_version_cannot_be_read_is_left_alone(self) -> None:
         for shown in ("Unknown", "<1.0", ">2.0"):
@@ -1333,6 +1350,12 @@ class TestPackageRelink(unittest.TestCase):
                     record=stored,
                 )
                 self.assertEqual(len(result["commands"]), 3)
+                warned = [
+                    line
+                    for line in result["lines"]
+                    if "could not be read, so every package" in line
+                ]
+                self.assertEqual(len(warned), 1 if stored else 0)
                 self.assertEqual(
                     result["record"],
                     {"Vendor.One": "1", "Vendor.Three": "3.0", "Vendor.Two": "2.0"},
