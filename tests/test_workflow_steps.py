@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -231,8 +232,8 @@ def submodule_violations(text: str) -> list[str]:
         if yaml_value(checkout, "with", name) != value:
             found.append(f"the validate checkout does not pass {name} as {value}")
     for job, body in jobs.items():
-        if job != "validate" and ("inputs.submodules" in body or "SUBMODULES_TOKEN" in body):
-            found.append(f"the {job} job reads the submodules input or its token")
+        if job != "validate" and re.search(r"(?m)^ +submodules:|SUBMODULES_TOKEN", body):
+            found.append(f"the {job} job fetches submodules or reads their token")
     return found
 
 
@@ -287,7 +288,16 @@ class SubmoduleInputCase(unittest.TestCase):
                     "          fetch-depth: 0\n          persist-credentials: false\n" + fetch,
                     1,
                 ),
-                "the lint job reads the submodules input",
+                "the lint job fetches submodules",
+            ),
+            "lint job fetches submodules by a literal": (
+                self.text.replace(
+                    "          fetch-depth: 0\n          persist-credentials: false\n",
+                    "          fetch-depth: 0\n          persist-credentials: false\n"
+                    "          submodules: recursive\n",
+                    1,
+                ),
+                "the lint job fetches submodules",
             ),
         }
         for label, (mutated, expected) in mutations.items():
