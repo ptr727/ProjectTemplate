@@ -374,7 +374,6 @@ bullet calls identifying data.
      | Wording, style, or readability | ledger |
      | A missing test for behavior that is correct today | ledger |
      | A doc that is incomplete but true | ledger |
-     | Hardening beyond what `GOVERNANCE.md` "Trust Boundaries and Hardening Effort" requires | ledger |
      | A nice-to-have, or a feature idea | ledger |
 
      Three rules decide the edges. Unsure means an issue, since a wrongly filed issue costs a
