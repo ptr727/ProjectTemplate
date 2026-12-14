@@ -392,9 +392,11 @@ def drive(
         if result.returncode != 0:
             raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
         output: dict[str, Any] = json.loads(result.stdout)
-        output["record"] = (
-            json.loads(record.read_text(encoding="utf-8-sig")) if record.exists() else None
-        )
+        stored = record.read_text(encoding="utf-8-sig") if record.exists() else None
+        try:
+            output["record"] = None if stored is None else json.loads(stored)
+        except json.JSONDecodeError:
+            output["record"] = stored
     return output
 
 
@@ -1385,6 +1387,49 @@ class TestPackageRelink(unittest.TestCase):
         linked = {c["Id"]: c["Linked"] for c in found}
         self.assertEqual(linked, {"Vendor.One": True, "Vendor.Two": True, "Vendor.Three": False})
 
+    def assert_under_the_relink_heading(self, lines: list[str], start: str, heading: str) -> None:
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(start))
+        self.assertEqual([line for line in lines[:index] if line.startswith("==> ")][-1], heading)
+
+    def test_every_relink_line_prints_under_its_heading(self) -> None:
+        cases: dict[str, tuple[dict[str, Any], str, str]] = {
+            "every package recorded": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                },
+                "Not re-linked (a reinstall at the installed version",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
+            ),
+            "links unreadable": (
+                {"links_unreadable": True},
+                "Not re-linked, since the WinGet\\Links directory could not be read",
+                "==> Re-linking portable packages on Path as a folder, none reinstalled",
+            ),
+            "record unreadable": (
+                {
+                    "versions": {"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+                    "record": "not json",
+                },
+                "WARNING: The re-link record at ",
+                "==> Re-linking 3 portable package(s) on Path as a folder",
+            ),
+            "upgraded in this run": (
+                {
+                    "action": "upgraderelink",
+                    "upgradable": upgradable([row("Vendor.One", "1.0", "1.1")]),
+                    "versions": {"Vendor.One": "1.1", "Vendor.Two": "1.0", "Vendor.Three": "1.0"},
+                },
+                "Upgraded but still not linked",
+                "==> Re-linking 2 portable package(s) on Path as a folder",
+            ),
+        }
+        for name, (options, start, heading) in cases.items():
+            with self.subTest(case=name):
+                options = dict(options)
+                result = self.drive(options.pop("action", "Invoke-PackageRelink"), **options)
+                self.assert_under_the_relink_heading(result["lines"], start, heading)
+
     def test_a_package_upgraded_in_this_run_is_not_reinstalled_to_relink_it(self) -> None:
         result = self.drive(
             "upgraderelink",
@@ -1708,6 +1753,18 @@ class TestPackageRelink(unittest.TestCase):
             "which -Packages leaves alone until a new version or until its entry is removed from ",
             text,
         )
+
+    def test_status_warns_once_where_the_record_cannot_be_read(self) -> None:
+        result = self.drive(
+            "Show-Status",
+            versions={"Vendor.One": "1.0", "Vendor.Two": "2.0", "Vendor.Three": "3.0"},
+            record="not json",
+        )
+        warned = [
+            line for line in result["lines"] if line.startswith("WARNING: The re-link record at ")
+        ]
+        self.assertEqual(len(warned), 1)
+        self.assertEqual(result["record"], "not json")
 
     def test_status_names_no_reinstall_where_every_unlinked_package_is_recorded(self) -> None:
         result = self.drive(

@@ -1906,13 +1906,15 @@ function Get-RelinkRecordPath { return (Get-StateFilePath -Name 'relink-no-link.
 
 # A record that is missing or cannot be read is an empty one, which costs at most one more reinstall per package.
 function Read-RelinkRecord {
+    param([ref]$Problem)
     $record = @{}
     $path = Get-RelinkRecordPath
     if (-not (Test-Path -LiteralPath $path)) { return $record }
     try {
         $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
     } catch {
-        warn "The re-link record at $path could not be read, so every package in it counts as due a reinstall: $($_.Exception.Message)"
+        $message = "The re-link record at $path could not be read, so every package in it counts as due a reinstall: $($_.Exception.Message)"
+        if ($Problem) { $Problem.Value = $message } else { warn $message }
         return $record
     }
     if ($null -eq $data) { return $record }
@@ -1955,25 +1957,28 @@ function Split-RelinkCandidate {
 function Invoke-PackageRelink {
     $all = @((Get-RelinkCandidate) | ForEach-Object { $_ })
     $unreadable = @($all | Where-Object { $null -eq $_.Linked })
-    if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
     $unlinkedNow = @($all | Where-Object { $_.Linked -eq $false })
     # A package this run just upgraded was installed by the same installer under the same Developer Mode state, so a reinstall gains nothing.
     $upgradedHere = @($unlinkedNow | Where-Object { $_.Id -in $script:UPGRADED_IDS })
-    $candidates = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
+    $pending = @($unlinkedNow | Where-Object { $_.Id -notin $script:UPGRADED_IDS })
+    $recordProblem = $null
+    $record = if ($pending.Count -gt 0) { Read-RelinkRecord -Problem ([ref]$recordProblem) } else { @{} }
+    $split = Split-RelinkCandidate -Candidates $pending -Record $record
+    $candidates = @($split.Due)
+    if ($candidates.Count -eq 0 -and $unreadable.Count -eq 0 -and $upgradedHere.Count -eq 0 -and $split.Recorded.Count -eq 0) { return }
+    if ($candidates.Count -gt 0) { step "Re-linking $($candidates.Count) portable package(s) on Path as a folder" } else { step 'Re-linking portable packages on Path as a folder, none reinstalled' }
+    if ($recordProblem) { warn $recordProblem }
+    if ($unreadable.Count -gt 0) { info "Not re-linked, since the WinGet\Links directory could not be read: $(($unreadable | ForEach-Object { $_.Id }) -join ', ')" }
     if ($upgradedHere.Count -gt 0) {
         $names = ($upgradedHere | ForEach-Object { $_.Id }) -join ', '
         if ($script:DRY_RUN) { info "Upgraded in this dry run, so not re-linked, and a folder may stay on Path: $names" } else { info "Upgraded but still not linked (a manifest may keep its folder on Path by design): $names" }
         if ((Get-DeveloperMode) -ne $true) { info 'Developer Mode is not on, which also leaves a portable package unlinked. Run install-tools.ps1 -Install, which turns it on.' }
     }
-    $record = Read-RelinkRecord
-    $split = Split-RelinkCandidate -Candidates $candidates -Record $record
-    $candidates = @($split.Due)
     if ($split.Recorded.Count -gt 0) {
         info "Not re-linked (a reinstall at the installed version left its folder on Path before, and a new version gets one more attempt): $(($split.Recorded | ForEach-Object { $_.Id }) -join ', ')"
         info "  To reinstall one again at this version, remove its entry from $(Get-RelinkRecordPath)"
     }
     if ($candidates.Count -eq 0) { return }
-    step "Re-linking $($candidates.Count) portable package(s) on Path as a folder"
     if ((Get-DeveloperMode) -ne $true) {
         info 'Developer Mode is not on, so an unelevated winget could not create their shortcuts and nothing is re-linked. Run install-tools.ps1 -Install, which turns it on.'
         return
