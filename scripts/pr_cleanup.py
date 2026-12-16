@@ -17,8 +17,8 @@ request number, never a branch name. It refuses unless all of these hold:
 
 - The pull request is merged into `develop` from a head in `--repo` itself. A conflicted
   promotion's branch cut from the default branch may merge into it instead. GitHub must then read
-  the merged head in that branch's history. The head's first-parent chain, down to that branch as
-  it stood before the merge, must hold a merge of `develop`.
+  the merged head in that branch's history. The head's first-parent chain must hold a merge of
+  `develop` before it enters `develop`'s history or that branch's as it stood before the merge.
 - The head is not `develop`, `main`, or the default branch.
 - The owner and repository pass `handoff.py`'s write-scope check.
 - No ruleset or protection covers the branch.

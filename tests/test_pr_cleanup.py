@@ -95,7 +95,8 @@ class CleanupCase(unittest.TestCase):
         """Answer each document in turn, `refs` holding one answer per ref read in order.
 
         A ref answer is a tip, None for no such branch, or an exception the read raises.
-        `compares` answers each `<branch>...<commit>` comparison with its status, and `parents`
+        `compares` answers each `<branch>...<commit>` comparison with its status, or with a 404
+        where the status is None. `parents`
         answers the head commit's read with its parent ids. The pull request's own merge commit
         answers with `MAIN_PARENT` first. `commits` answers by commit id instead, where given.
         `head_pages` pages the heads connection, each page its nodes, where `heads` is one page
@@ -151,6 +152,8 @@ class CleanupCase(unittest.TestCase):
             body: object
             if "/compare/" in path:
                 answer = (compares or {})[path.partition("/compare/")[2]]
+                if answer is None:
+                    return subprocess.CompletedProcess([], 1, "", "gh: Not Found (HTTP 404)")
                 if isinstance(answer, Exception):
                     return subprocess.CompletedProcess([], 1, "", "gh: Bad Gateway (HTTP 502)")
                 return subprocess.CompletedProcess([], 0, f"{answer}\n", "")
@@ -472,7 +475,9 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
     LANDED: ClassVar[dict[str, object]] = {
         f"{CLEANUP_HEAD}...main": "ahead",
         f"{CLEANUP_HEAD}...{MAIN_PARENT}": "behind",
+        f"{CLEANUP_HEAD}...develop": "diverged",
         f"{MAIN_PARENT}...{MAIN_PARENT}": "identical",
+        f"{DEVELOP_PARENT}...{MAIN_PARENT}": "diverged",
         f"{DEVELOP_PARENT}...develop": "ahead",
     }
 
@@ -636,6 +641,49 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
                 self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
                 self.assertFalse(self.read(cut))
                 self.assertFalse(self.read(self.PROMOTED))
+
+    def test_a_branch_that_merged_only_the_default_branch_is_refused(self) -> None:
+        """The default-branch commit it merged is in develop's history too, so it brought no develop."""
+        self.wire_history(
+            {
+                MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+                CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
+                self.PROMOTED: (self.CUT,),
+                self.MAIN_LATER: (self.CUT,),
+                DEVELOP_PARENT: (self.OLD_DEVELOP, self.MAIN_LATER),
+            }
+        )
+        self.assertEqual(1, self.run_cleanup())
+        self.assertFalse(self.deleted())
+        self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
+
+    def test_a_branch_cut_from_develop_is_refused(self) -> None:
+        """Merged straight into the default branch, its chain holds develop's own unpromoted merge."""
+        self.wire_history(
+            {
+                MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+                CLEANUP_HEAD: (DEVELOP_PARENT,),
+                DEVELOP_PARENT: (self.CUT, self.OLD_DEVELOP),
+                self.MAIN_LATER: (self.CUT,),
+            }
+        )
+        self.assertEqual(1, self.run_cleanup())
+        self.assertFalse(self.deleted())
+        self.assertIn("enters develop's history", self.out.getvalue())
+
+    def test_an_absent_comparison_stops_at_2(self) -> None:
+        """Each of these answers would accept the promotion where a 404 read as not in the history."""
+        for pair in (
+            f"{CLEANUP_HEAD}...{MAIN_PARENT}",
+            f"{CLEANUP_HEAD}...develop",
+            f"{DEVELOP_PARENT}...{MAIN_PARENT}",
+        ):
+            with self.subTest(pair=pair):
+                self.fresh()
+                self.wire(self.promotion(), compares={**self.LANDED, pair: None})
+                self.assertEqual(2, self.run_cleanup())
+                self.assertFalse(self.deleted())
+                self.assertIn("status=UNREAD", self.out.getvalue())
 
     def test_an_unread_commit_on_the_walk_stops_at_2(self) -> None:
         commits = {

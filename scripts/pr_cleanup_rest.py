@@ -31,12 +31,16 @@ def cleanup_rest(path: str, what: str, jq: str = ".") -> object:
 
 
 def in_history(owner: str, repo: str, branch: str, oid: str) -> bool:
-    """Whether commit `oid` is in `branch`'s history, by `pr_review.commit_state`'s comparison."""
+    """Whether commit `oid` is in `branch`'s history, by `pr_review.commit_state`'s comparison.
+
+    An absent commit or branch is unread rather than False, since `promotion_refusal` accepts on
+    some False answers.
+    """
     if not core.safe_ref(branch):
         raise CleanupUnread(f"the branch {branch!r} holds a character that changes a REST path")
     state = core.commit_state(owner, repo, oid, branch)
-    if state == core.UNREAD:
-        raise CleanupUnread(f"the comparison of {oid} with {branch} did not answer")
+    if state == core.UNREAD or state.endswith("carries no such commit"):
+        raise CleanupUnread(f"the comparison of {oid} with {branch} did not answer or found none")
     return not state
 
 
@@ -57,9 +61,11 @@ def promotion_refusal(owner: str, repo: str, pr: dict) -> str | None:
 
     The documented promotion that `develop`'s rules cannot resolve is a branch cut from the
     default branch that merges `develop`, landed by a merge commit. So its merged head is in the
-    default branch's history. A commit on that head's first-parent chain is a merge whose second
-    parent is in `develop`'s. The default branch can be merged in after it. The walk stops
-    at the default branch as it stood before the merge, whose own history holds earlier promotions.
+    default branch's history. A commit on that head's first-parent chain is a merge that brings in
+    `develop`. Its second parent is in `develop`'s history and not in the default branch's as it
+    stood before this merge. The default branch can be merged in after it. The walk stops at
+    either branch's own history.
+    The default branch's holds earlier promotions, and `develop`'s holds merges of its own.
     Each fact is read from GitHub, never inferred from the head's name, which any branch can take.
     """
     head, default = pr["headRefOid"], pr["defaultBranch"]
@@ -74,8 +80,15 @@ def promotion_refusal(owner: str, repo: str, pr: dict) -> str | None:
     for _ in range(WALK_LIMIT):
         if in_history(owner, repo, before, at):
             return f"no merge of develop is on its merged head {head}'s own first-parent chain"
+        if in_history(owner, repo, "develop", at):
+            return f"its merged head {head}'s first-parent chain enters develop's history at {at}"
         parents = commit_parents(owner, repo, at)
-        if len(parents) == 2 and in_history(owner, repo, "develop", parents[1]):
+        merged = parents[1] if len(parents) == 2 else None
+        if (
+            merged
+            and in_history(owner, repo, "develop", merged)
+            and not in_history(owner, repo, before, merged)
+        ):
             return None
         at = parents[0]
     return f"no merge of develop is in the first {WALK_LIMIT} commits of its merged head {head}"
