@@ -384,21 +384,24 @@ bullet calls identifying data.
      unless a fix for it is already merged or claimed.
    - The findings ledger is one open issue per repository, labeled `findings-ledger`, which the
      hub's `STANDUP.md` and `RESYNC.md` create. Where a repository has none yet, a finding bound
-     for it takes an issue of its own instead. Its lines share one form:
+     for it takes an issue of its own instead. Each finding is one comment on that issue, in one form:
 
      ```text
      - [ ] <path>: <class>. <one sentence>. From #<PR>.
      ```
 
-     A seat adds its line from a read of the body made just before its edit. It then reads the
-     body back and repeats the edit where its line is missing, since another seat may write in
-     between. A line ends in one of three ways. It is ticked with the pull request that fixed it. It is struck with
+     `From` names `owner/repo#<PR>` where that pull request is in another repository than the
+     ledger. No line goes in the issue's body, and a change to a line edits its own comment alone.
+     So seats writing at once never overwrite each other's lines. An open line is a visible
+     comment that opens with `- [ ]`, from an account with write access. Any other comment there,
+     such as a claim, is not a line. Two seats can still each create a ledger. So a writer adds to
+     the lowest-numbered open one, and a reader reads every open one. A repository with no ledger
+     has zero lines, and a read that failed has not shown that.
+     A line ends in one of three ways, and each turns its `- [ ]` into `- [x]`. It is ticked with the pull request that fixed it. It is struck with
      `Dropped (<date>): <reason>` by the maintainer or by a triage pass stating its reason. Or it
      is promoted to an issue of its own that the line links, once it breaks something or needs a
      decision. An issue found to describe only an improvement becomes a ledger line and closes
-     with a pointer to it. At each promotion, the seat assembling its body moves the ticked and
-     struck lines into one archive comment, so the body holds open lines alone. Past about 150
-     open lines, the ledger splits by top-level area into sibling ledger issues.
+     with a pointer to it.
    - Nothing else is recorded this way. A question for the maintainer takes outcome 3 or
      "Escalate to the maintainer when", whichever fits. A fix that belongs to another repository
      declines under outcome 2. It is filed there where `GOVERNANCE.md` "Repository Boundaries and
@@ -412,7 +415,7 @@ bullet calls identifying data.
    The seat disposing of a finding records it before the merge. That seat is a local pass's
    driver, `drive-pr`, or a dispatched worker. The body names each recorded finding under
    one heading, `Recorded findings`, with its location, its class, and a link to its issue. A
-   ledger line links the ledger issue. A findings heading is any heading whose text holds `findings`
+   ledger line links its own comment by URL. A findings heading is any heading whose text holds `findings`
    or opens with `Out of scope` or `Held for the maintainer`. One opening with `Fixed`, `Declined`,
    `Resolved`, or `Disproven` is not, since those end states need no record. Such a subheading
    inside a findings section ends that part of it. A paragraph reading `None` is not an entry. A ledger line's own
