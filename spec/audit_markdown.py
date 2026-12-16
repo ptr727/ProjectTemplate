@@ -70,9 +70,11 @@ def markdown_toc_findings(run, gh):
     levels = core.DEFAULT_LEVELS
     for name in root_workspaces(run, gh)[:1]:
         levels = core.levels_from_workspace(run.read_text(name))
-    hub_owned = tuple(t["target"].rstrip("/") + "/" for t in run.spec["files"].get("trees", []))
+    trees = run.spec["files"].get("trees", [])
     findings = []
-    for path in sorted(p for p in run.tree if p.endswith(".md") and not p.startswith(hub_owned)):
+    for path in sorted(p for p in run.tree if p.endswith(".md")):
+        if validate.tree_carrying(trees, path) is not None:
+            continue
         text = run.docs.get(path) or run.read_text(path)
         if text is None:
             findings.append(run.unread("markdown", path, "check its Table of Contents"))

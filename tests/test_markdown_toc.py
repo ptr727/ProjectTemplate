@@ -1182,12 +1182,23 @@ class TestHubOwnedTreesSkipped(unittest.TestCase):
         return read, {message.split(":")[1].strip() for _, message in found}
 
     def test_a_file_under_a_declared_target_is_neither_read_nor_reported(self) -> None:
-        trees = [{"target": "vendor/one"}, {"target": "vendor/two/"}]
+        trees = [
+            {"target": "vendor/one", "include": ["**/*"]},
+            {"target": "vendor/two/", "include": ["**/*"]},
+        ]
         kept = ["docs/guide.md", "nested/vendor/one/a.md", "vendor/one-extra/a.md", "vendor/one.md"]
         skipped = ["vendor/one/a.md", "vendor/one/deep/b.md", "vendor/two/a.md"]
         read, reported = self.audited({*kept, *skipped}, {"trees": trees})
         self.assertEqual(kept, read)
         self.assertEqual(set(kept), reported)
+
+    def test_a_file_a_narrower_include_leaves_out_is_still_read(self) -> None:
+        trees = [{"target": "vendor/one", "include": ["SKILL.md"]}]
+        read, reported = self.audited(
+            {"vendor/one/SKILL.md", "vendor/one/notes.md"}, {"trees": trees}
+        )
+        self.assertEqual(["vendor/one/notes.md"], read)
+        self.assertEqual({"vendor/one/notes.md"}, reported)
 
     def test_the_hub_manifest_skips_the_carried_skills(self) -> None:
         files = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
