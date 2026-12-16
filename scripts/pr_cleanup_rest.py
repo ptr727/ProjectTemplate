@@ -63,9 +63,9 @@ def promotion_refusal(owner: str, repo: str, pr: dict) -> str | None:
     default branch that merges `develop`, landed by a merge commit. So its merged head is in the
     default branch's history. A commit on that head's first-parent chain is a merge that brings in
     `develop`. Its second parent is in `develop`'s history and not in the default branch's as it
-    stood before this merge. The default branch can be merged in after it. The walk stops at
-    either branch's own history.
-    The default branch's holds earlier promotions, and `develop`'s holds merges of its own.
+    stood before this merge. The default branch can be merged in after it. The walk goes on
+    past that merge to where the branch was cut. It accepts only on reaching the default branch's
+    prior history. It refuses on entering `develop`'s, which holds promoted commits both share.
     Each fact is read from GitHub, never inferred from the head's name, which any branch can take.
     """
     head, default = pr["headRefOid"], pr["defaultBranch"]
@@ -76,19 +76,19 @@ def promotion_refusal(owner: str, repo: str, pr: dict) -> str | None:
     landed = (pr.get("mergeCommit") or {}).get("oid")
     if not landed:
         raise CleanupUnread("the pull request read named no merge commit")
-    before, at = commit_parents(owner, repo, landed)[0], head
+    before, at, merged = commit_parents(owner, repo, landed)[0], head, False
     for _ in range(WALK_LIMIT):
-        if in_history(owner, repo, before, at):
-            return f"no merge of develop is on its merged head {head}'s own first-parent chain"
         if in_history(owner, repo, "develop", at):
             return f"its merged head {head}'s first-parent chain enters develop's history at {at}"
+        if in_history(owner, repo, before, at):
+            if merged:
+                return None
+            return f"no merge of develop is on its merged head {head}'s own first-parent chain"
         parents = commit_parents(owner, repo, at)
-        merged = parents[1] if len(parents) == 2 else None
-        if (
-            merged
-            and in_history(owner, repo, "develop", merged)
-            and not in_history(owner, repo, before, merged)
-        ):
-            return None
+        merged = merged or (
+            len(parents) == 2
+            and in_history(owner, repo, "develop", parents[1])
+            and not in_history(owner, repo, before, parents[1])
+        )
         at = parents[0]
-    return f"no merge of develop is in the first {WALK_LIMIT} commits of its merged head {head}"
+    return f"its merged head {head}'s first {WALK_LIMIT} commits never reach {default!r}'s history"

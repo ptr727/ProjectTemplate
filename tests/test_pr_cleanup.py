@@ -476,6 +476,7 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
         f"{CLEANUP_HEAD}...main": "ahead",
         f"{CLEANUP_HEAD}...{MAIN_PARENT}": "behind",
         f"{CLEANUP_HEAD}...develop": "diverged",
+        f"{MAIN_PARENT}...develop": "diverged",
         f"{MAIN_PARENT}...{MAIN_PARENT}": "identical",
         f"{DEVELOP_PARENT}...{MAIN_PARENT}": "diverged",
         f"{DEVELOP_PARENT}...develop": "ahead",
@@ -604,13 +605,18 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
     CUT, MAIN_LATER, PROMOTED, OLD_DEVELOP = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
 
     def test_a_promotion_that_merged_the_default_branch_in_last_is_deleted(self) -> None:
-        """The default branch moved while the promotion was open, so the head merged it in."""
+        """The default branch moved while the promotion was open, so the head merged it in.
+
+        The branch also holds a commit from before it merged develop.
+        """
+        work = "5" * 40
         self.wire_history(
             {
                 MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
                 CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
                 self.MAIN_LATER: (self.CUT,),
-                self.PROMOTED: (self.CUT, DEVELOP_PARENT),
+                self.PROMOTED: (work, DEVELOP_PARENT),
+                work: (self.CUT,),
             }
         )
         self.assertEqual(0, self.run_cleanup())
@@ -643,33 +649,70 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
                 self.assertFalse(self.read(self.PROMOTED))
 
     def test_a_branch_that_merged_only_the_default_branch_is_refused(self) -> None:
-        """The default-branch commit it merged is in develop's history too, so it brought no develop."""
-        self.wire_history(
-            {
-                MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+        """What it merged was on the default branch already, so it brought no develop in."""
+        shapes: dict[str, dict[str, tuple[str, ...]]] = {
+            "a default-branch commit that develop holds too": {
                 CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
                 self.PROMOTED: (self.CUT,),
                 self.MAIN_LATER: (self.CUT,),
                 DEVELOP_PARENT: (self.OLD_DEVELOP, self.MAIN_LATER),
-            }
-        )
-        self.assertEqual(1, self.run_cleanup())
-        self.assertFalse(self.deleted())
-        self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
+            },
+            "a develop commit another promotion landed": {
+                CLEANUP_HEAD: (self.CUT, self.OLD_DEVELOP),
+                self.MAIN_LATER: (self.CUT, self.OLD_DEVELOP),
+                DEVELOP_PARENT: (self.OLD_DEVELOP,),
+            },
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                self.wire_history({**shape, MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD)})
+                self.assertEqual(1, self.run_cleanup())
+                self.assertFalse(self.deleted())
+                self.assertIn("it is no promotion merging develop", self.out.getvalue())
 
     def test_a_branch_cut_from_develop_is_refused(self) -> None:
-        """Merged straight into the default branch, its chain holds develop's own unpromoted merge."""
-        self.wire_history(
-            {
-                MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+        """Merged straight into the default branch, it was never cut from that branch.
+
+        Its chain holds develop's own unpromoted merge, or a later merge of a newer develop.
+        """
+        work, forked = "5" * 40, "6" * 40
+        shapes: dict[str, dict[str, tuple[str, ...]]] = {
+            "develop's own merge": {
                 CLEANUP_HEAD: (DEVELOP_PARENT,),
                 DEVELOP_PARENT: (self.CUT, self.OLD_DEVELOP),
-                self.MAIN_LATER: (self.CUT,),
-            }
-        )
-        self.assertEqual(1, self.run_cleanup())
-        self.assertFalse(self.deleted())
-        self.assertIn("enters develop's history", self.out.getvalue())
+            },
+            "a newer develop merged in as the head": {
+                CLEANUP_HEAD: (work, DEVELOP_PARENT),
+                work: (forked,),
+                DEVELOP_PARENT: (forked,),
+                forked: (self.CUT,),
+            },
+            "a commit on top of that merge": {
+                CLEANUP_HEAD: (self.PROMOTED,),
+                self.PROMOTED: (work, DEVELOP_PARENT),
+                work: (forked,),
+                DEVELOP_PARENT: (forked,),
+                forked: (self.CUT,),
+            },
+            "a fork point that is promoted already": {
+                CLEANUP_HEAD: (work, DEVELOP_PARENT),
+                work: (forked,),
+                DEVELOP_PARENT: (forked,),
+                self.MAIN_LATER: (self.CUT, forked),
+            },
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                self.wire_history(
+                    {
+                        self.MAIN_LATER: (self.CUT,),
+                        **shape,
+                        MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+                    }
+                )
+                self.assertEqual(1, self.run_cleanup())
+                self.assertFalse(self.deleted())
+                self.assertIn("enters develop's history", self.out.getvalue())
 
     def test_an_absent_comparison_stops_at_2(self) -> None:
         """Each of these answers would accept the promotion where a 404 read as not in the history."""
@@ -690,6 +733,7 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
             MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
             CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
             self.PROMOTED: (self.CUT, DEVELOP_PARENT),
+            self.MAIN_LATER: (self.CUT,),
         }
         for oid in (MERGE_COMMIT, self.PROMOTED):
             for answer in (RuntimeError("unread"), {"message": "Not Found"}, ("not a commit",)):
@@ -706,9 +750,9 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
         self.assertIn("status=UNREAD", self.out.getvalue())
 
     def test_the_walk_is_bounded(self) -> None:
-        """A merge of develop one commit past the bound is refused, and one at it is accepted."""
+        """The bound counts the commit that reaches the default branch's prior history."""
         limit = pr_cleanup_rest.WALK_LIMIT
-        for length, code in ((limit, 0), (limit + 1, 1)):
+        for length, code in ((limit - 1, 0), (limit, 1)):
             with self.subTest(length=length):
                 chain = [CLEANUP_HEAD, *(f"{n:040x}" for n in range(1, length)), self.CUT]
                 commits: dict[str, tuple[str, ...]] = {
@@ -716,6 +760,7 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
                 }
                 commits[chain[-2]] = (self.CUT, DEVELOP_PARENT)
                 commits[MERGE_COMMIT] = (self.MAIN_LATER, CLEANUP_HEAD)
+                commits[self.MAIN_LATER] = (self.CUT,)
                 self.wire_history(commits)
                 self.assertEqual(code, self.run_cleanup())
                 self.assertEqual(code == 0, self.deleted())
