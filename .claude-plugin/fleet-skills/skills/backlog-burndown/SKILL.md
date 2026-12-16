@@ -471,7 +471,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   on spelling a `scripts/pr_review.py` call. A worker that writes the call another way, adding a
   cache variable for one, sends its merge to the auto-mode classifier. That classifier refuses a merge no
   human has approved.
-- **A worker that cannot dispatch a subagent hands back its worktree path, target, and digest.**
+- **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
   The brief says so per `local-strict-review` "Running It", and says the orchestrator can continue the same worker after recording.
 - **The brief names the branch the worker will use**, which is what lets the claim comment record
   it before dispatch. The worker still creates its own worktree, on that named branch rather than
