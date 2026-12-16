@@ -27,6 +27,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_cleanup
+import pr_cleanup_rest
 import pr_review
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
@@ -37,6 +38,7 @@ CLEANUP_BRANCH = "feature/example-topic"
 PROMOTION_BRANCH = "promote/develop-to-main"
 MAIN_PARENT = "d" * 40
 DEVELOP_PARENT = "e" * 40
+MERGE_COMMIT = "c" * 40
 
 
 def fork_head(number: int) -> dict:
@@ -52,6 +54,7 @@ def cleanup_pr(**overrides: object) -> dict:
         "headRefName": CLEANUP_BRANCH,
         "headRefOid": CLEANUP_HEAD,
         "headRepository": {"nameWithOwner": "o/r"},
+        "mergeCommit": {"oid": MERGE_COMMIT},
     }
     pr.update(overrides)
     return pr
@@ -87,12 +90,14 @@ class CleanupCase(unittest.TestCase):
         base_answer: object = None,
         compares: Mapping[str, object] | None = None,
         parents: object = (MAIN_PARENT, DEVELOP_PARENT),
+        commits: Mapping[str, object] | None = None,
     ) -> None:
         """Answer each document in turn, `refs` holding one answer per ref read in order.
 
         A ref answer is a tip, None for no such branch, or an exception the read raises.
         `compares` answers each `<branch>...<commit>` comparison with its status, and `parents`
-        answers the head commit's read with its parent ids.
+        answers the head commit's read with its parent ids. The pull request's own merge commit
+        answers with `MAIN_PARENT` first. `commits` answers by commit id instead, where given.
         `head_pages` pages the heads connection, each page its nodes, where `heads` is one page
         of this repository's own. An answer given whole replaces that read's repository, or is
         raised where it is an exception.
@@ -150,7 +155,8 @@ class CleanupCase(unittest.TestCase):
                     return subprocess.CompletedProcess([], 1, "", "gh: Bad Gateway (HTTP 502)")
                 return subprocess.CompletedProcess([], 0, f"{answer}\n", "")
             if "/commits/" in path:
-                body = list(parents) if isinstance(parents, tuple) else parents
+                landed = {MERGE_COMMIT: (MAIN_PARENT, CLEANUP_HEAD), CLEANUP_HEAD: parents}
+                body = (commits or landed)[path.rpartition("/")[2]]
             elif "/rules/branches/" in path:
                 body = rules
             else:
@@ -465,6 +471,8 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
 
     LANDED: ClassVar[dict[str, object]] = {
         f"{CLEANUP_HEAD}...main": "ahead",
+        f"{CLEANUP_HEAD}...{MAIN_PARENT}": "behind",
+        f"{MAIN_PARENT}...{MAIN_PARENT}": "identical",
         f"{DEVELOP_PARENT}...develop": "ahead",
     }
 
@@ -507,20 +515,21 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
         self.wire(self.promotion(), compares=self.LANDED, parents=(MAIN_PARENT,))
         self.assertEqual(1, self.run_cleanup())
         self.assertFalse(self.deleted())
-        self.assertIn("has 1 parents, so it merged no develop", self.out.getvalue())
+        self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
 
     def test_a_second_parent_outside_develop_is_refused(self) -> None:
         compares = {**self.LANDED, f"{DEVELOP_PARENT}...develop": "diverged"}
         self.wire(self.promotion(), compares=compares)
         self.assertEqual(1, self.run_cleanup())
         self.assertFalse(self.deleted())
-        self.assertIn("is not in develop's history", self.out.getvalue())
+        self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
 
     def test_an_unread_shape_stops_at_2_rather_than_reading_as_a_promotion(self) -> None:
         for compares, parents in (
             ({f"{CLEANUP_HEAD}...main": RuntimeError("unread")}, (MAIN_PARENT, DEVELOP_PARENT)),
             (self.LANDED, {"message": "Not Found"}),
             (self.LANDED, (MAIN_PARENT, "not a commit")),
+            (self.LANDED, ()),
         ):
             with self.subTest(compares=compares, parents=parents):
                 self.fresh()
@@ -541,7 +550,7 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
 
     def test_the_default_branch_read_live_is_the_promotion_base(self) -> None:
         """A repository whose default branch is not `main` promotes into that branch instead."""
-        compares = {f"{CLEANUP_HEAD}...trunk": "identical", f"{DEVELOP_PARENT}...develop": "ahead"}
+        compares = {**self.LANDED, f"{CLEANUP_HEAD}...trunk": "identical"}
         self.wire(self.promotion(baseRefName="trunk"), default="trunk", compares=compares)
         self.assertEqual(0, self.run_cleanup())
         self.assertTrue(self.deleted())
@@ -555,6 +564,113 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
         self.assertEqual(1, self.run_cleanup())
         self.assertFalse(self.deleted())
         self.assertEqual([], self.rest)
+
+    def wire_history(self, commits: Mapping[str, tuple[str, ...]], **unread: object) -> None:
+        """Answer every commit and comparison read from one commit graph, parents by commit id.
+
+        `main` is at the pull request's merge commit and `develop` at `DEVELOP_PARENT`. A commit
+        the graph leaves out is one the walk must not read. `unread` overrides a commit's answer.
+        """
+
+        def history(oid: str) -> set[str]:
+            seen: set[str] = set()
+            queue = [oid]
+            while queue:
+                at = queue.pop()
+                if at not in seen:
+                    seen.add(at)
+                    queue.extend(commits.get(at, ()))
+            return seen
+
+        tips = {"main": MERGE_COMMIT, "develop": DEVELOP_PARENT}
+        known = {p for parents in commits.values() for p in parents} | set(commits)
+        compares = {
+            f"{oid}...{name}": "ahead" if oid in history(tips.get(name, name)) else "diverged"
+            for name in (*tips, *known)
+            for oid in known
+        }
+        self.fresh()
+        self.rest.clear()
+        self.wire(self.promotion(), compares=compares, commits={**commits, **unread})
+
+    def read(self, oid: str) -> bool:
+        return f"repos/o/r/commits/{oid}" in self.rest
+
+    CUT, MAIN_LATER, PROMOTED, OLD_DEVELOP = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
+
+    def test_a_promotion_that_merged_the_default_branch_in_last_is_deleted(self) -> None:
+        """The default branch moved while the promotion was open, so the head merged it in."""
+        self.wire_history(
+            {
+                MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+                CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
+                self.MAIN_LATER: (self.CUT,),
+                self.PROMOTED: (self.CUT, DEVELOP_PARENT),
+            }
+        )
+        self.assertEqual(0, self.run_cleanup())
+        self.assertTrue(self.deleted())
+
+    def test_a_branch_cut_from_the_default_branch_never_reaches_an_earlier_promotion(self) -> None:
+        """Both cuts sit above an earlier promotion's merge, which an unstopped walk accepts.
+
+        The older cut's chain never meets the merge commit's own first parent. So a stop at that
+        one commit walks on into the earlier promotion as well.
+        """
+        earlier = {
+            self.PROMOTED: (self.OLD_DEVELOP, DEVELOP_PARENT),
+            self.CUT: (self.PROMOTED,),
+            self.MAIN_LATER: (self.CUT,),
+        }
+        for cut in (self.MAIN_LATER, self.CUT):
+            with self.subTest(cut=cut):
+                self.wire_history(
+                    {
+                        **earlier,
+                        MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+                        CLEANUP_HEAD: (cut,),
+                    }
+                )
+                self.assertEqual(1, self.run_cleanup())
+                self.assertFalse(self.deleted())
+                self.assertIn("no merge of develop is on its merged head", self.out.getvalue())
+                self.assertFalse(self.read(cut))
+                self.assertFalse(self.read(self.PROMOTED))
+
+    def test_an_unread_commit_on_the_walk_stops_at_2(self) -> None:
+        commits = {
+            MERGE_COMMIT: (self.MAIN_LATER, CLEANUP_HEAD),
+            CLEANUP_HEAD: (self.PROMOTED, self.MAIN_LATER),
+            self.PROMOTED: (self.CUT, DEVELOP_PARENT),
+        }
+        for oid in (MERGE_COMMIT, self.PROMOTED):
+            for answer in (RuntimeError("unread"), {"message": "Not Found"}, ("not a commit",)):
+                with self.subTest(oid=oid, answer=answer):
+                    self.wire_history(commits, **{oid: answer})
+                    self.assertEqual(2, self.run_cleanup())
+                    self.assertFalse(self.deleted())
+                    self.assertIn("status=UNREAD", self.out.getvalue())
+
+    def test_a_pull_request_naming_no_merge_commit_stops_at_2(self) -> None:
+        self.wire(self.promotion(mergeCommit=None), compares=self.LANDED)
+        self.assertEqual(2, self.run_cleanup())
+        self.assertFalse(self.deleted())
+        self.assertIn("status=UNREAD", self.out.getvalue())
+
+    def test_the_walk_is_bounded(self) -> None:
+        """A merge of develop one commit past the bound is refused, and one at it is accepted."""
+        limit = pr_cleanup_rest.WALK_LIMIT
+        for length, code in ((limit, 0), (limit + 1, 1)):
+            with self.subTest(length=length):
+                chain = [CLEANUP_HEAD, *(f"{n:040x}" for n in range(1, length)), self.CUT]
+                commits: dict[str, tuple[str, ...]] = {
+                    at: (below,) for at, below in itertools.pairwise(chain)
+                }
+                commits[chain[-2]] = (self.CUT, DEVELOP_PARENT)
+                commits[MERGE_COMMIT] = (self.MAIN_LATER, CLEANUP_HEAD)
+                self.wire_history(commits)
+                self.assertEqual(code, self.run_cleanup())
+                self.assertEqual(code == 0, self.deleted())
 
 
 class LocalCleanupCase(CleanupCase):
