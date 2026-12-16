@@ -1145,15 +1145,12 @@ class TestHubReadme(unittest.TestCase):
 
 class TestMissingTocReportedOnce(unittest.TestCase):
     def test_a_readme_without_a_toc_yields_one_finding_across_the_audit(self) -> None:
-        sys.path.insert(0, str(REPO / "spec"))
-        try:
-            import audit_markdown
-        finally:
-            sys.path.remove(str(REPO / "spec"))
+        audit_markdown = load_from("spec", "audit_markdown")
         text = "# T\n\n## Overview\n\n## Usage\n"
         run = types.SimpleNamespace(
             tree={"README.md"},
             docs={"README.md": text},
+            spec={"files": {}},
             workspace_names=[],
             read_text=lambda _path: text,
         )
@@ -1165,6 +1162,50 @@ class TestMissingTocReportedOnce(unittest.TestCase):
         ]
         self.assertEqual([], toc_owned)
         self.assertEqual(1, len(missing), missing)
+
+
+class TestHubOwnedTreesSkipped(unittest.TestCase):
+    """The audit's TOC check passes over each tree the manifest says the hub owns."""
+
+    def audited(self, paths: set[str], files: dict[str, Any]) -> tuple[list[str], set[str]]:
+        """The paths read and the paths reported, each file holding the stale `DOC`."""
+        read: list[str] = []
+
+        def read_text(path: str) -> str:
+            read.append(path)
+            return DOC
+
+        run = types.SimpleNamespace(
+            tree=paths, docs={}, spec={"files": files}, workspace_names=[], read_text=read_text
+        )
+        found = load_from("spec", "audit_markdown").markdown_toc_findings(run, lambda *_a, **_k: [])
+        return read, {message.split(":")[1].strip() for _, message in found}
+
+    def test_a_file_under_a_declared_target_is_neither_read_nor_reported(self) -> None:
+        trees = [
+            {"target": "vendor/one", "include": ["**/*"]},
+            {"target": "vendor/two/", "include": ["**/*"]},
+        ]
+        kept = ["docs/guide.md", "nested/vendor/one/a.md", "vendor/one-extra/a.md", "vendor/one.md"]
+        skipped = ["vendor/one/a.md", "vendor/one/deep/b.md", "vendor/two/a.md"]
+        read, reported = self.audited({*kept, *skipped}, {"trees": trees})
+        self.assertEqual(kept, read)
+        self.assertEqual(set(kept), reported)
+
+    def test_a_file_a_narrower_include_leaves_out_is_still_read(self) -> None:
+        trees = [{"target": "vendor/one", "include": ["SKILL.md"]}]
+        read, reported = self.audited(
+            {"vendor/one/SKILL.md", "vendor/one/notes.md"}, {"trees": trees}
+        )
+        self.assertEqual(["vendor/one/notes.md"], read)
+        self.assertEqual({"vendor/one/notes.md"}, reported)
+
+    def test_the_hub_manifest_skips_the_carried_skills(self) -> None:
+        files = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        kept = [".github/skills-extra/a.md", "docs/guide.md", "vendor/docs/a.md"]
+        read, reported = self.audited({*kept, ".github/skills/x/SKILL.md"}, files)
+        self.assertEqual(kept, read)
+        self.assertEqual(set(kept), reported)
 
 
 if __name__ == "__main__":

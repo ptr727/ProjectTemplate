@@ -60,15 +60,21 @@ def root_workspaces(run, gh):
 
 
 def markdown_toc_findings(run, gh):
-    """Each Markdown file with a Table of Contents heading keeps its list current and its omit markers placed."""
+    """Each Markdown file with a Table of Contents heading keeps its list current and its omit markers placed.
+
+    A file under a `trees[]` target in `spec/files.json` is not read, since the hub owns its content.
+    """
     if run.tree is None:
         return []
     core = toc_core()
     levels = core.DEFAULT_LEVELS
     for name in root_workspaces(run, gh)[:1]:
         levels = core.levels_from_workspace(run.read_text(name))
+    trees = run.spec["files"].get("trees", [])
     findings = []
     for path in sorted(p for p in run.tree if p.endswith(".md")):
+        if validate.tree_carrying(trees, path) is not None:
+            continue
         text = run.docs.get(path) or run.read_text(path)
         if text is None:
             findings.append(run.unread("markdown", path, "check its Table of Contents"))
