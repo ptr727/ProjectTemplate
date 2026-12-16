@@ -18,9 +18,10 @@ hub_fetch_run="$PWD/hub_fetch_run.py"
 # An interrupt stops the running tool, removes the list file, and re-raises the signal, per CODESTYLE.md "Interrupts in Shell".
 # This is POSIX sh, so the trap removes the file itself, since dash runs no EXIT trap when the re-raised signal ends it.
 staged=""
-child=""
+reaped=""
 interrupted() {
-    if [ -n "$child" ]; then
+    child=${!:-}
+    if [ "$child" != "$reaped" ]; then
         kill "$child" 2>/dev/null || :
         # The bound is 15 seconds, past hub_fetch_run.py's own 10-second STOP_TIMEOUT, so its stop and cleanup finish first.
         polls=0
@@ -51,10 +52,9 @@ trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 # In the background that tool would ignore SIGINT, and the trap's SIGTERM would reach it only through a launcher that forwards it.
 run_child() {
     "$@" &
-    child=$!
     status=0
-    wait "$child" || status=$?
-    child=""
+    wait "$!" || status=$?
+    reaped=$!
     return "$status"
 }
 

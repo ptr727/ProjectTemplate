@@ -21,6 +21,7 @@ Run as `python3 tests/test_pre_commit_hook.py`, or under `python3 -m unittest di
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ COMMENT = "# The value is read once, since the second read can disagree.\n"
 WAIT_SECONDS = 120
 BOUND_SECONDS = 30
 PROMPT_SECONDS = 5
+POSIX_SHELLS = [["sh"], *([["dash"]] if shutil.which("dash") else []), ["bash", "--posix"]]
 IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
 
 
@@ -483,6 +485,74 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         finally:
             end_group(hook)
         return hook.returncode, stderr
+
+    def run_edited_hook(self, shell: list[str], old: str, new: str) -> tuple[int, str]:
+        """Run the hook with one line of its copy edited, and return its status and stderr.
+
+        The hook reaps the child its trap stops, so its process group is empty once it ends.
+        Its stderr goes to a file, since a child left running would hold a pipe open.
+        """
+        text = self.hook.read_text(encoding="utf-8")
+        self.assertEqual(1, text.count(old), f"{self.hook} holds {old!r} other than once")
+        (self.root / ".husky" / "pre-commit").write_text(text.replace(old, new), encoding="utf-8")
+        log = self.outside / "stderr"
+        with log.open("w", encoding="utf-8") as stderr:
+            hook = subprocess.Popen(
+                [*shell, ".husky/pre-commit"],
+                cwd=str(self.root),
+                env=self.env,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+            )
+        try:
+            hook.wait(timeout=WAIT_SECONDS)
+            with self.assertRaises(ProcessLookupError, msg="a child outlived the hook"):
+                os.killpg(hook.pid, 0)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(hook.pid, signal.SIGKILL)
+            hook.wait(timeout=WAIT_SECONDS)
+        return hook.returncode, log.read_text(encoding="utf-8")
+
+    def test_a_signal_before_the_command_after_the_start_stops_the_child(self) -> None:
+        """The hook signals itself between `&` and its next command, once the child runs."""
+        start = '    "$@" &\n'
+        ready = self.outside / "step-started"
+        self.block_last_step(ready)
+        for shell in POSIX_SHELLS:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                with self.subTest(shell=shell, signal=sig.name):
+                    ready.unlink(missing_ok=True)
+                    status, stderr = self.run_edited_hook(
+                        shell,
+                        start,
+                        f'{start}    while [ ! -e "{ready}" ]; do sleep 0.05; done\n'
+                        f'    kill -s {sig.name[3:]} "$$"\n',
+                    )
+                    self.assertEqual(-sig, status, stderr)
+                    self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
+                    self.assertEqual([], list(self.tmp.iterdir()))
+
+    def test_a_signal_after_the_wait_sends_the_reaped_child_nothing(self) -> None:
+        """The system may have reused that process ID, so the trap's one `kill` is the re-raise."""
+        reaped = "    reaped=$!\n"
+        sent = self.outside / "sent"
+        for shell in POSIX_SHELLS:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                with self.subTest(shell=shell, signal=sig.name):
+                    name = sig.name[3:]
+                    sent.unlink(missing_ok=True)
+                    status, stderr = self.run_edited_hook(
+                        shell,
+                        reaped,
+                        f'{reaped}    kill() {{ echo "$*" >>"{sent}"; command kill "$@"; }}\n'
+                        f'    command kill -s {name} "$$"\n',
+                    )
+                    self.assertEqual(-sig, status, stderr)
+                    self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
+                    self.assertRegex(sent.read_text(encoding="utf-8"), rf"\A-s {name} \d+\n\Z")
+                    self.assertEqual([], list(self.tmp.iterdir()))
 
     def test_sigint_removes_the_list_file_and_dies_by_the_signal(self) -> None:
         status, stderr = self.interrupt(signal.SIGINT)
