@@ -133,7 +133,7 @@ rather than guessing from the repo's contents.
   version floor. The maintainer edits it for functional changes only, in the PR that introduces
   the work, never on a fixed cadence or mechanically after a release. The hub's `spec/audit.py`
   check `version.floor-agent` reports each floor move made in a commit carrying an agent
-  `Co-authored-by` trailer. A registry `driftNote` naming that check clears a move once the
+  `Co-authored-by` trailer or "Generated with" line. A registry `driftNote` naming that check clears a move once the
   maintainer confirms it, by naming its commit SHA as a code span. The change moving the floor
   also adds the `HISTORY.md` entry naming the new `major.minor` line, so no version ships
   undocumented. That holds for a PR and for an operational repo's direct commit alike. NBGV appends the git height automatically
