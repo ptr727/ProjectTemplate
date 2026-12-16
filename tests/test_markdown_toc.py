@@ -1189,7 +1189,7 @@ class TestHubOwnedTreesSkipped(unittest.TestCase):
         self.assertEqual(kept, read)
         self.assertEqual(set(kept), reported)
 
-    def test_the_hub_manifest_skips_the_carried_skills_alone(self) -> None:
+    def test_the_hub_manifest_skips_the_carried_skills(self) -> None:
         files = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
         kept = [".github/skills-extra/a.md", "docs/guide.md", "vendor/docs/a.md"]
         read, reported = self.audited({*kept, ".github/skills/x/SKILL.md"}, files)
