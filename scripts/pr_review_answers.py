@@ -29,6 +29,7 @@ from pr_review_checks import (
     check_nodes,
     hosted_reviews_running,
 )
+from pr_review_findings import STATUS as FINDINGS_HELD
 from pr_review_hold import HOSTED_GRACE, grace_open, stamp
 from pr_review_promotion import coverage
 from pr_review_rounds import (
@@ -55,7 +56,7 @@ from pr_review_title import title_hold, title_status
 
 FINDING_ACK = "<!-- fleet-finding-ack: key={} outcome={} -->"
 ACK_LINE = re.compile(r"^<!-- fleet-finding-ack: key=([0-9a-f]{12}) outcome=([a-z]+) -->$")
-OUTCOMES = ("fixed", "declined", "filed", "listed", "dropped")
+OUTCOMES = ("fixed", "declined", "filed", "listed")
 NO_THREAD, NOTED, VERDICT = "FINDINGS WITH NO THREAD", "REVIEWER OUTPUT NOTED", "verdict"
 DRIFT = "login drift"
 # An in-place Qodo edit can rewrite a link or a commit hash, so a Qodo key omits both.
@@ -410,7 +411,7 @@ NEXT = {
             *("REVIEW_PENDING", "UNTHREADED_FINDINGS", "OUTPUT_NOTED", "MERGE_NOT_CLEAN"),
             *("VERDICT_NAMES_UNCOUNTED_FINDINGS", "AWAITING_LOCAL_PASS", "PENDING"),
             *("CHECKS_PENDING", "CHECKS_NOT_MERGEABLE", "CHECKS_MISSING", "BAD_CHECKOUT"),
-            *("COPILOT_ERROR_TRANSIENT", "CHECKS_BEFORE_REVIEW", TITLE_HELD),
+            *("COPILOT_ERROR_TRANSIENT", "CHECKS_BEFORE_REVIEW", TITLE_HELD, FINDINGS_HELD),
         ),
         "redrive",
     ),

@@ -81,12 +81,13 @@ workflow runs as a matrix over both branches with branch names `codegen-main` an
 `codegen-develop`. Each branch absorbs its own bot PRs independently, so neither falls behind.
 The forward-only rule still holds: nothing is back-merged from `main` to `develop`, and both branches
 receive their updates directly. The merge-bot (`.github/workflows/merge-bot-pull-request.yml`)
-dispatches `--squash` or `--merge` from each PR's base ref via a `case` statement so the form
+dispatches `--squash` or `--merge` from each PR's base ref so the form
 matches the ruleset on either base. Dependabot **security** PRs (CVE-driven) always open against
-the repo default branch (`main`) regardless of `target-branch`, and the same `case` statement
+the repo default branch (`main`) regardless of `target-branch`, and the same mapping
 covers them. The merge-bot auto-merges **every** Dependabot tier including semver-major (no
-ecosystem or update-type guard). The required CI checks are the gate, not the bump magnitude, so a
-major that breaks the build fails its checks and never merges.
+ecosystem or update-type guard). The gate is the base's required checks, or every check on the head
+where the base requires none, never the bump magnitude. So a major that breaks the build fails its
+checks and never merges.
 
 **Why parallel dual-target rather than develop-only with eventual flow-through:**
 Push-distribution channels consume `main` directly.
@@ -106,7 +107,13 @@ maintainer's commits stay in the PR but won't auto-merge with the bot's content.
 requires status checks, re-enable auto-merge manually when ready, in the GitHub UI or with
 `gh pr merge --auto "<method>" "<PR>" --repo "<owner>/<repo>"`. The `<method>` is `--squash` into
 `develop` and `--merge` into `main`. Where the base requires none, that command merges at once with
-checks still pending. So merge by hand there once every check on the head is green.
+checks still pending. So recover there as the next paragraph states.
+
+**A failed wait on a base requiring no status checks is recovered by hand.** A moved head, a failed
+check, or the time limit fails the merge-bot's job there, and the merge-bot never repeats the wait
+by itself. Merge by hand once every check on the head but the merge-bot's own is green. Where the
+head has not moved, re-running the failed job also works. It repeats the wait and reads the newest
+check results.
 
 **A disable GitHub makes is re-armed once, then fails visibly.** GitHub can disable an armed
 auto-merge with every check green. It does so for a merge that would write workflow content the

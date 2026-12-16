@@ -41,7 +41,7 @@ on:
       CODEGEN_APP_PRIVATE_KEY:
         required: true
 
-# One mapping from base to merge method for every job that arms auto-merge, empty for a base no ruleset here covers.
+# One mapping from base to merge method for every job that merges or arms auto-merge, empty for a base no ruleset here covers.
 env:
   MERGE_METHOD: ${{ github.event.pull_request.base.ref == 'develop' && '--squash' || github.event.pull_request.base.ref == 'main' && '--merge' || '' }}
   # One read helper for every job that reads the API, loaded with eval and ending its failure message with READ_API_CONSEQUENCE.
@@ -96,7 +96,7 @@ jobs:
           client-id: ${{ secrets.CODEGEN_APP_CLIENT_ID }}
           private-key: ${{ secrets.CODEGEN_APP_PRIVATE_KEY }}
 
-      # Merge every tier, semver-major included: the required checks are the gate, not the bump magnitude.
+      # Merge every tier, semver-major included: the checks D8.1 names are the gate, not the bump magnitude.
       # The merge-app job aliases this step's script and env, so both jobs run one step.
       - name: Merge pull request step
         run: &merge-run |
@@ -467,7 +467,7 @@ jobs:
   delete-merged-bot-branch:
     name: Delete merged bot branch job
     runs-on: ubuntu-latest
-    # Fires on the closed event of a merged in-repo bot pull request, since --auto merges later on GitHub's side.
+    # Fires on the closed event of a merged in-repo bot pull request, since an armed merge lands later on GitHub's side.
     if: >-
       inputs.delete-branch &&
       github.event.action == 'closed' &&

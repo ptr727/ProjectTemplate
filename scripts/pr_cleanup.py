@@ -17,7 +17,8 @@ request number, never a branch name. It refuses unless all of these hold:
 
 - The pull request is merged into `develop` from a head in `--repo` itself. A conflicted
   promotion's branch cut from the default branch may merge into it instead. GitHub must then read
-  the merged head in that branch's history and the head's second parent in `develop`'s.
+  the merged head in that branch's history. The head's first-parent chain must hold a merge of
+  `develop`, then reach that branch as it stood before the merge, never `develop`'s history.
 - The head is not `develop`, `main`, or the default branch.
 - The owner and repository pass `handoff.py`'s write-scope check.
 - No ruleset or protection covers the branch.
@@ -268,7 +269,7 @@ def cleanup_check(owner: str, repo: str, num: int) -> CleanupPlan:
         raise CleanupRefused(
             "REFUSED", f"nothing was deleted from {target} #{num}: {', and '.join(refusals)}"
         )
-    why = promotion_refusal(owner, repo, head, pr["defaultBranch"]) if promotion else None
+    why = promotion_refusal(owner, repo, pr) if promotion else None
     if why is not None:
         raise CleanupRefused(
             "REFUSED",

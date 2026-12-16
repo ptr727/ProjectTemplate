@@ -12,6 +12,7 @@
     { "name": "documentation", "color": "0075ca", "description": "Improvements or additions to documentation" },
     { "name": "duplicate", "color": "cfd3d7", "description": "This issue or pull request already exists" },
     { "name": "enhancement", "color": "a2eeef", "description": "New feature or request" },
+    { "name": "findings-ledger", "color": "c5def5", "description": "The standing ledger of review findings that break nothing, per pr-review-conduct outcome 4" },
     { "name": "gate", "color": "5319e7", "description": "A rule with no mechanical check, or a check that misses a shape" },
     { "name": "github_actions", "color": "000000", "description": "Pull requests that update GitHub Actions code" },
     { "name": "handoff", "color": "61320f", "description": "A link in the session handoff chain, one open issue per track" },
