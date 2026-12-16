@@ -55,8 +55,8 @@ class FloorCase(unittest.TestCase):
                 self.assertIsNone(audit_floor.floor(text))
 
 
-class TrailerCase(unittest.TestCase):
-    """Which commit messages carry an agent's Co-authored-by trailer."""
+class AttributionCase(unittest.TestCase):
+    """Which commit messages carry an agent's attribution line."""
 
     def test_agent_trailers_match_in_any_case(self) -> None:
         for line in (
@@ -71,9 +71,35 @@ class TrailerCase(unittest.TestCase):
         self.assertFalse(audit_floor.agent_authored(HUMAN))
         self.assertFalse(audit_floor.agent_authored("Subject\n\nAsked Claude to review it.\n"))
 
+    def test_a_generated_with_line_naming_an_agent_matches(self) -> None:
+        for line in (
+            "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)",
+            "Generated with [Claude Code](https://claude.com/claude-code)",
+            "Generated with GitHub Copilot",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(audit_floor.agent_authored(f"Subject\n\nBody.\n\n{line}"))
+
+    def test_generated_with_inside_a_sentence_does_not_match(self) -> None:
+        for text in (
+            "The table is generated with Claude Code.",
+            "Drop the footer reading Generated with [Claude Code](https://claude.com/claude-code).",
+            "The notes in this release were\ngenerated with Claude Code.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(audit_floor.agent_authored(f"Subject\n\n{text}\n"))
+
+    def test_a_generated_with_line_naming_no_agent_does_not_match(self) -> None:
+        for text in (
+            "\U0001f916 Generated with [Hugo](https://gohugo.io)",
+            "Generated with Hugo.\nClaude reviewed it.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(audit_floor.agent_authored(f"Subject\n\n{text}\n"))
+
 
 class MovesCase(unittest.TestCase):
-    """The agent-trailed commits whose own change moved the floor."""
+    """The agent-attributed commits whose own change moved the floor."""
 
     def moved(self, commits: list[dict[str, Any]], texts: dict[int, str | None]) -> list:
         return audit_floor.moves(commits, lambda s: texts.get(int(s, 16)))

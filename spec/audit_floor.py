@@ -1,8 +1,8 @@
-"""A `version.json` floor move made in a commit carrying an agent `Co-authored-by` trailer.
+"""A `version.json` floor move made in a commit carrying an agent attribution line.
 
 The floor is the `major.minor` the file's `version` opens with, and GOVERNANCE.md "Release Model" makes it the maintainer's to move.
 An agent commits under the maintainer's own identity, so the author never tells the two apart.
-The trailer is the one signal a commit keeps.
+An attribution line, a `Co-authored-by` trailer or a "Generated with" line, is the one signal a commit keeps.
 Each such commit is DRIFT until a driftNote naming (version.floor-agent) acknowledges it by its SHA as a code span.
 A root commit and a merge commit are not read, and a commit creating the file moves no floor, since its parent holds none.
 """
@@ -20,8 +20,10 @@ CHECK_ID = "version.floor-agent"
 PAGE = 100
 FLOOR = re.compile(r"v?(\d+)\.(\d+)")
 AGENTS = ("claude", "anthropic", "copilot", "codex", "openai", "opencode")
-AGENT_TRAILER = re.compile(
-    rf"^co-authored-by:[^\n]*\b(?:{'|'.join(AGENTS)})\b", re.IGNORECASE | re.MULTILINE
+AGENT_LINE = re.compile(
+    r"^(?:co-authored-by:|(?:[^\x00-\x7f]+ ?)?(?-i:Generated with)\b)"
+    rf"[^\n]*\b(?:{'|'.join(AGENTS)})\b",
+    re.IGNORECASE | re.MULTILINE,
 )
 ACK = re.compile(r"`([0-9a-f]{7,40})`")
 
@@ -42,12 +44,15 @@ def floor(text: str | None) -> str | None:
 
 
 def agent_authored(message: str) -> bool:
-    """Whether a commit message carries a `Co-authored-by` trailer naming a coding agent."""
-    return AGENT_TRAILER.search(message) is not None
+    """Whether a commit message carries a `Co-authored-by` trailer or a "Generated with" line naming a coding agent.
+
+    A "Generated with" line opens its own line, capitalized, with at most an emoji before it.
+    """
+    return AGENT_LINE.search(message) is not None
 
 
 def moves(commits: Iterable[dict[str, Any]], read: Reader) -> list[Move]:
-    """`(sha, date, before, after)` for each single-parent commit in `commits` whose agent trailer rides on a floor move.
+    """`(sha, date, before, after)` for each single-parent commit in `commits` whose agent attribution line rides on a floor move.
 
     `commits` is the commits API's listing, and `read(sha)` answers version.json's text at a commit, or None where it is absent.
     """
@@ -72,7 +77,7 @@ def findings(moved: list[Move], ground: str, acks: set[str]) -> list[Finding]:
             continue
         text = (
             f"version-floor: {PATH} on {ground} moved its floor {before} -> {after} in {sha[:7]} ({date}), "
-            "a commit carrying an agent Co-authored-by trailer, and the floor is the maintainer's to move. "
+            "a commit carrying an agent attribution line, and the floor is the maintainer's to move. "
             f"Once he confirms it, acknowledge `{sha[:7]}` in a driftNote naming ({CHECK_ID})"
         )
         out.append(("DRIFT", text))
