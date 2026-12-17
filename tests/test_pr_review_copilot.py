@@ -900,6 +900,31 @@ class TestUnplaced(unittest.TestCase):
         self.assertIn("The loop may not end.", part.text)
         self.assertNotIn("What changed", part.text)
 
+    def test_a_list_of_skipped_generated_files_is_placed_and_any_other_reason_is_held(self) -> None:
+        def skipped(*reasons: str, after: str = "") -> str:
+            entries = "\n".join(
+                f"<li><strong><code>web/lock-{n}.json</code></strong>: {reason}</li>"
+                for n, reason in enumerate(reasons)
+            )
+            files = "1 file" if len(reasons) == 1 else f"{len(reasons)} files"
+            return (
+                f"<details>\n<summary><strong>{files} not reviewed</strong></summary>\n\n"
+                f"<ul>\n{entries}\n</ul>\n{after}</details>\n\n{what_changed()}"
+            )
+
+        for text, held in (
+            (skipped("Generated file"), False),
+            (skipped("Generated file", "Generated file"), False),
+            (skipped("File too large"), True),
+            (skipped("Generated file", "File too large"), True),
+            (skipped("Generated file", after="\nThe loop may not end.\n"), True),
+            (skipped(), True),
+        ):
+            with self.subTest(text=text[:400]):
+                found = adapter.read(body(sections=text))
+                self.assertEqual(held, bool(found.unplaced))
+                self.assertEqual(("a.py", "docs/b.md"), found.table)
+
     def test_a_label_inside_a_list_item_is_a_note_and_not_a_part(self) -> None:
         nested = "**Changes:**\n\n- Test updates:\n\n  - Cover the empty case.\n"
         found = adapter.read(body(sections=nested))

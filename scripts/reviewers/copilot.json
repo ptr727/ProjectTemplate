@@ -48,6 +48,8 @@
     ]
   },
   "closed_badges": [],
+  "skipped_files": ["\\d+ files? not reviewed"],
+  "skipped_entries": [".+: generated file"],
   "labels": [
     "changes:",
     "review findings:",
