@@ -88,6 +88,7 @@ EXCERPT_LINES = 12
 EXCERPT_WIDTH = 160
 
 PARSER = MarkdownIt("commonmark").enable("table")
+BREAK = re.compile(r"\r\n?|\n")
 
 
 class Section(NamedTuple):
