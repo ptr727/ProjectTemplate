@@ -1,21 +1,22 @@
 """A pull request's body read for the review findings it names and no issue records.
 
 This is a library module and has no command line, and it makes no call of its own. It reads the
-`body` the gate's full read fetched. `pr_review.py` prints `report`'s line beside the verdict
-`status` and `wait` return, so `merge`, which reads the gate through `wait`, refuses it too.
+`body` the gate's full read fetched. `pr_review_promotion.verdict` prints `report`'s line and adds
+its hold to the exit `status` and `wait` return. So `merge`, which reads the gate through `wait`,
+refuses it too.
 
-`pr-review-conduct` outcome 4 records every finding a review leaves unfixed. The record is an
-issue of its own or a line on the findings ledger, and the body links it. A line linking nothing is
-the leak this closes, since nothing reads a body again once its pull request merges.
+`pr-review-conduct` outcome 4 records every finding a review leaves unfixed. The record is an issue
+of its own or a line on the findings ledger, and the body links it. A line linking nothing is the leak this
+closes, since nothing reads a body again once its pull request merges.
 
 A findings heading holds `findings`, or opens with `Out of scope` or `Held for the maintainer`.
 One opening with `Fixed`, `Declined`, `Resolved`, or `Disproven` is not, since those end states
 need no record. Such a subheading inside a section ends that part of it. A section runs to
-the next heading at its level or above. Each entry in it references an issue as `#N`,
-`owner/repo#N`, or an issues URL, other than by the pull request's own number. An entry is a list
-item at the outer list level with what is nested in it, a paragraph, a quote, or a table row. A
-paragraph reading `None` is not one. Code, HTML, and a rule are passed over, as the reviewer
-adapter's CommonMark parser reads them.
+the next heading at its level or above. Each entry in it references an issue other than the pull
+request itself, in the forms `pr_review_references.py` states. An entry is a list item at the
+outer list level with what is nested in it, a paragraph, a quote, or a table row. A paragraph
+reading `None` is not one. An entry is read as the reviewer adapter's CommonMark parser parses it.
+So a reference-style link resolves, and code, HTML, and a rule are passed over.
 
 The check reads on any open head, since a body edit owes no review. An unrecorded entry holds the
 verdict at `50` where it would otherwise read `0`, and a code it already holds keeps its meaning.
@@ -25,7 +26,8 @@ from __future__ import annotations
 
 import re
 
-from pr_review_copilot import PARSER
+from pr_review_copilot import BREAK, PARSER
+from pr_review_references import recorded
 from pr_review_rounds import is_open
 
 HELD = 50
@@ -33,24 +35,15 @@ STATUS = "FINDINGS_UNRECORDED"
 EXEMPT = re.compile(r"\W*(?:fixed|declined|resolved|disproven)\b", re.IGNORECASE)
 HEADING = re.compile(r".*\bfindings\b|\W*(?:out of scope|held for the maintainer)", re.IGNORECASE)
 NONE = re.compile(r"\s*none\.?\s*", re.IGNORECASE)
-REFERENCE = re.compile(
-    r"(?<![\w&#/.-])([\w.-]+/[\w.-]+)?#(\d+)\b|https?://github\.com/[^/\s]+/[^/\s]+/issues/(\d+)"
-)
 ENTRIES = frozenset(("paragraph_open", "blockquote_open"))
-BREAK = re.compile(r"\r\n?|\n")
 EXCERPT = 80
 
 
-def recorded(text: str, own: int | None) -> bool:
-    """Whether `text` references an issue other than the pull request's own number `own`."""
-    for found in REFERENCE.finditer(text):
-        if found[1] or int(found[2] or found[3]) != own:
-            return True
-    return False
+def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
+    """Each entry's first line under a findings heading in `body`, where it references no issue.
 
-
-def unrecorded(body: str, own: int | None = None) -> list[str]:
-    """Each entry's first line under a findings heading in `body`, where it references no issue."""
+    `own` and `repo` name the pull request, so a reference to it is no record.
+    """
     rows = BREAK.split(body)
     tokens = PARSER.parse(body)
     found: list[str] = []
@@ -76,14 +69,15 @@ def unrecorded(body: str, own: int | None = None) -> list[str]:
         if not depth or skip or not entry or not token.map:
             continue
         text = "\n".join(rows[token.map[0] : token.map[1]])
-        if not recorded(text, own) and not NONE.fullmatch(text):
+        if not recorded(tokens, index, repo, own) and not NONE.fullmatch(text):
             found.append(" ".join(rows[token.map[0]].split())[:EXCERPT])
     return found
 
 
 def report(pr: dict, code: int) -> int:
     """Print an open pull request's unrecorded entries after the verdict, and return `code` or 50."""
-    if not is_open(pr) or not (missing := unrecorded(pr.get("body") or "", pr.get("number"))):
+    repo = (pr.get("baseRepository") or {}).get("nameWithOwner") or ""
+    if not is_open(pr) or not (missing := unrecorded(pr.get("body") or "", pr.get("number"), repo)):
         return code
     count = f"{len(missing)} {'entry' if len(missing) == 1 else 'entries'}"
     print(

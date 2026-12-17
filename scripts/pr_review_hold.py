@@ -3,7 +3,7 @@
 This is a library module and has no command line, and nothing here makes a call. It reads a payload
 already fetched. Its importers are `pr_review.py`, `pr_review_answers.py`, and `pr_review_side.py`,
 which asks the reviewers whose asks and checks are read here. Its one printer, `exit_holds`, prints
-the title's and closing set's holds on a `wait` exit no verdict reached.
+the title's, closing set's, and findings holds on a `wait` exit no verdict reached.
 
 A hosted reviewer asked by comment registers its check only after the ask. Until then the rollup
 carries no check of its review, so a head whose other checks have all passed reads ready to

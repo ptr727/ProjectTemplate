@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_answers
 import pr_review_findings as findings
+import pr_review_hold
 import test_pr_review as fixtures
 
 LINKED = "- [ ] `a.py`: wording. Reads ambiguously. Recorded on #4486."
@@ -91,7 +92,107 @@ class TestUnrecorded(unittest.TestCase):
         body = section("Recorded findings", line + " Ledger: #4486.")
         self.assertEqual([], findings.unrecorded(body, 7))
         body = section("Recorded findings", "- `a.py`: style. Fine. ptr727/Other#7.")
-        self.assertEqual([], findings.unrecorded(body, 7))
+        self.assertEqual([], findings.unrecorded(body, 7, "ptr727/ProjectTemplate"))
+
+    def own(self, ref: str, repo: str = "o/r") -> list[str]:
+        """What a findings entry holding only `ref` leaves unrecorded on pull request 7 of `repo`."""
+        body = section("Recorded findings", f"- `a.py`: style. Fine. From {ref}.")
+        return findings.unrecorded(body, 7, repo)
+
+    def test_a_reference_is_own_by_repository_and_number_together(self) -> None:
+        for ref in (
+            "#7",
+            "o/r#7",
+            "O/R#7",
+            "https://github.com/o/r/issues/7",
+            "HTTPS://GitHub.com/O/R/issues/7#x",
+        ):
+            with self.subTest(ref=ref):
+                self.assertEqual(1, len(self.own(ref)))
+        for ref in ("o/other#7", "https://github.com/o/other/issues/7", "o/r#8", "#8"):
+            with self.subTest(ref=ref):
+                self.assertEqual([], self.own(ref))
+
+    def test_a_payload_without_the_repository_compares_the_number_alone(self) -> None:
+        for ref in ("#7", "o/r#7", "o/other#7", "https://github.com/o/other/issues/7"):
+            with self.subTest(ref=ref):
+                self.assertEqual(1, len(self.own(ref, "")))
+        self.assertEqual([], self.own("o/other#8", ""))
+
+    def test_a_path_anchor_is_no_record(self) -> None:
+        for entry in (
+            "- [ ] `docs/a.md#12`: style. x. From #7.",
+            "- [ ] [docs](docs/a.md#12): style. x. From #7.",
+            "- [ ] [docs](https://example.com/page#12): style. x. From #7.",
+        ):
+            with self.subTest(entry=entry):
+                self.assertEqual(
+                    1, len(findings.unrecorded(section("Recorded findings", entry), 7))
+                )
+
+    def test_an_issues_url_needs_a_boundary_after_its_number(self) -> None:
+        url = "https://github.com/o/r/issues/12"
+        for tail in ("abc", "1x", "_"):
+            with self.subTest(tail=tail):
+                self.assertEqual(1, len(self.own(url + tail)))
+        for tail in ("", "#issuecomment-3", "?x=1", "/", ".", ")"):
+            with self.subTest(tail=tail):
+                self.assertEqual([], self.own(url + tail))
+
+    def test_a_reference_in_nested_code_is_no_record(self) -> None:
+        fenced = ["- [ ] `a.py`: style.", "", "  ```text", "  see #12", "  ```"]
+        indented = ["- [ ] `a.py`: style.", "", "      see #12"]
+        for lines in (fenced, indented, ["- [ ] `a.py`: `#12`, <!-- #12 -->"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(1, len(findings.unrecorded(section("Recorded findings", *lines))))
+
+    def test_a_reference_in_its_own_cell_or_block_is_not_joined_to_its_neighbour(self) -> None:
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| wrong output | #12 |"
+        )
+        self.assertEqual([], findings.unrecorded(cells, 7, "o/r"))
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| #7 | 2 callers |"
+        )
+        self.assertEqual(1, len(findings.unrecorded(cells, 7, "o/r")))
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| o/other | #7 |"
+        )
+        self.assertEqual(1, len(findings.unrecorded(cells, 7, "o/r")))
+        nested = section("Recorded findings", "- `a.py`: style.", "", "  #12")
+        self.assertEqual([], findings.unrecorded(nested, 7, "o/r"))
+
+    def test_markup_touching_a_reference_does_not_join_it_to_its_neighbour(self) -> None:
+        for entry in ("- [a.py](src/a.py)#12: style.", "- **a.py**#12: style."):
+            with self.subTest(entry=entry):
+                self.assertEqual([], findings.unrecorded(section("Recorded findings", entry), 7))
+        entry = "- style. From #7**2 callers**"
+        self.assertEqual(1, len(findings.unrecorded(section("Recorded findings", entry), 7)))
+
+    def test_a_reference_style_link_resolves(self) -> None:
+        defined = "[l]: https://github.com/o/r/issues/12#issuecomment-3"
+        for entry in ("- [ ] `a.py`: style. See [the ledger][l].", "- [ ] `a.py`: style. See [l]."):
+            with self.subTest(entry=entry):
+                body = section("Recorded findings", entry, "", defined)
+                self.assertEqual([], findings.unrecorded(body, 7, "o/r"))
+        body = section(
+            "Recorded findings",
+            "- [ ] `a.py`: style. See [the ledger][l].",
+            "",
+            "[l]: docs/a.md#12",
+        )
+        self.assertEqual(1, len(findings.unrecorded(body, 7, "o/r")))
+        body = section(
+            "Recorded findings", "- [ ] `a.py`: style. See `[the ledger][l]`.", "", defined
+        )
+        self.assertEqual(1, len(findings.unrecorded(body, 7, "o/r")))
+        body = section(
+            "Recorded findings",
+            "- [ ] `a.py`: style. See [the ledger][l].",
+            "",
+            defined.replace("12", "7"),
+        )
+        self.assertEqual(1, len(findings.unrecorded(body, 7, "o/r")))
 
     def test_a_number_that_is_not_an_issue_reference_records_nothing(self) -> None:
         for text in ("&#12;", "page#12", "docs/a.md#heading", "issue 12", "#heading"):
@@ -199,6 +300,24 @@ class TestReport(unittest.TestCase):
         body = section("Recorded findings", "- `a.py`: style. Fine. From #7.")
         self.assertEqual(50, self.report({"number": 7, "body": body}, 0)[0])
         self.assertEqual((0, ""), self.report({"number": 8, "body": body}, 0))
+
+    def test_the_payloads_own_repository_is_read(self) -> None:
+        body = section("Recorded findings", "- `a.py`: style. Fine. From o/r#7.")
+        pr = {"number": 7, "body": body, "baseRepository": {"nameWithOwner": "O/R"}}
+        self.assertEqual(50, self.report(pr, 0)[0])
+        pr["baseRepository"] = {"nameWithOwner": "o/fork"}
+        self.assertEqual((0, ""), self.report(pr, 0))
+
+    def test_every_verdict_exit_prints_the_hold(self) -> None:
+        """`exit_holds` serves the `wait` exits no verdict reached, so they carry the line too."""
+        pr = {"number": 7, "body": section("Recorded findings", UNLINKED)}
+        for code, held in ((30, 30), (41, 41), (0, 50)):
+            with self.subTest(code=code):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    got = pr_review_hold.exit_holds(pr, code)
+                self.assertEqual(held, got)
+                self.assertIn(f"status={findings.STATUS} ", out.getvalue())
 
     def test_a_pull_request_no_longer_open_is_not_held(self) -> None:
         for state in ("MERGED", "CLOSED"):
