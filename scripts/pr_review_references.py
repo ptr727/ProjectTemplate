@@ -29,7 +29,7 @@ SPACED = frozenset(("softbreak", "hardbreak", "code_inline", "html_inline", "ima
 
 
 def parsed(tokens: list[Any]) -> tuple[str, list[str]]:
-    """The entry's text, a space standing for each code span or inline HTML, and its link targets."""
+    """The entry's text, a space standing for each code span, inline HTML, and block end, and its targets."""
     text: list[str] = []
     targets: list[str] = []
     for token in tokens:
@@ -37,6 +37,7 @@ def parsed(tokens: list[Any]) -> tuple[str, list[str]]:
             if child.type == "link_open":
                 targets.append(str(child.attrGet("href") or ""))
             text.append(" " if child.type in SPACED else child.content)
+        text.append(" ")
     return "".join(text), targets
 
 

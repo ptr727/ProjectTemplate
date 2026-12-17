@@ -146,6 +146,22 @@ class TestUnrecorded(unittest.TestCase):
             with self.subTest(lines=lines):
                 self.assertEqual(1, len(findings.unrecorded(section("Recorded findings", *lines))))
 
+    def test_a_reference_in_its_own_cell_or_block_is_not_joined_to_its_neighbour(self) -> None:
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| wrong output | #12 |"
+        )
+        self.assertEqual([], findings.unrecorded(cells, 7, "o/r"))
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| #7 | 2 callers |"
+        )
+        self.assertEqual(1, len(findings.unrecorded(cells, 7, "o/r")))
+        cells = section(
+            "Recorded findings", "| Where | What |", "| --- | --- |", "| o/other | #7 |"
+        )
+        self.assertEqual(1, len(findings.unrecorded(cells, 7, "o/r")))
+        nested = section("Recorded findings", "- `a.py`: style.", "", "  #12")
+        self.assertEqual([], findings.unrecorded(nested, 7, "o/r"))
+
     def test_a_reference_style_link_resolves(self) -> None:
         defined = "[l]: https://github.com/o/r/issues/12#issuecomment-3"
         for entry in ("- [ ] `a.py`: style. See [the ledger][l].", "- [ ] `a.py`: style. See [l]."):
