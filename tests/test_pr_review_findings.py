@@ -162,6 +162,13 @@ class TestUnrecorded(unittest.TestCase):
         nested = section("Recorded findings", "- `a.py`: style.", "", "  #12")
         self.assertEqual([], findings.unrecorded(nested, 7, "o/r"))
 
+    def test_markup_touching_a_reference_does_not_join_it_to_its_neighbour(self) -> None:
+        for entry in ("- [a.py](src/a.py)#12: style.", "- **a.py**#12: style."):
+            with self.subTest(entry=entry):
+                self.assertEqual([], findings.unrecorded(section("Recorded findings", entry), 7))
+        entry = "- style. From #7**2 callers**"
+        self.assertEqual(1, len(findings.unrecorded(section("Recorded findings", entry), 7)))
+
     def test_a_reference_style_link_resolves(self) -> None:
         defined = "[l]: https://github.com/o/r/issues/12#issuecomment-3"
         for entry in ("- [ ] `a.py`: style. See [the ledger][l].", "- [ ] `a.py`: style. See [l]."):

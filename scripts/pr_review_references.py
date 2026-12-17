@@ -25,18 +25,18 @@ from typing import Any
 OWNER = r"[A-Za-z0-9-]+"
 SHORT = re.compile(rf"(?<![\w&#/.-])({OWNER}/[\w.-]+)?#(\d+)\b")
 URL = re.compile(rf"https?://github\.com/({OWNER}/[\w.-]+)/issues/(\d+)(?!\w)", re.IGNORECASE)
-SPACED = frozenset(("softbreak", "hardbreak", "code_inline", "html_inline", "image"))
+WORDS = frozenset(("text", "text_special"))
 
 
 def parsed(tokens: list[Any]) -> tuple[str, list[str]]:
-    """The entry's text, a space standing for each code span, inline HTML, and block end, and its targets."""
+    """The entry's text, spacing in place of markup, code spans, and block ends, and its link targets."""
     text: list[str] = []
     targets: list[str] = []
     for token in tokens:
         for child in token.children or () if token.type == "inline" else ():
             if child.type == "link_open":
                 targets.append(str(child.attrGet("href") or ""))
-            text.append(" " if child.type in SPACED else child.content)
+            text.append(child.content if child.type in WORDS else " ")
         text.append(" ")
     return "".join(text), targets
 
