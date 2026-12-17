@@ -56,7 +56,6 @@ KEYS = {
     "sections": dict,
     "closed_badges": list,
     "skipped_files": list,
-    "skipped_entries": list,
     "labels": list,
     "finding_lists": list,
     "effort": str,
@@ -71,7 +70,6 @@ FLEET_REVIEW = re.compile(
 )
 TAG = re.compile(r"<(/?)(details|summary)(?=[\s/>])[^>]*>", re.IGNORECASE)
 ANY_TAG = re.compile(r"<[^<>]*>")
-LIST_TAG = re.compile(r"</?(?:ul|li)>", re.IGNORECASE)
 # A severity badge is a `picture` whose only text is its `img` alt, kept so a printed finding says it.
 BADGE = re.compile(
     r"<picture\b(?:(?!</?picture\b).)*?\salt=(?:\"([^\"]*)\"|'([^']*)')(?:(?!</?picture\b).)*?"
@@ -195,7 +193,6 @@ def compiled(vocabulary: dict) -> dict:
         "sections": {k: each(v) for k, v in vocabulary["sections"].items()},
         "closed_badges": each(vocabulary["closed_badges"]),
         "skipped_files": each(vocabulary["skipped_files"]),
-        "skipped_entries": each(vocabulary["skipped_entries"]),
         "labels": each([re.escape(x) for x in vocabulary["labels"]]),
         "finding_lists": each([re.escape(x) for x in vocabulary["finding_lists"]]),
         "comment_heading": re.compile(vocabulary["comment_heading"] or r"(?!)", re.IGNORECASE),
@@ -235,18 +232,14 @@ def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
 
 
-def skips_vetted(vocab: dict, name: str, content: str) -> bool:
-    """Whether a section lists only files the reviewer skipped for a vetted reason.
+def skips_vetted(vocab: dict, block: str) -> bool:
+    """Whether a section, as raw source, lists only files the reviewer skipped for a vetted reason.
 
-    Every piece of its text has to be such an entry. A file skipped for another reason, or a
-    sentence beside the list, leaves the section unplaced.
+    The spelling covers the whole section, and the count it states has to be the entries it lists.
+    So a file skipped for another reason, or any other text, leaves the section unplaced.
     """
-    entries = [e for part in LIST_TAG.split(content) if (e := label(part))]
-    return (
-        matched(vocab["skipped_files"], name) is not None
-        and bool(entries)
-        and all(matched(vocab["skipped_entries"], e) for e in entries)
-    )
+    match = matched(vocab["skipped_files"], block.strip())
+    return match is not None and stated(match) == len(re.findall(r"<li>", block, re.IGNORECASE))
 
 
 def unquoted(lines: list[str]) -> str:
@@ -485,7 +478,7 @@ def _read(
         summary = node.summary or ""
         name = label(summary)
         kind, match = spelled(vocab, name) or ("", None)
-        if match is None and skips_vetted(vocab, name, "\n".join(lines[node.body : end])):
+        if match is None and skips_vetted(vocab, "\n".join(lines[node.start : end + 1])):
             claimed.append((node.start, end + 1))
             continue
         if match is None:
