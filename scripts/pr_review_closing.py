@@ -33,7 +33,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
-from pr_review_copilot import PARSER
+from pr_review_copilot import BREAK, PARSER
 from pr_review_payload import default_branch
 from pr_review_rounds import commit_oid, is_open
 
@@ -45,7 +45,6 @@ MISSING, UNREAD = "CLOSING_KEYWORDS_MISSING", "CLOSING_SET_UNREAD"
 LINE = re.compile(r"[ \t]*(closes|reopens) on promotion:(.*)", re.IGNORECASE)
 LEAD = re.compile(r"(?:[ \t,]*(?:and[ \t]+)?#\d+\b)+", re.IGNORECASE)
 CODE = frozenset(("fence", "code_block", "html_block"))
-BREAK = re.compile(r"\r\n?|\n")
 
 Q_RANGE = """
 query($o:String!,$r:String!,$n:Int!,$after:String){

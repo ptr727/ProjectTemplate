@@ -4,13 +4,12 @@ This is a library module and has no command line. Merge Gate item 2 counts a Dep
 request as covered where it changed only manifests and lockfiles and merged into `develop` green.
 `pr_review_rounds.coverage` reads one pull request's own rounds, so nothing there can see such a
 bump. This module reads the promotion's commits back to the pull requests that landed them. Each
-path that only such bumps changed is then taken out of what a round's file table has to meet.
-A head file table can name only some changed files. An attested pass over the promotion then
-reads `local`, where each file left out was read on the develop pull request last changing it.
+path only such bumps changed is then taken out of what a round's file table has to meet. Where
+that table names some changed files, an attested pass reads `local` if the rest were read.
 
 It is also where the gate reaches `pr_review_closing.py`, which holds a promotion whose body leaves
-out an issue its range's `Closes on promotion:` lines name. `attach` reads that set beside the bumps,
-and `verdict` adds its hold to the exit `status` and `wait` return.
+out an issue its range's `Closes on promotion:` lines name. `attach` reads that set beside the bumps.
+`verdict` adds that hold, and the body's findings hold, to the exit `status` and `wait` return.
 
 The manifests are what the fleet's Dependabot ecosystems name as a manifest or a lockfile. A
 workflow or a Dockerfile is also bumped, and is left out on purpose, since either runs as written.
@@ -24,6 +23,7 @@ from typing import NamedTuple
 
 import pr_review_closing as closing
 import pr_review_copilot as adapter
+import pr_review_findings as findings
 import pr_review_rounds as rounds
 from pr_review_checks import head_commit
 from pr_review_closing import DEVELOP, landing, promotes, walk
@@ -210,8 +210,8 @@ def develop_reads(
 
 
 def verdict(pr: dict, code: int) -> int:
-    """The exit `status` and `wait` return: `code`, with a promotion's closing-set hold beside it."""
-    return closing.report(pr, code)
+    """The exit `status` and `wait` return: `code`, with the closing-set and findings holds beside it."""
+    return findings.report(pr, closing.report(pr, code))
 
 
 def coverage(pr: dict) -> tuple[str, str]:

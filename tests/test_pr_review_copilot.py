@@ -900,6 +900,36 @@ class TestUnplaced(unittest.TestCase):
         self.assertIn("The loop may not end.", part.text)
         self.assertNotIn("What changed", part.text)
 
+    def test_a_list_of_skipped_generated_files_is_placed_and_any_other_reason_is_held(self) -> None:
+        def entry(reason: str = "Generated file") -> str:
+            return f"<li><strong><code>web/lock.json</code></strong>: {reason}</li>"
+
+        def skipped(files: str, content: str, opens: str = "\n\n", closes: str = "\n") -> str:
+            summary = f"<summary><strong>{files} not reviewed</strong></summary>"
+            return f"<details>\n{summary}{opens}{content}{closes}</details>"
+
+        one, large = entry(), entry("File too large")
+        for text, held in (
+            (skipped("1 file", f"<ul>\n{one}\n</ul>"), False),
+            (skipped("2 files", f"<ul>\n{one}\n{one}\n</ul>"), False),
+            (skipped("1 file", f"<ul>\n{large}\n</ul>"), True),
+            (skipped("2 files", f"<ul>\n{one}\n{large}\n</ul>"), True),
+            (skipped("3 files", f"<ul>\n{one}\n</ul>"), True),
+            (skipped("1 file", f"<ul>\n{one}\n</ul>\n\nThe loop may not end."), True),
+            (skipped("1 file", f"<ul>\n{one}\n</ul>", opens=f"<ul>{large}</ul>\n"), True),
+            (skipped("1 file", f"<ul>\n{one}\n</ul>", closes=f"\n<ul>{large}</ul>"), True),
+            (
+                skipped("1 file", f"<ul>\n{entry('File too large. Type: Generated file')}\n</ul>"),
+                True,
+            ),
+            (skipped("2 files", "- `a.py`: File too large\n- `b.json`: Generated file"), True),
+            (skipped("1 file", ""), True),
+        ):
+            with self.subTest(text=text):
+                found = adapter.read(body(sections=f"{text}\n\n{what_changed()}"))
+                self.assertEqual(held, bool(found.unplaced))
+                self.assertEqual(("a.py", "docs/b.md"), found.table)
+
     def test_a_label_inside_a_list_item_is_a_note_and_not_a_part(self) -> None:
         nested = "**Changes:**\n\n- Test updates:\n\n  - Cover the empty case.\n"
         found = adapter.read(body(sections=nested))

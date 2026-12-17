@@ -260,7 +260,6 @@ from pathlib import Path
 
 import gh_graphql as shared
 import interrupt
-import pr_review_findings as findings
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
 import pr_review_side as side
@@ -407,7 +406,7 @@ mutation($pr:ID!,$bot:ID!){
 # The rollup rides this query and hangs off the last commit, which a case holds equal to `headRefOid`.
 HELD_FIELDS = """
     headRefOid baseRefName state mergeable mergeStateStatus mergedAt closedAt headRefName mergeCommit{ oid }
-    baseRepository{ defaultBranchRef{ name } } headRepository{ nameWithOwner } title author{login}
+    baseRepository{ nameWithOwner defaultBranchRef{ name } } headRepository{ nameWithOwner } title author{login}
     reviews(last:100){ nodes{ id author{login} state commit{oid} submittedAt body } pageInfo{ hasPreviousPage } }
     comments(last:100){ nodes{ author{login} authorAssociation createdAt body isMinimized updatedAt } pageInfo{ hasPreviousPage } }
     reviewRequests(first:10){ nodes{ requestedReviewer{ __typename ... on Bot{login} ... on User{login} } } }
@@ -1528,7 +1527,7 @@ def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = N
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
-    return report_moved(pr, findings.report(pr, promotion.verdict(pr, report_verdict(pr))))
+    return report_moved(pr, promotion.verdict(pr, report_verdict(pr)))
 
 
 def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = True) -> int:
@@ -1750,7 +1749,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     covered = held and local_cover(final)
     halted = None if a.ignore_quota_signal else stopping_refusal(final)
     if covered or (not halted and head_review_done(final, a.min_rounds)):
-        verdict = findings.report(final, promotion.verdict(final, report_verdict(final)))
+        verdict = promotion.verdict(final, report_verdict(final))
         if verdict == 50 and checks_settling(checks, now, a.check_grace, a.check_stall):
             print(
                 "note: a check on this head has not concluded, and this wait returns 50 at once "
