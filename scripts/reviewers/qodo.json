@@ -17,6 +17,8 @@
     "vetted": []
   },
   "closed_badges": ["<code>[^<]*(?:\u2713 Resolved|\u2717 Dismissed)[^<]*</code>"],
+  "skipped_files": [],
+  "skipped_entry": "",
   "labels": [],
   "finding_lists": [],
   "effort": "",
