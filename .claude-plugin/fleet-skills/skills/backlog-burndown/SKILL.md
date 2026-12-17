@@ -242,11 +242,20 @@ keywords. So ranking it again dispatches a second fix for finished work. Read th
 reported, as it stops the assembly.
 The round's report names each such issue as awaiting promotion.
 
-The repository's `findings-ledger` issue, which `pr-review-conduct` outcome 4 defines, is not
-ranked. Each ranking reads its open lines. A group whose predicted file
-set holds a path an open line names carries that line in its brief. Three or more open lines on
-one file may form a group of their own, claimed on the ledger issue. The round's report gives the
-count of open lines beside the backlog count.
+The repository's findings ledger, which `pr-review-conduct` outcome 4 defines, is not
+ranked. Each ranking reads its open lines. The first command below lists every open ledger, and
+the second runs once for each number it prints:
+
+```sh
+gh issue list --repo "<owner>/<repo>" --label findings-ledger --state open --limit 100 --json number --jq '.[].number'
+gh issue view "<number>" --repo "<owner>/<repo>" --json comments --jq '.comments[] | select((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not) and (.body | startswith("- [ ]"))) | "\(.url) \(.body)"'
+```
+
+A list that exits `0` and prints nothing is zero lines. A read that fails stops the ranking and is
+reported. A group whose predicted file set holds a path an open line names carries that line and
+its comment URL in its brief. Three or more open lines on one file may form a group of their own,
+claimed on the lowest-numbered open ledger. The round's report gives the count of open lines
+beside the backlog count.
 
 ## Grouping and File Claims
 
@@ -485,7 +494,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   restating that route in its own words replaces the outcome for every finding it covers. Quote
   outcome 4 whole: its opening lines, every bullet, and the paragraph after them. Take them from the copy this run reads its skills from, per the bullet on
   develop's copy below. The brief also carries each open ledger line the ranking found in reach,
-  so the fix rides in this pull request and ticks it. A `pre-existing`
+  with its comment URL. So the fix rides in this pull request and the worker ticks that comment. A `pre-existing`
   sibling in a file another group holds takes outcome 4 like any other. Where that outcome
   requires an edit, as a private repository's observed-data replacement does, the worker reports
   it for adjudication under "Grouping and File Claims". There, losing that file parks the group
@@ -866,8 +875,7 @@ Run it again whenever the range changes after the pull request opens, a freeze f
 
 **Before the pull request opens, harvest every unrecorded finding in that range** as a backstop to
 the gate. Read the findings headings `pr-review-conduct` outcome 4 names in each pull request the
-range read printed. Record each entry linking no issue under that outcome, and move the ledger's
-ticked and struck lines to its archive comment as that outcome states. The gate holds such an
+range read printed. Record each entry linking no issue under that outcome. The gate holds such an
 entry at its own merge, so this set is empty unless a merge passed the gate.
 
 Run the mechanical closing-set check that `branching-and-release-model` states in its

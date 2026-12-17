@@ -501,13 +501,17 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          if out=$(git push --force-with-lease="refs/heads/$HEAD_REF:$MERGED_SHA" "https://github.com/$REPO.git" ":refs/heads/$HEAD_REF" 2>&1); then
+          url="https://github.com/$REPO.git"
+          if out=$(git push --force-with-lease="refs/heads/$HEAD_REF:$MERGED_SHA" "$url" ":refs/heads/$HEAD_REF" 2>&1); then
             echo "Deleted branch $HEAD_REF at $MERGED_SHA"
-          elif grep -Fq 'stale info' <<<"$out"; then
-            echo "::notice::Branch $HEAD_REF moved or is already gone, not deleting"
-          else
+          elif ! tip=$(git ls-remote "$url" "refs/heads/$HEAD_REF"); then
+            echo "::error::Deleting branch $HEAD_REF failed, and reading it back failed too: $out"
+            exit 1
+          elif [[ "${tip%%$'\t'*}" == "$MERGED_SHA" ]]; then
             echo "::error::Deleting branch $HEAD_REF failed: $out"
             exit 1
+          else
+            echo "::notice::Branch $HEAD_REF moved or is already gone, not deleting"
           fi
         env:
           REPO: ${{ github.repository }}
