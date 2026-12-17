@@ -56,6 +56,7 @@ KEYS = {
     "sections": dict,
     "closed_badges": list,
     "skipped_files": list,
+    "skipped_entry": str,
     "labels": list,
     "finding_lists": list,
     "effort": str,
@@ -193,6 +194,7 @@ def compiled(vocabulary: dict) -> dict:
         "sections": {k: each(v) for k, v in vocabulary["sections"].items()},
         "closed_badges": each(vocabulary["closed_badges"]),
         "skipped_files": each(vocabulary["skipped_files"]),
+        "skipped_entry": re.compile(vocabulary["skipped_entry"] or r"(?!)", re.IGNORECASE),
         "labels": each([re.escape(x) for x in vocabulary["labels"]]),
         "finding_lists": each([re.escape(x) for x in vocabulary["finding_lists"]]),
         "comment_heading": re.compile(vocabulary["comment_heading"] or r"(?!)", re.IGNORECASE),
@@ -239,7 +241,7 @@ def skips_vetted(vocab: dict, block: str) -> bool:
     So a file skipped for another reason, or any other text, leaves the section unplaced.
     """
     match = matched(vocab["skipped_files"], block.strip())
-    return match is not None and stated(match) == len(re.findall(r"<li>", block, re.IGNORECASE))
+    return match is not None and stated(match) == len(vocab["skipped_entry"].findall(block))
 
 
 def unquoted(lines: list[str]) -> str:
