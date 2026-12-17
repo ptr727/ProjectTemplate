@@ -32,7 +32,7 @@
             "driftNotes": [
                 "Governance hub, which audits its own rules against itself.",
                 "(dependabot.ecosystems) `/tests` takes no pip entry, by the 2026-11-26 decision on #4459. tests/requirements.txt mirrors the exact pins in the scripts' PEP 723 inline blocks, which no Dependabot ecosystem reads, and PinTests in tests/test_backlog_metrics.py fails any bump of it made alone.",
-                "(version.floor-agent) `1d0a42c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `1d0a42c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -86,7 +86,7 @@
             "driftNotes": [
                 "Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion.",
-                "(version.floor-agent) `83e1b98` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `83e1b98` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -198,7 +198,7 @@
             "driftNotes": [
                 "Upstream-version tracker drives the image tag.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.9), and it sets SemVer2 in nugetPackageVersion.",
-                "(version.floor-agent) `d968b3c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `d968b3c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -215,7 +215,7 @@
             "releaseTrigger": "scheduled",
             "driftNotes": [
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it sets SemVer2 in nugetPackageVersion.",
-                "(version.floor-agent) `1e53403` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `1e53403` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -369,7 +369,7 @@
             "driftNotes": [
                 "Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is scheduled as the repository stands: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes. The maintainer decided on 2026-12-06 to make it dispatch-only, which needs the schedule to retest and never publish. ptr727/PhotoCleaner#391 tracks removing the schedule or gating its publish on a dispatch, and this entry moves to dispatch-only once that lands.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
-                "(version.floor-agent) `3d6ad1d` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `3d6ad1d` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -495,7 +495,7 @@
                 "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
                 "Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. One archived .py file sits outside pythonDirectories for that reason, so the audit's python-directories drift naming it is expected.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
-                "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
