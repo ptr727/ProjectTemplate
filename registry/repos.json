@@ -31,7 +31,8 @@
             },
             "driftNotes": [
                 "Governance hub, which audits its own rules against itself.",
-                "(dependabot.ecosystems) `/tests` takes no pip entry, by the 2026-11-26 decision on #4459. tests/requirements.txt mirrors the exact pins in the scripts' PEP 723 inline blocks, which no Dependabot ecosystem reads, and PinTests in tests/test_backlog_metrics.py fails any bump of it made alone."
+                "(dependabot.ecosystems) `/tests` takes no pip entry, by the 2026-11-26 decision on #4459. tests/requirements.txt mirrors the exact pins in the scripts' PEP 723 inline blocks, which no Dependabot ecosystem reads, and PinTests in tests/test_backlog_metrics.py fails any bump of it made alone.",
+                "(version.floor-agent) `1d0a42c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
             ]
         },
         {
@@ -46,7 +47,10 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
-            "driftNotes": ["(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (4.2), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `6514c33`, `cbda385` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+            ]
         },
         {
             "name": "LanguageTags",
@@ -60,7 +64,11 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
-            "driftNotes": ["No get-version-task, relying on validate-task instead."]
+            "driftNotes": [
+                "No get-version-task, relying on validate-task instead.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.6), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `40f931a`, `b945a2b`, `10cc912`, `7b1a00b` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+            ]
         },
         {
             "name": "aiopurpleair",
@@ -75,7 +83,11 @@
             "environments": [{ "name": "pypi", "branchPolicy": "custom", "branches": ["develop", "main"] }],
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
-            "driftNotes": ["Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0, with versionHeightOffset -1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
+            "driftNotes": [
+                "Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `83e1b98` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
+            ]
         },
         {
             "name": "homeassistant-purpleair",
@@ -92,8 +104,8 @@
             "pythonDirectories": ["."],
             "driftNotes": [
                 "ruff/pyright in standalone .ruff.toml + pyrightconfig.json instead of pyproject.toml (canonicalize).",
-                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0, with versionHeightOffset -1), and it carries a SemVer2 nugetPackageVersion block.",
-                "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `31b7479`, `df6f28e` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
             ]
         },
         {
@@ -109,7 +121,7 @@
             "consumerModel": "push",
             "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["."],
-            "driftNotes": ["(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": ["(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."]
         },
         {
             "name": "Financial-Modeling",
@@ -136,9 +148,7 @@
                 "Source-release repo: source-only, no PyPI - a tag plus a source zip on manual dispatch (releaseTrigger dispatch-only).",
                 "PR CI established (test-pull-request.yml -> validate-task.yml: ruff + mypy + pytest/coverage). Python profile: mypy is the CI type checker (pyright editor-only via Pylance), deps via PEP 621 [project.optional-dependencies], static version (no _version.py).",
                 "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml.",
-                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it carries a SemVer2 nugetPackageVersion block.",
-                "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.",
-                "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it sets SemVer2 in nugetPackageVersion."
             ]
         },
         {
@@ -166,7 +176,12 @@
                     }
                 }
             },
-            "driftNotes": ["Carries ARCHITECTURE.md beyond the baseline.", "First csharp+python repo: a .NET application at the root plus a stdlib-only Python tooling subtree (RegressionTests/, uvx scripts profile - no uv.lock, pyproject carries only ruff+mypy config, PlexCleaner#855). python.uvlock.pinned is N/A for that subtree (no uv project). The .codecov.yml file stays required for the C# side. Reference for the csharp+python shape (issue #339).", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
+            "driftNotes": [
+                "Carries ARCHITECTURE.md beyond the baseline.",
+                "First csharp+python repo: a .NET application at the root plus a stdlib-only Python tooling subtree (RegressionTests/, uvx scripts profile - no uv.lock, pyproject carries only ruff+mypy config, PlexCleaner#855). python.uvlock.pinned is N/A for that subtree (no uv project). The .codecov.yml file stays required for the C# side. Reference for the csharp+python shape (issue #339).",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (3.24), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `9797ad2`, `289ac8a`, `defc16e`, `49140e4`, `52017aa`, `8935748`, `2d6fbdd` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+            ]
         },
         {
             "name": "ESPHome-NonRoot",
@@ -180,7 +195,11 @@
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "scheduled-upstream-pin",
-            "driftNotes": ["Upstream-version tracker drives the image tag.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.9), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "Upstream-version tracker drives the image tag.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.9), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `d968b3c` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
+            ]
         },
         {
             "name": "VSCode-Server-DotNetCore",
@@ -194,7 +213,10 @@
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "scheduled",
-            "driftNotes": ["(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `1e53403` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
+            ]
         },
         {
             "name": "NxWitness",
@@ -209,7 +231,13 @@
             "consumerModel": "pull",
             "releaseTrigger": "scheduled-upstream-pin",
             "publicInteraction": "community",
-            "driftNotes": ["Docker image wrapping upstream Nx products. C# (CreateMatrix) is the codegen generator, not a shipped package (IsPackable=false, no nuget push).", "Release is the scheduled-upstream-pin model, a weekly schedule and workflow_dispatch publishing rather than ordinary merges. Its pin push is the Make/Matrix.json path-scoped push, which republishes when the codegen version pin bumps.", "Docker Hub README published per-image via a Matrix.json-derived matrix.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor, and it keeps the SemVer2 package version.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "(files.intent) `WORKFLOW.md@b04fcf2` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change scopes the D1.9 sentence on a selector-less caller to the language the validator detects, and this repo's own WORKFLOW.md carries no such sentence."]
+            "driftNotes": [
+                "Docker image wrapping upstream Nx products. C# (CreateMatrix) is the codegen generator, not a shipped package (IsPackable=false, no nuget push).",
+                "Release is the scheduled-upstream-pin model, a weekly schedule and workflow_dispatch publishing rather than ordinary merges. Its pin push is the Make/Matrix.json path-scoped push, which republishes when the codegen version pin bumps.",
+                "Docker Hub README published per-image via a Matrix.json-derived matrix.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (2.15), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `ca3f6b3`, `bc9f27d`, `b028dec`, `561fc06`, `b32608e` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+            ]
         },
         {
             "name": "HomeAutomation-Config",
@@ -248,7 +276,11 @@
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
             "pythonDirectories": ["."],
-            "driftNotes": ["EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.", "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (2.1), and it carries a SemVer2 nugetPackageVersion block.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.",
+                "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (2.1), and it sets SemVer2 in nugetPackageVersion."
+            ]
         },
         {
             "name": "EspDinIoT",
@@ -279,7 +311,12 @@
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "driftNotes": ["ESPHome device config YAML consumed by the cataloged ESPHome-NonRoot image at runtime. Distinct from that Docker repo.", "Python is a build-profile root uv workspace (root pyproject.toml, uv.lock, and tests/) whose members live under subtrees, easystart/python the first. The cpp is lint-only (committed custom-component and template headers, formatted by a shared clang-format config).", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "ESPHome device config YAML consumed by the cataloged ESPHome-NonRoot image at runtime. Distinct from that Docker repo.",
+                "Python is a build-profile root uv workspace (root pyproject.toml, uv.lock, and tests/) whose members live under subtrees, easystart/python the first. The cpp is lint-only (committed custom-component and template headers, formatted by a shared clang-format config).",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (2.5), and it sets SemVer2 in nugetPackageVersion.",
+                "(version.floor-agent) `6997bc5`, `6b9aba1`, `a7ad6c2`, `aad7e11`, `562d085` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+            ]
         },
         {
             "name": "HomeAssistant-Config",
@@ -295,7 +332,13 @@
             "requiredSecrets": [],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "driftNotes": ["Home Assistant CONFIGURATION (configuration.yaml + automations/blueprints), NOT a HACS integration (no custom_components/manifest.json, no hacs.json).", "Operational onboarding completed 2026-07-17 (HomeAssistant-Config #16): master->main rename + develop created, advisory lint CI (Check pull request workflow status job required check), dispatch-only source release (version.json + NBGV + publish-release.yml), repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the CODEGEN_APP_* pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json). The baseline was promoted develop->main via HomeAssistant-Config #17.", "groundTruthBranch intentionally main: develop is the working branch (direct signed commits), main the promoted stable snapshot the audit targets - deliberately not flipped to develop (ptr727/ProjectTemplate#340).", "Private, deployed by git pull into the HA config dir.", "Two incidental Python helpers sit at the root, resize_snapshot.py (a shell_command that imports Pillow from the Home Assistant environment, which Home Assistant runs at runtime with its bundled interpreter) and rename_entities.py (a stdlib-only command-line tool for bulk entity renames, run by hand). They are not a Python project, with no pyproject, no declared dependencies, and no tests, so the python type is not declared (python.directories.declared).", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "Home Assistant CONFIGURATION (configuration.yaml + automations/blueprints), NOT a HACS integration (no custom_components/manifest.json, no hacs.json).",
+                "Operational onboarding completed 2026-07-17 (HomeAssistant-Config #16): master->main rename + develop created, advisory lint CI (Check pull request workflow status job required check), dispatch-only source release (version.json + NBGV + publish-release.yml), repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the CODEGEN_APP_* pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json). The baseline was promoted develop->main via HomeAssistant-Config #17.",
+                "groundTruthBranch intentionally main: develop is the working branch (direct signed commits), main the promoted stable snapshot the audit targets - deliberately not flipped to develop (ptr727/ProjectTemplate#340).",
+                "Private, deployed by git pull into the HA config dir.",
+                "Two incidental Python helpers sit at the root, resize_snapshot.py (a shell_command that imports Pillow from the Home Assistant environment, which Home Assistant runs at runtime with its bundled interpreter) and rename_entities.py (a stdlib-only command-line tool for bulk entity renames, run by hand). They are not a Python project, with no pyproject, no declared dependencies, and no tests, so the python type is not declared (python.directories.declared)."
+            ]
         },
         {
             "name": "DevKitCIoT",
@@ -323,7 +366,11 @@
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "scheduled",
-            "driftNotes": ["Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is scheduled as the repository stands: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes. The maintainer decided on 2026-12-06 to make it dispatch-only, which needs the schedule to retest and never publish. ptr727/PhotoCleaner#391 tracks removing the schedule or gating its publish on a dispatch, and this entry moves to dispatch-only once that lands.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it ships no NuGet package, so there is no SemVer2 setting to keep.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z. Release is scheduled as the repository stands: its publisher runs on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes. The maintainer decided on 2026-12-06 to make it dispatch-only, which needs the schedule to retest and never publish. ptr727/PhotoCleaner#391 tracks removing the schedule or gating its publish on a dispatch, and this entry moves to dispatch-only once that lands.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
+                "(version.floor-agent) `3d6ad1d` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
+            ]
         },
         {
             "name": "MediaTools",
@@ -337,7 +384,10 @@
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
-            "driftNotes": ["Rulesets applied from the hub canonical repo-config/, not committed in-repo (no repo-config/ directory), as with NxWitness.", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."]
+            "driftNotes": [
+                "Rulesets applied from the hub canonical repo-config/, not committed in-repo (no repo-config/ directory), as with NxWitness.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."
+            ]
         },
         {
             "name": "AudioCleaner",
@@ -369,7 +419,13 @@
             "pythonDirectories": ["scripts"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "driftNotes": ["Follows the fleet LF default and pins only `*.dc` to CRLF (`.gitattributes` `*.dc text eol=crlf`, `.editorconfig` `[*.dc] end_of_line = crlf`), a repo-local exception for Design Center's own Windows-native XML export format (ptr727/Vantage-Config#28).", "Recreated lean and single-platform: Design Center is freely available, so no installer archives are kept. Split out of HomeAutomation-Config.", "Operational onboarding completed 2026-07-16 (Vantage-Config #9): baseline docs, advisory lint CI, dispatch-only publisher, repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the secret pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json).", "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (2.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current.", "Root `global.json` selects .NET SDK 10.0.100 (Vantage-Config#142, for the validator's selector requirement), while `FindInFile/FindInFile.csproj` keeps `net8.0`. That is a maintainer-accepted exception for a reference-only tool, kept in `Vantage-Config.slnx` only so CI style-checks it."]
+            "driftNotes": [
+                "Follows the fleet LF default and pins only `*.dc` to CRLF (`.gitattributes` `*.dc text eol=crlf`, `.editorconfig` `[*.dc] end_of_line = crlf`), a repo-local exception for Design Center's own Windows-native XML export format (ptr727/Vantage-Config#28).",
+                "Recreated lean and single-platform: Design Center is freely available, so no installer archives are kept. Split out of HomeAutomation-Config.",
+                "Operational onboarding completed 2026-07-16 (Vantage-Config #9): baseline docs, advisory lint CI, dispatch-only publisher, repo-config operational carry (rulesets/settings applied and verified in sync), Dependabot + App merge-bot with the secret pair in both stores, adapted self-audit (AUDIT.md + spec/secrets.json).",
+                "Root `global.json` selects .NET SDK 10.0.100 (Vantage-Config#142, for the validator's selector requirement), while `FindInFile/FindInFile.csproj` keeps `net8.0`. That is a maintainer-accepted exception for a reference-only tool, kept in `Vantage-Config.slnx` only so CI style-checks it.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (2.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."
+            ]
         },
         {
             "name": "HolidayLights",
@@ -391,8 +447,7 @@
                 "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls, diffs, and applies. The apply step landed in ptr727/HolidayLights#89, part of ptr727/HolidayLights#79, which is open for the rest of the provisioning. The FPP controller exports carry credentials, so they are kept outside the repository.",
                 "Follows the fleet LF default with no repo-local CRLF exception, since xLights 2026.21 writes its layout, controllers, sequences, and effect presets LF on every platform (ptr727/HolidayLights@e031f34 dropped the pin that ptr727/HolidayLights#10 added).",
                 "The name does not follow the fleet's *-Config naming for config repos. Renaming it to HolidayLights-Config is the maintainer's call.",
-                "(files.intent) `version.json@d2b8bab` verified 2026-12-06 against WORKFLOW.md D3 as it stands on main, with nothing to adopt. Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
-                "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."
             ]
         },
         {
@@ -412,7 +467,14 @@
             "releaseTrigger": "dispatch-only",
             "publicInteraction": "community",
             "pythonDirectories": ["checks", "scripts"],
-            "driftNotes": ["Hugo static site migrated off WordPress.com, stood up 2026-08-01. Release model with a dispatch-only publisher that cuts the tag and a source archive.", "content/ is an imported WordPress archive, so the prose, spelling, and style gates are scoped to exclude it.", "Deploy credentials are per-environment GitHub Environment secrets and variables, declared on each environments entry, where the audit checks them. requiredSecrets leaves them out, since listing them there would make the audit demand them in the repository secrets stores.", "Neither deployment environment carries a branch policy, deliberately: the ref gate that admits production from the default branch only runs as a job in the deploy workflow, before anything is installed or written (WORKFLOW.md D2.1). branchPolicy none records that, so a policy appearing later reads as a change rather than as the gate arriving.", "capture/ is one-shot WordPress migration tooling that has already run, so the maintainer kept it out of pythonDirectories (Blog #356, 2026-10-01), forgoing the lint, format, type-check, test, and coverage obligations every Python directory owes. The audit's python-directories drift naming capture/ files is therefore expected.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "Hugo static site migrated off WordPress.com, stood up 2026-08-01. Release model with a dispatch-only publisher that cuts the tag and a source archive.",
+                "content/ is an imported WordPress archive, so the prose, spelling, and style gates are scoped to exclude it.",
+                "Deploy credentials are per-environment GitHub Environment secrets and variables, declared on each environments entry, where the audit checks them. requiredSecrets leaves them out, since listing them there would make the audit demand them in the repository secrets stores.",
+                "Neither deployment environment carries a branch policy, deliberately: the ref gate that admits production from the default branch only runs as a job in the deploy workflow, before anything is installed or written (WORKFLOW.md D2.1). branchPolicy none records that, so a policy appearing later reads as a change rather than as the gate arriving.",
+                "capture/ is one-shot WordPress migration tooling that has already run, so the maintainer kept it out of pythonDirectories (Blog #356, 2026-10-01), forgoing the lint, format, type-check, test, and coverage obligations every Python directory owes. The audit's python-directories drift naming capture/ files is therefore expected.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."
+            ]
         },
         {
             "name": "Employment",
@@ -429,7 +491,12 @@
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["scripts"],
-            "driftNotes": ["Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.", "Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. One archived .py file sits outside pythonDirectories for that reason, so the audit's python-directories drift naming it is expected.", "(files.intent) `GOVERNANCE.md@f19b4d6` verified 2026-12-10 in the hub 2.0.1711 resync, with nothing to adopt. That change is in the hub-only section \"Running the Linters Locally\", which this repo does not carry, and every carried verbatim section is current."]
+            "driftNotes": [
+                "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
+                "Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. One archived .py file sits outside pythonDirectories for that reason, so the audit's python-directories drift naming it is expected.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
+                "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped."
+            ]
         },
         {
             "name": "ImmichPeopleMerge",
@@ -450,7 +517,8 @@
             "driftNotes": [
                 "It is a Python 3.14 uv project at the root, stood up from a local pre-beta repository through the standup pull request ptr727/ImmichPeopleMerge#36. It serves a Vite and React frontend under frontend/ and is built into a multi-arch Docker image (linux/amd64,linux/arm64 on main) pushed to Docker Hub as ptr727/immichpeoplemerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, so a repository-owned frontend job in test-pull-request.yml runs its lint, type check, vitest, and Playwright suites.",
                 "Release is scheduled, its publisher running on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
-                "version.json sets the deliberate major.minor floor 0.1, and main publishes public 0.1.x releases."
+                "version.json sets the deliberate major.minor floor 0.1, and main publishes public 0.1.x releases.",
+                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."
             ]
         },
         {
