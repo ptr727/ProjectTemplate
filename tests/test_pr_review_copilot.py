@@ -877,7 +877,10 @@ class TestNotes(unittest.TestCase):
 
     def test_two_non_ascii_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"\u8fd9\u91cc\u4e00\u3002\n\n{open_section()}\n\n\u8fd9\u91cc\u4e8c\u3002"
-        self.assertEqual(2, len(adapter.read(body(sections=sections)).notes))
+        notes = adapter.read(body(sections=sections)).notes
+        self.assertEqual(2, len(notes))
+        self.assertTrue(any("\u4e00" in n for n in notes))
+        self.assertTrue(any("\u4e8c" in n for n in notes))
 
     def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."

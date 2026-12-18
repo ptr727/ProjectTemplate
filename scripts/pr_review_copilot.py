@@ -611,8 +611,9 @@ def _read(
                 and not inside(token, opaque)
                 and not inside(token, reported)
             ):
+                quoted = name or " ".join(bare(inline_text(inline)).replace("`", "").split())
                 unread(
-                    f"a paragraph this reader has no place for, which may be a finding: `{' '.join(inline_text(inline).split())[:80]}`",
+                    f"a paragraph this reader has no place for, which may be a finding: `{quoted[:80]}`",
                     *span(tokens, i, stops),
                 )
         elif (
