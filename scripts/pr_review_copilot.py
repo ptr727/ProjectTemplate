@@ -605,7 +605,7 @@ def _read(
                 and (token.map or [0])[0] > verdict_line
                 and (token.map or [0])[0] != headline_line
                 and (token.map or [0])[0] != first_line
-                and any(c.isalnum() for c in name)
+                and any(c.isalnum() for c in inline_text(inline))
                 and not placed(i, token)
                 and not inside(token)
                 and not inside(token, opaque)

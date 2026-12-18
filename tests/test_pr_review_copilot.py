@@ -868,6 +868,12 @@ class TestNotes(unittest.TestCase):
             (), adapter.read(body(headline=headline, sections=open_section())).unplaced
         )
 
+    def test_a_non_ascii_plain_paragraph_is_reported_unplaced(self) -> None:
+        sections = f"{open_section()}\n\n\u8fd9\u91cc\u4f1a\u4e22\u5931\u9519\u8bef\u3002"
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertIn("\u8fd9\u91cc", part.text)
+
     def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
         notes = adapter.read(body(sections=sections)).notes
