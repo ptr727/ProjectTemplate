@@ -252,6 +252,7 @@ FILE_NAME_EXTENSIONS = frozenset(
         *("json", "jsonc", "json5", "yml", "yaml", "md", "toml", "py", "sh", "ps1", "txt"),
         *("cfg", "ini", "lock", "xml", "config", "props", "targets", "csproj", "mjs", "js"),
         *("zip", "ts", "cs", "sln", "slnx", "ruleset", "editorconfig", "gitignore"),
+        *("code-workspace", "psm1", "psd1", "html", "css"),
     )
 )
 

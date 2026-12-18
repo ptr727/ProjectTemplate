@@ -3208,6 +3208,29 @@ class DriftnoteCase(unittest.TestCase):
                     f"driftNote {label} -> {texts}, want {wanted}",
                 )
 
+    def test_a_parenthesized_file_name_is_no_check_id(self) -> None:
+        got = audit.driftnote_findings(
+            {
+                "types": ["hugo"],
+                "driftNotes": ["Own spell list (cspell.json) and (fleet.code-workspace)."],
+            },
+            NOTE_SPEC,
+            0,
+        )
+        self.assertEqual(got, [])
+
+    def test_a_misspelled_id_beside_a_file_name_is_still_reported(self) -> None:
+        got = audit.driftnote_findings(
+            {
+                "types": ["hugo"],
+                "driftNotes": ["Own list (cspell.json) and (hugo.generator.pinnd)."],
+            },
+            NOTE_SPEC,
+            0,
+        )
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("'hugo.generator.pinnd'", got[0][1])
+
     def test_missing_catalog_raises_and_names_the_file(self) -> None:
         with self.assertRaises(KeyError, msg="missing catalog: no error raised") as ctx:
             audit.driftnote_findings(
