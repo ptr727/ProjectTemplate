@@ -25,6 +25,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 
 import secret_names  # sibling, standard library only
 
@@ -247,6 +248,30 @@ CONTRACT_KEYS = {
 
 # A driftNote names a check as a parenthesized id, "(hugo.generator.pinned)", anywhere in the note.
 CHECK_ID_RE = re.compile(r"\(([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\)")
+FILE_NAME_EXTENSIONS = frozenset(
+    (
+        *("json", "jsonc", "json5", "yml", "yaml", "md", "toml", "py", "sh", "ps1", "txt"),
+        *("cfg", "ini", "lock", "xml", "config", "props", "targets", "csproj", "mjs", "js"),
+        *("zip", "ts", "cs", "sln", "slnx", "ruleset", "editorconfig", "gitignore"),
+        *("code-workspace", "psm1", "psd1", "html", "css"),
+    )
+)
+
+
+def driftnote_check_ids(note: str, is_known: Callable[[str], bool]) -> list[str]:
+    """The check ids a driftNote names in parentheses, leaving out a file name such as (cspell.json).
+
+    A file name has an id's dotted shape. A token is an id where `is_known` accepts it.
+    Otherwise it is a file name where its last segment is a file extension, and an id for any other ending.
+    So a known id ending in an extension stays an id, and a misspelled id still fails.
+    """
+    return [
+        cid
+        for cid in CHECK_ID_RE.findall(note)
+        if is_known(cid) or cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
+    ]
+
+
 CHECK_SCOPES = ("repo", "baseline", "file")
 CHECK_KEYS = {"id", "family", "description", "spec", "hub", "scope", "ground", "suppression"}
 TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
@@ -640,7 +665,9 @@ def check_registry_errors(registry, types, repos):
     for repo in repos.get("repos", []):
         notes = repo.get("driftNotes") if isinstance(repo, dict) else None
         for note in notes if isinstance(notes, list) else []:
-            for cid in CHECK_ID_RE.findall(note if isinstance(note, str) else ""):
+            for cid in driftnote_check_ids(
+                note if isinstance(note, str) else "", (ids | catalog).__contains__
+            ):
                 if cid not in ids | catalog:
                     errors.append(
                         f"{repo.get('name')}: driftNote names check '{cid}', which neither spec/checks.json nor spec/project-types.json defines"
