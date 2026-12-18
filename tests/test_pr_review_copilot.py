@@ -868,6 +868,37 @@ class TestNotes(unittest.TestCase):
             (), adapter.read(body(headline=headline, sections=open_section())).unplaced
         )
 
+    def test_a_non_ascii_plain_paragraph_is_reported_unplaced(self) -> None:
+        sections = f"{open_section()}\n\n\u8fd9\u91cc\u4f1a\u4e22\u5931\u9519\u8bef\u3002"
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertIn("\u8fd9\u91cc", part.text)
+        self.assertIn("\u8fd9\u91cc", part.note)
+
+    def test_two_non_ascii_paragraphs_carry_their_own_notes(self) -> None:
+        sections = f"\u8fd9\u91cc\u4e00\u3002\n\n{open_section()}\n\n\u8fd9\u91cc\u4e8c\u3002"
+        notes = adapter.read(body(sections=sections)).notes
+        self.assertEqual(2, len(notes))
+        self.assertTrue(any("\u4e00" in n for n in notes))
+        self.assertTrue(any("\u4e8c" in n for n in notes))
+
+    def test_non_ascii_paragraphs_ending_in_ascii_punctuation_keep_distinct_notes(self) -> None:
+        sections = f"\u8fd9\u91cc\u4e00.\n\n{open_section()}\n\n\u8fd9\u91cc\u4e8c."
+        notes = adapter.read(body(sections=sections)).notes
+        self.assertEqual(2, len(notes))
+        self.assertTrue(any("\u4e00" in n for n in notes))
+
+    def test_a_mixed_paragraph_keeps_its_ascii_label_as_the_note(self) -> None:
+        sections = f"Fix \u8fd9\u91cc\u3002\n\n{open_section()}"
+        (note,) = adapter.read(body(sections=sections)).notes
+        self.assertIn("`fix`", note)
+
+    def test_a_format_character_and_a_backtick_stay_out_of_a_fallback_note(self) -> None:
+        sections = f"\u8fd9\u200b\u91cc\\`\u3002\n\n{open_section()}"
+        (note,) = adapter.read(body(sections=sections)).notes
+        self.assertNotIn("\u200b", note)
+        self.assertEqual(2, note.count("`"))
+
     def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
         notes = adapter.read(body(sections=sections)).notes
