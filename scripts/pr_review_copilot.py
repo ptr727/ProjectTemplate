@@ -400,8 +400,10 @@ def _read(
     tokens = PARSER.parse(text)
     notes: list[str] = []
     unplaced: list[Unplaced] = []
+    reported: list[tuple[int, int]] = []
 
     def unread(note: str, start: int, end: int) -> None:
+        reported.append((start, end))
         notes.append(note)
         unplaced.append(Unplaced(note, "\n".join(lines[start:end]).strip()))
 
@@ -511,6 +513,7 @@ def _read(
             )
 
     verdict, verdict_heading, headline = "unknown", "", ""
+    headline_line = -1
     effort, effort_source = "unknown", "unknown"
     table: list[str] | None = None
     listed = tabled = 0
@@ -554,7 +557,9 @@ def _read(
             kind = next((k for k, ps in vocab["verdicts"].items() if matched(ps, name)), "")
             if kind and verdict == "unknown":
                 verdict, verdict_heading = kind, name
-                headline = headline_after(tokens, i + 3, lines, vocab["coverage_prose"])
+                headline, headline_line = headline_after(
+                    tokens, i + 3, lines, vocab["coverage_prose"]
+                )
             elif not kind and vet and not matched(vocab["headings"], name):
                 unread(
                     f"a heading this reader has no spelling for: `{name}`", *span(tokens, i, stops)
@@ -590,6 +595,25 @@ def _read(
                     notes.append(note)
                 else:
                     unread(note, *span(tokens, i, stops))
+            elif (
+                vet
+                and not token.level
+                and headline_line >= 0
+                and (token.map or [0])[0] > headline_line
+                and not is_label(inline)
+                and not inside(token)
+                and not inside(token, opaque)
+                and not inside(token, reported)
+                and spelled(vocab, name) is None
+                and not any(
+                    p.match(" ".join(inline_text(inline).split())) for p in vocab["coverage_prose"]
+                )
+                and not any(p.search(name) for p in vocab["rate_limit"])
+            ):
+                unread(
+                    "a paragraph this reader has no place for, which may be a finding",
+                    *span(tokens, i, stops),
+                )
         elif (
             token.type == "table_open"
             and vocab["table_header"]
@@ -785,8 +809,10 @@ def entries_in(
 
 def headline_after(
     tokens: list[Token], start: int, lines: list[str], counts: list[re.Pattern[str]]
-) -> str:
-    """The first prose paragraph under a verdict heading, a coverage count before it passed over.
+) -> tuple[str, int]:
+    """The first prose paragraph under a verdict heading and its first line, or `("", -1)`.
+
+    A coverage count before it is passed over.
 
     A label or a bold line ends the search, since what follows it is no headline.
     """
@@ -794,12 +820,12 @@ def headline_after(
         inline = tokens[start + 1]
         if is_label(inline) or (inline.children and inline.children[0].type == "strong_open"):
             if not any(p.match(" ".join(inline_text(inline).split())) for p in counts):
-                return ""
+                return "", -1
         elif not any(p.match(" ".join(inline_text(inline).split())) for p in counts):
             a, b = tokens[start].map or (0, 0)
-            return " ".join(" ".join(lines[a:b]).split())
+            return " ".join(" ".join(lines[a:b]).split()), a
         start += 3
-    return ""
+    return "", -1
 
 
 def is_label(inline: Token) -> bool:

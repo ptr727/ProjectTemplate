@@ -844,6 +844,16 @@ class TestNotes(unittest.TestCase):
         )
         self.assertEqual((), adapter.read(body(sections=sections)).notes)
 
+    def test_a_plain_paragraph_after_the_headline_is_reported_unplaced(self) -> None:
+        plain = "`scripts/example.py` line 12 returns the head commit where the base is asked for."
+        sections = f"{plain}\n\n{open_section()}\n\n{what_changed()}"
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertIn("line 12 returns the head commit", part.text)
+        self.assertNotIn("One reader still needs a look.", part.text)
+        self.assertNotIn("Review effort", part.text)
+        self.assertEqual((part.note,), found.notes)
+
     def test_the_reader_never_raises(self) -> None:
         with mock.patch.object(adapter, "_read", side_effect=ValueError("boom")):
             found = adapter.read("anything")
