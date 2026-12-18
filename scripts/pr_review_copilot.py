@@ -513,7 +513,7 @@ def _read(
             )
 
     verdict, verdict_heading, headline = "unknown", "", ""
-    headline_line = -1
+    headline_line = verdict_line = -1
     effort, effort_source = "unknown", "unknown"
     table: list[str] | None = None
     listed = tabled = 0
@@ -557,6 +557,7 @@ def _read(
             kind = next((k for k, ps in vocab["verdicts"].items() if matched(ps, name)), "")
             if kind and verdict == "unknown":
                 verdict, verdict_heading = kind, name
+                verdict_line = (token.map or [0])[0]
                 headline, headline_line = headline_after(
                     tokens, i + 3, lines, vocab["coverage_prose"]
                 )
@@ -598,20 +599,17 @@ def _read(
             elif (
                 vet
                 and not token.level
-                and headline_line >= 0
-                and (token.map or [0])[0] > headline_line
-                and not is_label(inline)
+                and verdict_line >= 0
+                and (token.map or [0])[0] > verdict_line
+                and (token.map or [0])[0] != headline_line
+                and any(c.isalnum() for c in name)
+                and not placed(i, token)
                 and not inside(token)
                 and not inside(token, opaque)
                 and not inside(token, reported)
-                and spelled(vocab, name) is None
-                and not any(
-                    p.match(" ".join(inline_text(inline).split())) for p in vocab["coverage_prose"]
-                )
-                and not any(p.search(name) for p in vocab["rate_limit"])
             ):
                 unread(
-                    "a paragraph this reader has no place for, which may be a finding",
+                    f"a paragraph this reader has no place for, which may be a finding: `{name[:80]}`",
                     *span(tokens, i, stops),
                 )
         elif (
