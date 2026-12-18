@@ -844,6 +844,35 @@ class TestNotes(unittest.TestCase):
         )
         self.assertEqual((), adapter.read(body(sections=sections)).notes)
 
+    def test_a_plain_paragraph_after_the_headline_is_reported_unplaced(self) -> None:
+        plain = "`scripts/example.py` line 12 returns the head commit where the base is asked for."
+        sections = f"{plain}\n\n{open_section()}\n\n{what_changed()}"
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertIn("line 12 returns the head commit", part.text)
+        self.assertNotIn("One reader still needs a look.", part.text)
+        self.assertNotIn("Review effort", part.text)
+        self.assertEqual((part.note,), found.notes)
+
+    def test_a_plain_paragraph_is_reported_where_no_headline_precedes_it(self) -> None:
+        text = (
+            f"{MARKER}\n\n### \U0001f7e1 Changes recommended\n\n**Heads up**\n\n"
+            "`a.py` line 3 drops the error.\n\n<sub>Review effort: Lite</sub>\n"
+        )
+        (part,) = adapter.read(text).unplaced
+        self.assertIn("line 3 drops the error", part.text)
+
+    def test_a_headline_opening_on_bold_is_not_reported(self) -> None:
+        headline = "**One reader** still needs a look."
+        self.assertEqual(
+            (), adapter.read(body(headline=headline, sections=open_section())).unplaced
+        )
+
+    def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
+        sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
+        notes = adapter.read(body(sections=sections)).notes
+        self.assertEqual(2, len(notes))
+
     def test_the_reader_never_raises(self) -> None:
         with mock.patch.object(adapter, "_read", side_effect=ValueError("boom")):
             found = adapter.read("anything")
