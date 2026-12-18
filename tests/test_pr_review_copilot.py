@@ -862,6 +862,12 @@ class TestNotes(unittest.TestCase):
         (part,) = adapter.read(text).unplaced
         self.assertIn("line 3 drops the error", part.text)
 
+    def test_a_headline_opening_on_bold_is_not_reported(self) -> None:
+        headline = "**One reader** still needs a look."
+        self.assertEqual(
+            (), adapter.read(body(headline=headline, sections=open_section())).unplaced
+        )
+
     def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
         notes = adapter.read(body(sections=sections)).notes

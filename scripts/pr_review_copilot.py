@@ -513,7 +513,7 @@ def _read(
             )
 
     verdict, verdict_heading, headline = "unknown", "", ""
-    headline_line = verdict_line = -1
+    headline_line = verdict_line = first_line = -1
     effort, effort_source = "unknown", "unknown"
     table: list[str] | None = None
     listed = tabled = 0
@@ -558,6 +558,8 @@ def _read(
             if kind and verdict == "unknown":
                 verdict, verdict_heading = kind, name
                 verdict_line = (token.map or [0])[0]
+                if i + 3 < len(tokens) and tokens[i + 3].type == "paragraph_open":
+                    first_line = (tokens[i + 3].map or [-1])[0]
                 headline, headline_line = headline_after(
                     tokens, i + 3, lines, vocab["coverage_prose"]
                 )
@@ -602,6 +604,7 @@ def _read(
                 and verdict_line >= 0
                 and (token.map or [0])[0] > verdict_line
                 and (token.map or [0])[0] != headline_line
+                and (token.map or [0])[0] != first_line
                 and any(c.isalnum() for c in name)
                 and not placed(i, token)
                 and not inside(token)
