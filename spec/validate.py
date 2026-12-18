@@ -25,6 +25,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 
 import secret_names  # sibling, standard library only
 
@@ -257,7 +258,7 @@ FILE_NAME_EXTENSIONS = frozenset(
 )
 
 
-def driftnote_check_ids(note, is_known):
+def driftnote_check_ids(note: str, is_known: Callable[[str], bool]) -> list[str]:
     """The check ids a driftNote names in parentheses, leaving out a file name such as (cspell.json).
 
     A file name has an id's dotted shape. A token is an id where `is_known` accepts it.
