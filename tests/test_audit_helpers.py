@@ -3227,7 +3227,7 @@ class DriftnoteCase(unittest.TestCase):
             }
         }
         got = audit.driftnote_findings(
-            {"types": ["hugo"], "driftNotes": ["Not yet passing (hugo.release.zip)."]}, spec, 0
+            {"types": ["hugo"], "driftNotes": ["Judged by hand (hugo.release.zip)."]}, spec, 0
         )
         self.assertEqual(len(got), 1, got)
         self.assertIn("'hugo.release.zip'", got[0][1])
