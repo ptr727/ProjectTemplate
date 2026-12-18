@@ -249,33 +249,24 @@ CONTRACT_KEYS = {
 CHECK_ID_RE = re.compile(r"\(([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\)")
 FILE_NAME_EXTENSIONS = frozenset(
     (
-        "json",
-        "jsonc",
-        "yml",
-        "yaml",
-        "md",
-        "toml",
-        "py",
-        "sh",
-        "ps1",
-        "txt",
-        "cfg",
-        "ini",
-        "lock",
-        "xml",
+        *("json", "jsonc", "json5", "yml", "yaml", "md", "toml", "py", "sh", "ps1", "txt"),
+        *("cfg", "ini", "lock", "xml", "config", "props", "targets", "csproj", "mjs", "js"),
+        *("zip", "ts", "cs", "sln", "slnx", "ruleset", "editorconfig", "gitignore"),
     )
 )
 
 
-def driftnote_check_ids(note):
+def driftnote_check_ids(note, is_known):
     """The check ids a driftNote names in parentheses, leaving out a file name such as (cspell.json).
 
-    A file name has an id's dotted shape. No check id ends in a file extension, so a misspelled id still fails.
+    A file name has an id's dotted shape. A token is an id where `is_known` accepts it.
+    Otherwise it is a file name where its last segment is a file extension, and an id for any other ending.
+    So a known id ending in an extension stays an id, and a misspelled id still fails.
     """
     return [
         cid
         for cid in CHECK_ID_RE.findall(note)
-        if cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
+        if is_known(cid) or cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
     ]
 
 
@@ -672,7 +663,9 @@ def check_registry_errors(registry, types, repos):
     for repo in repos.get("repos", []):
         notes = repo.get("driftNotes") if isinstance(repo, dict) else None
         for note in notes if isinstance(notes, list) else []:
-            for cid in driftnote_check_ids(note if isinstance(note, str) else ""):
+            for cid in driftnote_check_ids(
+                note if isinstance(note, str) else "", (ids | catalog).__contains__
+            ):
                 if cid not in ids | catalog:
                     errors.append(
                         f"{repo.get('name')}: driftNote names check '{cid}', which neither spec/checks.json nor spec/project-types.json defines"

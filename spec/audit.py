@@ -1023,7 +1023,9 @@ def driftnote_findings(entry, spec, open_count):
     out = []
     for note in entry.get("driftNotes", []):
         quoted = quote_note(note)
-        for cid in validate.driftnote_check_ids(note):
+        for cid in validate.driftnote_check_ids(
+            note, lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
+        ):
             if is_suppression_id(entry, cid):
                 continue
             owner, in_catalog = catalog_owner(spec, cid)
