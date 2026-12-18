@@ -247,6 +247,38 @@ CONTRACT_KEYS = {
 
 # A driftNote names a check as a parenthesized id, "(hugo.generator.pinned)", anywhere in the note.
 CHECK_ID_RE = re.compile(r"\(([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\)")
+FILE_NAME_EXTENSIONS = frozenset(
+    (
+        "json",
+        "jsonc",
+        "yml",
+        "yaml",
+        "md",
+        "toml",
+        "py",
+        "sh",
+        "ps1",
+        "txt",
+        "cfg",
+        "ini",
+        "lock",
+        "xml",
+    )
+)
+
+
+def driftnote_check_ids(note):
+    """The check ids a driftNote names in parentheses, leaving out a file name such as (cspell.json).
+
+    A file name has an id's dotted shape. No check id ends in a file extension, so a misspelled id still fails.
+    """
+    return [
+        cid
+        for cid in CHECK_ID_RE.findall(note)
+        if cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
+    ]
+
+
 CHECK_SCOPES = ("repo", "baseline", "file")
 CHECK_KEYS = {"id", "family", "description", "spec", "hub", "scope", "ground", "suppression"}
 TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
@@ -640,7 +672,7 @@ def check_registry_errors(registry, types, repos):
     for repo in repos.get("repos", []):
         notes = repo.get("driftNotes") if isinstance(repo, dict) else None
         for note in notes if isinstance(notes, list) else []:
-            for cid in CHECK_ID_RE.findall(note if isinstance(note, str) else ""):
+            for cid in driftnote_check_ids(note if isinstance(note, str) else ""):
                 if cid not in ids | catalog:
                     errors.append(
                         f"{repo.get('name')}: driftNote names check '{cid}', which neither spec/checks.json nor spec/project-types.json defines"

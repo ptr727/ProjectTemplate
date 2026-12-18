@@ -106,6 +106,19 @@ class CheckRegistryCase(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("'no.such-check'", errors[0])
 
+    def test_a_parenthesized_file_name_is_no_check_id(self) -> None:
+        notes = (
+            "Carries its own spell list (cspell.json) beyond the baseline.",
+            "Pinned (a.b.yml).",
+        )
+        self.assertEqual(self.errors([self.check()], notes), [])
+        self.assertEqual(validate.driftnote_check_ids(notes[0]), [])
+
+    def test_a_misspelled_id_still_fails_beside_a_file_name(self) -> None:
+        errors = self.errors([self.check()], ("Spell list (cspell.json) and (a.bb).",))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'a.bb'", errors[0])
+
 
 class CarriedRelativeLinkCase(unittest.TestCase):
     """A hub-valid relative link must also resolve after its section is carried."""
