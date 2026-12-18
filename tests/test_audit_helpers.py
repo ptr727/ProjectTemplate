@@ -3219,6 +3219,19 @@ class DriftnoteCase(unittest.TestCase):
         )
         self.assertEqual(got, [])
 
+    def test_a_known_id_ending_in_an_extension_is_still_judged(self) -> None:
+        spec = {
+            "types": {
+                "types": {"hugo": {"checks": [{"id": "hugo.release.zip"}]}},
+                "crossCutting": {},
+            }
+        }
+        got = audit.driftnote_findings(
+            {"types": ["hugo"], "driftNotes": ["Not yet passing (hugo.release.zip)."]}, spec, 0
+        )
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("'hugo.release.zip'", got[0][1])
+
     def test_a_misspelled_id_beside_a_file_name_is_still_reported(self) -> None:
         got = audit.driftnote_findings(
             {
