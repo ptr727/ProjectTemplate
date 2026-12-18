@@ -612,7 +612,7 @@ def _read(
                 and not inside(token, reported)
             ):
                 unread(
-                    f"a paragraph this reader has no place for, which may be a finding: `{name[:80]}`",
+                    f"a paragraph this reader has no place for, which may be a finding: `{' '.join(inline_text(inline).split())[:80]}`",
                     *span(tokens, i, stops),
                 )
         elif (

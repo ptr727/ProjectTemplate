@@ -873,6 +873,11 @@ class TestNotes(unittest.TestCase):
         found = adapter.read(body(sections=sections))
         (part,) = found.unplaced
         self.assertIn("\u8fd9\u91cc", part.text)
+        self.assertIn("\u8fd9\u91cc", part.note)
+
+    def test_two_non_ascii_paragraphs_carry_their_own_notes(self) -> None:
+        sections = f"\u8fd9\u91cc\u4e00\u3002\n\n{open_section()}\n\n\u8fd9\u91cc\u4e8c\u3002"
+        self.assertEqual(2, len(adapter.read(body(sections=sections)).notes))
 
     def test_two_plain_paragraphs_carry_their_own_notes(self) -> None:
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
