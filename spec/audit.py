@@ -1021,11 +1021,10 @@ def is_suppression_id(entry, cid):
 def driftnote_findings(entry, spec, open_count):
     """Freshness findings over one repo's registry driftNotes, given how many findings the audit already has."""
     out = []
+    known = lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
     for note in entry.get("driftNotes", []):
         quoted = quote_note(note)
-        for cid in validate.driftnote_check_ids(
-            note, lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
-        ):
+        for cid in validate.driftnote_check_ids(note, known):
             if is_suppression_id(entry, cid):
                 continue
             owner, in_catalog = catalog_owner(spec, cid)
