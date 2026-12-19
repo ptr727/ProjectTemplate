@@ -322,7 +322,9 @@ for, and it binds harder than any throughput target.
   leaves its claim reading like one whose worker has yet to start.
   `gh pr list --state open --limit 1000 --json number,baseRefName,headRefName,isCrossRepository --jq '.[] | select(.headRefName != "develop" or .baseRefName != "main" or .isCrossRepository) | .number'`
   lists the open pull requests, its filter applying the promotion exclusion below.
-  `gh pr diff "<number>" --name-only` then reads each one's files. `git worktree list` reports the
+  `gh api "repos/<owner>/<repo>/pulls/<number>/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
+  then reads each one's files, unquoted. It lists a rename's previous path beside its new one,
+  where `gh pr diff --name-only` lists the new path alone. `git worktree list` reports the
   registered worktrees and the branch checked out in each. That is not the same as every branch
   that exists. So pair it with `git branch -r`, after `git fetch --prune origin`, for one that was
   pushed and whose worktree is already gone. Pair it also with `git branch` for one that was never
@@ -339,7 +341,9 @@ for, and it binds harder than any throughput target.
   deferring is what the cleanup and promotion steps need too, since both read the same remote.
   Those three enumerate the branches, with one gap. A branch in the standalone clone
   `repo-worktree` allows as a fallback is reached only once it is pushed. That is because
-  `git branch -r` inventories the remote rather than this repository's checkouts. The claim
+  `git branch -r` inventories the remote rather than this repository's checkouts. So a claim
+  comment naming such a clone counts as a group still holding a branch, with or without a live
+  worker. It counts until cleanup removes that name from it, per "Cleanup Is the Orchestrator's". The claim
   comments are what say which files each branch holds. That is because a branch name says nothing
   about a file set, and an unpushed branch has no pull request diff to read. Nor does any diff of
   any branch report the predicted set a claim records before the work is committed. **Exclude the
@@ -686,8 +690,9 @@ below `frontier`:
 
 The tier is chosen against the predicted set, the describing docs included, since those are often
 the carried content the first kind names. A grown set failing that test under a worker below
-`frontier` stops the group for the maintainer, per "Raising a Blocked Question". The claim comment
-is extended with the grown file first, so no other group is granted it. That worker does not make
+`frontier` stops the group for the maintainer, per "Raising a Blocked Question". Where no branch
+holds the grown file, the claim comment is extended with it first, so no other group is granted
+it. That is the limit the re-verify in "Grouping and File Claims" sets. That worker does not make
 the edit. Predicting the describing docs before dispatch is what keeps this stop rare.
 
 State the chosen tier and its reason in the round's report.
@@ -714,7 +719,15 @@ comes from the dispatch mechanism itself, which knows whether the subagent it st
 running. Nothing about the worktree is acted on while the answer is "still running", however long
 that is. Waiting costs a round's latency and guessing costs another task's uncommitted work.
 
-Once the worker is confirmed gone, its worktree decides what follows. A standalone clone recorded
+A worker confirmed gone can have died before creating any checkout. Then no entry in a live
+`git worktree list --porcelain` names the claimed branch, and the claim comment records no
+standalone clone. Where the branch exists nowhere either, `git branch --list "<branch>"` printing
+nothing and `git ls-remote --exit-code origin "refs/heads/<branch>"` exiting `2`, the worker left
+nothing behind. The orchestrator records the release on the claim comment, and the issue returns
+to the ranking. Where the branch exists anyway, or a read cannot be made, the group is stopped
+for the maintainer per "Raising a Blocked Question".
+
+Once a worker that created a checkout is confirmed gone, its worktree decides what follows. A standalone clone recorded
 on the claim comment is that worktree, retired or removed per "Cleanup Is the Orchestrator's".
 Where that fails, the group stops there and no fresh worker is dispatched.
 A worktree is judged clean or dirty by `repo-worktree` "Listing and Cleanup"'s hand-removal read.
@@ -1135,7 +1148,8 @@ much of the backlog is already fixed on develop, per "The Round" step 8. At the
 run's end, the orchestrator dispatches one worker where develop is ahead of main. The worker opens
 or updates the promotion pull request per "The Promotion Boundary" steps 1 and 2, and
 "Assembling the Promotion Body". It leaves the promotion for the maintainer. A finding the worker
-cannot dispose of goes in the final report.
+cannot dispose of is recorded under `pr-review-conduct` outcome 4 before the final report names
+it. The report then cites that record, per "Ending the Run".
 
 **Under `main` or `release`**, the orchestrator dispatches one promotion worker each round, after
 cleanup, where develop is ahead of main. Its brief carries the scope. It also states that the
@@ -1246,7 +1260,9 @@ The run ends at one of the points below, and they are different endings.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. Every finding and deferred item the report names
-cites the issue or the findings ledger line holding it, per `pr-review-conduct` outcome 4. List each owed action with the issue holding it,
+cites the issue or the findings ledger line holding it, per `pr-review-conduct` outcome 4. The
+exception is an observed-data notice, which that outcome lets name no more than the repository
+and the kind of data. List each owed action with the issue holding it,
 open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.
