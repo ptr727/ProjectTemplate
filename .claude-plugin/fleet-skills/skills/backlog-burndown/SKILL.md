@@ -531,9 +531,9 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   A worker whose brief carries the no-merge line from "What Invoking This Skill Authorizes" is
   the exception. It stops at the gate as that section says, so it takes no merge turn. A resumed
   worker whose brief carries the maintainer's go-ahead for that pull request takes one. It
-  compares the go-ahead's SHA with the head `status` reports immediately before its `merge`. On
-  any mismatch, whoever moved the head, it hands back as merge refused. The orchestrator then
-  stops the group for the maintainer again, per "Raising a Blocked Question". The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
+  compares `status`'s `head=` with the first 8 characters of the go-ahead's SHA immediately before
+  its `merge`. On any mismatch, whoever moved the head, it ends stopped on a maintainer-only
+  question, per "Raising a Blocked Question". The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
   then runs `status` immediately before its `merge`, per that step. Where `status` prints
   `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
   round's report names it beside that merge. The turn ends when the worker reports any result,
@@ -807,6 +807,8 @@ rather than a decision.
   group blocking the promotion pull request, never arrive at all. Where several groups stop
   close together, their questions go in one prompt, which is batching without deferral.
 - **The question is also written on its issue, and so is the answer**, so both survive the session that asked it.
+  An agent-safety merge question names the head SHA it asks about, and the answer written there
+  records it. The resumed brief takes the SHA from that recorded answer.
 - **A stopped group keeps its branch and its claim.** Its worktree is left exactly as it stands
   while the question is open, since the answer may be that the work in it continues. Say in the
   prompt whether that worktree holds uncommitted work, by `repo-worktree` "Listing and Cleanup"'s
