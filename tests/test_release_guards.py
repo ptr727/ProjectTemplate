@@ -427,11 +427,10 @@ class ReleaseGuardCase(unittest.TestCase):
                 git(work, "push", "origin", "main")
                 head_sha = git(work, "rev-parse", "HEAD")
                 activity.write_text(json.dumps(pushes(built_sha, head_sha)), encoding="utf-8")
-                verdict = run(
-                    [bash_or_skip(), "-c", script],
-                    cwd=built,
-                    env={
-                        **env,
+                code, _, _, _ = run_step_script(
+                    script,
+                    built,
+                    {
                         "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}",
                         "BRANCH": "main",
                         "GITHUB_REPOSITORY": "example/widget",
@@ -439,13 +438,11 @@ class ReleaseGuardCase(unittest.TestCase):
                         "GITHUB_WORKFLOW_REF": "example/widget/.github/workflows/publish-release.yml@refs/heads/main",
                         "PUSH_DURING_CHECK": "1" if push_during_check else "",
                     },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
+                    scratch=root,
+                    base=env,
                 )
                 logged = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-                return verdict.returncode, logged
+                return code, logged
 
         query = "api repos/example/widget/activity?ref=refs/heads/main&per_page=100"
         dispatched = [
@@ -503,17 +500,12 @@ class ReleaseGuardCase(unittest.TestCase):
         self.assertIn(marker, workflow)
         script = step_script_text(workflow, "Validate branch and version consistency step")
 
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
         def gate(branch: str, semver2: str, smoke: str = "false") -> tuple[int, str]:
-            env = {**os.environ, "BRANCH": branch, "SEMVER2": semver2, "SMOKE": smoke}
-            verdict = run(
-                [bash_or_skip(), "-c", script],
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
-            return verdict.returncode, verdict.stdout + verdict.stderr
+            env = {"BRANCH": branch, "SEMVER2": semver2, "SMOKE": smoke}
+            code, stdout, stderr, _ = run_step_script(script, scratch, env)
+            return code, stdout + stderr
 
         self.assertEqual(0, gate("develop", "1.2.34-g1a2b3c4d5e")[0])
         self.assertEqual(0, gate("feature/x-1", "1.2.34", smoke="true")[0])
@@ -2713,10 +2705,11 @@ gh() {
         "the step reads the tracked tree with git and runs under bash against a stand-in dotnet",
     )
     def test_validator_dotnet_leg_skips_each_excluded_project_by_name(self) -> None:
-        """WORKFLOW.md D1.9: a leg skips and names each excluded project, without evaluating it.
+        """WORKFLOW.md D1.9: a leg skips and names each excluded project.
 
-        A leg the list leaves no project to run passes with a notice. A listed project whose
-        evaluation fails is skipped like any other, while an unlisted one still fails the leg.
+        A leg passes with a notice where the list holds every test project, or every one declaring
+        its line. A line no project declares still fails while a project stays unlisted. A listed
+        project whose evaluation fails counts as a declarer, while an unlisted one fails the leg.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         job = job_texts(workflow)["unit-test-dotnet"]
@@ -2794,13 +2787,25 @@ gh() {
                 [],
                 [skipped("W/WTests.csproj"), notice.format(line="10.0")],
             ),
-            "a line no unlisted project declares": (
+            "a line no project declares": (
                 projects,
                 "9.0",
                 ["A/ATests.csproj"],
+                1,
+                [],
+                [skipped("A/ATests.csproj"), "::error::No test project declares net9.0"],
+            ),
+            "a listed project whose evaluation fails as the only possible declarer": (
+                {**projects, "W/WTests.csproj": "evaluation-fails"},
+                "9.0",
+                ["W/WTests.csproj"],
                 0,
                 [],
-                [skipped("A/ATests.csproj"), notice.format(line="9.0")],
+                [
+                    skipped("W/WTests.csproj"),
+                    "Could not evaluate W/WTests.csproj on this runner",
+                    notice.format(line="9.0"),
+                ],
             ),
             "a listed project whose evaluation fails": (
                 {**projects, "W/WTests.csproj": "evaluation-fails"},
