@@ -83,11 +83,13 @@ def signal_mid_run(
             reader = -1
         script.send_signal(sig)
         _, stderr = script.communicate(timeout=60)
+        assert_group_ended(script.pid)
     finally:
         if reader != -1:
             os.close(reader)
         end_group(script)
-    assert_group_ended(script.pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(script.pid, signal.SIGKILL)
     return script, stderr or ""
 
 
