@@ -33,7 +33,7 @@ on:
         default: ''
       # Read by the test-matrix job's Validate dotnet-test-exclude input step, which refuses a path naming no tracked test project.
       dotnet-test-exclude:
-        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. Build, lint, and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg whose every test project declaring its line is listed passes with a notice.
+        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or every one declaring its line.
         required: false
         type: string
         default: ''
@@ -111,14 +111,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           paths="$(jq -R -s -c 'split("\n") | map(sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != ""))' <<< "$DOTNET_TEST_EXCLUDE")"
-          projects="$(git ls-files -- ':(glob)**/*Tests*.csproj')"
+          projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
           mapfile -t listed < <(jq -r '.[]' <<< "$paths")
           for path in "${listed[@]}"; do
             if ! grep -qxF -- "$path" <<< "$projects"; then
               # The annotation carries caller text, so it is escaped per the workflow command encoding rules, percent first.
               escaped=${path//'%'/%25}
               escaped=${escaped//$'\r'/%0D}
-              escaped=${escaped//$'\n'/%0A}
               echo "::error::The dotnet-test-exclude input lists $escaped, which names no tracked *Tests*.csproj project."
               exit 1
             fi
@@ -1126,12 +1125,16 @@ jobs:
           rm -rf ./coverage
           # A solution holding no test project fails dotnet test with no test projects found, and a project not declaring the leg's line fails --framework.
           # So every tracked test project is read and named one at a time, whatever the root holds.
-          projects="$(git ls-files -- ':(glob)**/*Tests*.csproj')"
+          # Git quotes a non-ASCII path by default, which neither dotnet nor the excluded list would match.
+          projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
           selected=()
           excluded=0
+          listed=0
+          total=0
           while IFS= read -r project; do
             [ -n "$project" ] || continue
+            total=$((total + 1))
             properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"
             # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
             declares=false
@@ -1140,6 +1143,7 @@ jobs:
             fi
             if jq -e --arg project "$project" 'any(.[]; . == $project)' <<< "$DOTNET_TEST_EXCLUDE" > /dev/null; then
               echo "Skipping $project, which the dotnet-test-exclude input excludes."
+              listed=$((listed + 1))
               if [ "$declares" = true ]; then
                 excluded=$((excluded + 1))
               fi
@@ -1149,9 +1153,10 @@ jobs:
               echo "Skipping $project, which does not declare net$DOTNET_VERSION."
             fi
           done <<< "$projects"
-          # The caller's own validator job runs each excluded project, so a line whose declarers are all excluded is covered there.
-          if [ "${#selected[@]}" -eq 0 ] && [ "$excluded" -gt 0 ]; then
-            echo "::notice::Every test project declaring net$DOTNET_VERSION is listed in the dotnet-test-exclude input, so the .NET $DOTNET_VERSION leg runs none of them."
+          # The caller's own validator job runs each excluded project, so a leg the list leaves nothing to run is covered there.
+          # A fully excluded tree passes too, since a Windows-only project declares netX.Y-windows rather than the leg's line.
+          if [ "${#selected[@]}" -eq 0 ] && { [ "$excluded" -gt 0 ] || { [ "$listed" -gt 0 ] && [ "$listed" -eq "$total" ]; }; }; then
+            echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run, so the caller's own validator job runs the excluded ones."
             exit 0
           fi
           # A declared line must never pass by running nothing.

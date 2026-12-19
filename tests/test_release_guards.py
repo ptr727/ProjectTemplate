@@ -2634,45 +2634,10 @@ gh() {
             "1.0": (1, []),
         }
         for line, (status, want) in cases.items():
-            with self.subTest(line=line), tempfile.TemporaryDirectory() as scratch:
-                bin_dir, work, log = (
-                    Path(scratch) / "bin",
-                    Path(scratch) / "work",
-                    Path(scratch) / "log",
-                )
-                bin_dir.mkdir()
-                stand_in = bin_dir / "dotnet"
-                stand_in.write_text(
-                    f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
-                    'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
-                    encoding="utf-8",
-                )
-                stand_in.chmod(0o755)
-                for path, frameworks in projects.items():
-                    (work / path).parent.mkdir(parents=True, exist_ok=True)
-                    (work / path).write_text(frameworks, encoding="utf-8")
-                for command in (["git", "init", "-q"], ["git", "add", "."]):
-                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
-                log.write_text("", encoding="utf-8")
-                result = run(
-                    [bash_or_skip(), "-c", script],
-                    cwd=work,
-                    env={
-                        **without_git_location(),
-                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
-                        "STUB_LOG": str(log),
-                        "DOTNET_VERSION": line,
-                        "DOTNET_TEST_EXCLUDE": "[]",
-                    },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=60,
-                    check=False,
-                )
-                output = result.stdout + result.stderr
-                self.assertEqual(status, result.returncode, output)
-                self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+            with self.subTest(line=line):
+                code, output, ran = run_dotnet_leg(script, projects, line, [])
+                self.assertEqual(status, code, output)
+                self.assertEqual(want, ran)
                 if status:
                     self.assertIn(f"::error::No test project declares net{line}", output)
                 if line == "11.0":
@@ -2712,7 +2677,13 @@ gh() {
         script = step_script_text(job, name)
 
         workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for path in ("App/App.csproj", "AppTests/AppTests.csproj", "WinTests/WinTests.csproj"):
+        tracked = (
+            "App/App.csproj",
+            "AppTests/AppTests.csproj",
+            "WinTests/WinTests.csproj",
+            "\u00dcTests/\u00dcTests.csproj",
+        )
+        for path in tracked:
             (workspace / path).parent.mkdir(parents=True, exist_ok=True)
             (workspace / path).write_text("", encoding="utf-8")
         for command in (["git", "init", "-q"], ["git", "add", "."]):
@@ -2728,6 +2699,7 @@ gh() {
         accepted = {
             "": [],
             "WinTests/WinTests.csproj\n": ["WinTests/WinTests.csproj"],
+            "\u00dcTests/\u00dcTests.csproj": ["\u00dcTests/\u00dcTests.csproj"],
             "\n  WinTests/WinTests.csproj \r\n\nAppTests/AppTests.csproj\n": [
                 "WinTests/WinTests.csproj",
                 "AppTests/AppTests.csproj",
@@ -2737,7 +2709,10 @@ gh() {
             with self.subTest(value=value):
                 status, log, written = check(value)
                 self.assertEqual(0, status, log)
-                self.assertEqual(f"paths={json.dumps(want, separators=(',', ':'))}\n", written)
+                self.assertEqual(
+                    f"paths={json.dumps(want, separators=(',', ':'), ensure_ascii=False)}\n",
+                    written,
+                )
 
         refused = {
             "an absent path": ("WinTests/Absent.csproj", "WinTests/Absent.csproj"),
@@ -2765,8 +2740,8 @@ gh() {
     def test_validator_dotnet_leg_skips_each_excluded_project_by_name(self) -> None:
         """WORKFLOW.md D1.9: a leg skips and names each excluded project.
 
-        A leg whose every declarer of its line is excluded passes with a notice. A line no project
-        declares still fails, whatever the list holds.
+        A leg passes with a notice where the list holds every test project, or every one declaring
+        its line. A line no project declares still fails while a project stays unlisted.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
@@ -2776,91 +2751,88 @@ gh() {
         )
         script = step_script_text(job, "Run unit tests step")
         flags = "--coverage --coverage-output-format cobertura --results-directory ./coverage"
-        projects = {"A/ATests.csproj": "net10.0|", "B/BTests.csproj": "|net10.0;net11.0"}
-        excluded_a = "Skipping A/ATests.csproj, which the dotnet-test-exclude input excludes."
-        excluded_b = "Skipping B/BTests.csproj, which the dotnet-test-exclude input excludes."
-        notice = "::notice::Every test project declaring net{line} is listed"
+        projects = {
+            "A/ATests.csproj": "net10.0|",
+            "B/BTests.csproj": "|net10.0;net11.0",
+            "\u00dc/\u00dcTests.csproj": "net8.0|",
+        }
+        windows_only = {"W/WTests.csproj": "net10.0-windows|"}
+
+        def skipped(project: str) -> str:
+            return f"Skipping {project}, which the dotnet-test-exclude input excludes."
+
+        notice = "::notice::The dotnet-test-exclude input leaves the .NET {line} leg"
         cases = {
             "one of two declarers excluded": (
+                projects,
                 "10.0",
                 ["A/ATests.csproj"],
                 0,
                 [f"test --framework net10.0 --project B/BTests.csproj {flags}"],
-                [excluded_a],
+                [skipped("A/ATests.csproj")],
             ),
             "an excluded project not declaring the line": (
+                projects,
                 "11.0",
                 ["A/ATests.csproj"],
                 0,
                 [f"test --framework net11.0 --project B/BTests.csproj {flags}"],
-                [excluded_a],
+                [skipped("A/ATests.csproj")],
             ),
-            "every project excluded": (
+            "every declarer excluded": (
+                projects,
                 "10.0",
                 ["A/ATests.csproj", "B/BTests.csproj"],
                 0,
                 [],
-                [excluded_a, excluded_b, notice.format(line="10.0")],
+                [
+                    skipped("A/ATests.csproj"),
+                    skipped("B/BTests.csproj"),
+                    notice.format(line="10.0"),
+                ],
             ),
             "the only declarer of the line excluded": (
+                projects,
                 "11.0",
                 ["B/BTests.csproj"],
                 0,
                 [],
                 [
                     "Skipping A/ATests.csproj, which does not declare net11.0.",
-                    excluded_b,
+                    skipped("B/BTests.csproj"),
                     notice.format(line="11.0"),
                 ],
             ),
+            "a non-ASCII path excluded": (
+                projects,
+                "8.0",
+                ["\u00dc/\u00dcTests.csproj"],
+                0,
+                [],
+                [skipped("\u00dc/\u00dcTests.csproj"), notice.format(line="8.0")],
+            ),
+            "a Windows-only tree wholly excluded": (
+                windows_only,
+                "10.0",
+                ["W/WTests.csproj"],
+                0,
+                [],
+                [skipped("W/WTests.csproj"), notice.format(line="10.0")],
+            ),
             "a line no project declares": (
+                projects,
                 "9.0",
                 ["A/ATests.csproj"],
                 1,
                 [],
-                [excluded_a, "::error::No test project declares net9.0"],
+                [skipped("A/ATests.csproj"), "::error::No test project declares net9.0"],
             ),
         }
-        for label, (line, excluded, status, want, logged) in cases.items():
-            with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
-                bin_dir, work, log = (
-                    Path(scratch) / "bin",
-                    Path(scratch) / "work",
-                    Path(scratch) / "log",
-                )
-                bin_dir.mkdir()
-                stand_in = bin_dir / "dotnet"
-                stand_in.write_text(
-                    f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
-                    'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
-                    encoding="utf-8",
-                )
-                stand_in.chmod(0o755)
-                for path, frameworks in projects.items():
-                    (work / path).parent.mkdir(parents=True, exist_ok=True)
-                    (work / path).write_text(frameworks, encoding="utf-8")
-                for command in (["git", "init", "-q"], ["git", "add", "."]):
-                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
-                log.write_text("", encoding="utf-8")
-                result = run(
-                    [bash_or_skip(), "-c", script],
-                    cwd=work,
-                    env={
-                        **without_git_location(),
-                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
-                        "STUB_LOG": str(log),
-                        "DOTNET_VERSION": line,
-                        "DOTNET_TEST_EXCLUDE": json.dumps(excluded),
-                    },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=60,
-                    check=False,
-                )
-                output = result.stdout + result.stderr
-                self.assertEqual(status, result.returncode, output)
-                self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+        for label, (tree, line, excluded, status, want, logged) in cases.items():
+            with self.subTest(label):
+                code, output, ran = run_dotnet_leg(script, tree, line, excluded)
+                self.assertEqual(status, code, output)
+                self.assertEqual(want, ran)
                 for text in logged:
                     self.assertIn(text, output)
 
@@ -3044,6 +3016,51 @@ DOTNET_MSBUILD_STAND_IN = (
     'printf \'{"Properties":{"TargetFramework":"%s","TargetFrameworks":"%s"}}\\n\' '
     '"${fw%%|*}" "${fw#*|}"; exit 0; fi\n'
 )
+
+
+def run_dotnet_leg(
+    script: str, projects: dict[str, str], line: str, excluded: list[str]
+) -> tuple[int, str, list[str]]:
+    """Run the .NET leg's `script` on `line` over a tracked tree holding `projects`.
+
+    Each project file holds its TargetFramework|TargetFrameworks content, which the stand-in
+    dotnet answers msbuild with. `excluded` is the list the entry job hands the leg. Returns the
+    exit status, the step's output, and each dotnet test call the stand-in logged.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        bin_dir, work, log = Path(scratch) / "bin", Path(scratch) / "work", Path(scratch) / "log"
+        bin_dir.mkdir()
+        stand_in = bin_dir / "dotnet"
+        stand_in.write_text(
+            f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
+            'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
+            encoding="utf-8",
+        )
+        stand_in.chmod(0o755)
+        for path, frameworks in projects.items():
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).write_text(frameworks, encoding="utf-8")
+        for command in (["git", "init", "-q"], ["git", "add", "."]):
+            run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+        log.write_text("", encoding="utf-8")
+        result = run(
+            [bash_or_skip(), "-c", script],
+            cwd=work,
+            env={
+                **without_git_location(),
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "STUB_LOG": str(log),
+                "DOTNET_VERSION": line,
+                "DOTNET_TEST_EXCLUDE": json.dumps(excluded),
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            check=False,
+        )
+        ran = log.read_text(encoding="utf-8").splitlines()
+        return result.returncode, result.stdout + result.stderr, ran
 
 
 def run_step_script(
