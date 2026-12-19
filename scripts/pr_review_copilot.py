@@ -111,7 +111,8 @@ class Unplaced(NamedTuple):
     """One part of a body the reader cannot place: the note naming it, and the part's own text.
 
     No part shares its note with another part or note of one body, since an acknowledgment keys on
-    it. Where it would, the part's note names its source line.
+    it. Where it would, the part's note names its source line, and its place on that line where
+    another part sharing its note opens there too.
     """
 
     note: str
@@ -702,9 +703,15 @@ def _read(
             coverage, coverage_line = state, said
 
     shared = Counter(notes)
+    on_line = Counter((p.note, a) for p, (a, _) in zip(unplaced, reported, strict=True))
+    numbered: Counter[tuple[str, int]] = Counter()
     for k, (part, (start, _), at) in enumerate(zip(unplaced, reported, owned, strict=True)):
         if shared[part.note] > 1:
-            notes[at] = f"{part.note} (line {start + 1})"
+            where = f"line {start + 1}"
+            if on_line[part.note, start] > 1:
+                numbered[part.note, start] += 1
+                where += f", part {numbered[part.note, start]}"
+            notes[at] = f"{part.note} ({where})"
             unplaced[k] = part._replace(note=notes[at])
 
     open_count = total(opens) if opens else None

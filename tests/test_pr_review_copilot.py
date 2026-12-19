@@ -992,6 +992,57 @@ class TestNotes(unittest.TestCase):
         self.assertEqual(2, len(found.notes))
         self.assertIn("a label this reader has no spelling for: `odd label:`", found.notes)
 
+    ODD = "<details><summary>Odd</summary>Text.</details>"
+    UNSPELLED = "a collapsed section this reader has no spelling for: `odd`"
+
+    def test_collapsed_sections_on_one_line_each_number_their_part(self) -> None:
+        found = adapter.read(f"{MARKER}\n\n{self.ODD}{self.ODD}\n")
+        notes = (f"{self.UNSPELLED} (line 3, part 1)", f"{self.UNSPELLED} (line 3, part 2)")
+        self.assertEqual(notes, found.notes)
+        self.assertEqual(notes, tuple(p.note for p in found.unplaced))
+
+    def test_only_a_line_holding_two_parts_sharing_a_note_numbers_them(self) -> None:
+        other = "<details><summary>Other</summary>Text.</details>"
+        found = adapter.read(f"{MARKER}\n\n{self.ODD}{other}{self.ODD}\n\n{self.ODD}\n")
+        self.assertEqual(
+            (
+                f"{self.UNSPELLED} (line 3, part 1)",
+                "a collapsed section this reader has no spelling for: `other`",
+                f"{self.UNSPELLED} (line 3, part 2)",
+                f"{self.UNSPELLED} (line 5)",
+            ),
+            tuple(p.note for p in found.unplaced),
+        )
+
+    def test_collapsed_sections_sharing_any_line_keep_distinct_notes(self) -> None:
+        pair = f"{self.ODD}{self.ODD}"
+        nested = f"<details><summary>Odd</summary>{self.ODD}</details>{self.ODD}"
+        for shape, sections in (
+            ("heading", f"### {pair}"),
+            ("label", f"{open_section()}\n\n**Odd label:** {pair}"),
+            ("paragraph", f"{open_section()}\n\nSome text {self.ODD} more {self.ODD}"),
+            ("nested", nested),
+        ):
+            with self.subTest(shape=shape):
+                found = adapter.read(body(sections=sections))
+                notes = [p.note for p in found.unplaced]
+                self.assertEqual(2, len(notes))
+                self.assertEqual(len(notes), len(set(notes)))
+                self.assertEqual(tuple(notes), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+, part [12]\)$", n) for n in notes))
+
+    def test_headings_and_labels_sharing_a_note_each_name_their_line(self) -> None:
+        for kind, sections in (
+            ("heading", "### Odd\n\nLow.\n\n### Odd\n\nHigh."),
+            ("label", f"{open_section()}\n\n**Odd label:**\n\nLow.\n\n**Odd label:**\n\nHigh."),
+        ):
+            with self.subTest(kind=kind):
+                found = adapter.read(body(sections=sections))
+                notes = [p.note for p in found.unplaced]
+                self.assertEqual(2, len(set(notes)))
+                self.assertEqual(tuple(notes), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in notes))
+
     def test_a_shared_ascii_label_keeps_its_note_where_only_one_part_holds_it(self) -> None:
         sections = f"{open_section()}\n\n`foo` \u8fd9\u91cc\u4e00\u3002"
         (note,) = adapter.read(body(sections=sections)).notes
