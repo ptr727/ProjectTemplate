@@ -263,13 +263,16 @@ class TestRead(unittest.TestCase):
 
     def test_each_partial_read_is_unread_rather_than_clear(self) -> None:
         line = merged("1" * 40, 45, "Closes on promotion: #25")
+        octopus = pushed("2" * 40, "Merge three", "a" * 40, "b" * 40)
+        octopus["commit"]["parents"]["totalCount"] = 3
         for pages, why in (
             ((page(line, head="f" * 40),), "the head moved"),
             ((page(line, total=251),), "cut short at 1 of 251"),
             ((page(line, closes=refs(25, total=101)),), "run past one page"),
             ((), "no page of its commits carried"),
             (({**page(line), "closingIssuesReferences": None},), "no page of its commits carried"),
-            ((page({"commit": {"oid": "2" * 40}}),), "no parent list"),
+            ((page({"commit": {"oid": "2" * 40}}),), "no whole parent list"),
+            ((page(octopus),), "no whole parent list"),
             ((page(merged("1" * 40, 45, "", "develop", "1" * 40)),), "admit no order"),
         ):
             with self.subTest(why=why):

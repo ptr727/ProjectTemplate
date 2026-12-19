@@ -51,7 +51,7 @@ query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid
     closingIssuesReferences(first:100){ totalCount nodes{ number repository{ nameWithOwner } } }
     commits(first:50, after:$after){ totalCount pageInfo{ hasNextPage endCursor } nodes{ commit{
-      oid message parents(first:2){ nodes{ oid } }
+      oid message parents(first:2){ totalCount nodes{ oid } }
       associatedPullRequests(first:5){ nodes{ number baseRefName body mergeCommit{ oid } } }
     }}}
   }}}
@@ -148,9 +148,9 @@ def walk(
     `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
     and its message is kept as the reason. A head moved while the list was paged, and a list
     GitHub cut short, read as no list at all rather than a partial answer. So does a commit read
-    with no parent list. GitHub states no order for a pull request's commits, and each caller
-    reads a later commit as the newer change. So the list is put in order from its parent links,
-    each commit after its parents in the list, keeping GitHub's order wherever that allows.
+    with no parent list, or a cut one. GitHub states no order for a pull request's commits, and
+    each caller reads a later commit as the newer change. So the list is put in order from its
+    parent links, each commit after its parents in the list, keeping GitHub's order where it can.
     """
     commits: list[dict] = []
     first: dict = {}
@@ -169,9 +169,10 @@ def walk(
     inside = {commit_oid(n) for n in commits}
     ups: dict[str | None, set[str | None]] = {}
     for node in commits:
-        parents = ((node.get("commit") or {}).get("parents") or {}).get("nodes")
-        if not (oid := commit_oid(node)) or not isinstance(parents, list):
-            return [], {}, f"commit {(oid or '')[:8]} was read with no parent list"
+        links = (node.get("commit") or {}).get("parents") or {}
+        parents, count = links.get("nodes"), links.get("totalCount") or 0
+        if not (oid := commit_oid(node)) or not isinstance(parents, list) or count > len(parents):
+            return [], {}, f"commit {(oid or '')[:8]} was read with no whole parent list"
         ups[oid] = {p.get("oid") for p in parents} & inside
     ordered: list[dict] = []
     done: set[str | None] = set()

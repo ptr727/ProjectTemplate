@@ -44,7 +44,7 @@ query($o:String!,$r:String!,$n:Int!,$after:String){
         author{ login }
         files(first:100){ pageInfo{ hasNextPage } nodes{ path } }
         headRefOid commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }
-      }} parents(first:2){ nodes{ oid } }
+      }} parents(first:2){ totalCount nodes{ oid } }
     }}}
   }}}
 """
