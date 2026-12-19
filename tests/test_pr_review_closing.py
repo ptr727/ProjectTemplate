@@ -246,7 +246,7 @@ class TestRead(unittest.TestCase):
             with self.subTest(pages=len(pages)):
                 self.assertEqual(closing.Closing(((9, "#46"),)), self.read(*pages))
 
-    def test_a_cut_merging_develop_twice_reads_in_commit_date_order(self) -> None:
+    def test_a_cut_listed_by_date_reads_whole(self) -> None:
         """GitHub lists such a cut by date, so a commit can follow a merge it is no child of."""
         first = merged("1" * 40, 45, "Closes on promotion: #25")
         merge = pushed("2" * 40, "Merge develop into the cut", "a" * 40, "1" * 40)
@@ -254,6 +254,12 @@ class TestRead(unittest.TestCase):
         again = pushed("4" * 40, "Merge develop into the cut", "2" * 40, "3" * 40)
         got = self.read(page(first, merge, second, again))
         self.assertEqual(closing.Closing(((25, "#45"), (26, "#46"))), got)
+
+    def test_a_merge_listed_before_its_second_parent_reads_after_it(self) -> None:
+        """The merge's reopen is the newer line, so a walk by first parents alone would owe #9."""
+        close = merged("1" * 40, 45, "Closes on promotion: #9")
+        merge = pushed("2" * 40, "Merge develop\n\nReopens on promotion: #9", "a" * 40, "1" * 40)
+        self.assertEqual(closing.Closing(), self.read(page(merge, close)))
 
     def test_each_partial_read_is_unread_rather_than_clear(self) -> None:
         line = merged("1" * 40, 45, "Closes on promotion: #25")
