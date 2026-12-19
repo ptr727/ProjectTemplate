@@ -89,9 +89,10 @@ rather than guessing from the repo's contents.
   text misses this. So check a promotion PR mechanically after opening it and after each body
   amendment. Check it again when reporting it ready and before merging it, since a merge into
   `develop` moves the range.
-  Compare the `numbers`
-  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:100){totalCount nodes{number}}}}}' -f o="<owner>" -f r="<repo>" -F n="<number>" --jq '.data.repository.pullRequest.closingIssuesReferences | {total: .totalCount, numbers: [.nodes[].number]}'`
-  prints with the intended set. A `total` other than the count of `numbers` means the set was not
+  Compare the `refs`
+  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:100){totalCount nodes{number repository{nameWithOwner}}}}}}' -f o="<owner>" -f r="<repo>" -F n="<number>" --jq '.data.repository.pullRequest.closingIssuesReferences | {total: .totalCount, refs: [.nodes[] | "\(.repository.nameWithOwner)#\(.number)"]}'`
+  prints with the intended set, each written `<owner>/<repo>#N`. A reference to another
+  repository's issue is a closure too. A `total` other than the count of `refs` means the set was not
   read whole, so stop and report it rather than clearing the promotion. The `closingIssuesReferences`
   field `gh pr view` reads prints no total, so a short list from it reads as a whole one. GitHub
   also fills the set over the first moments after the pull request opens or its body changes. So a
