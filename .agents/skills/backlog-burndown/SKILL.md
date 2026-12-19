@@ -355,11 +355,24 @@ for, and it binds harder than any throughput target.
 - **A branch no claim comment covers still has to yield a file set.** The maintainer's own
   worktree and a hand-driven task's branch are enumerated above and carry no claim comment. So
   reading only the comments records them as holding nothing. That is the collision this section
-  exists to prevent rather than the absence of one. Read the branch itself instead:
-  `git diff --name-only --no-renames -z "origin/<base>...<branch>"` for what it has committed, and, for a
-  registered worktree, `git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all` for what it
-  holds uncommitted. Take each path from that NUL-delimited output, since plain output quotes an
-  unusual path. With `--no-renames`, a rename lists its source path as a deletion of its own.
+  exists to prevent rather than the absence of one. Read the branch itself instead. The first
+  read below lists what it has committed. For a registered worktree, the second lists what it
+  holds uncommitted:
+
+  ```sh
+  set -o pipefail
+  git diff --name-only --no-renames -z "origin/<base>...<branch>" |
+    while IFS= read -r -d '' path; do printf '[%s]\n' "$path"; done
+  git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all |
+    while IFS= read -r -d '' entry; do printf '[%s]\n' "${entry#???}"; done
+  ```
+
+  Both reads are NUL-delimited, since plain output quotes an unusual path. Each splits that
+  stream in the shell with `read -d ''`, as the baseline cleanup in "Dispatching a Worker" does,
+  and prints one bracketed path per line. Take each path from those lines, never from the raw
+  stream. A tool display that drops the NUL bytes shows two paths as one string that matches no
+  claim. The brackets keep a path holding a space as one path. With `--no-renames`, a rename
+  lists its source path as a deletion of its own.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
@@ -503,6 +516,12 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   on spelling a `scripts/pr_review.py` call. A worker that writes the call another way, adding a
   cache variable for one, sends its merge to the auto-mode classifier. That classifier refuses a merge no
   human has approved.
+- **The run's merges into develop go one at a time.** Its workers hold several pull requests at
+  the gate at once, which is the batch `drive-pr` step 4 merges one at a time. So the brief has
+  each worker run `status` on its pull request immediately before its `merge`, as that step says.
+  No worker merges on an earlier read. `status` prints `note: BASE_MOVED` where develop moved
+  after the head's checks ran, naming the range that landed since. The worker then merges as
+  usual and names that range in its report. The round's report names it beside that merge.
 - **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
   The brief says so per `local-strict-review` "Running It", and says the orchestrator can continue the same worker after recording.
 - **The brief names the branch the worker will use**, which is what lets the claim comment record
