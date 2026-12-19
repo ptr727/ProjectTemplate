@@ -238,15 +238,13 @@ class TestRead(unittest.TestCase):
         )
         self.assertEqual(((25, "#45"), (26, "#46")), self.read(first, second).missing)
 
-    def test_a_range_out_of_history_order_is_unread_rather_than_clear(self) -> None:
+    def test_a_range_out_of_history_order_is_read_in_it(self) -> None:
         """A later close listed before an earlier reopen would otherwise owe nothing."""
         reopen = merged("1" * 40, 45, "Reopens on promotion: #9")
         close = merged("2" * 40, 46, "Closes on promotion: #9", "develop", "1" * 40)
         for pages in ((page(close, reopen),), (page(close, total=2), page(reopen, total=2))):
             with self.subTest(pages=len(pages)):
-                got = self.read(*pages)
-                self.assertEqual((), got.missing)
-                self.assertIn(f"commit {'2' * 8} is listed before its parent", got.why)
+                self.assertEqual(closing.Closing(((9, "#46"),)), self.read(*pages))
 
     def test_a_cut_merging_develop_twice_reads_in_commit_date_order(self) -> None:
         """GitHub lists such a cut by date, so a commit can follow a merge it is no child of."""
@@ -265,6 +263,8 @@ class TestRead(unittest.TestCase):
             ((page(line, closes=refs(25, total=101)),), "run past one page"),
             ((), "no page of its commits carried"),
             (({**page(line), "closingIssuesReferences": None},), "no page of its commits carried"),
+            ((page({"commit": {"oid": "2" * 40}}),), "no parent list"),
+            ((page(merged("1" * 40, 45, "", "develop", "1" * 40)),), "admit no order"),
         ):
             with self.subTest(why=why):
                 got = self.read(*pages)
@@ -390,13 +390,13 @@ class TestGate(fixtures.GqlCase):
         self.assertIn("status=CHECKS_BEFORE_REVIEW ", out)
         self.assertIn(f"status={closing.MISSING} ", out)
 
-    def test_a_range_out_of_history_order_holds_as_unread(self) -> None:
+    def test_a_close_listed_before_an_older_reopen_still_holds(self) -> None:
         reopen = merged("1" * 40, 45, "Reopens on promotion: #9")
         close = merged("2" * 40, 46, "Closes on promotion: #9", "develop", "1" * 40)
         code, out = self.run_main(promotion(), page(close, reopen))
         self.assertEqual(50, code)
-        self.assertIn(f"status={closing.UNREAD} ", out)
-        self.assertIn(f"commit {'2' * 8} is listed before its parent", out)
+        self.assertIn(f"status={closing.MISSING} ", out)
+        self.assertIn("#9 (from #46)", out)
 
     def test_a_feature_pull_request_is_never_read(self) -> None:
         code, out = self.run_main(fixtures.payload([fixtures.review()]))

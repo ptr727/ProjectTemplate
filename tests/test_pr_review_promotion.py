@@ -63,14 +63,15 @@ def landed(
     }
 
 
-def chain(*nodes: dict) -> list[dict]:
-    """`nodes` oldest first, each commit the child of the one before it, as develop lands them."""
-    for before, node in itertools.pairwise(nodes):
-        node["commit"]["parents"] = {"nodes": [{"oid": before["commit"]["oid"]}]}
+def chain(*nodes: dict, parent: str = "") -> list[dict]:
+    """`nodes` oldest first, the first a child of `parent` and each other of the one before it."""
+    for before, node in itertools.pairwise([{"commit": {"oid": parent}}, *nodes]):
+        oid = before["commit"]["oid"]
+        node["commit"]["parents"] = {"nodes": [{"oid": oid}] if oid else []}
     return list(nodes)
 
 
-def page(*nodes: dict, head: str = HEAD, total: int | None = None) -> dict:
+def page(*nodes: dict, head: str = HEAD, total: int | None = None, parent: str = "") -> dict:
     """One page of the promotion's commits, chained oldest first, its body closing nothing."""
     return {
         "headRefOid": head,
@@ -78,7 +79,7 @@ def page(*nodes: dict, head: str = HEAD, total: int | None = None) -> dict:
         "commits": {
             "totalCount": len(nodes) if total is None else total,
             "pageInfo": {"hasNextPage": False},
-            "nodes": chain(*nodes),
+            "nodes": chain(*nodes, parent=parent),
         },
     }
 
@@ -274,6 +275,13 @@ class TestAttach(unittest.TestCase):
         self.assertEqual(frozenset(), bumps.paths)
         self.assertIn("its commits could not be read", bumps.why)
 
+    def test_commits_paged_out_of_history_order_are_read_in_it(self) -> None:
+        pr = promotion_pr(["uv.lock"])
+        newer = page(landed(FEATURE, ["uv.lock"], number=12), total=2, parent=BUMP)
+        older = page(landed(BUMP, ["uv.lock"]), total=2)
+        promotion.attach(pr, "o", "r", 7, self.follow(newer, older))
+        self.assertEqual((("uv.lock", 12),), pr[promotion.BUMPS_KEY].last)
+
     def test_a_commit_list_github_cut_short_counts_nothing(self) -> None:
         pr = promotion_pr(["uv.lock"])
         promotion.attach(pr, "o", "r", 7, self.follow(page(landed(BUMP, ["uv.lock"]), total=251)))
@@ -415,13 +423,13 @@ def subset(paths: list[str], table: list[str], attest: bool = True) -> dict:
 class TestOmittedReads(fixtures.GqlCase):
     """A head table naming some changed files, with the rest read on their develop pull requests."""
 
-    def status(self, pr: dict, follow: mock.MagicMock, code: int = 0) -> str:
+    def status(self, pr: dict, follow: mock.MagicMock) -> str:
         self.answer(pr)
         with (
             mock.patch.object(pr_review, "follow", follow),
             mock.patch("sys.stdout", new_callable=fixtures.io.StringIO) as out,
         ):
-            self.assertEqual(code, pr_review.main(["status", "7", "--repo", "o/r"]))
+            self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
         return out.getvalue()
 
     def two(self, pulls: dict[int, dict | BaseException]) -> tuple[dict, mock.MagicMock]:
@@ -509,20 +517,17 @@ class TestOmittedReads(fixtures.GqlCase):
         self.assertIn("coverage=none ", out)
         self.assertIn("#12, which last changed b.py", out)
 
-    def test_commits_listed_out_of_history_order_name_no_last_changer(self) -> None:
+    def test_commits_listed_out_of_history_order_are_read_in_it(self) -> None:
         commits = page(
             landed(FEATURE, ["a.py", "b.py"], login="m"),
             landed(OTHER, ["b.py"], login="m", number=12),
         )
         commits["commits"]["nodes"].reverse()
-        follow = routed(commits, {11: develop(comments=(attesting(),))})
-        out = self.status(subset(["a.py", "b.py"], ["a.py"]), follow, code=closing.HELD)
+        pulls: dict[int, dict | BaseException] = {11: develop(comments=(attesting(),))}
+        pulls[12] = develop()
+        out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
         self.assertIn("coverage=none ", out)
-        self.assertIn(
-            f"no Dependabot bump can be counted: commit {OTHER[:8]} is listed before", out
-        )
-        self.assertIn(f"status={closing.UNREAD} ", out)
-        self.assertNotIn(promotion.Q_DEVELOP, walks(follow))
+        self.assertIn("#12, which last changed b.py, shows no read of it", out)
 
     def test_a_failed_read_reads_none_and_does_not_end_the_run(self) -> None:
         pr, follow = self.two({12: SystemExit("GraphQL request failed")})

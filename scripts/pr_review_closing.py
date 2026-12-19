@@ -98,8 +98,8 @@ def lines(text: str) -> Iterator[tuple[str, list[int]]]:
 def owed(commits: list[dict]) -> dict[int, str]:
     """Each issue the range leaves owed a closing keyword, with the change that last named it.
 
-    `commits` runs oldest first, which `walk` verifies, so a later change's line overrides an
-    earlier one's.
+    `commits` runs oldest first, as `walk` orders them from their parent links, so a later
+    change's line overrides an earlier one's.
     """
     named: dict[int, str] = {}
     for node in commits:
@@ -147,9 +147,10 @@ def walk(
 
     `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
     and its message is kept as the reason. A head moved while the list was paged, and a list
-    GitHub cut short, read as no list at all rather than a partial answer. So does a list placing
-    a commit before one of its parents. GitHub states no order for a pull request's commits, and
-    each caller reads a later commit as the newer change.
+    GitHub cut short, read as no list at all rather than a partial answer. So does a commit read
+    with no parent list. GitHub states no order for a pull request's commits, and each caller
+    reads a later commit as the newer change. So the list is put in order from its parent links,
+    each commit after its parents in the list, keeping GitHub's order wherever that allows.
     """
     commits: list[dict] = []
     first: dict = {}
@@ -165,13 +166,22 @@ def walk(
         return [], {}, f"its commits could not be read: {exc}"
     if total != len(commits):
         return [], {}, f"its commit list is cut short at {len(commits)} of {total}"
-    inside, seen = {commit_oid(n) for n in commits}, set[str | None]()
+    inside = {commit_oid(n) for n in commits}
+    ups: dict[str | None, set[str | None]] = {}
     for node in commits:
-        parents = ((node.get("commit") or {}).get("parents") or {}).get("nodes") or []
-        if {p.get("oid") for p in parents} & inside - seen:
-            return [], {}, f"commit {(commit_oid(node) or '')[:8]} is listed before its parent"
-        seen.add(commit_oid(node))
-    return commits, first, ""
+        parents = ((node.get("commit") or {}).get("parents") or {}).get("nodes")
+        if not (oid := commit_oid(node)) or not isinstance(parents, list):
+            return [], {}, f"commit {(oid or '')[:8]} was read with no parent list"
+        ups[oid] = {p.get("oid") for p in parents} & inside
+    ordered: list[dict] = []
+    done: set[str | None] = set()
+    while len(ordered) < len(commits):
+        ready = (n for n in commits if (o := commit_oid(n)) not in done and ups[o] <= done)
+        if (step := next(ready, None)) is None:
+            return [], {}, "its commits' parent links admit no order"
+        ordered.append(step)
+        done.add(commit_oid(step))
+    return ordered, first, ""
 
 
 def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
