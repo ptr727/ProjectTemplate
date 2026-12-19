@@ -1126,12 +1126,20 @@ class TestSelfRepositoryWorkflowInputs(InputsCase):
             repo_gate.NOTES[0],
         )
 
-    def test_a_self_call_into_a_subdirectory_is_not_read(self) -> None:
-        """GitHub reads a callee only directly under `.github/workflows/`, so no other path matches."""
-        uses = "$/.github/workflows/sub/build.yml"
-        files = self.caller(self.call("      nuget: x\n", uses=uses))
-        with mock.patch.object(repo_gate, "load_documents", side_effect=AssertionError):
-            self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, files))
+    def test_a_self_call_naming_no_callable_file_is_flagged(self) -> None:
+        """GitHub reads a callee only from a `.yml` or `.yaml` file directly under `.github/workflows/`."""
+        self.workflow(CALLEE, name="build.yml")
+        for uses in ("$/.github/workflows/sub/build.yml", "$/.github/workflows/build"):
+            with self.subTest(uses=uses):
+                repo_gate.NOTES.clear()
+                files = self.caller(self.call("      branch: main\n", uses=uses))
+                self.assertEqual(
+                    [
+                        f".github/workflows/w.yml: job `build` calls `{uses}`, but GitHub reads a callee "
+                        + "only from a .yml or .yaml file directly under .github/workflows/"
+                    ],
+                    repo_gate.check_workflow_inputs(self.tmp, files),
+                )
 
     def test_one_tree_callee_called_twice_is_read_once(self) -> None:
         self.workflow(CALLEE, name="build.yml")

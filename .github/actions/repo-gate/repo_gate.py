@@ -1012,7 +1012,7 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
 
 
 REUSABLE = re.compile(r"^(?P<nwo>[^/@]+/[^/@]+)/(?P<path>\.github/workflows/[^@]+)@(?P<ref>[^@]+)$")
-SELF_REUSABLE = re.compile(r"^\$/(?P<path>\.github/workflows/[^/@]+\.ya?ml)$")
+SELF_REUSABLE = re.compile(r"^\$/(?P<path>\.github/workflows/[^@]+)$")
 RUN_WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 RAW = ("-H", "Accept: application/vnd.github.raw+json")
 
@@ -1129,9 +1129,9 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
     workflow's own commit, so no pin bump moves it, but an edit to either side does. actionlint does
     not read that form yet, so its callee is read from the scanned tree and compared the same way.
     Only a caller directly under `.github/workflows/` is read so, since that is where GitHub runs one
-    and so where `$/` names this repository. A `$/` call anywhere else is counted. GitHub reads a
-    callee only from directly under `.github/workflows/` too, so a `$/` path deeper than that is
-    not read.
+    and so where `$/` names this repository. A `$/` call anywhere else is counted. A `$/` path
+    naming anything but a `.yml` or `.yaml` file directly under `.github/workflows/` is a finding,
+    since GitHub reads a callee from nowhere else.
     Remote reading is scoped to the scanned repository's owner, as sha-pin's resolution is and for
     the same reason. A callee GitHub did not answer for is counted rather than failed. A floating
     ref is sha-pin's finding, so it is counted and not read here. A file naming no such call is
@@ -1198,6 +1198,9 @@ class CallScan:
     def compare_tree_call(self, label: str, uses: str, keys: list[str]) -> list[str]:
         """The findings for one `$/` call, whose callee is read from the scanned tree."""
         path = uses[len("$/") :]
+        if not RUN_WORKFLOW.match(path):
+            where = "a .yml or .yaml file directly under .github/workflows/"
+            return [f"{label}, but GitHub reads a callee only from {where}"]
         if path not in self.tree_interfaces:
             self.tree_interfaces[path] = tree_callee_interface(self.root, path)
         interface = self.tree_interfaces[path]
