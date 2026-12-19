@@ -984,6 +984,14 @@ class TestNotes(unittest.TestCase):
                 )
                 self.assertTrue(all("(line" not in n for n in notes))
 
+    def test_a_part_sharing_a_nested_label_s_note_names_its_line(self) -> None:
+        sections = "- Odd label:\n\n  - The loop may not end.\n\n**Odd label:**\n\nLow."
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertRegex(part.note, r"`odd label:` \(line \d+\)$")
+        self.assertEqual(2, len(found.notes))
+        self.assertIn("a label this reader has no spelling for: `odd label:`", found.notes)
+
     def test_a_shared_ascii_label_keeps_its_note_where_only_one_part_holds_it(self) -> None:
         sections = f"{open_section()}\n\n`foo` \u8fd9\u91cc\u4e00\u3002"
         (note,) = adapter.read(body(sections=sections)).notes

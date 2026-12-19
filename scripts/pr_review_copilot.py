@@ -110,8 +110,8 @@ class Section(NamedTuple):
 class Unplaced(NamedTuple):
     """One part of a body the reader cannot place: the note naming it, and the part's own text.
 
-    No two parts of one body share a note, since an acknowledgment keys on it. Where two would, each
-    note names its part's source line.
+    No part shares its note with another part or note of one body, since an acknowledgment keys on
+    it. Where it would, the part's note names its source line.
     """
 
     note: str
@@ -701,7 +701,7 @@ def _read(
         if coverage == "none" or rank[state] > rank[coverage]:
             coverage, coverage_line = state, said
 
-    shared = Counter(p.note for p in unplaced)
+    shared = Counter(notes)
     for k, (part, (start, _), at) in enumerate(zip(unplaced, reported, owned, strict=True)):
         if shared[part.note] > 1:
             notes[at] = f"{part.note} (line {start + 1})"
