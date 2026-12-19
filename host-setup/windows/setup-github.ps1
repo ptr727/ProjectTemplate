@@ -396,13 +396,7 @@ function Show-RegistrationNeeded {
     log ''
     # A dry run reports what it would create rather than creating it, so the key this block exists to print may not be there.
     $body = Get-KeyBody
-    if ($body) {
-        log $body
-    } elseif (Test-Path $script:KEY) {
-        info "No public key at $($script:KEY).pub, and this script does not derive one from the private key, so there is nothing to paste."
-    } else {
-        info "No key at $($script:KEY).pub yet, so there is nothing to paste. A run that is not a dry run creates it."
-    }
+    if ($body) { log $body } else { info "No key at $($script:KEY).pub yet, so there is nothing to paste. A run that is not a dry run creates it." }
     log ''
 }
 
@@ -792,11 +786,10 @@ function Register-KeysThroughGh {
 # A dry run returns true where a real run registers the key through gh, since that run then reaches GitHub as gh's account.
 function Test-Authentication {
     Resolve-GitHubUser
-    # A key already authenticating as gh's account still gets its signing add in a real run.
-    # On another account GitHub refuses the authentication add, and the signing add follows only one that took.
+    # GitHub refuses the authentication add of a key that already authenticates, and the signing add follows only one that took.
     if ($script:MANAGED_KEY_AUTHENTICATES -and $script:GH_AUTH_PENDING) {
         $script:GH_AUTH_PENDING = $false
-        if ($script:GITHUB_USER -ne $script:GH_ACCOUNT) { $script:GH_SIGNING_PENDING = $false }
+        $script:GH_SIGNING_PENDING = $false
     }
     if ($script:GH_AUTH_PENDING) {
         # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
@@ -943,6 +936,10 @@ function Invoke-Configure {
 
     step 'Signing a commit to check the configuration'
     if ($script:DRY_RUN) {
+        # A real run never derives a missing public key, so its signing check fails where only the private key exists.
+        if ((Test-Path $script:KEY) -and -not (Test-Path "$($script:KEY).pub")) {
+            die "[dry run] A real run stops here, since a commit cannot sign: $($script:KEY).pub does not exist, and this script does not derive it from the private key."
+        }
         info '[dry run] sign and verify a commit in a throwaway repository'
     } elseif (Test-Signing) {
         info 'A commit signs and verifies'

@@ -909,12 +909,8 @@ status() {
 # A dry run returns 0 where a real run registers the key through gh, since that run then reaches GitHub as gh's account.
 report_authentication() {
     resolve_github_user
-    # A key already authenticating as gh's account still gets its signing add in a real run.
-    # On another account GitHub refuses the authentication add, and the signing add follows only one that took.
-    if [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]]; then
-        GH_AUTH_PENDING=false
-        [[ $GITHUB_USER == "$GH_ACCOUNT" ]] || GH_SIGNING_PENDING=false
-    fi
+    # GitHub refuses the authentication add of a key that already authenticates, and the signing add follows only one that took.
+    [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
     if [[ $GH_AUTH_PENDING == true ]]; then
         # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
         GITHUB_USER="$GH_ACCOUNT"

@@ -1480,6 +1480,54 @@ def windows_register_case(
     }
 
 
+WINDOWS_CONFIGURE_BODY = r"""
+# Every step around the signing check is a stub, so the run touches no key, config, or account.
+foreach ($name in 'Test-Prerequisite', 'Resolve-Identity', 'New-KeyIfAbsent', 'Add-KnownHost', 'Set-GitIdentity',
+    'Set-SharedCheckout', 'Set-Signing', 'Set-GhProtocol', 'Test-Signing', 'Show-SigningRegistration', 'Show-AgentStatus') {
+    Set-Item "function:script:$name" {}
+}
+function Register-KeysThroughGh { Write-Host 'reached registration' }
+function Test-Authentication { return $false }
+function die { param([string]$Message) Write-Host "ERROR: $Message"; exit 3 }
+$directory = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $directory | Out-Null
+$script:KEY = Join-Path $directory 'id_ed25519'
+Set-Content -Path $script:KEY -Value ''
+if ($Public) { Set-Content -Path "$($script:KEY).pub" -Value 'ssh-ed25519 AAAAexampleconstructedkeybody comment' }
+$script:DRY_RUN = $true
+try { Invoke-Configure } finally { Remove-Item $directory -Recurse }
+"""
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")
+class TestWindowsDryRunSigningCheck(unittest.TestCase):
+    """A `-DryRun` stops where a real run's signing check fails, rather than reporting steps it never reaches."""
+
+    def configure(self, *, public: bool) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            harness = Path(directory, "harness.ps1")
+            text = windows_harness(
+                "[switch]$Public",
+                ["log", "info", "step", "Invoke-Configure"],
+                WINDOWS_CONFIGURE_BODY,
+            )
+            harness.write_text(text, encoding="utf-8")
+            arguments = ["-File", str(harness), "-Script", str(WINDOWS_SCRIPT)]
+            return run_pwsh([*arguments, "-Public"] if public else arguments)
+
+    def test_a_private_key_with_no_public_half_stops_at_the_signing_check(self) -> None:
+        result = self.configure(public=False)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("A real run stops here", result.stdout)
+        self.assertNotIn("reached registration", result.stdout)
+
+    def test_a_key_pair_goes_on_to_registration(self) -> None:
+        result = self.configure(public=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[dry run] sign and verify", result.stdout)
+        self.assertIn("reached registration", result.stdout)
+
+
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")
 class TestWindowsKeyRegistration(unittest.TestCase):
     """`setup-github.ps1` registers both keys through a logged-in gh, with `gh` and GitHub stubbed."""
@@ -1782,8 +1830,6 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         output = self.output("dry-run-private-only")
         self.assertNotIn("[dry run] gh ssh-key add", output)
         self.assertNotIn("a real run registers it", output)
-        self.assertIn("does not derive one from the private key", output)
-        self.assertNotIn("A run that is not a dry run creates it", output)
 
     def test_a_dry_run_without_a_key_names_a_listing_gh_cannot_read(self) -> None:
         for name in ("dry-run-no-key-list-fails", "dry-run-leftover-list-fails"):
