@@ -17,13 +17,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Sequence
 from pathlib import Path
-from types import ModuleType
 from unittest import mock
 
 import yaml
 from test_hub_fetch_run import InterruptExitCases
+from test_package_consume_interrupts import entry_as_run
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".github/actions/package-consume-pypi")
@@ -435,18 +434,6 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual([], pcp.held)
 
 
-def entry_as_run() -> ModuleType:
-    """This script as the shared cases call it, with `entry` as `run`, since its own `run` runs a command."""
-    shim = ModuleType("package_consume_pypi_entry")
-
-    def run(argv: Sequence[str]) -> int:
-        with mock.patch.object(pcp, "main", shim.main):
-            return pcp.entry(argv)
-
-    vars(shim).update(main=pcp.main, run=run, reraise=pcp.reraise)
-    return shim
-
-
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""
 
@@ -456,7 +443,7 @@ class InterruptExitTests(InterruptExitCases, unittest.TestCase):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         pcp.received.clear()
         self.addCleanup(pcp.received.clear)
-        self.module = entry_as_run()
+        self.module = entry_as_run(pcp)
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
         return mock.patch.object(sys, "platform", "win32" if on else "linux")
