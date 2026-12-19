@@ -111,10 +111,15 @@ jobs:
         run: |
           set -Eeuo pipefail
           paths="$(jq -R -s -c 'split("\n") | map(sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != ""))' <<< "$DOTNET_TEST_EXCLUDE")"
-          projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
+          mapfile -d '' -t projects < <(git ls-files -z -- ':(glob)**/*Tests*.csproj')
+          wait "$!"
+          declare -A tracked=()
+          for project in "${projects[@]}"; do
+            tracked[$project]=1
+          done
           mapfile -t listed < <(jq -r '.[]' <<< "$paths")
           for path in "${listed[@]}"; do
-            if ! grep -qxF -- "$path" <<< "$projects"; then
+            if [ -z "${tracked[$path]+set}" ]; then
               # The annotation carries caller text, so its percent signs are escaped per the workflow command encoding rules.
               escaped=${path//'%'/%25}
               echo "::error::The dotnet-test-exclude input lists $escaped, which names no tracked *Tests*.csproj project."
@@ -353,8 +358,10 @@ jobs:
             local cmd="${args[0]##*/}"
             [[ "$cmd" == "bash" || "$cmd" == "sh" ]]
           }
-          mapfile -t scripts < <(git ls-files '*.sh')
+          mapfile -d '' -t scripts < <(git ls-files -z -- '*.sh')
+          wait "$!"
           mapfile -d '' -t candidates < <(git ls-files -z)
+          wait "$!"
           for file in "${candidates[@]}"; do
             base="${file##*/}"
             # Never follows a tracked symlink: -h short-circuits before -f's own dereferencing stat.
@@ -383,17 +390,19 @@ jobs:
           DOCKER_LINT: ${{ steps.docker-pins.outputs.docker-lint }}
         run: |
           set -Eeuo pipefail
-          mapfile -t ps_scripts < <(git ls-files '*.ps1')
+          mapfile -d '' -t ps_scripts < <(git ls-files -z -- '*.ps1')
+          wait "$!"
           if [ "${#ps_scripts[@]}" -gt 0 ]; then
+            listed="$(jq -n -c '$ARGS.positional' --args -- "${ps_scripts[@]}")"
             python3 "$DOCKER_LINT" --pull "$POWERSHELL_IMAGE"
-            docker run --rm -e PS_SCRIPTS="$(git ls-files '*.ps1')" -v "$PWD":/mnt --workdir /mnt "$POWERSHELL_IMAGE" \
+            docker run --rm -e PS_SCRIPTS="$listed" -v "$PWD":/mnt --workdir /mnt "$POWERSHELL_IMAGE" \
               pwsh -NoProfile -Command '
                 Set-PSRepository PSGallery -InstallationPolicy Trusted
                 Install-Module PSScriptAnalyzer -RequiredVersion 1.23.0 -Force -Scope AllUsers
                 Import-Module PSScriptAnalyzer
-                $files = $env:PS_SCRIPTS -split "\s+" | Where-Object { $_ }
+                $files = @($env:PS_SCRIPTS | ConvertFrom-Json)
                 $found = @()
-                foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path $file -Settings ./PSScriptAnalyzerSettings.psd1 }
+                foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape($file)) -Settings ./PSScriptAnalyzerSettings.psd1 }
                 Write-Host "Checked $($files.Count) file(s)"
                 if ($found) { $found | Format-Table RuleName,Severity,ScriptName,Line,Message -AutoSize | Out-String -Width 200 | Write-Host; exit 1 }
                 Write-Host "no findings"
@@ -1125,7 +1134,8 @@ jobs:
           # A solution holding no test project fails dotnet test with no test projects found, and a project not declaring the leg's line fails --framework.
           # So every tracked test project is read and named one at a time, whatever the root holds.
           # Git quotes a non-ASCII path by default, which neither dotnet nor the excluded list would match.
-          projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
+          mapfile -d '' -t projects < <(git ls-files -z -- ':(glob)**/*Tests*.csproj')
+          wait "$!"
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
           # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
           # A second argument also matches a platform form such as netX.Y-windows, which the caller's own job runs.
@@ -1136,8 +1146,7 @@ jobs:
           excluded=0
           listed=0
           total=0
-          while IFS= read -r project; do
-            [ -n "$project" ] || continue
+          for project in "${projects[@]}"; do
             total=$((total + 1))
             if jq -e --arg project "$project" 'any(.[]; . == $project)' <<< "$DOTNET_TEST_EXCLUDE" > /dev/null; then
               echo "Skipping $project, which the dotnet-test-exclude input excludes."
@@ -1157,7 +1166,7 @@ jobs:
             else
               echo "Skipping $project, which does not declare net$DOTNET_VERSION."
             fi
-          done <<< "$projects"
+          done
           # The caller's own validator job runs each excluded project, so a leg the list leaves nothing to run is covered there.
           # A fully excluded tree passes too, whatever lines its projects declare.
           if [ "${#selected[@]}" -eq 0 ] && { [ "$excluded" -gt 0 ] || { [ "$listed" -gt 0 ] && [ "$listed" -eq "$total" ]; }; }; then
