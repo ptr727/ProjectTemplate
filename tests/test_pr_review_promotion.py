@@ -122,10 +122,10 @@ class TestReadBumps(unittest.TestCase):
 
     def test_a_path_another_pull_request_also_changed_is_not_counted(self) -> None:
         got = promotion.read_bumps(
-            chain(
+            [
                 landed(BUMP, ["uv.lock"]),
                 landed(FEATURE, ["uv.lock", "a.py"], login="maintainer"),
-            )
+            ]
         )
         self.assertEqual(frozenset(), got.paths)
 
@@ -157,36 +157,30 @@ class TestReadBumps(unittest.TestCase):
 
     def test_only_the_bumps_behind_a_counted_path_are_named(self) -> None:
         got = promotion.read_bumps(
-            chain(
+            [
                 landed(BUMP, ["uv.lock"], number=11),
                 landed("e" * 40, ["requirements.txt"], number=12),
                 landed(FEATURE, ["uv.lock"], login="m", number=13),
-            )
+            ]
         )
         self.assertEqual(frozenset({"requirements.txt"}), got.paths)
         self.assertEqual((12,), got.numbers)
 
     def test_a_file_list_past_its_page_withdraws_the_reading(self) -> None:
         got = promotion.read_bumps(
-            chain(
+            [
                 landed(BUMP, ["uv.lock"]),
                 landed(FEATURE, ["a.py"], more=True, login="m", number=12),
-            )
+            ]
         )
         self.assertEqual(frozenset(), got.paths)
         self.assertIn("#12's file list runs past a page", got.why)
 
     def test_the_newest_commit_to_change_a_path_is_its_last_changer(self) -> None:
         got = promotion.read_bumps(
-            chain(landed(BUMP, ["a.py", "b.py"], login="m"), landed(FEATURE, ["b.py"], number=12))
+            [landed(BUMP, ["a.py", "b.py"], login="m"), landed(FEATURE, ["b.py"], number=12)]
         )
         self.assertEqual({"a.py": 11, "b.py": 12}, dict(got.last))
-
-    def test_commits_listed_out_of_history_order_withdraw_the_reading(self) -> None:
-        nodes = chain(landed(BUMP, ["a.py"], login="m"), landed(FEATURE, ["a.py"], number=12))
-        got = promotion.read_bumps(nodes[::-1])
-        self.assertEqual(promotion.Bumps(why=got.why), got)
-        self.assertIn(f"commit {BUMP[:8]} is not the child of the commit listed before it", got.why)
 
 
 def pager(*pages: dict) -> mock.MagicMock:
@@ -421,13 +415,13 @@ def subset(paths: list[str], table: list[str], attest: bool = True) -> dict:
 class TestOmittedReads(fixtures.GqlCase):
     """A head table naming some changed files, with the rest read on their develop pull requests."""
 
-    def status(self, pr: dict, follow: mock.MagicMock) -> str:
+    def status(self, pr: dict, follow: mock.MagicMock, code: int = 0) -> str:
         self.answer(pr)
         with (
             mock.patch.object(pr_review, "follow", follow),
             mock.patch("sys.stdout", new_callable=fixtures.io.StringIO) as out,
         ):
-            self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
+            self.assertEqual(code, pr_review.main(["status", "7", "--repo", "o/r"]))
         return out.getvalue()
 
     def two(self, pulls: dict[int, dict | BaseException]) -> tuple[dict, mock.MagicMock]:
@@ -522,9 +516,12 @@ class TestOmittedReads(fixtures.GqlCase):
         )
         commits["commits"]["nodes"].reverse()
         follow = routed(commits, {11: develop(comments=(attesting(),))})
-        out = self.status(subset(["a.py", "b.py"], ["a.py"]), follow)
+        out = self.status(subset(["a.py", "b.py"], ["a.py"]), follow, code=closing.HELD)
         self.assertIn("coverage=none ", out)
-        self.assertIn(f"commit {FEATURE[:8]} is not the child of the commit listed before it", out)
+        self.assertIn(
+            f"no Dependabot bump can be counted: commit {OTHER[:8]} is listed before", out
+        )
+        self.assertIn(f"status={closing.UNREAD} ", out)
         self.assertNotIn(promotion.Q_DEVELOP, walks(follow))
 
     def test_a_failed_read_reads_none_and_does_not_end_the_run(self) -> None:

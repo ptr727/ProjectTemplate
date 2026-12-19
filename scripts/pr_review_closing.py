@@ -51,7 +51,7 @@ query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid
     closingIssuesReferences(first:100){ totalCount nodes{ number repository{ nameWithOwner } } }
     commits(first:50, after:$after){ totalCount pageInfo{ hasNextPage endCursor } nodes{ commit{
-      oid message
+      oid message parents(first:2){ nodes{ oid } }
       associatedPullRequests(first:5){ nodes{ number baseRefName body mergeCommit{ oid } } }
     }}}
   }}}
@@ -98,8 +98,8 @@ def lines(text: str) -> Iterator[tuple[str, list[int]]]:
 def owed(commits: list[dict]) -> dict[int, str]:
     """Each issue the range leaves owed a closing keyword, with the change that last named it.
 
-    `commits` runs oldest first, as a pull request lists them, so a later change's line overrides
-    an earlier one's.
+    `commits` runs oldest first, which `walk` verifies, so a later change's line overrides an
+    earlier one's.
     """
     named: dict[int, str] = {}
     for node in commits:
@@ -147,7 +147,9 @@ def walk(
 
     `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
     and its message is kept as the reason. A head moved while the list was paged, and a list
-    GitHub cut short, read as no list at all rather than a partial answer.
+    GitHub cut short, read as no list at all rather than a partial answer. So does a list placing
+    a commit before one of its parents. GitHub states no order for a pull request's commits, and
+    each caller reads a later commit as the newer change.
     """
     commits: list[dict] = []
     first: dict = {}
@@ -163,6 +165,12 @@ def walk(
         return [], {}, f"its commits could not be read: {exc}"
     if total != len(commits):
         return [], {}, f"its commit list is cut short at {len(commits)} of {total}"
+    inside, seen = {commit_oid(n) for n in commits}, set[str | None]()
+    for node in commits:
+        parents = ((node.get("commit") or {}).get("parents") or {}).get("nodes") or []
+        if {p.get("oid") for p in parents} & inside - seen:
+            return [], {}, f"commit {(commit_oid(node) or '')[:8]} is listed before its parent"
+        seen.add(commit_oid(node))
     return commits, first, ""
 
 
