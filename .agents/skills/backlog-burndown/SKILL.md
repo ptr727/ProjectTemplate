@@ -1262,7 +1262,7 @@ The run ends at one of the points below, and they are different endings.
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. Every finding and deferred item the report names
 cites the issue or the findings ledger line holding it, per `pr-review-conduct` outcome 4. The
-exceptions are the items that outcome says cite nothing. List each owed action with the issue holding it,
+exceptions are the items that outcome says cite no issue or ledger line. List each owed action with the issue holding it,
 open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.

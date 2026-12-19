@@ -505,8 +505,8 @@ bullet calls identifying data.
      "Repository Boundaries and Write Safety" and the session's own scope both allow that write.
      It goes to the maintainer otherwise. Where work here waits on that fix, it also takes the
      local record `GOVERNANCE.md` "Durable Knowledge and Self-Improvement" requires of a blocker
-     filed elsewhere. Where the fix went to the maintainer unfiled, no upstream issue exists.
-     That record then names the other repository and the fix it needs in its place. A deferral noted
+     filed elsewhere. Where the fix went to the maintainer unfiled, no upstream issue exists yet.
+     That record is then owed by whoever files one, since the filing is its binding moment. A deferral noted
      only in a thread is lost the moment the PR merges, so each of these leaves its record where
      its outcome says.
    - Every other finding is recorded by one test. **Can you name an input or a state, and the
@@ -575,11 +575,12 @@ bullet calls identifying data.
    content, that is the repository authoring the content rather than the one carrying it. A
    record filed where nobody may make the fix is a deferral nobody can close. A final report or
    a handoff cites the issue or the ledger line holding each finding and each deferred item it
-   names. An item it cannot cite is a defect in the report. Some items cite nothing. An observed
-   secret's revocation notice and an escalated observed-data finding name only the repository and
-   the kind of data, per the observed-data bullet above. A fix for another repository that went
-   to the maintainer unfiled, with no work here waiting on it, has no record. The report is how it
-   reaches the maintainer. The ledger exists because filing
+   names. An item it cannot cite is a defect in the report. Some items cite no issue or ledger
+   line. Each observed-data route is one. Its revocation notice and its escalated finding name
+   only the repository and the kind of data, per the observed-data bullet above. A recorded one
+   cites its pull request's `Observed data recorded` line, and data removed before the push needs
+   no record. A fix for another repository that went to the maintainer unfiled, with no work here
+   waiting on it, has no record. The report is how it reaches the maintainer. The ledger exists because filing
    every finding as an issue of its own is the expensive path. From 2026-10-16 to 2026-10-23, 108
    of 329 non-handoff issues filed across four fleet repositories carried `pre-existing`. Each
    one costs a lane, a pull request, and a review once worked. A fix inside a pull request
