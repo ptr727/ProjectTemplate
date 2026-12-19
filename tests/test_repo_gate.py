@@ -974,14 +974,17 @@ class TestWorkflowInputs(InputsCase):
         )
 
     def test_a_floating_local_or_self_repository_call_is_never_fetched(self) -> None:
-        """sha-pin owns a floating ref, actionlint reads a local callee, and a `$/` callee moves with its caller."""
+        """sha-pin owns a floating ref, actionlint reads a local callee, and a `$/` callee is in the tree."""
         self.callees({})
+        self.workflow(CALLEE, name="build.yml")
         refs = (
             f"{self.OWNER}/Fleet/{self.CALLEE_PATH}@main",
             f"./{self.CALLEE_PATH}",
             f"$/{self.CALLEE_PATH}",
         )
-        jobs = [self.call(uses=ref, job=f"j{i}") for i, ref in enumerate(refs)]
+        jobs = [
+            self.call("      branch: main\n", uses=ref, job=f"j{i}") for i, ref in enumerate(refs)
+        ]
         self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, self.caller(*jobs)))
         self.assertEqual([], self.reads)
         self.assertIn("1 with a floating ref, which sha-pin reports", repo_gate.NOTES[0])
@@ -1028,14 +1031,139 @@ class TestWorkflowInputs(InputsCase):
         self.assertEqual(
             [
                 (
-                    "compared 0 reusable-workflow call(s) with their callee's inputs at the pin. "
+                    "compared 0 reusable-workflow call(s) with their callee's inputs, 0 of them "
+                    "self-repository calls read from this tree and the rest at the pin. "
                     "Not compared: 0 under another owner, 0 whose owner could not be compared "
                     "because this checkout's origin is unreadable, 0 whose callee GitHub did not "
-                    "answer for, 0 with a floating ref, which sha-pin reports."
+                    "answer for, 0 whose callee this tree holds but this host could not open, "
+                    "0 self-repository call(s) in a file GitHub does not run as a workflow, "
+                    "0 with a floating ref, which sha-pin reports."
                 )
             ],
             repo_gate.NOTES,
         )
+
+
+@unittest.skipUnless(pyyaml_imports() or shutil.which("uvx"), "neither PyYAML nor uvx present")
+class TestSelfRepositoryWorkflowInputs(InputsCase):
+    """A `$/` call's callee is read from the scanned tree, never through GitHub."""
+
+    SELF = f"$/{InputsCase.CALLEE_PATH}"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.callees({})
+
+    def self_hits(self, with_lines: str = "", callee: str | None = CALLEE) -> list[str]:
+        if callee is not None:
+            self.workflow(callee, name="build.yml")
+        files = self.caller(self.call(with_lines, uses=self.SELF))
+        return repo_gate.check_workflow_inputs(self.tmp, files)
+
+    def label(self) -> str:
+        return f".github/workflows/w.yml: job `build` calls `{self.SELF}`"
+
+    def test_an_input_the_tree_callee_does_not_declare_is_flagged(self) -> None:
+        """The reported break: a `with:` key the callee in this tree does not declare."""
+        self.assertEqual(
+            [f"{self.label()} with `nuget`, an input the callee does not declare in this tree"],
+            self.self_hits("      nuget: false\n      branch: main\n"),
+        )
+        self.assertEqual([], self.reads)
+
+    def test_a_required_input_the_caller_omits_is_flagged(self) -> None:
+        self.assertEqual(
+            [f"{self.label()} without `branch`, an input the callee requires in this tree"],
+            self.self_hits("      note: x\n"),
+        )
+
+    def test_a_matching_call_is_accepted_and_counted(self) -> None:
+        self.assertEqual(
+            [], self.self_hits("      Branch: main\n      enable_nuget: ${{ true }}\n")
+        )
+        self.assertIn(
+            "compared 1 reusable-workflow call(s) with their callee's inputs, 1 of them "
+            "self-repository calls read from this tree",
+            repo_gate.NOTES[0],
+        )
+        self.assertEqual([], self.reads)
+
+    def test_a_callee_missing_from_the_tree_is_flagged(self) -> None:
+        """GitHub resolves `$/` at the caller's commit, so a callee the tree lacks fails the call."""
+        self.assertEqual(
+            [f"{self.label()}, but no {self.CALLEE_PATH} exists in this tree"],
+            self.self_hits("      branch: main\n", callee=None),
+        )
+        self.assertIn("compared 0 reusable-workflow call(s)", repo_gate.NOTES[0])
+
+    def test_an_unparseable_tree_callee_is_flagged(self) -> None:
+        hits = self.self_hits("      branch: main\n", callee="on: [unclosed\n")
+        self.assertEqual(1, len(hits))
+        self.assertIn(f"{self.label()}, but its callee could not be read: invalid YAML", hits[0])
+
+    def test_a_tree_callee_with_no_workflow_call_trigger_is_flagged(self) -> None:
+        self.assertEqual(
+            [f"{self.label()}, but its callee declares no workflow_call trigger"],
+            self.self_hits("      branch: main\n", callee="on: push\njobs: {}\n"),
+        )
+
+    def test_a_tree_callee_this_host_cannot_open_is_counted_rather_than_failed(self) -> None:
+        """Nothing is wrong with the tree when only this host cannot read the file."""
+        self.workflow(CALLEE, name="build.yml")
+        callee = self.tmp / self.CALLEE_PATH
+        real = Path.read_bytes
+
+        def read_bytes(path: Path) -> bytes:
+            if path == callee:
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+
+        files = self.caller(self.call("      nuget: x\n", uses=self.SELF))
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, files))
+        self.assertIn(
+            "1 whose callee this tree holds but this host could not open", repo_gate.NOTES[0]
+        )
+
+    def test_a_self_call_outside_the_root_workflows_directory_is_counted_not_read(self) -> None:
+        """A template elsewhere in the tree is not run from here, so `$/` does not name this tree."""
+        (self.tmp / "catalog" / "workflows").mkdir(parents=True)
+        (self.tmp / "catalog" / "workflows" / "t.yml").write_text(
+            f"on: workflow_dispatch\njobs:\n{self.call('      nuget: x\n', uses=self.SELF)}",
+            encoding="utf-8",
+        )
+        self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, ["catalog/workflows/t.yml"]))
+        self.assertIn(
+            "1 self-repository call(s) in a file GitHub does not run as a workflow",
+            repo_gate.NOTES[0],
+        )
+
+    def test_a_self_call_into_a_subdirectory_is_not_read(self) -> None:
+        """GitHub reads a callee only directly under `.github/workflows/`, so no other path matches."""
+        uses = "$/.github/workflows/sub/build.yml"
+        files = self.caller(self.call("      nuget: x\n", uses=uses))
+        with mock.patch.object(repo_gate, "load_documents", side_effect=AssertionError):
+            self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, files))
+
+    def test_one_tree_callee_called_twice_is_read_once(self) -> None:
+        self.workflow(CALLEE, name="build.yml")
+        files = self.caller(
+            self.call("      branch: a\n", uses=self.SELF),
+            self.call("      branch: b\n", uses=self.SELF, job="again"),
+        )
+        with mock.patch.object(
+            repo_gate, "declared_interface", wraps=repo_gate.declared_interface
+        ) as read:
+            self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, files))
+        self.assertEqual(1, read.call_count)
+        self.assertIn("compared 2 reusable-workflow call(s)", repo_gate.NOTES[0])
+
+    def test_a_self_call_needs_no_readable_origin(self) -> None:
+        """The callee is in the tree, so an unreadable origin does not stop the comparison."""
+        with mock.patch.object(repo_gate, "origin_owner", return_value=None):
+            hits = self.self_hits("      nuget: false\n      branch: main\n")
+        self.assertEqual(1, len(hits))
+        self.assertIn("with `nuget`", hits[0])
 
 
 @NEEDS_UVX
@@ -1063,11 +1191,23 @@ class TestWorkflowInputsThroughUvx(InputsCase):
         self.assertEqual(1, len(hits))
         self.assertIn(".github/workflows/w.yml: could not read the workflow: unreadable", hits[0])
 
+    def test_the_reader_compares_a_self_repository_call_with_its_tree_callee(self) -> None:
+        self.callees({})
+        self.workflow(CALLEE, name="build.yml")
+        uses = f"$/{self.CALLEE_PATH}"
+        files = self.caller(self.call("      nuget: false\n      branch: main\n", uses=uses))
+        hits = repo_gate.check_workflow_inputs(self.tmp, files)
+        self.assertEqual(1, len(hits))
+        self.assertIn("with `nuget`, an input the callee does not declare in this tree", hits[0])
+
 
 class TestWorkflowInputsCoverage(unittest.TestCase):
     @unittest.skipUnless(pyyaml_imports() or shutil.which("uvx"), "neither PyYAML nor uvx present")
     def test_this_repo_holds_calls_the_check_reads(self) -> None:
-        """A scan matching no call prints `compared 0`, which reads like a clean comparison."""
+        """A scan matching no call prints `compared 0`, which reads like a clean comparison.
+
+        The self-repository calls are read from this tree for real, so this also proves they fit.
+        """
 
         class AnyInputs(dict[str, bool]):
             def __contains__(self, key: object) -> bool:
@@ -1081,9 +1221,13 @@ class TestWorkflowInputsCoverage(unittest.TestCase):
         ):
             found = repo_gate.check_workflow_inputs(REPO, repo_gate.tracked(REPO))
         self.assertEqual([], found)
-        match = re.search(r"compared (\d+) reusable-workflow call", repo_gate.NOTES[-1])
+        match = re.search(
+            r"compared (\d+) reusable-workflow call\(s\) with their callee's inputs, (\d+) of them",
+            repo_gate.NOTES[-1],
+        )
         assert match is not None
         self.assertGreaterEqual(int(match.group(1)), 4)
+        self.assertGreaterEqual(int(match.group(2)), 2)
 
 
 class TestCompositeActions(TreeCase):

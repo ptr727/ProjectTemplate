@@ -9,7 +9,7 @@ category's share of a 1,047-finding audit of this repo's Copilot reviews:
 - `eol-coverage`: Git attribute resolution differs from policy, count not recorded.
 - `composite-actions`: shellcheck and schema coverage of action.yml, count not recorded.
 - `carried-trees`: a manifest-owned tree differing from the hub's, count not recorded.
-- `workflow-inputs`: a reusable-workflow call its pinned callee no longer accepts, count not recorded.
+- `workflow-inputs`: a reusable-workflow call its callee no longer accepts, count not recorded.
 
 `eol-coverage` asks Git how representative paths resolve. This proves the global text default
 reaches Python, shell, Dockerfiles, workflow YAML, and extensionless scripts without maintaining
@@ -1012,6 +1012,8 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
 
 
 REUSABLE = re.compile(r"^(?P<nwo>[^/@]+/[^/@]+)/(?P<path>\.github/workflows/[^@]+)@(?P<ref>[^@]+)$")
+SELF_REUSABLE = re.compile(r"^\$/(?P<path>\.github/workflows/[^/@]+\.ya?ml)$")
+RUN_WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 RAW = ("-H", "Accept: application/vnd.github.raw+json")
 
 
@@ -1084,10 +1086,32 @@ def callee_interface(
         return (
             None if pin_resolves(nwo, sha, pins) is None else f"no {path} exists in {nwo} at {sha}"
         )
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "workflow.yml").write_text(text, encoding="utf-8")
+        return declared_interface(Path(folder) / "workflow.yml")
+
+
+def tree_callee_interface(root: Path, path: str) -> dict[str, bool] | str | None:
+    """The inputs the scanned tree's `path` declares, why it cannot be called, or None where unread.
+
+    A file absent from the tree is a finding, since the call fails when it runs. A file the tree
+    holds that this host cannot open is unread rather than failed, since nothing is wrong with the
+    tree. That is checked here rather than left to the reader, which spells it as unparseable YAML.
+    """
+    callee = root / path
     try:
-        with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "workflow.yml").write_text(text, encoding="utf-8")
-            documents = load_documents(Path(folder) / "workflow.yml", WORKFLOW_READER)
+        if not callee.is_file():
+            return f"no {path} exists in this tree"
+        callee.read_bytes()
+    except OSError:
+        return None
+    return declared_interface(callee)
+
+
+def declared_interface(path: Path) -> dict[str, bool] | str:
+    """The inputs the workflow at `path` declares, or why it cannot be called."""
+    try:
+        documents = load_documents(path, WORKFLOW_READER)
     except ValueError as error:
         return f"its callee could not be read: {error}"
     if len(documents) != 1:
@@ -1097,7 +1121,7 @@ def callee_interface(
 
 
 def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
-    """Each call of a reusable workflow under this owner fits the callee's inputs at its pin.
+    """Each call of a reusable workflow under this owner or in this tree fits the callee's inputs.
 
     actionlint reads a local callee's inputs but not a remote one's. So a pin bump can move a
     callee past an input its caller still passes. The call then fails only when it runs, which for
@@ -1107,26 +1131,35 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
 
     A call is a job-level `uses:` naming a workflow by its full `owner/repo` path. A call of the
     scanned repository's own workflow can take that form too. A local `./` call is left to
-    actionlint, which reads that callee itself. A self-repository `$/` call is not read either. Its
-    callee is read at the calling workflow's own commit, so no pin bump moves it. Reading is scoped
-    to the scanned repository's owner, as sha-pin's resolution is and for the same reason. A callee
-    GitHub did not answer for is counted rather than failed. A floating ref is sha-pin's finding, so
-    it is counted and not read here. A file naming no such call is never parsed.
+    actionlint, which reads that callee itself. A self-repository `$/` call resolves at the calling
+    workflow's own commit, so no pin bump moves it, but an edit to either side does. actionlint does
+    not read that form yet, so its callee is read from the scanned tree and compared the same way.
+    Only a caller directly under `.github/workflows/` is read so, since that is where GitHub runs one
+    and so where `$/` names this repository. A `$/` call anywhere else is counted. GitHub reads a
+    callee only from directly under `.github/workflows/` too, so a `$/` path deeper than that is
+    not read.
+    Remote reading is scoped to the scanned repository's owner, as sha-pin's resolution is and for
+    the same reason. A callee GitHub did not answer for is counted rather than failed, and so is a
+    callee the tree holds that this host cannot open. A floating ref is sha-pin's finding, so it is
+    counted and not read here. A file naming no such call is never parsed.
     """
-    scan = CallScan(origin_owner(root))
+    scan = CallScan(root, origin_owner(root))
     bad: list[str] = []
     try:
         for rel in workflow_files(files):
-            bad.extend(scan.compare(root, rel))
+            bad.extend(scan.compare(rel))
     except UvxUnavailable as error:
         bad.append(f"{error}, so no further reusable-workflow call was compared")
     counts = scan.counts
     NOTES.append(
-        f"compared {counts['compared']} reusable-workflow call(s) with their callee's inputs at "
-        f"the pin. Not compared: {counts['foreign']} under another owner, {counts['unowned']} "
+        f"compared {counts['compared']} reusable-workflow call(s) with their callee's inputs, "
+        f"{counts['tree']} of them self-repository calls read from this tree and the rest at the "
+        f"pin. Not compared: {counts['foreign']} under another owner, {counts['unowned']} "
         f"whose owner could not be compared because this checkout's origin is unreadable, "
-        f"{counts['unread']} whose callee GitHub did not answer for, {counts['floating']} with a "
-        f"floating ref, which sha-pin reports."
+        f"{counts['unread']} whose callee GitHub did not answer for, {counts['tree_unread']} whose "
+        f"callee this tree holds but this host could not open, {counts['elsewhere']} "
+        f"self-repository call(s) in a file GitHub does not run as a workflow, "
+        f"{counts['floating']} with a floating ref, which sha-pin reports."
     )
     return bad
 
@@ -1134,29 +1167,53 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
 class CallScan:
     """One run's reusable-workflow comparison, reading each distinct callee and pin once."""
 
-    def __init__(self, owner: str | None) -> None:
+    def __init__(self, root: Path, owner: str | None) -> None:
+        self.root = root
         self.owner = owner
         self.interfaces: dict[tuple[str, str, str], dict[str, bool] | str | None] = {}
+        self.tree_interfaces: dict[str, dict[str, bool] | str | None] = {}
         self.pins: dict[tuple[str, str], bool | None] = {}
-        self.counts = {"compared": 0, "floating": 0, "foreign": 0, "unowned": 0, "unread": 0}
+        names = "compared elsewhere floating foreign tree tree_unread unowned unread"
+        self.counts = dict.fromkeys(names.split(), 0)
 
-    def compare(self, root: Path, rel: str) -> list[str]:
+    def compare(self, rel: str) -> list[str]:
         """The findings for one workflow file's calls."""
         try:
-            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+            text = (self.root / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return []
-        if not any(REUSABLE.match(unquoted(m.group("ref"))) for m in USES.finditer(text)):
+        refs = [unquoted(m.group("ref")) for m in USES.finditer(text)]
+        if not any(REUSABLE.match(ref) or SELF_REUSABLE.match(ref) for ref in refs):
             return []
         try:
-            documents = load_documents(root / rel, WORKFLOW_READER)
+            documents = load_documents(self.root / rel, WORKFLOW_READER)
         except ValueError as error:
             return [f"{rel}: could not read the workflow: {error}"]
         bad: list[str] = []
         for document in documents:
             for job, uses, keys in reusable_calls(document):
-                bad.extend(self.compare_call(f"{rel}: job `{job}` calls `{uses}`", uses, keys))
+                label = f"{rel}: job `{job}` calls `{uses}`"
+                if SELF_REUSABLE.match(uses):
+                    bad.extend(self.compare_tree_call(label, rel, uses, keys))
+                else:
+                    bad.extend(self.compare_call(label, uses, keys))
         return bad
+
+    def compare_tree_call(self, label: str, rel: str, uses: str, keys: list[str]) -> list[str]:
+        """The findings for one `$/` call, whose callee is read from the scanned tree."""
+        if not RUN_WORKFLOW.match(rel):
+            self.counts["elsewhere"] += 1
+            return []
+        path = uses[len("$/") :]
+        if path not in self.tree_interfaces:
+            self.tree_interfaces[path] = tree_callee_interface(self.root, path)
+        interface = self.tree_interfaces[path]
+        if interface is None:
+            self.counts["tree_unread"] += 1
+            return []
+        if isinstance(interface, dict):
+            self.counts["tree"] += 1
+        return self.mismatches(label, interface, keys, "in this tree")
 
     def compare_call(self, label: str, uses: str, keys: list[str]) -> list[str]:
         m = REUSABLE.match(uses)
@@ -1178,17 +1235,23 @@ class CallScan:
         if interface is None:
             self.counts["unread"] += 1
             return []
+        return self.mismatches(label, interface, keys, "at that pin")
+
+    def mismatches(
+        self, label: str, interface: dict[str, bool] | str, keys: list[str], where: str
+    ) -> list[str]:
+        """Each way `keys` fails the callee's `interface`, or why the callee cannot be called."""
         if isinstance(interface, str):
             return [f"{label}, but {interface}"]
         self.counts["compared"] += 1
         passed = {given.lower() for given in keys}
         unknown = [
-            f"{label} with `{given}`, an input the callee does not declare at that pin"
+            f"{label} with `{given}`, an input the callee does not declare {where}"
             for given in keys
             if given.lower() not in interface
         ]
         return unknown + [
-            f"{label} without `{name}`, an input the callee requires at that pin"
+            f"{label} without `{name}`, an input the callee requires {where}"
             for name, required in sorted(interface.items())
             if required and name not in passed
         ]
