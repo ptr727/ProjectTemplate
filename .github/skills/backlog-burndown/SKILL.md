@@ -87,9 +87,11 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
 4. **Dispatch** one worker per group, within the dispatch limits in "Grouping and File Claims", per
    "Dispatching a Worker". The scratchpad check in step 6 applies to each dispatch.
 5. **Collect** each worker's outcome: merged to develop, stopped on a maintainer-only question,
-   parked behind another group's file claim, handed back for review, or abandoned.
+   parked behind another group's file claim, handed back, or abandoned. A hand-back is for review
+   or ready to merge.
    The adjudication in "Grouping and File Claims" and a confirmed-gone worker each produce that outcome. Bound this wait per "Bounding the Wait on a Worker".
-   The orchestrator records a handed-back pass and continues the same worker.
+   The orchestrator records a handed-back pass and continues the same worker. It continues a
+   worker ready to merge with a merge turn, per "Dispatching a Worker".
    **Each owed action a merged group reports is held by an issue before the round promotes
    or ends**, per "Dispatching a Worker". Only an `**Owed action:**` issue that names the action
    and the pull request owing it holds it. A later pull request owing the same step gets an issue of its own. "Needs the Maintainer" under "Away Mode" defines such an issue.
@@ -316,7 +318,7 @@ for, and it binds harder than any throughput target.
   repository. It also covers the claim comments of every group still holding a branch, parked
   groups from earlier rounds included. It covers too the claim of each group dispatched whose
   worker has not yet ended. A worker creates its branch only once it runs. A worker handed back
-  for review has not ended, since the same worker is continued. The orchestrator reads
+  for review or ready to merge has not ended, since the same worker is continued. The orchestrator reads
   that set from the assignments and outcomes its working notes hold, per "Run State". A refill
   planner's brief names the groups in it. A claim comment alone cannot say, since a merged group's cleanup
   leaves its claim reading like one whose worker has yet to start.
@@ -355,14 +357,19 @@ for, and it binds harder than any throughput target.
 - **A branch no claim comment covers still has to yield a file set.** The maintainer's own
   worktree and a hand-driven task's branch are enumerated above and carry no claim comment. So
   reading only the comments records them as holding nothing. That is the collision this section
-  exists to prevent rather than the absence of one. Read the branch itself instead. The first
-  read below lists what it has committed. For a registered worktree, the second lists what it
-  holds uncommitted:
+  exists to prevent rather than the absence of one. Read the branch itself instead. This read
+  lists what it has committed:
 
   ```sh
   set -o pipefail
   git diff --name-only --no-renames -z "origin/<base>...<branch>" |
     while IFS= read -r -d '' path; do printf '[%s]\n' "$path"; done
+  ```
+
+  For a registered worktree, this read lists what it holds uncommitted:
+
+  ```sh
+  set -o pipefail
   git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all |
     while IFS= read -r -d '' entry; do printf '[%s]\n' "${entry#???}"; done
   ```
@@ -371,8 +378,9 @@ for, and it binds harder than any throughput target.
   stream in the shell with `read -d ''`, as the baseline cleanup in "Dispatching a Worker" does,
   and prints one bracketed path per line. Take each path from those lines, never from the raw
   stream. A tool display that drops the NUL bytes shows two paths as one string that matches no
-  claim. The brackets keep a path holding a space as one path. With `--no-renames`, a rename
-  lists its source path as a deletion of its own.
+  claim. The brackets show a path's leading or trailing space. A read that exits non-zero is
+  unavailable rather than empty. With `--no-renames`, a rename lists its source path as a
+  deletion of its own.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
@@ -517,11 +525,14 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   cache variable for one, sends its merge to the auto-mode classifier. That classifier refuses a merge no
   human has approved.
 - **The run's merges into develop go one at a time.** Its workers hold several pull requests at
-  the gate at once, which is the batch `drive-pr` step 4 merges one at a time. So the brief has
-  each worker run `status` on its pull request immediately before its `merge`, as that step says.
-  No worker merges on an earlier read. `status` prints `note: BASE_MOVED` where develop moved
-  after the head's checks ran, naming the range that landed since. The worker then merges as
-  usual and names that range in its report. The round's report names it beside that merge.
+  the gate at once, which is the batch `drive-pr` step 4 merges one at a time. Each worker is a
+  separate seat, so the orchestrator grants merge turns. The brief has a worker whose pull
+  request meets every Merge Gate item hand back as ready to merge, which is not a final return.
+  The orchestrator continues it once no other worker of the run holds a merge turn. The worker
+  then runs `status` immediately before its `merge`, per that step. Where `status` prints
+  `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
+  round's report names it beside that merge. The turn ends when the worker reports its merge
+  outcome.
 - **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
   The brief says so per `local-strict-review` "Running It", and says the orchestrator can continue the same worker after recording.
 - **The brief names the branch the worker will use**, which is what lets the claim comment record
@@ -720,7 +731,7 @@ State the chosen tier and its reason in the round's report.
 
 `AGENTS.md` "Delegation" binds this wait as it binds any other, and this section is how the bound
 is met here. A worker
-reports merged, parked, stopped, or handed back for review. A worker that reports nothing at all needs a bound.
+reports merged, parked, stopped, or handed back for review or ready to merge. A worker that reports nothing at all needs a bound.
 Its silence looks exactly like slowness, and dying mid-drive is ordinary here.
 
 The bound is a state read rather than a clock. Wait until every other worker dispatched no later than
@@ -1075,7 +1086,8 @@ subagents and holds only what they return.
    Worker". Collect a merged worker's owed actions too. Hold each per "The Round" step 5.
    Since this orchestrator reads no issue body, it files an issue for each one. A worker that hands back for review is continued per "The Round" step 5. Dispatch the
    reviewer, record the pass per `local-strict-review` "Running It", and continue the same worker.
-   The orchestrator reads only the reviewer's findings and the record's exit. **The slot a worker
+   The orchestrator reads only the reviewer's findings and the record's exit. A worker that hands
+   back ready to merge is continued per "The Round" step 5 too. **The slot a worker
    frees is refilled** per "The Round" step 6, once step 5 below has run for its group. Dispatch a
    planner that runs orchestrator step 1 for the free slots, without the net-flow count. Dispatch
    one for each worker that ends. Once this round has dispatched eight groups, dispatch one only
