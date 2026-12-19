@@ -2787,6 +2787,18 @@ gh() {
                 [],
                 [skipped("W/WTests.csproj"), notice.format(line="10.0")],
             ),
+            "a listed Windows-only project declaring the line beside an unlisted project": (
+                {"W/WTests.csproj": "net10.0-windows|", "\u00dc/\u00dcTests.csproj": "net8.0|"},
+                "10.0",
+                ["W/WTests.csproj"],
+                0,
+                [],
+                [
+                    skipped("W/WTests.csproj"),
+                    "Skipping \u00dc/\u00dcTests.csproj, which does not declare net10.0.",
+                    notice.format(line="10.0"),
+                ],
+            ),
             "a line no project declares": (
                 projects,
                 "9.0",

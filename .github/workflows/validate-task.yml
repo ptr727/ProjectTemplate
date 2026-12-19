@@ -33,7 +33,7 @@ on:
         default: ''
       # Read by the test-matrix job's Validate dotnet-test-exclude input step, which refuses a path naming no tracked test project.
       dotnet-test-exclude:
-        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project whose evaluation fails on the runner counts as a declarer.
+        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring netX.Y-windows or another platform form of the line counts as a declarer, and so does one whose evaluation fails on the runner.
         required: false
         type: string
         default: ''
@@ -1128,8 +1128,9 @@ jobs:
           projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
           # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
+          # A second argument also matches a platform form such as netX.Y-windows, which the caller's own job runs.
           declares() {
-            jq -e --arg line "net$DOTNET_VERSION" '[.Properties.TargetFramework, .Properties.TargetFrameworks] | map(select(. != null) | split(";")[] | gsub("\\s"; "") | ascii_downcase) | any(. == $line)' <<< "$1" > /dev/null
+            jq -e --arg line "net$DOTNET_VERSION" --arg platform "${2:-}" '[.Properties.TargetFramework, .Properties.TargetFrameworks] | map(select(. != null) | split(";")[] | gsub("\\s"; "") | ascii_downcase) | any(. == $line or ($platform != "" and startswith($line + "-")))' <<< "$1" > /dev/null
           }
           selected=()
           excluded=0
@@ -1145,7 +1146,7 @@ jobs:
               if ! properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"; then
                 echo "Could not evaluate $project on this runner, so the leg counts it as declaring net$DOTNET_VERSION."
                 excluded=$((excluded + 1))
-              elif declares "$properties"; then
+              elif declares "$properties" platform; then
                 excluded=$((excluded + 1))
               fi
               continue
@@ -1158,7 +1159,7 @@ jobs:
             fi
           done <<< "$projects"
           # The caller's own validator job runs each excluded project, so a leg the list leaves nothing to run is covered there.
-          # A fully excluded tree passes too, since a Windows-only project declares netX.Y-windows rather than the leg's line.
+          # A fully excluded tree passes too, whatever lines its projects declare.
           if [ "${#selected[@]}" -eq 0 ] && { [ "$excluded" -gt 0 ] || { [ "$listed" -gt 0 ] && [ "$listed" -eq "$total" ]; }; }; then
             echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run, so the caller's own validator job runs the excluded ones."
             exit 0
