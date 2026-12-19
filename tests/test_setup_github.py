@@ -1264,11 +1264,12 @@ class TestLinuxKeyRegistration(unittest.TestCase):
                     dry_run=dry_run,
                     key=False,
                     private=True,
-                    prepare="ssh-keygen() { return 1; }\nensure_key\necho reached",
+                    prepare="ssh-keygen() { echo partial; return 255; }\nensure_key\necho reached",
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("reached", result.stdout)
                 self.assertEqual(adds, [])
+                self.assertFalse((self.tmp / "home" / ".ssh" / "id_ed25519.pub").exists())
 
     def test_a_deploy_key_identity_gets_the_paste_rather_than_unreachable(self) -> None:
         result, _ = self.register(account="", general=DEPLOY_KEY, then=REPORTS)
@@ -1613,7 +1614,7 @@ class TestWindowsDryRunSigningCheck(unittest.TestCase):
 
 
 WINDOWS_DERIVE_FAILS_BODY = r"""
-function ssh-keygen { $global:LASTEXITCODE = 1 }
+function ssh-keygen { $global:LASTEXITCODE = 255; return 'partial' }
 function die { param([string]$Message) Write-Host "ERROR: $Message"; exit 3 }
 $directory = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $directory | Out-Null
@@ -1621,7 +1622,10 @@ $script:KEY = Join-Path $directory 'id_ed25519'
 Set-Content -Path $script:KEY -Value ''
 $script:DRY_RUN = [bool]$DryRun
 $script:DERIVED_PUBLIC_KEY = ''
-try { New-KeyIfAbsent; Write-Host 'reached' } finally { Remove-Item $directory -Recurse }
+try { New-KeyIfAbsent; Write-Host 'reached' } finally {
+    Write-Host "public=$(Test-Path "$($script:KEY).pub")"
+    Remove-Item $directory -Recurse
+}
 """
 
 
@@ -1644,6 +1648,7 @@ class TestWindowsKeyDerivation(unittest.TestCase):
                 self.assertEqual(result.returncode, 3, result.stderr)
                 self.assertIn("could not be derived", result.stdout)
                 self.assertNotIn("reached", result.stdout)
+                self.assertIn("public=False", result.stdout)
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")

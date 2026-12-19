@@ -242,15 +242,17 @@ ensure_key() {
     # The public key is derived from the private key rather than the pair being regenerated, since regenerating would invalidate a key that is already registered.
     if [[ -f $KEY ]]; then
         step "Deriving the missing public key from the private key"
+        # The key is derived into the run's own directory first, so a failed derivation, such as a mistyped passphrase, leaves no empty public key behind.
+        # An empty one would pass the check above on every later run and never be derived again.
+        ssh-keygen -y -f "$KEY" >"$TMP_DIR/id_ed25519.pub"
         if [[ $DRY_RUN == true ]]; then
             info "[dry run] ssh-keygen -y -f $KEY > $KEY.pub"
             # The checks below then read the key a real run registers, from a copy that leaves the host untouched.
-            ssh-keygen -y -f "$KEY" >"$TMP_DIR/id_ed25519.pub"
             PUB_FILE="$TMP_DIR/id_ed25519.pub"
             return 0
         fi
-        ssh-keygen -y -f "$KEY" >"$KEY.pub"
-        chmod 644 "$KEY.pub"
+        chmod 644 "$TMP_DIR/id_ed25519.pub"
+        mv "$TMP_DIR/id_ed25519.pub" "$KEY.pub"
         return 0
     fi
 
