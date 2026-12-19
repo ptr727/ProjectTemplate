@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline
+from markdown_it.rules_inline.html_inline import html_inline
 from markdown_it.token import Token
 
 VOCABULARY = Path(__file__).resolve().parent / "reviewers"
@@ -95,6 +97,22 @@ PARSER = MarkdownIt("commonmark").enable("table")
 BREAK = re.compile(r"\r\n?|\n")
 
 
+def html_at(state: StateInline, silent: bool) -> bool:
+    """markdown-it's inline HTML rule, recording where each tag opens in its inline source.
+
+    A wrapped code span or tag leaves no break token, so only that offset places a later tag.
+    """
+    at, pushed = state.pos, len(state.tokens)
+    found = html_inline(state, silent)
+    for token in state.tokens[pushed:] if found and not silent else []:
+        if token.type == "html_inline":
+            token.meta["at"] = at
+    return found
+
+
+PARSER.inline.ruler.at("html_inline", html_at)
+
+
 class Section(NamedTuple):
     """One counted section: its kind, the count its label states, its title, and its text.
 
@@ -111,8 +129,8 @@ class Unplaced(NamedTuple):
     """One part of a body the reader cannot place: the note naming it, and the part's own text.
 
     No part shares its note with another part or note of one body, since an acknowledgment keys on
-    it. Where it would, the part's note names its source line, and its place on that line where
-    another part sharing its note opens there too.
+    it. Where it would, each part's or label's note sharing it names its source line. It also names
+    its place on that line where another sharing it opens there too.
     """
 
     note: str
@@ -138,6 +156,7 @@ class Reading(NamedTuple):
     file table's findings, since both name the same findings. A `Findings` cell counts each finding
     marker it carries, and once where it carries none, so the table alone can still undercount. A
     notes cell counts its markers alone, so a filler row counts as nothing, and lists one item each.
+    A marker quoted in a code span is no marker.
     `listed_items` is each findings-list item, or each notes cell where those name more. Each
     prints with a mark wherever the digest prints its findings with no thread.
     `unthreaded` is how many findings it names that no thread on the pull request carries.
@@ -245,11 +264,19 @@ def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
 def skips_vetted(vocab: dict, block: str) -> bool:
     """Whether a section, as raw source, lists only files the reviewer skipped for a vetted reason.
 
-    The spelling covers the whole section, and the count it states has to be the entries it lists.
-    So a file skipped for another reason, or any other text, leaves the section unplaced.
+    The spelling covers the whole section. A list cut short closes on a line such as
+    `_And 36 more._`. The count the section states has to be the entries it lists plus that line's
+    count. So a file skipped for another reason, or any other text, leaves the section unplaced. The
+    digest names no skipped file, listed or cut, so it says nothing of how many the cut leaves
+    unnamed.
     """
     match = matched(vocab["skipped_files"], block.strip())
-    return match is not None and stated(match) == len(vocab["skipped_entry"].findall(block))
+    if match is None:
+        return False
+    more = match.groupdict().get("more")
+    unlisted = believed(more) if more else 0
+    entries = len(vocab["skipped_entry"].findall(block))
+    return unlisted is not None and stated(match) == entries + unlisted
 
 
 def unquoted(lines: list[str]) -> str:
@@ -302,7 +329,8 @@ def details(tokens: list[Token]) -> list[_Details]:
     """Every `<details>` element in the body, outermost first, with its summary and line range.
 
     A tag is read only from HTML tokens, so one quoted in a code span or a fence is text. A tag in
-    an inline token is placed by its block's first line plus the line breaks before it.
+    an inline token is placed by its block's first line plus the newlines before it in that token's
+    source. That count holds the newline a wrapped code span or tag hides.
     """
     stack: list[_Details] = []
     found: list[_Details] = []
@@ -339,23 +367,26 @@ def details(tokens: list[Token]) -> list[_Details]:
         if token.type == "html_block":
             feed(token.content, line0)
         elif token.type == "inline":
-            breaks = 0
             for child in token.children or []:
-                if child.type in ("softbreak", "hardbreak"):
-                    breaks += 1
                 if child.type == "html_inline":
-                    feed(child.content, line0 + breaks)
+                    feed(child.content, line0 + token.content.count("\n", 0, child.meta["at"]))
                 elif collecting is not None:
                     collecting.append(child.content or " ")
     return found
 
 
-def inline_text(token: Token, code: bool = True) -> str:
-    """The text an inline token renders, markup dropped, code spans kept unless `code` is False."""
+def inline_text(token: Token, code: bool = True, mask: bool = False) -> str:
+    """The text an inline token renders, markup dropped, code spans kept unless `code` is False.
+
+    Where `mask`, each character of a code span but a space reads as `x`. So a marker quoted there
+    matches nothing, and every offset still lines up with the unmasked text.
+    """
     kept = ("text", "code_inline") if code else ("text",)
     parts = []
     for child in token.children or []:
-        if child.type in kept:
+        if child.type == "code_inline" and code and mask:
+            parts.append(re.sub(r"\S", "x", child.content))
+        elif child.type in kept:
             parts.append(child.content)
         elif child.type in ("softbreak", "hardbreak"):
             parts.append(" ")
@@ -419,12 +450,16 @@ def _read(
     notes: list[str] = []
     unplaced: list[Unplaced] = []
     reported: list[tuple[int, int]] = []
-    owned: list[int] = []
+    owned: list[tuple[int, int, int | None]] = []
+
+    def noted(note: str, line: int, part: int | None = None) -> None:
+        """Add a note owned by a source line, keeping its index, the line, and its part's index."""
+        owned.append((len(notes), line, part))
+        notes.append(note)
 
     def unread(note: str, start: int, end: int) -> None:
         reported.append((start, end))
-        owned.append(len(notes))
-        notes.append(note)
+        noted(note, start, len(unplaced))
         unplaced.append(Unplaced(note, "\n".join(lines[start:end]).strip()))
 
     def count_of(match: re.Match[str], name: str) -> int | None:
@@ -628,7 +663,7 @@ def _read(
                     else f"a label this reader has no spelling for: `{shown}`"
                 )
                 if token.level or inside(token):
-                    notes.append(note)
+                    noted(note, (token.map or [0])[0])
                 else:
                     unread(note, *span(tokens, i, stops))
             elif (
@@ -669,12 +704,15 @@ def _read(
             marker = vocab["table_finding_marker"]
             by_marker = column_head is not None and column_head.groupdict().get("notes") is not None
             for row in rows if column_head is not None else []:
-                text = " ".join(inline_text(row[column]).split()) if len(row) > column else ""
-                marks = len(marker.findall(text))
+                cell = row[column] if len(row) > column else None
+                text = " ".join(inline_text(cell).split()) if cell is not None else ""
+                masked = " ".join(inline_text(cell, mask=True).split()) if cell is not None else ""
+                starts = [m.start() for m in marker.finditer(masked)]
+                marks = len(starts)
                 if by_marker and marks:
                     tabled += marks
                     named_paths = tuple(paths(row[0]))
-                    starts = [0] + [m.start() for m in marker.finditer(text)][1:]
+                    starts = [0, *starts[1:]]
                     table_items += [
                         Item(f"`{', '.join(named_paths)}`: {text[a:b].strip()}", (), named_paths)
                         for a, b in zip(starts, [*starts[1:], len(text)], strict=True)
@@ -703,16 +741,17 @@ def _read(
             coverage, coverage_line = state, said
 
     shared = Counter(notes)
-    on_line = Counter((p.note, a) for p, (a, _) in zip(unplaced, reported, strict=True))
+    on_line = Counter((notes[at], line) for at, line, _ in owned)
     numbered: Counter[tuple[str, int]] = Counter()
-    for k, (part, (start, _), at) in enumerate(zip(unplaced, reported, owned, strict=True)):
-        if shared[part.note] > 1:
-            where = f"line {start + 1}"
-            if on_line[part.note, start] > 1:
-                numbered[part.note, start] += 1
-                where += f", part {numbered[part.note, start]}"
-            notes[at] = f"{part.note} ({where})"
-            unplaced[k] = part._replace(note=notes[at])
+    for at, line, part in owned:
+        if shared[note := notes[at]] > 1:
+            where = f"line {line + 1}"
+            if on_line[note, line] > 1:
+                numbered[note, line] += 1
+                where += f", part {numbered[note, line]}"
+            notes[at] = f"{note} ({where})"
+            if part is not None:
+                unplaced[part] = unplaced[part]._replace(note=notes[at])
 
     open_count = total(opens) if opens else None
     if tabled > listed and table_items:

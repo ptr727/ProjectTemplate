@@ -544,6 +544,33 @@ class TestOpenFindings(unittest.TestCase):
             1, adapter.listed_lines(found.listed_items, threads, [{"path": "a.py"}], False)[0]
         )
 
+    def test_a_marker_quoted_in_a_code_span_counts_nothing(self) -> None:
+        def notes(cell: str) -> str:
+            return f"| File | Review notes |\n|---|---|\n| `a.py` | {cell} |\n"
+
+        for sections, items in (
+            (
+                notes("[P1] Guard the input, as `[P2]` says."),
+                ("[P1] Guard the input, as [P2] says.",),
+            ),
+            (notes("[P1] One `x [P9] y`. [P2] Two."), ("[P1] One x [P9] y.", "[P2] Two.")),
+            (notes("`[P1]` is quoted only."), ()),
+            (
+                notes("[P1] One. Same root as the [P2] note."),
+                ("[P1] One. Same root as the", "[P2] note."),
+            ),
+        ):
+            with self.subTest(sections=sections):
+                found = adapter.read(body(sections=sections))
+                self.assertEqual(len(items), found.listed)
+                self.assertEqual(
+                    tuple(f"`a.py`: {i}" for i in items), tuple(i.text for i in found.listed_items)
+                )
+        found = adapter.read(
+            body(sections=narrative(listed=(), cells=("`[P1]` and `[P2]` quoted.",)))
+        )
+        self.assertEqual(1, found.listed)
+
     def test_a_notes_table_matches_its_thread_by_path_and_text(self) -> None:
         carrier = (("scripts/example.py", "Guard the empty input before indexing it here."),)
         found = adapter.read(body(sections=self.NOTES), thread_texts=carrier)
@@ -989,8 +1016,52 @@ class TestNotes(unittest.TestCase):
         found = adapter.read(body(sections=sections))
         (part,) = found.unplaced
         self.assertRegex(part.note, r"`odd label:` \(line \d+\)$")
-        self.assertEqual(2, len(found.notes))
-        self.assertIn("a label this reader has no spelling for: `odd label:`", found.notes)
+        self.assertEqual(2, len(set(found.notes)))
+        self.assertTrue(all(re.search(r"`odd label:` \(line \d+\)$", n) for n in found.notes))
+
+    def test_direct_notes_sharing_a_note_each_name_their_line(self) -> None:
+        listing = "a findings list label with no list this reader reads: `outstanding findings:`"
+        for shape, sections, note in (
+            ("nested", "- Odd label:\n\n  - One.\n- Odd label:\n\n  - Two.", "odd label:"),
+            (
+                "in a placed section",
+                what_changed(extra="Odd label:\n\nOne.\n\nOdd label:\n\nTwo.\n\n"),
+                "odd label:",
+            ),
+            (
+                "findings list label",
+                what_changed(
+                    extra="Outstanding findings:\n\nOne.\n\nOutstanding findings:\n\nTwo.\n\n"
+                ),
+                "outstanding findings:",
+            ),
+        ):
+            with self.subTest(shape=shape):
+                text = body(sections=sections)
+                found = adapter.read(text)
+                self.assertEqual((), found.unplaced)
+                self.assertEqual(2, len(set(found.notes)))
+                for n in found.notes:
+                    line = re.search(rf"`{note}` \(line (\d+)\)$", n)
+                    assert line is not None, n
+                    self.assertIn(note, text.split("\n")[int(line.group(1)) - 1].lower())
+                if note != "odd label:":
+                    self.assertTrue(all(n.startswith(listing) for n in found.notes))
+
+    def test_direct_notes_sharing_nothing_stay_bare(self) -> None:
+        for sections, notes in (
+            ("- Odd label:\n\n  - One.", ("odd label:",)),
+            (
+                "- Odd label:\n\n  - One.\n- Other label:\n\n  - Two.",
+                ("odd label:", "other label:"),
+            ),
+        ):
+            with self.subTest(sections=sections):
+                found = adapter.read(body(sections=sections))
+                self.assertEqual(
+                    tuple(f"a label this reader has no spelling for: `{n}`" for n in notes),
+                    found.notes,
+                )
 
     ODD = "<details><summary>Odd</summary>Text.</details>"
     UNSPELLED = "a collapsed section this reader has no spelling for: `odd`"
@@ -1064,6 +1135,46 @@ class TestNotes(unittest.TestCase):
                 adapter.read(text)
 
 
+class TestDetailsLines(unittest.TestCase):
+    """A collapsed section inside a paragraph is placed on its own source line."""
+
+    ODD = "<details><summary>Odd</summary>x</details>"
+
+    def test_each_line_break_before_a_tag_moves_it_one_line(self) -> None:
+        odd = self.ODD
+        for before, line in (
+            ("x ", 2),
+            ("x\ny ", 3),
+            ("x  \ny ", 3),
+            ("x\\\ny ", 3),
+            ("x `a\nb` ", 3),
+            ('x <span\nclass="y"> ', 3),
+            ("x <!-- a\nb\nc --> ", 4),
+            ("x `a\nb`\nc ", 4),
+            (f"x `{odd}` ", 2),
+            ("x \\<details> ", 2),
+            ("> x `a\n> b` ", 3),
+            ("- x `a\n  b` ", 3),
+        ):
+            with self.subTest(before=before):
+                found = adapter.details(adapter.PARSER.parse(f"first\n\n{before}{odd}\n"))
+                self.assertEqual([line], [d.start for d in found])
+                self.assertEqual([line], [d.end for d in found])
+
+    def test_a_wrapped_code_span_or_tag_leaves_each_note_on_its_own_line(self) -> None:
+        for wrap in ("`a\nb`", '<span\nclass="y">'):
+            with self.subTest(wrap=wrap):
+                text = f"{MARKER}\n\nx {wrap} {self.ODD}\nmore {self.ODD}\n"
+                notes = adapter.read(text).notes
+                self.assertEqual(
+                    tuple(
+                        f"a collapsed section this reader has no spelling for: `odd` (line {n})"
+                        for n in (4, 5)
+                    ),
+                    notes,
+                )
+
+
 class TestUnplaced(unittest.TestCase):
     def test_each_unplaced_part_carries_its_own_text(self) -> None:
         odd = (
@@ -1115,6 +1226,7 @@ class TestUnplaced(unittest.TestCase):
             return f"<details>\n{summary}{opens}{content}{closes}</details>"
 
         one, large = entry(), entry("File too large")
+        twenty, loop = "<ul>\n" + f"{one}\n" * 20 + "</ul>", "The loop may not end."
         for text, held in (
             (skipped("1 file", f"<ul>\n{one}\n</ul>"), False),
             (skipped("2 files", f"<ul>\n{one}\n{one}\n</ul>"), False),
@@ -1130,6 +1242,27 @@ class TestUnplaced(unittest.TestCase):
             ),
             (skipped("2 files", "- `a.py`: File too large\n- `b.json`: Generated file"), True),
             (skipped("1 file", ""), True),
+            (skipped("56 files", twenty, closes="\n\n_And 36 more._\n"), False),
+            (skipped("56 files", twenty, closes="\n\n_And 35 more._\n"), True),
+            (skipped("56 files", twenty, closes="\n\n_And 37 more._\n"), True),
+            (skipped("3 files", f"<ul>\n{one}\n</ul>", closes="\n_And 2 more._\n"), False),
+            (skipped("3 files", f"<ul>\n{large}\n</ul>", closes="\n\n_And 2 more._\n"), True),
+            (
+                skipped("3 files", f"<ul>\n{one}\n</ul>", closes=f"\n\n_And 2 more._\n\n{loop}\n"),
+                True,
+            ),
+            (
+                skipped("3 files", f"<ul>\n{one}\n</ul>\n\n{loop}", closes="\n\n_And 2 more._\n"),
+                True,
+            ),
+            (
+                skipped(
+                    "3 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And 1 more._\n_And 1 more._\n"
+                ),
+                True,
+            ),
+            (skipped("99999 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And 99998 more._\n"), True),
+            (skipped("3 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And some more._\n"), True),
         ):
             with self.subTest(text=text):
                 found = adapter.read(body(sections=f"{text}\n\n{what_changed()}"))
