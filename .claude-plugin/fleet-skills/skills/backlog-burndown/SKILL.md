@@ -244,8 +244,8 @@ closes the issue at the promotion merge, since a squash merge can copy a pull re
 commit. Read those keywords with the commit-message scan `branching-and-release-model` gives in its
 negated-keyword bullet. Count only a reference to this repository's own issue that follows the
 keyword with at most a colon between them. The scan's exit 1 is an empty set rather than a failed read. A read that fails there
-stops the ranking and is reported, as it stops the assembly. Leave out an issue by the
-`Reopens on promotion:` rule "Assembling the Promotion Body" states, counting a closing keyword as a change naming it.
+stops the ranking and is reported, as it stops the assembly. Then leave out each issue that
+"Assembling the Promotion Body" leaves out for a `Reopens on promotion:` line.
 The round's report names each such issue as awaiting promotion.
 
 The repository's findings ledger, which `pr-review-conduct` outcome 4 defines, is not
@@ -352,9 +352,10 @@ for, and it binds harder than any throughput target.
   worktree and a hand-driven task's branch are enumerated above and carry no claim comment. So
   reading only the comments records them as holding nothing. That is the collision this section
   exists to prevent rather than the absence of one. Read the branch itself instead:
-  `git diff --name-only "origin/<base>...<branch>"` for what it has committed, and, for a
-  registered worktree, `git -C "<worktree>" status --porcelain --untracked-files=all` for what it
-  holds uncommitted.
+  `git diff --name-only -z "origin/<base>...<branch>"` for what it has committed, and, for a
+  registered worktree, `git -C "<worktree>" status --porcelain -z --untracked-files=all` for what it
+  holds uncommitted. Take each path from that NUL-delimited output, since plain output quotes an
+  unusual path.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
