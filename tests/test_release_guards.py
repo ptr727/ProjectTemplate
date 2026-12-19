@@ -2483,6 +2483,11 @@ gh() {
                 named_style("App.csproj", "AppTests.csproj", "sub/Tool.csproj"),
                 [f"test --framework net10.0 --project AppTests.csproj {flags}"],
             ),
+            "projects whose names git quotes": (
+                ['Q"/Q"Tests.csproj', "T\tab/T\tab.csproj", "\u00dc/\u00dc.csproj"],
+                named_style('Q"/Q"Tests.csproj', "T\tab/T\tab.csproj", "\u00dc/\u00dc.csproj"),
+                [f'test --framework net10.0 --project Q"/Q"Tests.csproj {flags}'],
+            ),
             "two root solutions beside a nested solution": (
                 ["App.sln", "App.slnx", "sub/Tool.sln", "tests/AppTests/AppTests.csproj"],
                 named_style("App.sln", "App.slnx"),
@@ -2515,6 +2520,170 @@ gh() {
                     code, output, ran = run_dotnet_step(script, scratch, env)
                     self.assertEqual(0, code, output)
                     self.assertEqual(want, ran)
+
+    @unittest.skipUnless(
+        shutil.which("git") and shutil.which("bash") and os.name == "posix",
+        "the action reads the tracked tree with git under bash, and a name holding a line break needs POSIX",
+    )
+    def test_dotnet_workspaces_refuses_a_name_holding_a_line_break(self) -> None:
+        """The action's output carries one path per line, so a name holding a line break fails the step.
+
+        The annotation names the path in the workflow command encoding, and the output stays unwritten.
+        """
+        action = (REPO / ".github/actions/dotnet-workspaces/action.yml").read_text(encoding="utf-8")
+        resolver = step_script_text(action, "Resolve .NET workspaces step")
+        names = {
+            "a line feed": ("Line%\nFeed/Line.csproj", "Line%25%0AFeed/Line.csproj"),
+            "a carriage return": ("Carriage\rReturn/Car.csproj", "Carriage%0DReturn/Car.csproj"),
+        }
+        for label, (name, encoded) in names.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                scratch = Path(directory)
+                work = scratch / "work"
+                for path in ("App/App.csproj", name):
+                    (work / path).parent.mkdir(parents=True, exist_ok=True)
+                    (work / path).write_text("", encoding="utf-8")
+                for command in (["git", "init", "-q"], ["git", "add", "."]):
+                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+                code, stdout, stderr, written = run_step_script(
+                    resolver,
+                    work,
+                    {"PROJECTS": ":(glob)**/*.csproj", "SOLUTIONS": "true"},
+                    scratch=scratch,
+                    base=without_git_location(),
+                )
+                self.assertEqual(1, code, stdout + stderr)
+                self.assertIn(f"::error::The tracked path {encoded} holds a line break", stdout)
+                self.assertEqual("", written)
+
+    @unittest.skipUnless(shutil.which("git"), "the action reads the tracked tree with git")
+    def test_dotnet_workspaces_fails_where_git_cannot_list(self) -> None:
+        """A listing git fails to produce fails the step, rather than reading as a tree holding nothing."""
+        action = (REPO / ".github/actions/dotnet-workspaces/action.yml").read_text(encoding="utf-8")
+        resolver = step_script_text(action, "Resolve .NET workspaces step")
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            code, stdout, stderr, written = run_step_script(
+                resolver,
+                scratch,
+                {
+                    "PROJECTS": ":(glob)**/*.csproj",
+                    "SOLUTIONS": "true",
+                    "GIT_DIR": str(scratch / "absent"),
+                },
+                base=without_git_location(),
+            )
+            self.assertNotEqual(0, code, stdout + stderr)
+            self.assertEqual("", written)
+
+    @unittest.skipUnless(
+        shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
+        "the steps read the tracked tree with git under bash, and these names need a POSIX file system",
+    )
+    def test_validator_lint_steps_name_each_script_by_its_tracked_name(self) -> None:
+        """The shell and PowerShell lint steps hand each linter the real name of every tracked script.
+
+        Git quotes a name holding a non-ASCII byte, a double quote, a backslash, or a tab on a line read.
+        Each step runs against a stand-in docker that logs its arguments, so a quoted spelling fails here.
+        Where pwsh is present, the PowerShell step's own decoding line reads back the list it passed.
+        """
+        lint = job_texts(
+            (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        )["lint"]
+        stems = ("\u00dcnicode", "Tab\there", 'Quote"d', "Back\\slash", "-dash", "sp ace")
+        shell = sorted((f"{stem}.sh" for stem in stems), key=str.encode)
+        powershell = sorted((f"{stem}.ps1" for stem in stems), key=str.encode)
+        bare = "T\u00f6\tol"
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            bin_dir, work, log = scratch / "bin", scratch / "work", scratch / "log"
+            bin_dir.mkdir()
+            work.mkdir()
+            docker = bin_dir / "docker"
+            docker.write_text(
+                '#!/usr/bin/env bash\nprintf \'%s\\0\' "$@" "<end>" >> "$STUB_LOG"\n',
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            puller = scratch / "docker_lint.py"
+            puller.write_text("", encoding="utf-8")
+            for name in [*shell, *powershell]:
+                (work / name).write_text("", encoding="utf-8")
+            (work / bare).write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+            for command in (["git", "init", "-q"], ["git", "add", "."]):
+                run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "STUB_LOG": str(log),
+                "DOCKER_LINT": str(puller),
+                "SHELLCHECK_IMAGE": "shellcheck",
+                "SHFMT_IMAGE": "shfmt",
+                "POWERSHELL_IMAGE": "powershell",
+            }
+
+            def calls(step: str) -> list[list[str]]:
+                log.write_text("", encoding="utf-8")
+                code, stdout, stderr, _ = run_step_script(
+                    step_script_text(lint, step),
+                    work,
+                    env,
+                    scratch=scratch,
+                    base=without_git_location(),
+                )
+                self.assertEqual(0, code, stdout + stderr)
+                logged: list[list[str]] = [[]]
+                for token in log.read_text(encoding="utf-8").split("\0")[:-1]:
+                    if token == "<end>":
+                        logged.append([])
+                    else:
+                        logged[-1].append(token)
+                return logged[:-1]
+
+            checks = calls("Check shell scripts step")
+            self.assertEqual(2, len(checks), checks)
+            for call in checks:
+                self.assertEqual([*shell, bare], call[call.index("--") + 1 :])
+
+            (analyze,) = calls("Check PowerShell scripts step")
+            listed = analyze[analyze.index("-e") + 1].removeprefix("PS_SCRIPTS=")
+            self.assertEqual(powershell, json.loads(listed))
+            pwsh = shutil.which("pwsh")
+            if pwsh is not None:
+                analyzer = analyze[analyze.index("-Command") + 1]
+                decode = next(
+                    line.strip()
+                    for line in analyzer.splitlines()
+                    if line.strip().startswith("$files =")
+                )
+                result = run(
+                    [
+                        pwsh,
+                        "-NoProfile",
+                        "-Command",
+                        f"{decode}; foreach ($file in $files) {{ [Console]::Out.Write($file + [char]0) }}",
+                    ],
+                    env={**os.environ, "PS_SCRIPTS": listed},
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=120,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(powershell, result.stdout.split("\0")[:-1])
+
+            for step in ("Check shell scripts step", "Check PowerShell scripts step"):
+                with self.subTest(step):
+                    log.write_text("", encoding="utf-8")
+                    code, stdout, stderr, _ = run_step_script(
+                        step_script_text(lint, step),
+                        work,
+                        {**env, "GIT_DIR": str(scratch / "absent")},
+                        scratch=scratch,
+                        base=without_git_location(),
+                    )
+                    self.assertNotEqual(0, code, stdout + stderr)
+                    self.assertEqual("", log.read_text(encoding="utf-8"))
 
     def test_validator_style_step_restores_a_windows_desktop_project(self) -> None:
         """WORKFLOW.md D1.2: the lint job still covers a project the .NET legs skip, a Windows-only one included.
@@ -2647,6 +2816,9 @@ gh() {
             "AppTests/AppTests.csproj",
             "WinTests/WinTests.csproj",
             "\u00dcTests/\u00dcTests.csproj",
+            "Tab\tTests/TabTests.csproj",
+            'Quote"Tests/QuoteTests.csproj',
+            "Back\\slashTests/BackTests.csproj",
         )
         for path in tracked:
             (workspace / path).parent.mkdir(parents=True, exist_ok=True)
@@ -2667,6 +2839,11 @@ gh() {
             "": [],
             "WinTests/WinTests.csproj\n": ["WinTests/WinTests.csproj"],
             "\u00dcTests/\u00dcTests.csproj": ["\u00dcTests/\u00dcTests.csproj"],
+            "Tab\tTests/TabTests.csproj": ["Tab\tTests/TabTests.csproj"],
+            'Quote"Tests/QuoteTests.csproj\nBack\\slashTests/BackTests.csproj': [
+                'Quote"Tests/QuoteTests.csproj',
+                "Back\\slashTests/BackTests.csproj",
+            ],
             "\n  WinTests/WinTests.csproj \r\n\nAppTests/AppTests.csproj\n": [
                 "WinTests/WinTests.csproj",
                 "AppTests/AppTests.csproj",
@@ -2778,6 +2955,21 @@ gh() {
                 0,
                 [],
                 [skipped("\u00dc/\u00dcTests.csproj"), notice.format(line="8.0")],
+            ),
+            "a tab, a double quote, and a backslash in excluded and run paths": (
+                {
+                    "T\tab/T\tabTests.csproj": "net10.0|",
+                    'Q"/Q"Tests.csproj': "net10.0|",
+                    "B\\/B\\Tests.csproj": "net10.0|",
+                },
+                "10.0",
+                ["T\tab/T\tabTests.csproj"],
+                0,
+                [
+                    f"test --framework net10.0 --project B\\/B\\Tests.csproj {flags}",
+                    f'test --framework net10.0 --project Q"/Q"Tests.csproj {flags}',
+                ],
+                [skipped("T\tab/T\tabTests.csproj")],
             ),
             "a Windows-only tree wholly excluded": (
                 windows_only,
