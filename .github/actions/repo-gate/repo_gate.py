@@ -1091,20 +1091,14 @@ def callee_interface(
         return declared_interface(Path(folder) / "workflow.yml")
 
 
-def tree_callee_interface(root: Path, path: str) -> dict[str, bool] | str | None:
-    """The inputs the scanned tree's `path` declares, why it cannot be called, or None where unread.
+def tree_callee_interface(root: Path, path: str) -> dict[str, bool] | str:
+    """The inputs the scanned tree's `path` declares, or why it cannot be called.
 
-    A file absent from the tree is a finding, since the call fails when it runs. A file the tree
-    holds that this host cannot open is unread rather than failed, since nothing is wrong with the
-    tree. That is checked here rather than left to the reader, which spells it as unparseable YAML.
+    A file absent from the tree is a finding, since the call fails when it runs.
     """
     callee = root / path
-    try:
-        if not callee.is_file():
-            return f"no {path} exists in this tree"
-        callee.read_bytes()
-    except OSError:
-        return None
+    if not callee.is_file():
+        return f"no {path} exists in this tree"
     return declared_interface(callee)
 
 
@@ -1139,9 +1133,9 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
     callee only from directly under `.github/workflows/` too, so a `$/` path deeper than that is
     not read.
     Remote reading is scoped to the scanned repository's owner, as sha-pin's resolution is and for
-    the same reason. A callee GitHub did not answer for is counted rather than failed, and so is a
-    callee the tree holds that this host cannot open. A floating ref is sha-pin's finding, so it is
-    counted and not read here. A file naming no such call is never parsed.
+    the same reason. A callee GitHub did not answer for is counted rather than failed. A floating
+    ref is sha-pin's finding, so it is counted and not read here. A file naming no such call is
+    never parsed.
     """
     scan = CallScan(root, origin_owner(root))
     bad: list[str] = []
@@ -1156,8 +1150,7 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
         f"{counts['tree']} of them self-repository calls read from this tree and the rest at the "
         f"pin. Not compared: {counts['foreign']} under another owner, {counts['unowned']} "
         f"whose owner could not be compared because this checkout's origin is unreadable, "
-        f"{counts['unread']} whose callee GitHub did not answer for, {counts['tree_unread']} whose "
-        f"callee this tree holds but this host could not open, {counts['elsewhere']} "
+        f"{counts['unread']} whose callee GitHub did not answer for, {counts['elsewhere']} "
         f"self-repository call(s) in a file GitHub does not run as a workflow, "
         f"{counts['floating']} with a floating ref, which sha-pin reports."
     )
@@ -1171,9 +1164,9 @@ class CallScan:
         self.root = root
         self.owner = owner
         self.interfaces: dict[tuple[str, str, str], dict[str, bool] | str | None] = {}
-        self.tree_interfaces: dict[str, dict[str, bool] | str | None] = {}
+        self.tree_interfaces: dict[str, dict[str, bool] | str] = {}
         self.pins: dict[tuple[str, str], bool | None] = {}
-        names = "compared elsewhere floating foreign tree tree_unread unowned unread"
+        names = "compared elsewhere floating foreign tree unowned unread"
         self.counts = dict.fromkeys(names.split(), 0)
 
     def compare(self, rel: str) -> list[str]:
@@ -1183,7 +1176,10 @@ class CallScan:
         except OSError:
             return []
         refs = [unquoted(m.group("ref")) for m in USES.finditer(text)]
-        if not any(REUSABLE.match(ref) or SELF_REUSABLE.match(ref) for ref in refs):
+        in_tree = RUN_WORKFLOW.match(rel) is not None
+        if not in_tree:
+            self.counts["elsewhere"] += sum(1 for ref in refs if SELF_REUSABLE.match(ref))
+        if not any(REUSABLE.match(ref) or (in_tree and SELF_REUSABLE.match(ref)) for ref in refs):
             return []
         try:
             documents = load_documents(self.root / rel, WORKFLOW_READER)
@@ -1193,24 +1189,18 @@ class CallScan:
         for document in documents:
             for job, uses, keys in reusable_calls(document):
                 label = f"{rel}: job `{job}` calls `{uses}`"
-                if SELF_REUSABLE.match(uses):
-                    bad.extend(self.compare_tree_call(label, rel, uses, keys))
-                else:
+                if not SELF_REUSABLE.match(uses):
                     bad.extend(self.compare_call(label, uses, keys))
+                elif in_tree:
+                    bad.extend(self.compare_tree_call(label, uses, keys))
         return bad
 
-    def compare_tree_call(self, label: str, rel: str, uses: str, keys: list[str]) -> list[str]:
+    def compare_tree_call(self, label: str, uses: str, keys: list[str]) -> list[str]:
         """The findings for one `$/` call, whose callee is read from the scanned tree."""
-        if not RUN_WORKFLOW.match(rel):
-            self.counts["elsewhere"] += 1
-            return []
         path = uses[len("$/") :]
         if path not in self.tree_interfaces:
             self.tree_interfaces[path] = tree_callee_interface(self.root, path)
         interface = self.tree_interfaces[path]
-        if interface is None:
-            self.counts["tree_unread"] += 1
-            return []
         if isinstance(interface, dict):
             self.counts["tree"] += 1
         return self.mismatches(label, interface, keys, "in this tree")

@@ -1035,8 +1035,8 @@ class TestWorkflowInputs(InputsCase):
                     "self-repository calls read from this tree and the rest at the pin. "
                     "Not compared: 0 under another owner, 0 whose owner could not be compared "
                     "because this checkout's origin is unreadable, 0 whose callee GitHub did not "
-                    "answer for, 0 whose callee this tree holds but this host could not open, "
-                    "0 self-repository call(s) in a file GitHub does not run as a workflow, "
+                    "answer for, 0 self-repository call(s) in a file GitHub does not run as a "
+                    "workflow, "
                     "0 with a floating ref, which sha-pin reports."
                 )
             ],
@@ -1107,32 +1107,20 @@ class TestSelfRepositoryWorkflowInputs(InputsCase):
             self.self_hits("      branch: main\n", callee="on: push\njobs: {}\n"),
         )
 
-    def test_a_tree_callee_this_host_cannot_open_is_counted_rather_than_failed(self) -> None:
-        """Nothing is wrong with the tree when only this host cannot read the file."""
-        self.workflow(CALLEE, name="build.yml")
-        callee = self.tmp / self.CALLEE_PATH
-        real = Path.read_bytes
-
-        def read_bytes(path: Path) -> bytes:
-            if path == callee:
-                raise PermissionError(13, "Permission denied")
-            return real(path)
-
-        files = self.caller(self.call("      nuget: x\n", uses=self.SELF))
-        with mock.patch.object(Path, "read_bytes", read_bytes):
-            self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, files))
-        self.assertIn(
-            "1 whose callee this tree holds but this host could not open", repo_gate.NOTES[0]
-        )
-
     def test_a_self_call_outside_the_root_workflows_directory_is_counted_not_read(self) -> None:
-        """A template elsewhere in the tree is not run from here, so `$/` does not name this tree."""
+        """A template elsewhere in the tree is not run from here, so `$/` does not name this tree.
+
+        Such a file is never parsed either, so a template that is not valid YAML fails nothing.
+        """
         (self.tmp / "catalog" / "workflows").mkdir(parents=True)
         (self.tmp / "catalog" / "workflows" / "t.yml").write_text(
-            f"on: workflow_dispatch\njobs:\n{self.call('      nuget: x\n', uses=self.SELF)}",
+            f"on: workflow_dispatch\njobs:\n{self.call('      nuget: x\n', uses=self.SELF)}  [\n",
             encoding="utf-8",
         )
-        self.assertEqual([], repo_gate.check_workflow_inputs(self.tmp, ["catalog/workflows/t.yml"]))
+        with mock.patch.object(repo_gate, "load_documents", side_effect=AssertionError):
+            self.assertEqual(
+                [], repo_gate.check_workflow_inputs(self.tmp, ["catalog/workflows/t.yml"])
+            )
         self.assertIn(
             "1 self-repository call(s) in a file GitHub does not run as a workflow",
             repo_gate.NOTES[0],
@@ -1226,7 +1214,7 @@ class TestWorkflowInputsCoverage(unittest.TestCase):
             repo_gate.NOTES[-1],
         )
         assert match is not None
-        self.assertGreaterEqual(int(match.group(1)), 4)
+        self.assertGreaterEqual(int(match.group(1)) - int(match.group(2)), 4)
         self.assertGreaterEqual(int(match.group(2)), 2)
 
 
