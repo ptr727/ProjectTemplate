@@ -219,13 +219,14 @@ def main(argv: list[str]) -> int:
         child: subprocess.Popen[bytes] | None = None
         try:
             held.append(True)
-            child = subprocess.Popen(cmd, env=env)
-            held.clear()
-            if received:
-                raise KeyboardInterrupt
+            try:
+                child = subprocess.Popen(cmd, env=env)
+            finally:
+                held.clear()
+                if received:
+                    raise KeyboardInterrupt
             return child.wait()
         finally:
-            held.clear()
             if child is not None:
                 stop(child)
 
@@ -241,7 +242,7 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     A later signal is passed over, since it would cut the unwinding short. One is the SIGTERM that
     `uv run` forwards to a process group the terminal's SIGINT already reached.
     A later signal can start inside this handler, so a call from this frame returns too.
-    While `held` is set the signal is only recorded, and `main` raises it once the child is set.
+    While `held` is set the signal is only recorded, and `main` raises it once `Popen` returns or raises.
     A raise before `child` is set would lose a child already started, and nothing would stop it.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):

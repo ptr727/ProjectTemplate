@@ -598,6 +598,30 @@ class InterruptExitTests(InterruptExitCases, unittest.TestCase):
         self.assertNotIn(mock.call(), child.wait.call_args_list, "main waited on a stopped run")
         self.assertEqual([], hub.held)
 
+    def test_a_signal_held_while_the_child_fails_to_start_is_still_raised(self) -> None:
+        """A signal recorded inside a `Popen` that then raises ends the run by that signal.
+
+        The stand-in `Popen` takes the signal and then fails, so no child is bound to stop.
+        The held signal must still reach `run`, rather than the startup error replacing it.
+        """
+
+        def start(cmd: list[str], env: dict[str, str]) -> mock.Mock:
+            hub.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError(cmd[0])
+
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(hub, "fetch_all", return_value={"scripts/x.py": b""}),
+            mock.patch.object(hub.shutil, "which", return_value="uv"),
+            mock.patch.object(hub.subprocess, "Popen", side_effect=start),
+            mock.patch.object(hub, "stop") as stop,
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertIs(signal.SIGTERM, hub.run(["scripts/x.py"]))
+        stop.assert_not_called()
+        self.assertIn("interrupted by SIGTERM", stderr.getvalue())
+        self.assertEqual([], hub.held)
+
 
 STOPPED_CHILD = """
 import pathlib, signal, sys, time
