@@ -115,9 +115,8 @@ jobs:
           mapfile -t listed < <(jq -r '.[]' <<< "$paths")
           for path in "${listed[@]}"; do
             if ! grep -qxF -- "$path" <<< "$projects"; then
-              # The annotation carries caller text, so it is escaped per the workflow command encoding rules, percent first.
+              # The annotation carries caller text, so its percent signs are escaped per the workflow command encoding rules.
               escaped=${path//'%'/%25}
-              escaped=${escaped//$'\r'/%0D}
               echo "::error::The dotnet-test-exclude input lists $escaped, which names no tracked *Tests*.csproj project."
               exit 1
             fi

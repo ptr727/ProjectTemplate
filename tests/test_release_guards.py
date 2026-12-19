@@ -26,7 +26,7 @@ from workflow_steps import job_texts, step_script, step_script_text, yaml_step, 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spec"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import docker_lint
-from git_env import without_git_location
+from git_env import git_location_cleared, without_git_location
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -2691,9 +2691,11 @@ gh() {
         (workspace / "LooseTests.csproj").write_text("", encoding="utf-8")
 
         def check(value: str) -> tuple[int, str, str]:
-            code, stdout, stderr, written = run_step_script(
-                script, workspace, {**without_git_location(), "DOTNET_TEST_EXCLUDE": value}
-            )
+            # The step runner starts from the process environment, so a hook's GIT_DIR is cleared first.
+            with git_location_cleared():
+                code, stdout, stderr, written = run_step_script(
+                    script, workspace, {"DOTNET_TEST_EXCLUDE": value}
+                )
             return code, stdout + stderr, written
 
         accepted = {
