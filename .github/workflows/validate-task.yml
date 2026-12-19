@@ -1158,7 +1158,7 @@ jobs:
             echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run, so the caller's own validator job runs the excluded ones."
             exit 0
           fi
-          # A declared line must never pass by running nothing.
+          # Outside the exclusion above, a declared line must never pass by running nothing.
           if [ "${#selected[@]}" -eq 0 ]; then
             echo "::error::No test project declares net$DOTNET_VERSION in its TargetFramework or TargetFrameworks, so the .NET $DOTNET_VERSION leg would run no tests."
             exit 1
