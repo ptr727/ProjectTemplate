@@ -720,13 +720,15 @@ running. Nothing about the worktree is acted on while the answer is "still runni
 that is. Waiting costs a round's latency and guessing costs another task's uncommitted work.
 
 A worker confirmed gone can have died before creating any checkout. Then no entry in a live
-`git worktree list --porcelain` names the claimed branch. Nor does any standalone clone the claim
-comment records exist under the temporary root the brief named, since a worker records the name
-before cloning. Where the branch exists nowhere either, `git branch --list "<branch>"` printing
+`git worktree list --porcelain` names the claimed branch, and the claim comment records no
+standalone clone. Where the branch exists nowhere either, `git branch --list "<branch>"` printing
 nothing and `git ls-remote --exit-code origin "refs/heads/<branch>"` exiting `2`, the worker left
 nothing behind. The orchestrator records the release on the claim comment, and the issue returns
 to the ranking. Where the branch exists anyway, or a read cannot be made, the group is stopped
-for the maintainer per "Raising a Blocked Question".
+for the maintainer per "Raising a Blocked Question". A claim comment naming a clone the
+orchestrator cannot find under the temporary root the brief named is never released here. Its
+group is stopped for the maintainer, as "Cleanup Is the Orchestrator's" stops one whose clone it
+cannot find.
 
 Once a worker that created a checkout is confirmed gone, its worktree decides what follows. A standalone clone recorded
 on the claim comment is that worktree, retired or removed per "Cleanup Is the Orchestrator's".
@@ -1149,8 +1151,8 @@ much of the backlog is already fixed on develop, per "The Round" step 8. At the
 run's end, the orchestrator dispatches one worker where develop is ahead of main. The worker opens
 or updates the promotion pull request per "The Promotion Boundary" steps 1 and 2, and
 "Assembling the Promotion Body". It leaves the promotion for the maintainer. A finding the worker
-cannot dispose of is recorded under `pr-review-conduct` outcome 4 before the final report names
-it. The report then cites that record, per "Ending the Run".
+cannot dispose of goes in the final report. One that `pr-review-conduct` outcome 4 records in an
+issue or a ledger line is recorded first, so the report can cite it, per "Ending the Run".
 
 **Under `main` or `release`**, the orchestrator dispatches one promotion worker each round, after
 cleanup, where develop is ahead of main. Its brief carries the scope. It also states that the
@@ -1260,9 +1262,8 @@ The run ends at one of the points below, and they are different endings.
   continuing.
 
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
-pull request carries, and what was newly filed. Every finding and deferred item the report names
-cites the issue or the findings ledger line holding it, per `pr-review-conduct` outcome 4. The
-exceptions are the items that outcome says cite no issue or ledger line. List each owed action with the issue holding it,
+pull request carries, and what was newly filed. Every finding the report names
+that `pr-review-conduct` outcome 4 records in an issue or a findings ledger line cites that record. List each owed action with the issue holding it,
 open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.
