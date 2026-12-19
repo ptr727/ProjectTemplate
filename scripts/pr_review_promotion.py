@@ -44,7 +44,7 @@ query($o:String!,$r:String!,$n:Int!,$after:String){
         author{ login }
         files(first:100){ pageInfo{ hasNextPage } nodes{ path } }
         headRefOid commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }
-      }}
+      }} parents(first:1){ nodes{ oid } }
     }}}
   }}}
 """
@@ -93,18 +93,18 @@ def read_bumps(commits: list[dict]) -> Bumps:
 
     A path any other pull request changed stays out, since that change needs its own evidence.
     One commit that cannot be read back withdraws the whole reading, a direct push among them.
-    So does one pull request whose file list runs past its page. Neither change's files can be
-    subtracted.
+    So does a pull request whose file list runs past its page, since neither can be subtracted.
+    So does a commit not the child of the one before, since `last` reads them oldest first.
     """
-    bumped: set[str] = set()
-    other: set[str] = set()
-    bumps: dict[int, set[str]] = {}
-    last: dict[str, int] = {}
-    for node in commits:
+    bumped, other = set[str](), set[str]()
+    bumps, last = dict[int, set[str]](), dict[str, int]()
+    for prior, node in zip([None, *map(rounds.commit_oid, commits)], commits):
         landed = landing(node)
+        oid = (rounds.commit_oid(node) or "")[:8]
         if landed is None:
-            oid = (rounds.commit_oid(node) or "")[:8]
             return Bumps(why=f"commit {oid} landed through no pull request into {DEVELOP}")
+        if prior and node["commit"].get("parents") != {"nodes": [{"oid": prior}]}:
+            return Bumps(why=f"commit {oid} is not the child of the commit listed before it")
         changed, cut = rounds.changed_paths(landed)
         if cut:
             return Bumps(why=f"pull request #{landed.get('number')}'s file list runs past a page")

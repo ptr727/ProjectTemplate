@@ -7,6 +7,7 @@ Merge Gate item 2 to the maintainer. So each case pins one decision of the Depen
 
 from __future__ import annotations
 
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -62,15 +63,22 @@ def landed(
     }
 
 
+def chain(*nodes: dict) -> list[dict]:
+    """`nodes` oldest first, each commit the child of the one before it, as develop lands them."""
+    for before, node in itertools.pairwise(nodes):
+        node["commit"]["parents"] = {"nodes": [{"oid": before["commit"]["oid"]}]}
+    return list(nodes)
+
+
 def page(*nodes: dict, head: str = HEAD, total: int | None = None) -> dict:
-    """One page of the promotion's commits, which both walks read, its body closing nothing."""
+    """One page of the promotion's commits, chained oldest first, its body closing nothing."""
     return {
         "headRefOid": head,
         "closingIssuesReferences": {"totalCount": 0, "nodes": []},
         "commits": {
             "totalCount": len(nodes) if total is None else total,
             "pageInfo": {"hasNextPage": False},
-            "nodes": list(nodes),
+            "nodes": chain(*nodes),
         },
     }
 
@@ -114,10 +122,10 @@ class TestReadBumps(unittest.TestCase):
 
     def test_a_path_another_pull_request_also_changed_is_not_counted(self) -> None:
         got = promotion.read_bumps(
-            [
+            chain(
                 landed(BUMP, ["uv.lock"]),
                 landed(FEATURE, ["uv.lock", "a.py"], login="maintainer"),
-            ]
+            )
         )
         self.assertEqual(frozenset(), got.paths)
 
@@ -149,21 +157,36 @@ class TestReadBumps(unittest.TestCase):
 
     def test_only_the_bumps_behind_a_counted_path_are_named(self) -> None:
         got = promotion.read_bumps(
-            [
+            chain(
                 landed(BUMP, ["uv.lock"], number=11),
                 landed("e" * 40, ["requirements.txt"], number=12),
                 landed(FEATURE, ["uv.lock"], login="m", number=13),
-            ]
+            )
         )
         self.assertEqual(frozenset({"requirements.txt"}), got.paths)
         self.assertEqual((12,), got.numbers)
 
     def test_a_file_list_past_its_page_withdraws_the_reading(self) -> None:
         got = promotion.read_bumps(
-            [landed(BUMP, ["uv.lock"]), landed(FEATURE, ["a.py"], more=True, login="m", number=12)]
+            chain(
+                landed(BUMP, ["uv.lock"]),
+                landed(FEATURE, ["a.py"], more=True, login="m", number=12),
+            )
         )
         self.assertEqual(frozenset(), got.paths)
         self.assertIn("#12's file list runs past a page", got.why)
+
+    def test_the_newest_commit_to_change_a_path_is_its_last_changer(self) -> None:
+        got = promotion.read_bumps(
+            chain(landed(BUMP, ["a.py", "b.py"], login="m"), landed(FEATURE, ["b.py"], number=12))
+        )
+        self.assertEqual({"a.py": 11, "b.py": 12}, dict(got.last))
+
+    def test_commits_listed_out_of_history_order_withdraw_the_reading(self) -> None:
+        nodes = chain(landed(BUMP, ["a.py"], login="m"), landed(FEATURE, ["a.py"], number=12))
+        got = promotion.read_bumps(nodes[::-1])
+        self.assertEqual(promotion.Bumps(why=got.why), got)
+        self.assertIn(f"commit {BUMP[:8]} is not the child of the commit listed before it", got.why)
 
 
 def pager(*pages: dict) -> mock.MagicMock:
@@ -491,6 +514,18 @@ class TestOmittedReads(fixtures.GqlCase):
         out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
         self.assertIn("coverage=none ", out)
         self.assertIn("#12, which last changed b.py", out)
+
+    def test_commits_listed_out_of_history_order_name_no_last_changer(self) -> None:
+        commits = page(
+            landed(FEATURE, ["a.py", "b.py"], login="m"),
+            landed(OTHER, ["b.py"], login="m", number=12),
+        )
+        commits["commits"]["nodes"].reverse()
+        follow = routed(commits, {11: develop(comments=(attesting(),))})
+        out = self.status(subset(["a.py", "b.py"], ["a.py"]), follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn(f"commit {FEATURE[:8]} is not the child of the commit listed before it", out)
+        self.assertNotIn(promotion.Q_DEVELOP, walks(follow))
 
     def test_a_failed_read_reads_none_and_does_not_end_the_run(self) -> None:
         pr, follow = self.two({12: SystemExit("GraphQL request failed")})
