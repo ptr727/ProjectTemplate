@@ -26,6 +26,7 @@ import json
 import re
 import sys
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -88,6 +89,7 @@ CARRIED_MIN = 2
 CARRIED_WORD = re.compile(r"[a-z0-9]{5,}")
 EXCERPT_LINES = 12
 EXCERPT_WIDTH = 160
+NOTE_WIDTH = 80
 
 PARSER = MarkdownIt("commonmark").enable("table")
 BREAK = re.compile(r"\r\n?|\n")
@@ -106,7 +108,11 @@ class Section(NamedTuple):
 
 
 class Unplaced(NamedTuple):
-    """One part of a body the reader cannot place: the note naming it, and the part's own text."""
+    """One part of a body the reader cannot place: the note naming it, and the part's own text.
+
+    No part shares its note with another part or note of one body, since an acknowledgment keys on
+    it. Where it would, the part's note names its source line.
+    """
 
     note: str
     text: str
@@ -360,6 +366,17 @@ def bare(raw: str) -> str:
     return "".join(c for c in raw if unicodedata.category(c) != "Cf").strip()
 
 
+def quoted(name: str, text: str) -> str:
+    """What a note quotes for an item: its label where that holds a letter or digit, else its own text.
+
+    The fallback drops format characters and backticks, so a non-ASCII item still quotes its words.
+    """
+    shown = (
+        name if any(c.isalnum() for c in name) else " ".join(bare(text).replace("`", "").split())
+    )
+    return shown[:NOTE_WIDTH]
+
+
 def paths(token: Token) -> list[str]:
     """The paths a file table cell names: its code spans, or its whole text where it has none."""
     spans = [c.content for c in token.children or [] if c.type == "code_inline"]
@@ -401,9 +418,11 @@ def _read(
     notes: list[str] = []
     unplaced: list[Unplaced] = []
     reported: list[tuple[int, int]] = []
+    owned: list[int] = []
 
     def unread(note: str, start: int, end: int) -> None:
         reported.append((start, end))
+        owned.append(len(notes))
         notes.append(note)
         unplaced.append(Unplaced(note, "\n".join(lines[start:end]).strip()))
 
@@ -489,8 +508,9 @@ def _read(
         if match is None:
             if vet and node.parent is None:
                 opaque.append((node.start, end + 1))
+                shown = quoted(name, plain(summary))
                 unread(
-                    f"a collapsed section this reader has no spelling for: `{name}`",
+                    f"a collapsed section this reader has no spelling for: `{shown}`",
                     node.start,
                     end + 1,
                 )
@@ -548,6 +568,16 @@ def _read(
         {a for a, _ in claimed + opaque}
         | {(t.map or [0])[0] for n, t in enumerate(tokens) if placed(n, t)}
     )
+    breaks = sorted(
+        set(stops)
+        | {
+            (t.map or [0])[0]
+            for n, t in enumerate(tokens)
+            if t.type == "paragraph_open"
+            and not t.level
+            and any(c.isalnum() for c in inline_text(tokens[n + 1]))
+        }
+    )
 
     i = 0
     while i < len(tokens):
@@ -564,8 +594,9 @@ def _read(
                     tokens, i + 3, lines, vocab["coverage_prose"]
                 )
             elif not kind and vet and not matched(vocab["headings"], name):
+                shown = quoted(name, inline_text(tokens[i + 1]))
                 unread(
-                    f"a heading this reader has no spelling for: `{name}`", *span(tokens, i, stops)
+                    f"a heading this reader has no spelling for: `{shown}`", *span(tokens, i, stops)
                 )
         elif token.type == "paragraph_open":
             inline = tokens[i + 1]
@@ -589,10 +620,11 @@ def _read(
                 and (listing or not matched(vocab["labels"], name))
                 and not inside(token, opaque)
             ):
+                shown = quoted(name, inline_text(inline))
                 note = (
-                    f"a findings list label with no list this reader reads: `{name}`"
+                    f"a findings list label with no list this reader reads: `{shown}`"
                     if listing
-                    else f"a label this reader has no spelling for: `{name}`"
+                    else f"a label this reader has no spelling for: `{shown}`"
                 )
                 if token.level or inside(token):
                     notes.append(note)
@@ -611,14 +643,10 @@ def _read(
                 and not inside(token, opaque)
                 and not inside(token, reported)
             ):
-                quoted = (
-                    name
-                    if any(c.isalnum() for c in name)
-                    else " ".join(bare(inline_text(inline)).replace("`", "").split())
-                )
+                shown = quoted(name, inline_text(inline))
                 unread(
-                    f"a paragraph this reader has no place for, which may be a finding: `{quoted[:80]}`",
-                    *span(tokens, i, stops),
+                    f"a paragraph this reader has no place for, which may be a finding: `{shown}`",
+                    *span(tokens, i, breaks),
                 )
         elif (
             token.type == "table_open"
@@ -672,6 +700,12 @@ def _read(
             notes.append(f"a coverage count this reader cannot believe: `{said}`")
         if coverage == "none" or rank[state] > rank[coverage]:
             coverage, coverage_line = state, said
+
+    shared = Counter(notes)
+    for k, (part, (start, _), at) in enumerate(zip(unplaced, reported, owned, strict=True)):
+        if shared[part.note] > 1:
+            notes[at] = f"{part.note} (line {start + 1})"
+            unplaced[k] = part._replace(note=notes[at])
 
     open_count = total(opens) if opens else None
     if tabled > listed and table_items:
@@ -755,7 +789,11 @@ def depth_of(line: str) -> int:
 
 
 def span(tokens: list[Token], start: int, stops: list[int]) -> tuple[int, int]:
-    """The lines from the block opening at `start` to the next stop, the part a note names."""
+    """The lines from the block opening at `start` to the next stop, the part a note names.
+
+    A paragraph's stops include the next top-level paragraph with text, which has a part of its own.
+    A heading's or a label's do not, so its part holds the paragraphs under it.
+    """
     first = (tokens[start].map or [0])[0]
     return first, next((s for s in stops if s > first), sys.maxsize)
 
