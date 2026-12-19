@@ -465,10 +465,12 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   return.** A hand-back it is continued from is not one. The brief names one scratch directory for
   the group under the scratchpad, and the worker makes all of it there. That is its environments,
   copied data, build roots, and any comparison or baseline tree it added. Where one old file is
-  enough, the worker reads it with `git show "origin/develop:<path>"` into that directory, with no
-  baseline tree. Where it has to run the old tree, it adds a baseline worktree. Before removing it,
-  the worker deletes each untracked file it put there by exact path, copied files and run output
-  included. Git refuses a non-force removal while an untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
+  enough, the worker reads it into that directory with no baseline tree, using
+  `git show "$(git merge-base HEAD refs/remotes/origin/develop):<path>"`. Where it has to run the
+  old tree, it adds a baseline worktree. Before removing it, the worker lists that tree with
+  `git -C "<baseline>" status --porcelain --untracked-files=all`. It deletes each `??` path that
+  prints, by exact path, since it created every one. Git refuses a non-force removal while an
+  untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
   extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
   own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
