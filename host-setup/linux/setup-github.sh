@@ -887,15 +887,13 @@ status() {
     fi
 }
 
-# Reports which account this host authenticates as, and prints the authentication paste wherever the managed key is not shown registered.
 # Returns 1 where nothing reaches GitHub, since without that the signing check has no account to read.
 # Returns 2 where ssh reached nothing but gh lists the key, since a paste would only send the reader to register it again.
 report_authentication() {
     resolve_github_user
-    [[ $MANAGED_KEY_AUTHENTICATES == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
+    [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
     if [[ $GH_AUTH_PENDING == true ]]; then
         info "[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting."
-        [[ -n $GITHUB_USER ]] || return 2
         return 0
     fi
     if [[ -z $GITHUB_USER && $GH_AUTH_LISTED == true ]]; then

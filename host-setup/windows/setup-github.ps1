@@ -764,17 +764,16 @@ function Register-KeysThroughGh {
     }
 }
 
-# Reports which account this host authenticates as, and prints the authentication paste wherever the managed key is not shown registered.
 # Returns whether anything reaches GitHub, since without that the signing check has no account to read.
 function Test-Authentication {
     Resolve-GitHubUser
-    if ($script:MANAGED_KEY_AUTHENTICATES) {
+    if ($script:MANAGED_KEY_AUTHENTICATES -and $script:GH_AUTH_PENDING) {
         $script:GH_AUTH_PENDING = $false
         $script:GH_SIGNING_PENDING = $false
     }
     if ($script:GH_AUTH_PENDING) {
         info '[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting.'
-        return [bool]$script:GITHUB_USER
+        return $true
     }
     # Where ssh reached nothing but gh lists the key, a paste would only send the reader to register it again.
     if (-not $script:GITHUB_USER -and $script:GH_AUTH_LISTED) {

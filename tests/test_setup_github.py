@@ -915,9 +915,17 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         result, adds = self.register(dry_run=True, then=REPORTS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(adds, [])
-        self.assertIn("rc=2", result.stdout)
+        self.assertIn("rc=0", result.stdout)
         self.assertIn("a real run registers it", result.stdout)
         self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
+
+    def test_a_dry_run_with_the_managed_key_already_authenticating_pastes_no_signing_key(
+        self,
+    ) -> None:
+        result, adds = self.register(dry_run=True, registered="auth", managed=ACCOUNT, then=REPORTS)
+        self.assertEqual(adds, [])
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
 
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         result, adds = self.register(managed=SECOND, add_rc=1)
@@ -1397,6 +1405,13 @@ class TestWindowsKeyRegistration(unittest.TestCase):
             windows_register_case(
                 "dry-run-managed-other", dry_run=True, managed=SECOND, reports=True
             ),
+            windows_register_case(
+                "dry-run-managed-same",
+                dry_run=True,
+                registered=["authentication"],
+                managed=ACCOUNT,
+                reports=True,
+            ),
             windows_register_case("dry-run-pending-no-identity", dry_run=True, reports=True),
             windows_register_case(
                 "dry-run-no-key-other-identity",
@@ -1591,6 +1606,12 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         output = self.output("dry-run-pending-no-identity")
         self.assertIn("a real run registers it", output)
         self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_a_dry_run_with_the_managed_key_already_authenticating_pastes_no_signing_key(
+        self,
+    ) -> None:
+        self.assertNotIn(SIGNING_PASTE, self.output("dry-run-managed-same"))
 
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         adds = self.adds("other-account")
