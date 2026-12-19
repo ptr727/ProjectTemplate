@@ -16,6 +16,7 @@ from collections.abc import Set as AbstractSet
 from typing import Any
 
 import resolve_secrets
+import secret_names
 
 Finding = tuple[str, str]
 Reader = Callable[[str, str], list[str]]
@@ -112,3 +113,20 @@ def environment_findings(
     return compare(
         declared_stores(entry), held(slug, read or resolve_secrets.read_names), forbidden
     )
+
+
+def check_secrets_names(run: Any) -> list[Finding]:
+    """The registered secrets.names check: secret names per store, never values, against what the applicable mechanisms require and forbid."""
+    stores = resolve_secrets.read_live_names(run.slug)
+    required, forbidden = secret_names.resolve_secret_stores(
+        run.spec["secrets"], run.entry, run.tree, run.read_project
+    )
+    return [f for f in secret_names.compare_stores(required, forbidden, stores) if f[0] != "OK"]
+
+
+def check_secrets_environments(run: Any) -> list[Finding]:
+    """The registered secrets.environments check, with the forbidden set the repository stores resolve to."""
+    stores = secret_names.resolve_secret_stores(
+        run.spec["secrets"], run.entry, run.tree, run.read_project
+    )
+    return environment_findings(run.slug, run.entry, stores[1])

@@ -237,7 +237,7 @@ class VerbatimCase(DevelopCase):
         entry = {"name": "Widget", "driftNotes": ["Tracked here, yet unfinished."]}
         run = audit.Run(entry, {"types": {"types": {}}}, "o/r", "main", {}, None, None)
         run.findings = [("DRIFT", "x")]
-        got = audit.check_registry_driftnotes(run)
+        got = audit.check_function(audit.registered_check("registry.driftnotes"))(run)
         self.assertEqual(1, len(got))
         self.assertIn("says 'yet'", got[0][1])
 

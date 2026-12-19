@@ -60,10 +60,7 @@ def root_workspaces(run, gh):
 
 
 def markdown_toc_findings(run, gh):
-    """Each Markdown file with a Table of Contents heading keeps its list current and its omit markers placed.
-
-    A file under a `trees[]` target in `spec/files.json` is not read, since the hub owns its content.
-    """
+    """Each Markdown file's bare carriage returns, and its Table of Contents list and omit markers, outside a `trees[]` target the hub owns."""
     if run.tree is None:
         return []
     core = toc_core()
@@ -265,10 +262,10 @@ def workspace_fragment_run_findings(run, gh, applies, read_fragment, devcontaine
     return findings
 
 
-def workspace_check_findings(run, gh, applies, read_fragment):
+def workspace_check_findings(run, gh, applies, canonical_current_text):
     """The `workspace.fragments` check, over the root workspaces and each devcontainer file a readable tree holds."""
     paths = sorted(p for p in run.tree or () if DEVCONTAINER_PATH.fullmatch(p))
-    return workspace_fragment_run_findings(run, gh, applies, read_fragment, paths)
+    return workspace_fragment_run_findings(run, gh, applies, canonical_current_text, paths)
 
 
 def toc_selftest_cases():
@@ -614,9 +611,11 @@ def canonical_name_findings(defs, model, slug, rendered=(), prefixes=()):
     return findings
 
 
-def readme_link_findings(text, model, slug):
+def readme_link_findings(run):
     """Reference-definition naming and grouping, per the linkGroups, linkNaming and canonicalLinks model."""
-    findings = []
+    text, model, slug, findings = run.docs.get("README.md"), run.spec.get("readme"), run.slug, []
+    if text is None or model is None:
+        return []
     suffixes = {n["kind"]: n["suffix"] for n in model["linkNaming"]}
     prefixes = distribution_prefixes(model, slug)
     groups = model["linkGroups"]
@@ -892,9 +891,9 @@ def readme_shield_findings(text, model, entry, coverage_types):
     return findings
 
 
-def description_findings(doc_texts, entry, live, slug):
+def description_findings(run):
     """The README title/tagline, the GitHub About description, and the Docker Hub short description, checked as one mirror set."""
-    findings = []
+    doc_texts, entry, live, slug, findings = run.docs, run.entry, run.live, run.slug, []
     declared = None
     if "description" in entry:
         # Delegates to validate.py's own contract rather than a second copy of it.

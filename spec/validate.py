@@ -16,6 +16,7 @@ whatever plain python3 repo-config/configure.sh finds.
 """
 
 import argparse
+import ast
 import collections
 import fnmatch
 import importlib
@@ -274,6 +275,68 @@ def driftnote_check_ids(note: str, is_known: Callable[[str], bool]) -> list[str]
 
 CHECK_SCOPES = ("repo", "baseline", "file")
 CHECK_KEYS = {"id", "family", "description", "spec", "hub", "scope", "ground", "suppression"}
+CHECK_KEYS |= {"module", "function", "helpers"}
+CHECK_ARITY = {"repo": 1, "baseline": 2, "file": 2}
+
+
+def spec_functions(module):
+    """`{name: parameter names}` for each top-level function spec/<module>.py defines, read without importing it.
+
+    None where no such file exists, so a registry naming a module that is absent is reported, not raised.
+    """
+    path = ROOT / "spec" / f"{module}.py"
+    if not path.is_file():
+        return None
+    out = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef):
+            params = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+            out[node.name] = [a.arg for a in params]
+    return out
+
+
+def check_callable_errors(check, where, functions=spec_functions):
+    """A checks.json entry's module, function, and helpers, each resolving as spec/audit.py's check_function reads them."""
+    module, cid = check.get("module", "audit"), check.get("id")
+    if (
+        not isinstance(module, str)
+        or not module.isidentifier()
+        or "module" in check
+        and module == "audit"
+    ):
+        return [
+            f"{where} module must name a spec/ module other than audit, which leaving module out names"
+        ]
+    defined = functions(module)
+    if defined is None:
+        return [f"{where} module '{module}' is not a file spec/{module}.py"]
+    if "function" not in check and not isinstance(cid, str):
+        return []
+    name = check.get("function", f"check_{re.sub(r'[.-]', '_', str(cid))}")
+    if not isinstance(name, str) or not name.isidentifier():
+        return [f"{where} function must be a Python identifier"]
+    if name not in defined:
+        return [f"{where} names function '{name}', which spec/{module}.py does not define"]
+    helpers = check.get("helpers", [])
+    if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
+        return [f"{where} helpers must be a list of spec/audit.py function names"]
+    if helpers and "module" not in check:
+        return [f"{where} helpers applies only to a check naming a module"]
+    for helper in helpers:
+        if helper not in (functions("audit") or {}):
+            return [f"{where} helper '{helper}' is no function spec/audit.py defines"]
+        if helper not in defined[name]:
+            return [f"{where} helper '{helper}' is no parameter of {name}"]
+    arity = CHECK_ARITY.get(check.get("scope"))
+    rest = [a for a in defined[name] if a not in helpers]
+    if arity is not None and len(rest) != arity:
+        scope = check["scope"]
+        return [
+            f"{where} {name} takes {len(rest)} argument(s) besides its helpers, where a {scope} check is called with {arity}"
+        ]
+    return []
+
+
 TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
 
 
@@ -653,6 +716,7 @@ def check_registry_errors(registry, types, repos):
         unknown = sorted(set(check) - CHECK_KEYS)
         if unknown:
             errors.append(f"{where} carries unknown key(s) {', '.join(unknown)}")
+        errors.extend(check_callable_errors(check, where))
         suppression = check.get("suppression")
         ending = suppression.get("endsWithType", 0) if isinstance(suppression, dict) else 0
         named = isinstance(ending, str) and ending in types.get("types", {})

@@ -64,7 +64,7 @@ class DevcontainerCheckCase(unittest.TestCase):
         """The registered check's findings for a constructed repository, fragments read from this checkout."""
         run = FakeRun({"X.code-workspace": BASE_WORKSPACE, **texts}, set(sel), tree)
         with unittest.mock.patch.object(audit, "canonical_current_text", md.checkout_fragment):
-            return audit.check_workspace_fragments(run)
+            return audit.check_function(audit.registered_check("workspace.fragments"))(run)
 
     def test_a_devcontainer_lacking_a_base_extension_is_a_letter_on_a_readable_tree(self) -> None:
         texts: dict[str, str | None] = {

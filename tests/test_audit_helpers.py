@@ -45,6 +45,51 @@ def tearDownModule() -> None:
     _LOCATION.close()
 
 
+def registered(cid: str) -> Any:
+    """The callable spec/checks.json registers for `cid`, its helpers bound, as audit_repo calls it."""
+    return audit.check_function(audit.registered_check(cid))
+
+
+def run_of(**fields: Any) -> Any:
+    """A run carrying only the fields a registered check reads, with no reader and no findings unless given."""
+    return types_module.SimpleNamespace(
+        **{"entry": {}, "read_text": None, "findings": [], **fields}
+    )
+
+
+def caller_run(path: str, text: str, entry: Any = None) -> tuple[Any, str]:
+    """`(run, path)` for a caller check, `path` read at interface fidelity as `text`."""
+    baseline = {path: ({"fidelity": "interface"}, (), ())}
+    return run_of(entry=entry or {}, content={path: text}, baseline=baseline), path
+
+
+def tree_run(entry: Any, tree: Any) -> Any:
+    return run_of(entry=entry, tree=tree)
+
+
+def naming_run(entry: Any, modes: Any, read_text: Any) -> Any:
+    """A run whose listed tree holds `modes`, each blob path's mode, or None where it was unread."""
+    blobs = None if modes is None else {path: ("", mode) for path, mode in modes.items()}
+    return run_of(entry=entry, blobs=blobs, read_text=read_text)
+
+
+def secrets_run(tree: Any, read_text: Any = None) -> Any:
+    return run_of(tree=tree, read_text=read_text)
+
+
+def note_run(entry: Any, spec: Any, open_count: int) -> Any:
+    """A run whose audit already holds `open_count` open findings."""
+    return run_of(entry=entry, spec=spec, findings=[("DRIFT", "")] * open_count)
+
+
+def description_run(docs: Any, entry: Any, live: Any, slug: str) -> Any:
+    return run_of(docs=docs, entry=entry, live=live, slug=slug)
+
+
+def link_run(text: str, model: Any, slug: str) -> Any:
+    return run_of(docs={"README.md": text}, spec={"readme": model}, slug=slug)
+
+
 HUB = ("acme/hub", False)
 SHIPPED_HUB = "ptr727/ProjectTemplate"
 PR_CHECK_NAME = "Check pull request workflow status job"
@@ -1166,10 +1211,15 @@ class CodeViewCase(unittest.TestCase):
             got, [("DRIFT", "interface: wf does not parse as YAML, so its contract is unread")]
         )
         publisher = ".github/workflows/publish-release.yml"
-        self.assertEqual(audit.concurrency_caller_findings(publisher, "jobs:\n  a: [\n"), [])
+        self.assertEqual(
+            audit.concurrency_caller_findings(*caller_run(publisher, "jobs:\n  a: [\n")), []
+        )
         entry = {"types": ["python"], "pythonDirectories": ["x"]}
         self.assertEqual(
-            audit.python_directories_caller_findings(publisher, "jobs:\n  a: [\n", entry), []
+            audit.python_directories_caller_findings(
+                *caller_run(publisher, "jobs:\n  a: [\n", entry)
+            ),
+            [],
         )
 
 
@@ -3200,7 +3250,7 @@ class DriftnoteCase(unittest.TestCase):
         for label, types, notes, open_count, wanted in NOTE_CASES:
             with self.subTest(label):
                 got = audit.driftnote_findings(
-                    {"types": types, "driftNotes": notes}, NOTE_SPEC, open_count
+                    note_run({"types": types, "driftNotes": notes}, NOTE_SPEC, open_count)
                 )
                 texts = [t for _, t in got]
                 self.assertTrue(
@@ -3210,12 +3260,14 @@ class DriftnoteCase(unittest.TestCase):
 
     def test_a_parenthesized_file_name_is_no_check_id(self) -> None:
         got = audit.driftnote_findings(
-            {
-                "types": ["hugo"],
-                "driftNotes": ["Own spell list (cspell.json) and (fleet.code-workspace)."],
-            },
-            NOTE_SPEC,
-            0,
+            note_run(
+                {
+                    "types": ["hugo"],
+                    "driftNotes": ["Own spell list (cspell.json) and (fleet.code-workspace)."],
+                },
+                NOTE_SPEC,
+                0,
+            )
         )
         self.assertEqual(got, [])
 
@@ -3227,19 +3279,23 @@ class DriftnoteCase(unittest.TestCase):
             }
         }
         got = audit.driftnote_findings(
-            {"types": ["hugo"], "driftNotes": ["Judged by hand (hugo.release.zip)."]}, spec, 0
+            note_run(
+                {"types": ["hugo"], "driftNotes": ["Judged by hand (hugo.release.zip)."]}, spec, 0
+            )
         )
         self.assertEqual(len(got), 1, got)
         self.assertIn("'hugo.release.zip'", got[0][1])
 
     def test_a_misspelled_id_beside_a_file_name_is_still_reported(self) -> None:
         got = audit.driftnote_findings(
-            {
-                "types": ["hugo"],
-                "driftNotes": ["Own list (cspell.json) and (hugo.generator.pinnd)."],
-            },
-            NOTE_SPEC,
-            0,
+            note_run(
+                {
+                    "types": ["hugo"],
+                    "driftNotes": ["Own list (cspell.json) and (hugo.generator.pinnd)."],
+                },
+                NOTE_SPEC,
+                0,
+            )
         )
         self.assertEqual(len(got), 1, got)
         self.assertIn("'hugo.generator.pinnd'", got[0][1])
@@ -3247,9 +3303,11 @@ class DriftnoteCase(unittest.TestCase):
     def test_missing_catalog_raises_and_names_the_file(self) -> None:
         with self.assertRaises(KeyError, msg="missing catalog: no error raised") as ctx:
             audit.driftnote_findings(
-                {"types": ["hugo"], "driftNotes": ["A note (hugo.build.strict)."]},
-                {"registry": {}},
-                0,
+                note_run(
+                    {"types": ["hugo"], "driftNotes": ["A note (hugo.build.strict)."]},
+                    {"registry": {}},
+                    0,
+                )
             )
         self.assertIn(
             "project-types.json",
@@ -3310,7 +3368,7 @@ class ReadmeCase(unittest.TestCase):
     def test_link_cases(self) -> None:
         for label, text, want_letter, want_drift in LINK_CASES:
             with self.subTest(label):
-                got = audit_markdown.readme_link_findings(text, self.rm, "o/r")
+                got = audit_markdown.readme_link_findings(link_run(text, self.rm, "o/r"))
                 gl = sum(1 for k, _ in got if k == "LETTER")
                 gd = sum(1 for k, _ in got if k == "DRIFT")
                 self.assertEqual(
@@ -3364,16 +3422,18 @@ class DescriptionCase(unittest.TestCase):
         for label, doc_texts_fx, entry_fx, live_fx, wantn in DESC_CASES:
             with self.subTest(label):
                 got = audit_markdown.description_findings(
-                    doc_texts_fx, entry_fx, live_fx, "owner/Fixture"
+                    description_run(doc_texts_fx, entry_fx, live_fx, "owner/Fixture")
                 )
                 self.assertEqual(len(got), wantn, f"description: {label} -> {got}")
 
     def test_null_declared_field_is_a_defect_via_validates_contract(self) -> None:
         null_declared = audit_markdown.description_findings(
-            DESC_README,
-            {"description": None},
-            {"description": "A short tagline."},
-            "owner/Fixture",
+            description_run(
+                DESC_README,
+                {"description": None},
+                {"description": "A short tagline."},
+                "owner/Fixture",
+            )
         )
         self.assertTrue(
             any(
@@ -3385,10 +3445,12 @@ class DescriptionCase(unittest.TestCase):
 
     def test_declared_field_defect_names_the_repo(self) -> None:
         null_declared = audit_markdown.description_findings(
-            DESC_README,
-            {"description": None},
-            {"description": "A short tagline."},
-            "owner/Fixture",
+            description_run(
+                DESC_README,
+                {"description": None},
+                {"description": "A short tagline."},
+                "owner/Fixture",
+            )
         )
         self.assertTrue(
             any(k == "DEFECT" and t.startswith("owner/Fixture:") for k, t in null_declared),
@@ -3397,10 +3459,12 @@ class DescriptionCase(unittest.TestCase):
 
     def test_declared_field_names_the_registry_as_the_source(self) -> None:
         declared_mismatch = audit_markdown.description_findings(
-            DESC_README,
-            {"description": "The declared description."},
-            {"description": "Something else."},
-            "owner/Fixture",
+            description_run(
+                DESC_README,
+                {"description": "The declared description."},
+                {"description": "Something else."},
+                "owner/Fixture",
+            )
         )
         self.assertTrue(
             any(
@@ -3415,10 +3479,12 @@ class DescriptionCase(unittest.TestCase):
             audit_markdown, "docker_hub_description", lambda slug: "A stale Docker Hub blurb."
         ):
             docker_mismatch = audit_markdown.description_findings(
-                DESC_README,
-                {"description": "A short tagline.", "publish": [{"target": "docker"}]},
-                {"description": "A short tagline."},
-                "owner/Fixture",
+                description_run(
+                    DESC_README,
+                    {"description": "A short tagline.", "publish": [{"target": "docker"}]},
+                    {"description": "A short tagline."},
+                    "owner/Fixture",
+                )
             )
         self.assertTrue(
             any("Docker Hub short description" in t for _, t in docker_mismatch),
@@ -4289,7 +4355,7 @@ class PythonTypeFindingsCase(unittest.TestCase):
         ]
         for entry_in, tree_in, expected, label in python_type_cases:
             with self.subTest(label):
-                got = len(audit.python_type_findings(entry_in, tree_in))
+                got = len(audit.python_type_findings(tree_run(entry_in, tree_in)))
                 self.assertEqual(got, expected)
 
 
@@ -4443,7 +4509,7 @@ class FileNamingCase(unittest.TestCase):
                     reads.append(path)
                     return texts_in.get(path)
 
-                got = audit.file_naming_findings({}, blobs_in, read_text)
+                got = audit.file_naming_findings(naming_run({}, blobs_in, read_text))
                 broken_text = next((t for _, t in got if " break " in t), "")
                 undecided_text = next((t for _, t in got if "cannot decide" in t), "")
                 good = (
@@ -4466,7 +4532,7 @@ class FileNamingCase(unittest.TestCase):
     def test_file_naming_capped(self) -> None:
         plain = "100644"
         many = {f"scripts/Tool{n}.py": plain for n in range(7)}
-        capped = audit.file_naming_findings({}, many, lambda path: None)
+        capped = audit.file_naming_findings(naming_run({}, many, lambda path: None))
         self.assertTrue(
             len(capped) == 1 and capped[0][1].endswith(" and 2 more"),
             f"past five paths the list is capped -> {capped}",
@@ -4532,7 +4598,7 @@ class FileNamingCase(unittest.TestCase):
         for label, notes_in, blobs_in, want_broken, want_undecided, want_notes in exemption_cases:
             with self.subTest(label):
                 got = audit.file_naming_findings(
-                    {"driftNotes": notes_in}, blobs_in, lambda path: "\x7fELF"
+                    naming_run({"driftNotes": notes_in}, blobs_in, lambda path: "\x7fELF")
                 )
                 note_texts = [t for _, t in got if t.startswith("registry: ")]
                 broken_text = next((t for _, t in got if " break " in t), "")
@@ -4555,7 +4621,7 @@ class FileNamingCase(unittest.TestCase):
         )
         self.assertEqual(
             audit.driftnote_findings(
-                {"types": ["docs"], "driftNotes": [exempt_note]}, NOTE_SPEC, 0
+                note_run({"types": ["docs"], "driftNotes": [exempt_note]}, NOTE_SPEC, 0)
             ),
             [],
             "an exemption note is not surfaced as a check to judge",
@@ -4563,7 +4629,7 @@ class FileNamingCase(unittest.TestCase):
 
     def test_unreadable_tree_reports_nothing(self) -> None:
         self.assertEqual(
-            audit.file_naming_findings({}, None, lambda path: None),
+            audit.file_naming_findings(naming_run({}, None, lambda path: None)),
             [],
             "an unreadable tree reports nothing here",
         )
@@ -4639,7 +4705,7 @@ class SecretStemCase(unittest.TestCase):
         ]
         for label, tree_in, want in secret_stem_cases:
             with self.subTest(label):
-                got = audit.secret_stem_findings(tree_in)
+                got = audit.secret_stem_findings(secrets_run(tree_in))
                 good = (not want and got == []) or (
                     len(got) == 1
                     and got[0][0] == "DRIFT"
@@ -4650,11 +4716,13 @@ class SecretStemCase(unittest.TestCase):
 
     def test_unreadable_tree_reports_nothing(self) -> None:
         self.assertEqual(
-            audit.secret_stem_findings(None), [], "an unreadable tree reports nothing here"
+            audit.secret_stem_findings(secrets_run(None)),
+            [],
+            "an unreadable tree reports nothing here",
         )
 
     def test_a_tree_alone_reads_no_signal_file(self) -> None:
-        self.assertEqual(audit.secret_stem_findings({".gitignore", "compose.yml"}), [])
+        self.assertEqual(audit.secret_stem_findings(secrets_run({".gitignore", "compose.yml"})), [])
 
     def test_a_bare_secrets_directory_is_read_from_the_files_naming_it(self) -> None:
         """The directory is ignored by design, so a .gitignore line and a config path are the signals."""
@@ -5169,7 +5237,7 @@ class SecretStemCase(unittest.TestCase):
         for label, texts, named, naming in cases:
             with self.subTest(label):
                 tree = set(texts)
-                got = audit.secret_stem_findings(tree, texts.get)
+                got = audit.secret_stem_findings(secrets_run(tree, texts.get))
                 stems = [t for _, t in got if " env or secret file(s) " in t]
                 self.assertEqual(len(stems), 1 if named else 0, got)
                 for path in named:
@@ -5180,7 +5248,9 @@ class SecretStemCase(unittest.TestCase):
                 self.assertEqual([t for _, t in got if "not named .secrets/" in t], want)
 
     def test_a_dotted_folder_in_another_case_is_reported_and_its_files_judged(self) -> None:
-        got = audit.secret_stem_findings({".Secrets/README.md", ".Secrets/Db_Password"})
+        got = audit.secret_stem_findings(
+            secrets_run({".Secrets/README.md", ".Secrets/Db_Password"})
+        )
 
         self.assertEqual(
             [t.rsplit(": ", 1)[1] for _, t in got],
@@ -5202,7 +5272,7 @@ class SecretStemCase(unittest.TestCase):
             "docker-compose.yml": "services: {}\n",
         }
 
-        got = audit.secret_stem_findings(set(texts), texts.get)
+        got = audit.secret_stem_findings(secrets_run(set(texts), texts.get))
 
         self.assertEqual(len(got), 1, got)
         self.assertTrue(
@@ -5225,7 +5295,7 @@ class SecretStemCase(unittest.TestCase):
             ".devcontainer/compose.shared.yml": "services:\n  app:\n    env_file: ./.secrets/App.env\n",
         }
 
-        got = audit.secret_stem_findings(set(texts), texts.get)
+        got = audit.secret_stem_findings(secrets_run(set(texts), texts.get))
 
         self.assertEqual(len(got), 1, got)
         self.assertTrue(
@@ -5248,7 +5318,7 @@ class SecretStemCase(unittest.TestCase):
             "app/.secrets/Api_Token.example",
         }
 
-        got = audit.secret_stem_findings(tree, texts.get)
+        got = audit.secret_stem_findings(secrets_run(tree, texts.get))
 
         self.assertEqual(len(got), 1, got)
         self.assertTrue(
@@ -5259,7 +5329,9 @@ class SecretStemCase(unittest.TestCase):
         )
 
     def test_a_signal_file_read_with_no_text_is_undecided(self) -> None:
-        got = audit.secret_stem_findings({".gitignore", "README.md"}, lambda path: None)
+        got = audit.secret_stem_findings(
+            secrets_run({".gitignore", "README.md"}, lambda path: None)
+        )
 
         self.assertEqual(
             got,
@@ -5281,7 +5353,9 @@ class SecretStemCase(unittest.TestCase):
             read.append(path)
             return "services:\n  a:\n    volumes:\n      - ./secrets:/s\n"
 
-        got = audit.secret_stem_findings({".github/workflows/docker-compose.yml"}, read_text)
+        got = audit.secret_stem_findings(
+            secrets_run({".github/workflows/docker-compose.yml"}, read_text)
+        )
 
         self.assertEqual((got, read), ([], []))
 
@@ -5292,7 +5366,9 @@ class SecretStemCase(unittest.TestCase):
             read.append(path)
             return "/secrets/\n"
 
-        got = audit.secret_stem_findings({".gitignore", ".secrets/db_password.example"}, read_text)
+        got = audit.secret_stem_findings(
+            secrets_run({".gitignore", ".secrets/db_password.example"}, read_text)
+        )
 
         self.assertEqual((got, read), ([], []))
 
@@ -5303,7 +5379,7 @@ class SecretStemCase(unittest.TestCase):
             "deploy/docker-compose.yml": "image: {{ image }}\n",
         }
 
-        self.assertEqual(audit.secret_stem_findings(set(texts), texts.get), [])
+        self.assertEqual(audit.secret_stem_findings(secrets_run(set(texts), texts.get)), [])
 
 
 class DeclaredTypesCase(unittest.TestCase):
@@ -5385,7 +5461,7 @@ class PythonDirectoriesCase(unittest.TestCase):
         for entry_in, tree_in, expected, label in python_directory_cases:
             with self.subTest(label):
                 got_findings = audit.python_directory_coverage_findings(
-                    {"types": ["python"], **entry_in}, tree_in
+                    tree_run({"types": ["python"], **entry_in}, tree_in)
                 )
                 self.assertEqual(len(got_findings), expected)
                 if expected and len(tree_in or []) > 5:
@@ -5462,7 +5538,7 @@ class PythonDirectoriesCase(unittest.TestCase):
             with self.subTest(label):
                 got = len(
                     audit.python_undeclared_root_findings(
-                        {"types": ["python"], **entry_in}, tree_in
+                        tree_run({"types": ["python"], **entry_in}, tree_in)
                     )
                 )
                 self.assertEqual(got, expected)
@@ -5657,13 +5733,19 @@ class PythonDirectoriesCase(unittest.TestCase):
         ]
         for path_in, text_in, entry_in, expected, label in python_caller_cases:
             with self.subTest(label):
-                got = len(audit.python_directories_caller_findings(path_in, text_in, entry_in))
+                got = len(
+                    audit.python_directories_caller_findings(
+                        *caller_run(path_in, text_in, entry_in)
+                    )
+                )
                 self.assertEqual(got, expected)
         py_caller_escaped = py_caller_plain.replace(
             "python-directories: Tools", 'python-directories: "Tools\\nOther"'
         )
         escaped_got = audit.python_directories_caller_findings(
-            py_caller_path, py_caller_escaped, {"pythonDirectories": ["Other", "Tools"]}
+            *caller_run(
+                py_caller_path, py_caller_escaped, {"pythonDirectories": ["Other", "Tools"]}
+            )
         )
         self.assertEqual(escaped_got, [], "an escaped double-quoted value is decoded")
 
@@ -5851,7 +5933,7 @@ class ConcurrencyCallerFindingsCase(unittest.TestCase):
         ]
         for path_in, text_in, needle, label in refusal_cases:
             with self.subTest(label):
-                got = audit.concurrency_caller_findings(path_in, text_in)
+                got = audit.concurrency_caller_findings(*caller_run(path_in, text_in))
                 if needle == "":
                     self.assertFalse(got, f"{label} -> {got}")
                 else:
@@ -6165,7 +6247,7 @@ class ConcurrencyCallerFindingsCase(unittest.TestCase):
         ]
         for path_in, text_in, expected, label in concurrency_cases:
             with self.subTest(label):
-                got = len(audit.concurrency_caller_findings(path_in, text_in))
+                got = len(audit.concurrency_caller_findings(*caller_run(path_in, text_in)))
                 self.assertEqual(got, expected)
 
 
@@ -6454,11 +6536,56 @@ class RegistryCase(unittest.TestCase):
     def test_every_registered_check_names_a_function_of_its_scope(self) -> None:
         for check in audit.registered_checks():
             with self.subTest(check["id"]):
-                arity = len(inspect.signature(audit.check_function(check)).parameters)
+                params = inspect.signature(audit.check_function(check)).parameters.values()
+                arity = sum(p.default is p.empty for p in params)
                 self.assertEqual(arity, 1 if check["scope"] == "repo" else 2)
 
+    def test_a_check_resolves_its_module_function_and_helpers(self) -> None:
+        import audit_environments
+        import audit_hooks
+
+        cases = [
+            ("neither key", {"id": "branch.facts"}, audit.check_branch_facts, {}),
+            (
+                "a function",
+                {"id": "a.b", "function": "python_type_findings"},
+                audit.python_type_findings,
+                {},
+            ),
+            (
+                "a module",
+                {"id": "secrets.names", "module": "audit_environments"},
+                audit_environments.check_secrets_names,
+                {},
+            ),
+            (
+                "a module, a function, and a helper",
+                {
+                    "id": "a.b",
+                    "module": "audit_hooks",
+                    "function": "helper_findings",
+                    "helpers": ["check_verbatim"],
+                },
+                audit_hooks.helper_findings,
+                {"check_verbatim": audit.check_verbatim},
+            ),
+        ]
+        for label, check, function, helpers in cases:
+            with self.subTest(label):
+                got = audit.check_function(check)
+                self.assertIs(got.func, function)
+                self.assertEqual(got.keywords, helpers)
+
+    def test_a_module_or_function_that_does_not_resolve_raises(self) -> None:
+        with self.assertRaises(ModuleNotFoundError):
+            audit.check_function({"id": "a.b", "module": "audit_no_such_module"})
+        with self.assertRaises(KeyError):
+            audit.check_function({"id": "a.b", "module": "audit_hooks", "function": "no_such"})
+        with self.assertRaises(KeyError):
+            audit.check_function({"id": "no.such-check"})
+
     def test_every_check_function_is_registered(self) -> None:
-        named = {audit.check_function(c).__name__ for c in audit.registered_checks()}
+        named = {audit.check_function(c).func.__name__ for c in audit.registered_checks()}
         defined = {n for n in vars(audit) if n.startswith("check_") and callable(vars(audit)[n])}
         defined -= {"check_function", "check_interface", "check_verbatim"}
         self.assertEqual(defined - named, set())
@@ -6481,7 +6608,7 @@ class RegistryCase(unittest.TestCase):
         for i, check in enumerate(checks):
             if check["scope"] != "repo":
                 continue
-            if reads.search(inspect.getsource(audit.check_function(check))):
+            if reads.search(inspect.getsource(audit.check_function(check).func)):
                 readers.append(check["id"])
                 with self.subTest(check["id"]):
                     self.assertGreater(i, first_read)
@@ -6622,9 +6749,9 @@ class RegistryCase(unittest.TestCase):
     def test_a_registry_only_id_reads_as_evaluated_and_a_catalog_id_does_not(self) -> None:
         spec = {"types": {"types": {"python": {"checks": [{"id": "settings.general"}]}}}}
         typed = {"types": ["python"], "driftNotes": ["Owed (settings.general)."]}
-        catalog = audit.driftnote_findings(typed, spec, 1)
+        catalog = audit.driftnote_findings(note_run(typed, spec, 1))
         self.assertNotIn("this audit evaluates", catalog[0][1])
-        registry_only = audit.driftnote_findings(typed, {"types": {"types": {}}}, 1)
+        registry_only = audit.driftnote_findings(note_run(typed, {"types": {"types": {}}}, 1))
         self.assertIn("this audit evaluates (spec/checks.json)", registry_only[0][1])
 
     def test_a_dependabot_file_declares_its_ecosystems(self) -> None:
@@ -6797,7 +6924,7 @@ class DependabotPythonCase(unittest.TestCase):
             with self.subTest(types):
                 entry = {"types": types, "driftNotes": ["(dependabot.ecosystems) `/tests`."]}
                 self.assertTrue(audit.is_suppression_id(entry, "dependabot.ecosystems"))
-                self.assertEqual(audit.driftnote_findings(entry, {"types": {}}, 0), [])
+                self.assertEqual(audit.driftnote_findings(note_run(entry, {"types": {}}, 0)), [])
 
     def test_the_check_reads_python_manifests_from_the_listed_tree_at_its_head(self) -> None:
         run = audit.Run({"name": "Widget"}, {}, "o/r", "main", {}, None, None)
@@ -7029,7 +7156,7 @@ class CarriedHookCase(unittest.TestCase):
         ]
         for label, files, wants in cases:
             with self.subTest(label):
-                findings = audit.check_verbatim_hook_helper(self.carrier(files))
+                findings = registered("verbatim.hook-helper")(self.carrier(files))
                 self.assertEqual(len(findings), len(wants), findings)
                 for (verdict, text), want in zip(findings, wants, strict=True):
                     self.assertEqual(verdict, "DRIFT")
@@ -7051,13 +7178,13 @@ class CarriedHookCase(unittest.TestCase):
         ]
         for label, files, wants in cases:
             with self.subTest(label):
-                findings = audit.check_verbatim_hook_helper(self.carrier(files))
+                findings = registered("verbatim.hook-helper")(self.carrier(files))
                 self.assertEqual([text for _, text in findings if "hub-fetch-run.py" in text], [])
                 self.assertEqual(len(findings), len(wants), findings)
                 for (_, text), want in zip(findings, wants, strict=True):
                     self.assertIn(want, text)
         naming = audit.file_naming_findings(
-            {"name": "Widget"}, {"hub-fetch-run.py": "100644"}, {}.get
+            naming_run({"name": "Widget"}, {"hub-fetch-run.py": "100644"}, {}.get)
         )
         self.assertEqual(len(naming), 1, naming)
         self.assertTrue(naming[0][1].endswith(": hub-fetch-run.py"), naming)
@@ -7069,7 +7196,7 @@ class CarriedHookCase(unittest.TestCase):
             ("pre-rename", HELPER_FORMER_PAST),
         ]:
             with self.subTest(label):
-                findings = audit.check_verbatim_hook_helper(
+                findings = registered("verbatim.hook-helper")(
                     self.carrier({"hub_fetch_run.py": text})
                 )
                 self.assertEqual(len(findings), 1, findings)
@@ -7080,7 +7207,7 @@ class CarriedHookCase(unittest.TestCase):
 
     def test_a_hook_helper_equal_to_the_develop_tip_is_an_advisory(self) -> None:
         self.develop = HELPER_DEVELOP
-        findings = audit.check_verbatim_hook_helper(
+        findings = registered("verbatim.hook-helper")(
             self.carrier({"hub_fetch_run.py": HELPER_DEVELOP})
         )
         self.assertEqual([verdict for verdict, _ in findings], ["ADVISORY"])
@@ -7088,10 +7215,10 @@ class CarriedHookCase(unittest.TestCase):
     def test_an_unread_tree_or_helper_is_not_a_verdict(self) -> None:
         unread = self.carrier({})
         unread.__dict__["entries"] = None
-        self.assertEqual(audit.check_verbatim_hook_helper(unread), [])
+        self.assertEqual(registered("verbatim.hook-helper")(unread), [])
         run = self.carrier({})
         run.__dict__["entries"] = {"hub_fetch_run.py": "0" * 40}
-        findings = audit.check_verbatim_hook_helper(run)
+        findings = registered("verbatim.hook-helper")(run)
         self.assertEqual(len(findings), 1)
         self.assertIn("could not read hub_fetch_run.py", findings[0][1])
 

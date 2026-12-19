@@ -154,7 +154,7 @@ class AuditAgreementCase(unittest.TestCase):
             unittest.mock.patch.object(audit, "gh", answer),
             unittest.mock.patch.object(resolve_secrets, "read_names", lambda *_: []),
         ):
-            findings = audit.check_secrets_names(run)
+            findings = audit.check_function(audit.registered_check("secrets.names"))(run)
         missing: dict[str, set[str]] = {"actions": set(), "dependabot": set()}
         for severity, text in findings:
             self.assertEqual(severity, "DEFECT")
@@ -239,7 +239,7 @@ class AuditAgreementCase(unittest.TestCase):
             return sorted(live[path.split("/")[-2]])
 
         with unittest.mock.patch.object(resolve_secrets, "read_names", answer):
-            from_audit = audit.check_secrets_names(run)
+            from_audit = audit.check_function(audit.registered_check("secrets.names"))(run)
         plan = secret_names.secret_plan(SECRETS, e, TESTED, "ExampleRepo", live)
         from_cli = [tuple(f) for f in plan["findings"] if f[0] != "OK"]
         self.assertEqual(from_audit, from_cli)

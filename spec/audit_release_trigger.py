@@ -87,10 +87,16 @@ def findings(path, text, model, helpers):
     return out
 
 
-def check(run, path, fidelity, helpers):
-    """The registered check, on the publisher read at interface fidelity in a repo declaring a known model."""
+def check(run, path, _compose, _mapping, _plain, workflow_events, _schedule_never_publishes):
+    """The registered check, on the publisher read at interface fidelity in a repo declaring a known model.
+
+    spec/audit.py passes in its YAML helpers, since importing it here would be circular.
+    """
     text = run.content.get(path)
     model = run.entry.get("releaseTrigger")
-    if fidelity != "interface" or text is None or path != PUBLISHER or model not in MODELS:
+    if text is None or path != PUBLISHER or model not in MODELS:
         return []
+    if (run.baseline[path][0] or {}).get("fidelity") != "interface":
+        return []
+    helpers = (_compose, _mapping, _plain, workflow_events, _schedule_never_publishes)
     return findings(path, text, model, helpers)
