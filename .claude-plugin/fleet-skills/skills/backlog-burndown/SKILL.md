@@ -238,9 +238,15 @@ An issue already fixed on develop is counted and not ranked until a promotion cl
 merged feature pull request leaves its issue open, per "Grouping and File Claims" on closing
 keywords. So ranking it again dispatches a second fix for finished work. Read the fixed set the way
 "The Promotion Boundary" and "Assembling the Promotion Body" read it, over
-`origin/main..origin/develop`, freshly fetched. A read that fails there stops the ranking and is
-reported, as it stops the assembly.
-The round's report names each such issue as awaiting promotion.
+`origin/main..origin/develop`, freshly fetched. The set also takes each issue a closing keyword in
+the range's commit messages names, whatever pull request or direct push carried it. That keyword
+closes the issue at the promotion merge, since a squash merge can copy a pull request body into its
+commit. Read those keywords with the commit-message scan `branching-and-release-model` gives in its
+negated-keyword bullet. Count only a reference to this repository's own issue that follows the
+keyword with at most a colon between them. The scan's exit 1 is an empty set rather than a failed read. A read that fails there
+stops the ranking and is reported, as it stops the assembly. Then leave out each issue that
+"Assembling the Promotion Body" leaves out for a `Reopens on promotion:` line.
+The round's report names each issue left in that set as awaiting promotion.
 
 The repository's findings ledger, which `pr-review-conduct` outcome 4 defines, is not
 ranked. Each ranking reads its open lines. The first command below lists every open ledger, and
@@ -346,9 +352,10 @@ for, and it binds harder than any throughput target.
   worktree and a hand-driven task's branch are enumerated above and carry no claim comment. So
   reading only the comments records them as holding nothing. That is the collision this section
   exists to prevent rather than the absence of one. Read the branch itself instead:
-  `git diff --name-only "origin/<base>...<branch>"` for what it has committed, and, for a
-  registered worktree, `git -C "<worktree>" status --porcelain --untracked-files=all` for what it
-  holds uncommitted.
+  `git diff --name-only --no-renames -z "origin/<base>...<branch>"` for what it has committed, and, for a
+  registered worktree, `git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all` for what it
+  holds uncommitted. Take each path from that NUL-delimited output, since plain output quotes an
+  unusual path. With `--no-renames`, a rename lists its source path as a deletion of its own.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
@@ -459,8 +466,20 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
 - **The worker deletes the scratch it made that is not its working checkout, before its final
   return.** A hand-back it is continued from is not one. The brief names one scratch directory for
   the group under the scratchpad, and the worker makes all of it there. That is its environments,
-  copied data, build roots, and any comparison or baseline tree it added. A baseline added as a
-  worktree goes through a non-force `git worktree remove`, and an extra comparison clone is deleted.
+  copied data, build roots, and any comparison or baseline tree it added. Where one old file is
+  enough, the worker reads it into that directory with no baseline tree, using
+  `git show "$(git merge-base HEAD refs/remotes/origin/develop):<path>"`. Where it has to run the
+  old tree, it adds a baseline worktree. Before removing it, the worker deletes each `??` path that
+  tree's NUL-delimited status lists, as `<baseline>/<path>`, since it created every one:
+
+  ```sh
+  git -C "<baseline>" status --porcelain --no-renames -z --untracked-files=all |
+    while IFS= read -r -d '' entry; do case $entry in '?? '*) rm -- "<baseline>/${entry#'?? '}" ;; esac; done
+  ```
+
+  Git refuses a non-force removal while an
+  untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
+  extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
   own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
   removes. The brief names the run's one `UV_CACHE_DIR`, which the worker's own uv commands use. Its

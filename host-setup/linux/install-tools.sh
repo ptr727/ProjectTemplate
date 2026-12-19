@@ -29,6 +29,8 @@ readonly APT_RETRY_DELAY=90
 # Under apt's default error mode a failed DNS or connection lookup on a list read only warns and exits 0, so no retry follows.
 # This mode makes it exit non-zero.
 # Every list read here is retried and reported, so each passes it.
+# The option needs apt 2.1.16 or newer.
+# An older apt ignores it without a word and keeps the default mode, so a DNS or connection failure there only warns.
 readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 # Managed tools, in dependency order: node asks jq to read the upstream release index.

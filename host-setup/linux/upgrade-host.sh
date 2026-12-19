@@ -23,6 +23,8 @@ readonly APT_RETRY_DELAY=90
 # This mode makes it exit non-zero.
 # Only the release upgrade's read and a retry's own read pass it.
 # A routine read keeps the default, so one unreachable third party source does not abort an upgrade.
+# The option needs apt 2.1.16 or newer.
+# An older apt ignores it without a word and keeps the default mode, so a DNS or connection failure there only warns.
 readonly APT_UPDATE_STRICT=(-o APT::Update::Error-Mode=any)
 
 MODE="packages"

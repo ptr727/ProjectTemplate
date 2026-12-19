@@ -884,9 +884,10 @@ class TestNotes(unittest.TestCase):
 
     def test_non_ascii_paragraphs_ending_in_ascii_punctuation_keep_distinct_notes(self) -> None:
         sections = f"\u8fd9\u91cc\u4e00.\n\n{open_section()}\n\n\u8fd9\u91cc\u4e8c."
-        notes = adapter.read(body(sections=sections)).notes
-        self.assertEqual(2, len(notes))
-        self.assertTrue(any("\u4e00" in n for n in notes))
+        first, second = adapter.read(body(sections=sections)).notes
+        self.assertIn("\u4e00", first)
+        self.assertIn("\u4e8c", second)
+        self.assertNotEqual(first, second)
 
     def test_a_mixed_paragraph_keeps_its_ascii_label_as_the_note(self) -> None:
         sections = f"Fix \u8fd9\u91cc\u3002\n\n{open_section()}"
@@ -903,6 +904,151 @@ class TestNotes(unittest.TestCase):
         sections = f"First finding here.\n\n{open_section()}\n\nSecond finding there."
         notes = adapter.read(body(sections=sections)).notes
         self.assertEqual(2, len(notes))
+
+    def assert_own_notes(self, text: str, *words: str) -> None:
+        """Each word sits in one part's text alone, and every part keeps a note of its own."""
+        found = adapter.read(text)
+        parts = {p.note: p.text for p in found.unplaced}
+        self.assertEqual(len(words), len(parts))
+        self.assertEqual(tuple(parts), found.notes)
+        for word in words:
+            with self.subTest(word=word):
+                self.assertEqual(1, sum(word in t for t in parts.values()))
+
+    def test_a_paragraph_s_part_stops_before_the_next_paragraph(self) -> None:
+        finding = "`a.py` line 3 drops the error."
+        sections = f"{open_section()}\n\n\u8fd9\u91cc\u4e00\u3002\n\n{finding}"
+        found = adapter.read(body(sections=sections))
+        first, second = found.unplaced
+        self.assertEqual("\u8fd9\u91cc\u4e00\u3002", first.text)
+        self.assertIn("\u8fd9\u91cc", first.note)
+        self.assertEqual(finding, second.text)
+        self.assertIn("`a.py line 3 drops the error.`", second.note)
+
+    def test_a_paragraph_s_part_keeps_its_own_list_and_a_textless_line(self) -> None:
+        sections = (
+            f"{open_section()}\n\nThe loop may not end.\n\n- It retries forever.\n\n---\n\n\u2728"
+        )
+        (part,) = adapter.read(body(sections=sections)).unplaced
+        self.assertIn("- It retries forever.", part.text)
+        self.assertIn("\u2728", part.text)
+
+    def test_a_heading_s_part_still_groups_the_paragraphs_under_it(self) -> None:
+        sections = "### Risk notes\n\nThe loop may not end.\n\nThe retry is unbounded."
+        (part,) = adapter.read(body(sections=sections)).unplaced
+        self.assertIn("The retry is unbounded.", part.text)
+
+    def test_paragraphs_sharing_an_ascii_label_each_name_their_line(self) -> None:
+        sections = (
+            f"{open_section()}\n\n`foo` \u8fd9\u91cc\u4e00\u3002\n\n`foo` \u8fd9\u91cc\u4e8c\u3002"
+        )
+        text = body(sections=sections)
+        self.assert_own_notes(text, "\u4e00", "\u4e8c")
+        lines = text.split("\n")
+        for part in adapter.read(text).unplaced:
+            with self.subTest(note=part.note):
+                line = re.search(r"\(line (\d+)\)$", part.note)
+                assert line is not None
+                self.assertEqual(part.text, lines[int(line.group(1)) - 1])
+
+    def test_a_wrapped_paragraph_is_one_part_and_two_adjacent_ones_are_two(self) -> None:
+        sections = (
+            f"{open_section()}\n\n`foo` \u8fd9\u91cc\u4e00\u3002\n`foo` \u8fd9\u91cc\u4e8c\u3002"
+        )
+        (part,) = adapter.read(body(sections=sections)).unplaced
+        self.assertNotIn("(line", part.note)
+        self.assert_own_notes(
+            body(sections=sections.replace("\u3002\n`", "\u3002\n\n`")), "\u4e00", "\u4e8c"
+        )
+
+    def test_paragraphs_sharing_a_long_prefix_keep_distinct_notes(self) -> None:
+        shared = "\u8fd9\u91cc" * 40
+        sections = f"{open_section()}\n\n{shared}\u4e00\u3002\n\n{shared}\u4e8c\u3002"
+        self.assert_own_notes(body(sections=sections), "\u4e00", "\u4e8c")
+
+    def test_non_ascii_labels_headings_and_sections_quote_their_own_text(self) -> None:
+        def details(summary: str) -> str:
+            return f"<details>\n<summary>{summary}</summary>\n\nText {summary}.\n</details>"
+
+        for kind, one, two in (
+            ("label", "\u8fd9\u91cc\u4e00:\n\nLow.", "\u8fd9\u91cc\u4e8c:\n\nHigh."),
+            ("heading", "### \u8fd9\u91cc\u4e00\n\nLow.", "### \u8fd9\u91cc\u4e8c\n\nHigh."),
+            ("collapsed section", details("\u8fd9\u91cc\u4e00"), details("\u8fd9\u91cc\u4e8c")),
+        ):
+            with self.subTest(kind=kind):
+                text = body(sections=f"{open_section()}\n\n{one}\n\n{two}")
+                self.assert_own_notes(text, "\u4e00", "\u4e8c")
+                notes = adapter.read(text).notes
+                self.assertTrue(
+                    all(f"a {kind} this reader has no spelling for" in n for n in notes)
+                )
+                self.assertTrue(all("(line" not in n for n in notes))
+
+    def test_a_part_sharing_a_nested_label_s_note_names_its_line(self) -> None:
+        sections = "- Odd label:\n\n  - The loop may not end.\n\n**Odd label:**\n\nLow."
+        found = adapter.read(body(sections=sections))
+        (part,) = found.unplaced
+        self.assertRegex(part.note, r"`odd label:` \(line \d+\)$")
+        self.assertEqual(2, len(found.notes))
+        self.assertIn("a label this reader has no spelling for: `odd label:`", found.notes)
+
+    ODD = "<details><summary>Odd</summary>Text.</details>"
+    UNSPELLED = "a collapsed section this reader has no spelling for: `odd`"
+
+    def test_collapsed_sections_on_one_line_each_number_their_part(self) -> None:
+        found = adapter.read(f"{MARKER}\n\n{self.ODD}{self.ODD}\n")
+        notes = (f"{self.UNSPELLED} (line 3, part 1)", f"{self.UNSPELLED} (line 3, part 2)")
+        self.assertEqual(notes, found.notes)
+        self.assertEqual(notes, tuple(p.note for p in found.unplaced))
+
+    def test_only_a_line_holding_two_parts_sharing_a_note_numbers_them(self) -> None:
+        other = "<details><summary>Other</summary>Text.</details>"
+        found = adapter.read(f"{MARKER}\n\n{self.ODD}{other}{self.ODD}\n\n{self.ODD}\n")
+        self.assertEqual(
+            (
+                f"{self.UNSPELLED} (line 3, part 1)",
+                "a collapsed section this reader has no spelling for: `other`",
+                f"{self.UNSPELLED} (line 3, part 2)",
+                f"{self.UNSPELLED} (line 5)",
+            ),
+            tuple(p.note for p in found.unplaced),
+        )
+
+    def test_collapsed_sections_sharing_any_line_keep_distinct_notes(self) -> None:
+        pair = f"{self.ODD}{self.ODD}"
+        nested = f"<details><summary>Odd</summary>{self.ODD}</details>{self.ODD}"
+        for shape, sections in (
+            ("heading", f"### {pair}"),
+            ("label", f"{open_section()}\n\n**Odd label:** {pair}"),
+            ("paragraph", f"{open_section()}\n\nSome text {self.ODD} more {self.ODD}"),
+            ("nested", nested),
+        ):
+            with self.subTest(shape=shape):
+                found = adapter.read(body(sections=sections))
+                notes = [p.note for p in found.unplaced]
+                self.assertEqual(2, len(notes))
+                self.assertEqual(len(notes), len(set(notes)))
+                self.assertEqual(tuple(notes), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+, part [12]\)$", n) for n in notes))
+
+    def test_headings_and_labels_sharing_a_note_each_name_their_line(self) -> None:
+        for kind, sections in (
+            ("heading", "### Odd\n\nLow.\n\n### Odd\n\nHigh."),
+            ("label", f"{open_section()}\n\n**Odd label:**\n\nLow.\n\n**Odd label:**\n\nHigh."),
+        ):
+            with self.subTest(kind=kind):
+                found = adapter.read(body(sections=sections))
+                notes = [p.note for p in found.unplaced]
+                self.assertEqual(2, len(set(notes)))
+                self.assertEqual(tuple(notes), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in notes))
+
+    def test_a_shared_ascii_label_keeps_its_note_where_only_one_part_holds_it(self) -> None:
+        sections = f"{open_section()}\n\n`foo` \u8fd9\u91cc\u4e00\u3002"
+        (note,) = adapter.read(body(sections=sections)).notes
+        self.assertEqual(
+            "a paragraph this reader has no place for, which may be a finding: `foo`", note
+        )
 
     def test_the_reader_never_raises(self) -> None:
         with mock.patch.object(adapter, "_read", side_effect=ValueError("boom")):
