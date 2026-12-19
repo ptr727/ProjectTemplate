@@ -592,7 +592,7 @@ It also confirms the clone's branch tip is at the pull request's `headRefOid` or
 After `git -C "<clone>" fetch origin "<headRefOid>"`, `git -C "<clone>" merge-base --is-ancestor "refs/heads/<exact-branch>" "<headRefOid>"` exits `0` in both cases.
 Where either confirmation fails, nothing is deleted and the group is stopped for the maintainer per "Raising a Blocked Question".
 Where both hold, `cleanup` runs as for any merged group and deletes the remote branch.
-The orchestrator then removes the clone, per `repo-worktree` "Listing and Cleanup".
+The orchestrator then removes the clone, per `repo-worktree` "Listing and Cleanup", and removes the recorded name from the claim comments.
 
 **Retiring a worktree and deleting its branch are two dispositions with two tests.** Citing one for
 the other is how a removal that discards nothing gets routed to the maintainer. It is also how a
@@ -690,9 +690,9 @@ below `frontier`:
 
 The tier is chosen against the predicted set, the describing docs included, since those are often
 the carried content the first kind names. A grown set failing that test under a worker below
-`frontier` stops the group for the maintainer, per "Raising a Blocked Question". Where no branch
-holds the grown file, the claim comment is extended with it first, so no other group is granted
-it. That is the limit the re-verify in "Grouping and File Claims" sets. That worker does not make
+`frontier` stops the group for the maintainer, per "Raising a Blocked Question". Where the
+re-verify in "Grouping and File Claims" would extend the claim comment with the grown file, it is
+extended first, so no other group is granted it. That worker does not make
 the edit. Predicting the describing docs before dispatch is what keeps this stop rare.
 
 State the chosen tier and its reason in the round's report.
@@ -720,8 +720,9 @@ running. Nothing about the worktree is acted on while the answer is "still runni
 that is. Waiting costs a round's latency and guessing costs another task's uncommitted work.
 
 A worker confirmed gone can have died before creating any checkout. Then no entry in a live
-`git worktree list --porcelain` names the claimed branch, and the claim comment records no
-standalone clone. Where the branch exists nowhere either, `git branch --list "<branch>"` printing
+`git worktree list --porcelain` names the claimed branch. Nor does any standalone clone the claim
+comment records exist under the temporary root the brief named, since a worker records the name
+before cloning. Where the branch exists nowhere either, `git branch --list "<branch>"` printing
 nothing and `git ls-remote --exit-code origin "refs/heads/<branch>"` exiting `2`, the worker left
 nothing behind. The orchestrator records the release on the claim comment, and the issue returns
 to the ranking. Where the branch exists anyway, or a read cannot be made, the group is stopped
@@ -1261,8 +1262,7 @@ The run ends at one of the points below, and they are different endings.
 Report at every round boundary and at each ending. Say what merged to develop, what the promotion
 pull request carries, and what was newly filed. Every finding and deferred item the report names
 cites the issue or the findings ledger line holding it, per `pr-review-conduct` outcome 4. The
-exception is an observed-data notice, which that outcome lets name no more than the repository
-and the kind of data. List each owed action with the issue holding it,
+exceptions are the items that outcome says cite nothing. List each owed action with the issue holding it,
 open or closed. Give the net-flow counts "The Round" step 8
 measures. Say what is stopped and on which question, what was
 held back and on which blocker, and what the next round would pick.

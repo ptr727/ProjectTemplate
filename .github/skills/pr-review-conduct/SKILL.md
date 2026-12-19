@@ -575,9 +575,11 @@ bullet calls identifying data.
    content, that is the repository authoring the content rather than the one carrying it. A
    record filed where nobody may make the fix is a deferral nobody can close. A final report or
    a handoff cites the issue or the ledger line holding each finding and each deferred item it
-   names. An item it cannot cite is a defect in the report. An observed secret's revocation
-   notice and an escalated observed-data finding are the exception. Each names no more than the
-   repository and the kind of data, per the observed-data bullet above, so it cites nothing. The ledger exists because filing
+   names. An item it cannot cite is a defect in the report. Some items cite nothing. An observed
+   secret's revocation notice and an escalated observed-data finding name only the repository and
+   the kind of data, per the observed-data bullet above. A fix for another repository that went
+   to the maintainer unfiled, with no work here waiting on it, has no record. The report is how it
+   reaches the maintainer. The ledger exists because filing
    every finding as an issue of its own is the expensive path. From 2026-10-16 to 2026-10-23, 108
    of 329 non-handoff issues filed across four fleet repositories carried `pre-existing`. Each
    one costs a lane, a pull request, and a review once worked. A fix inside a pull request
