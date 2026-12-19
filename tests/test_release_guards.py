@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from subprocess import run
 from typing import NamedTuple
@@ -255,22 +255,11 @@ class ReleaseGuardCase(unittest.TestCase):
         self.assertIn(marker, action)
         script = step_script_text(action, "Compute PyPI version step")
 
-        with tempfile.TemporaryDirectory() as scratch:
-            output = Path(scratch) / "output"
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
 
-            def compute(branch: str, semver2: str) -> int:
-                output.write_text("", encoding="utf-8")
-                env = {**os.environ, "BRANCH": branch, "SEMVER2": semver2}
-                env["GITHUB_OUTPUT"] = str(output)
-                verdict = run(
-                    [bash_or_skip(), "-c", script],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                )
-                return verdict.returncode
+            def compute(branch: str, semver2: str) -> tuple[int, str, str, str]:
+                return run_step_script(script, scratch, {"BRANCH": branch, "SEMVER2": semver2})
 
             stamped = {
                 ("main", "1.2.34"): "1.2.34",
@@ -279,14 +268,16 @@ class ReleaseGuardCase(unittest.TestCase):
             }
             for (branch, semver2), expected in stamped.items():
                 with self.subTest(branch=branch, semver2=semver2):
-                    self.assertEqual(0, compute(branch, semver2))
-                    self.assertEqual(f"version={expected}\n", output.read_text(encoding="utf-8"))
+                    code, _, _, written = compute(branch, semver2)
+                    self.assertEqual(0, code)
+                    self.assertEqual(f"version={expected}\n", written)
 
             # An unset input would otherwise stamp an empty version, and four parts is the shape the defect stamped.
             for semver2 in ("", "1.2", "1.2.34.51234"):
                 with self.subTest(semver2=semver2):
-                    self.assertEqual(1, compute("main", semver2))
-                    self.assertEqual("", output.read_text(encoding="utf-8"))
+                    code, _, _, written = compute("main", semver2)
+                    self.assertEqual(1, code)
+                    self.assertEqual("", written)
 
             # The rejected value is printed for diagnosis, and neither command syntax may survive in it.
             # The runner reads a :: command only at a line start, but a ##[ command anywhere in a line.
@@ -296,46 +287,25 @@ class ReleaseGuardCase(unittest.TestCase):
                 "1.2\n\u3000::warning::injected",
             ):
                 with self.subTest(injected=injected):
-                    output.write_text("", encoding="utf-8")
-                    env = {**os.environ, "BRANCH": "main", "SEMVER2": injected}
-                    env["GITHUB_OUTPUT"] = str(output)
-                    verdict = run(
-                        [bash_or_skip(), "-c", script],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        check=False,
-                    )
-                    self.assertEqual(1, verdict.returncode)
-                    self.assertIn("injected", verdict.stdout)
+                    code, stdout, _, _ = compute("main", injected)
+                    self.assertEqual(1, code)
+                    self.assertIn("injected", stdout)
                     self.assertEqual(
                         ["::error::semver2 carries no M.N.P core to build a PEP 440 version from."],
-                        forged_lines(verdict.stdout),
+                        forged_lines(stdout),
                     )
 
             # The version step compares the branch but never prints it.
-            output.write_text("", encoding="utf-8")
-            injected = "x\n##[error]injected\n::error::injected"
-            env = {**os.environ, "BRANCH": injected, "SEMVER2": "1.2.34"}
-            env["GITHUB_OUTPUT"] = str(output)
-            verdict = run(
-                [bash_or_skip(), "-c", script],
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
+            code, stdout, stderr, written = compute(
+                "x\n##[error]injected\n::error::injected", "1.2.34"
             )
-            self.assertEqual(0, verdict.returncode)
-            self.assertEqual("version=1.2.34\n", output.read_text(encoding="utf-8"))
-            self.assertNotIn("injected", verdict.stdout + verdict.stderr)
+            self.assertEqual(0, code)
+            self.assertEqual("version=1.2.34\n", written)
+            self.assertNotIn("injected", stdout + stderr)
 
         # Both hook steps receive SemVer2, the caller hook as the dotnet-publish and build-nuget hooks already do.
         workflow = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
-        job = re.split(
-            r"\n(?=  [a-z][a-z-]*:\n)", workflow.split("\n  build-pypi:\n", 1)[1], maxsplit=1
-        )[0]
+        job = job_texts(workflow)["build-pypi"]
         self.assertEqual(
             2, job.count("          semver2: ${{ needs.get-version.outputs.SemVer2 }}\n")
         )
@@ -457,11 +427,10 @@ class ReleaseGuardCase(unittest.TestCase):
                 git(work, "push", "origin", "main")
                 head_sha = git(work, "rev-parse", "HEAD")
                 activity.write_text(json.dumps(pushes(built_sha, head_sha)), encoding="utf-8")
-                verdict = run(
-                    [bash_or_skip(), "-c", script],
-                    cwd=built,
-                    env={
-                        **env,
+                code, _, _, _ = run_step_script(
+                    script,
+                    built,
+                    {
                         "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}",
                         "BRANCH": "main",
                         "GITHUB_REPOSITORY": "example/widget",
@@ -469,13 +438,11 @@ class ReleaseGuardCase(unittest.TestCase):
                         "GITHUB_WORKFLOW_REF": "example/widget/.github/workflows/publish-release.yml@refs/heads/main",
                         "PUSH_DURING_CHECK": "1" if push_during_check else "",
                     },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
+                    scratch=root,
+                    base=env,
                 )
                 logged = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-                return verdict.returncode, logged
+                return code, logged
 
         query = "api repos/example/widget/activity?ref=refs/heads/main&per_page=100"
         dispatched = [
@@ -533,17 +500,12 @@ class ReleaseGuardCase(unittest.TestCase):
         self.assertIn(marker, workflow)
         script = step_script_text(workflow, "Validate branch and version consistency step")
 
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
         def gate(branch: str, semver2: str, smoke: str = "false") -> tuple[int, str]:
-            env = {**os.environ, "BRANCH": branch, "SEMVER2": semver2, "SMOKE": smoke}
-            verdict = run(
-                [bash_or_skip(), "-c", script],
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
-            return verdict.returncode, verdict.stdout + verdict.stderr
+            env = {"BRANCH": branch, "SEMVER2": semver2, "SMOKE": smoke}
+            code, stdout, stderr, _ = run_step_script(script, scratch, env)
+            return code, stdout + stderr
 
         self.assertEqual(0, gate("develop", "1.2.34-g1a2b3c4d5e")[0])
         self.assertEqual(0, gate("feature/x-1", "1.2.34", smoke="true")[0])
@@ -723,6 +685,36 @@ class ReleaseGuardCase(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, stub_text)
 
+    def test_package_jobs_forward_smoke_to_each_leaf(self) -> None:
+        """A leaf skips its upload only on the smoke value it is handed, so each leaf must be handed it."""
+        workflow = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        jobs = job_texts(workflow)
+        leaves = {
+            "build-nuget": (
+                "./.github/actions/build-nuget",
+                "$/.github/actions/nuget-build-default",
+            ),
+            "build-pypi": ("./.github/actions/build-pypi", "$/.github/actions/pypi-build-default"),
+        }
+        for job, expected in leaves.items():
+            steps = re.findall(r"(?m)^      - name: (.*)$", jobs[job])
+            called = {}
+            # A leaf is the caller's hook named for the job, or the hub default standing in for it.
+            for name in steps:
+                step = yaml_step(jobs[job], name)
+                uses = yaml_value(step, "uses") or ""
+                if uses == f"./.github/actions/{job}" or uses.endswith("-default"):
+                    called[uses] = yaml_value(step, "with", "smoke")
+            with self.subTest(job=job):
+                self.assertEqual(set(expected), set(called))
+                for uses, smoke in called.items():
+                    self.assertEqual("${{ inputs.smoke }}", smoke, uses)
+        for leaf in ("nuget-build-default", "pypi-build-default"):
+            action = (REPO / f".github/actions/{leaf}/action.yml").read_text(encoding="utf-8")
+            with self.subTest(leaf=leaf):
+                self.assertIsNotNone(yaml_value(action, "inputs", "smoke"))
+                self.assertIn("if: ${{ inputs.smoke != 'true' }}", action)
+
     def test_a_rerun_release_leaves_latest_on_a_newer_one(self) -> None:
         """make_latest is decided against the current Latest release, so a late re-run cannot take the flag from a newer version."""
         workflow = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
@@ -766,32 +758,24 @@ class ReleaseGuardCase(unittest.TestCase):
                 bin_dir.mkdir()
                 (bin_dir / "gh").write_text(gh, encoding="utf-8")
                 (bin_dir / "gh").chmod(0o755)
-                output = Path(scratch) / "output"
-                output.write_text("", encoding="utf-8")
-                result = run(
-                    [bash_or_skip(), "-c", script],
-                    env={
-                        **os.environ,
+                code, stdout, stderr, written = run_step_script(
+                    script,
+                    Path(scratch),
+                    {
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
                         "BRANCH": branch,
                         "TAG": tag,
                         "GITHUB_REPOSITORY": "acme/widget",
-                        "GITHUB_OUTPUT": str(output),
                         **answer,
                     },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=60,
-                    check=False,
                 )
                 if want is None:
-                    self.assertEqual(1, result.returncode)
-                    self.assertIn("::error::", result.stdout)
-                    self.assertEqual("", output.read_text(encoding="utf-8"))
+                    self.assertEqual(1, code)
+                    self.assertIn("::error::", stdout)
+                    self.assertEqual("", written)
                 else:
-                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                    self.assertEqual(f"make_latest={want}\n", output.read_text(encoding="utf-8"))
+                    self.assertEqual(0, code, stdout + stderr)
+                    self.assertEqual(f"make_latest={want}\n", written)
 
     def test_pull_request_stubs_filter_no_base_branch(self) -> None:
         """A retarget fires edited, which no stub listens for, so a base filter would strand a retargeted pull request."""
@@ -1268,33 +1252,24 @@ gh() {
         for name in ("uv", "uvx"):
             (stubs / name).write_text(stub, encoding="utf-8")
             (stubs / name).chmod(0o755)
-        output, log = root / "output", root / "log"
-        output.write_text("", encoding="utf-8")
+        log = root / "log"
         log.write_text("", encoding="utf-8")
-        env = {
-            **os.environ,
-            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-            "PYTHON_STUB": python_stub,
-            "PYTHON_PROJECTS": f"{kind}\t.\n",
-            "DECLARED": "true" if declared else "false",
-            "GITHUB_OUTPUT": str(output),
-            "STUB_LOG": str(log),
-            **(extra_env or {}),
-        }
-        if not extra_env or "UV_PYTHON" not in extra_env:
-            env.pop("UV_PYTHON", None)
-        result = run(
-            [bash_or_skip(), "-c", script],
-            cwd=work,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=60,
-            check=False,
+        base = {name: value for name, value in os.environ.items() if name != "UV_PYTHON"}
+        code, stdout, _, written = run_step_script(
+            script,
+            work,
+            {
+                "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                "PYTHON_STUB": python_stub,
+                "PYTHON_PROJECTS": f"{kind}\t.\n",
+                "DECLARED": "true" if declared else "false",
+                "STUB_LOG": str(log),
+                **(extra_env or {}),
+            },
+            scratch=root,
+            base=base,
         )
-        written = output.read_text(encoding="utf-8") + log.read_text(encoding="utf-8")
-        return result.returncode, result.stdout, written
+        return code, stdout, written + log.read_text(encoding="utf-8")
 
     @unittest.skipUnless(
         shutil.which("bash") and os.name == "posix",
@@ -1354,7 +1329,7 @@ gh() {
     def test_lint_runs_under_the_first_named_interpreter(self) -> None:
         """The lint job's interpreter is the first entry the test-matrix job validated, refused off the selected line."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  lint:\n", 1)[1].split("\n  unit-test:\n", 1)[0]
+        job = job_texts(workflow)["lint"]
         self.assertIn("    needs: test-matrix\n", job.split("\n    steps:\n", 1)[0])
         self.assertNotIn("Validate python-versions input step", job)
         resolve = "      - name: Resolve lint Python version step\n"
@@ -1940,7 +1915,7 @@ gh() {
         collected no coverage and never reached the missing-report failure either.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
+        job = job_texts(workflow)["unit-test"]
 
         # Every Python step keys on the resolved directories rather than on a root file, or a nested project is skipped.
         self.assertNotIn("hashFiles('pyproject.toml')", job)
@@ -1981,9 +1956,22 @@ gh() {
         self.assertIn('"project" not in tomllib.load', job)
 
     def test_validator_pre_test_hook_runs_before_the_dotnet_tests(self) -> None:
-        """A caller's system tools reach the runner before the .NET tests, and only where it carries the hook."""
+        """A caller's system tools reach the runner before the .NET tests, and only where it carries the hook.
+
+        The job runs only where the entry job found a test project, so no step repeats that test.
+        """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = job_texts(workflow)["unit-test-dotnet"]
+        self.assertEqual(
+            "${{ needs.test-matrix.outputs.dotnet-tests == 'true' }}",
+            yaml_value(job, "unit-test-dotnet", "if"),
+        )
+        entry = yaml_step(job_texts(workflow)["test-matrix"], "Build unit-test matrix step")
+        self.assertEqual(
+            "${{ hashFiles('**/*Tests*.csproj') != '' }}",
+            yaml_value(entry, "env", "DOTNET_TESTS"),
+        )
+        self.assertNotIn("Tests*.csproj') != ''", job)
         order = [
             job.index("name: Checkout code step"),
             job.index("name: Run caller pre-test hook step"),
@@ -1994,15 +1982,14 @@ gh() {
         hook = job.split("- name: Run caller pre-test hook step\n", 1)[1].split("\n\n", 1)[0]
         self.assertEqual(
             hook,
-            "        if: hashFiles('**/*Tests*.csproj') != ''"
-            " && hashFiles('.github/actions/pre-test/action.yml') != ''\n"
+            "        if: hashFiles('.github/actions/pre-test/action.yml') != ''\n"
             "        uses: ./.github/actions/pre-test",
         )
 
     def test_validator_test_matrix_hook_runs_between_install_and_pytest(self) -> None:
         """A dependency-version leg overrides installed versions after the base install and before pytest."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
+        job = job_texts(workflow)["unit-test"]
 
         order = [
             job.index("name: Check caller install-test-deps hook step"),
@@ -2060,8 +2047,8 @@ gh() {
     def test_validator_test_matrix_check_rejects_each_malformed_shape(self) -> None:
         """The check runs before the matrix expands, so a bad value fails there with a named cause."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        self.assertIn("    needs: test-matrix\n", workflow.split("\n  unit-test:\n", 1)[1])
-        check = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
+        self.assertIn("    needs: test-matrix\n", job_texts(workflow)["unit-test"])
+        check = job_texts(workflow)["test-matrix"]
         self.assertIn("      legs: ${{ steps.check.outputs.legs }}\n", check)
         match = re.search(r"jq -e -s '\n(.*?)\n +' \"\$resolved\"", check, re.DOTALL)
         assert match is not None
@@ -2109,7 +2096,7 @@ gh() {
         way a caller's run reaches it. Each refusal is asserted to leave no legs output behind.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
+        job = job_texts(workflow)["test-matrix"]
 
         # A file needs the whole tree, and it has to be there before the check reads it.
         # The job also reads the tree for its test projects and Python directories, so the checkout is whole and unconditional.
@@ -2208,7 +2195,7 @@ gh() {
         claiming the rest. The fan-out is therefore asserted here rather than left to be read by eye.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
+        job = job_texts(workflow)["unit-test"]
 
         # Empty is the default, so a caller naming nothing runs the line its own .python-version selects.
         declaration = workflow.split("      python-versions:\n", 1)[1].split("\n    secrets:", 1)[0]
@@ -2228,7 +2215,7 @@ gh() {
             job,
         )
         self.assertNotIn('python-version: "', job)
-        builder = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
+        builder = job_texts(workflow)["test-matrix"]
         self.assertIn("    outputs:\n      matrix: ${{ steps.build.outputs.matrix }}\n", builder)
         self.assertIn("        id: build\n", builder)
         self.assertIn(
@@ -2249,7 +2236,7 @@ gh() {
         The .NET upload therefore carries the fixed dotnet flag in every leg, so a caller can name it, and a per-line flag beside it.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = job_texts(workflow)["unit-test-dotnet"]
         upload = yaml_step(job, "Upload coverage to Codecov step")
         self.assertEqual(
             yaml_value(upload, "with", "flags"), "dotnet,dotnet-${{ matrix.dotnet-version }}"
@@ -2270,9 +2257,9 @@ gh() {
     def test_validator_runs_each_dotnet_line_and_python_line_as_its_own_leg(self) -> None:
         """WORKFLOW.md D1.9: a .NET line is a leg of its own, and the Python job carries no .NET step."""
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        python_job = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
-        dotnet_job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
-        builder = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
+        python_job = job_texts(workflow)["unit-test"]
+        dotnet_job = job_texts(workflow)["unit-test-dotnet"]
+        builder = job_texts(workflow)["test-matrix"]
 
         # The name carries the line, so a failing framework reads from the check list.
         self.assertIn("    name: Unit test job (.NET ${{ matrix.dotnet-version }})\n", dotnet_job)
@@ -2354,7 +2341,7 @@ gh() {
         counted it would therefore pass a run that measured nothing.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = job_texts(workflow)["unit-test-dotnet"]
         marker = "      - name: Run unit tests step\n"
         self.assertIn(marker, job)
         script = step_script_text(job, "Run unit tests step")
@@ -2367,45 +2354,22 @@ gh() {
         }
         expected = {"report": 0, "empty report": 1, "nothing": 1, "no directory": 1}
         for case, writer in writers.items():
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as scratch:
-                bin_dir = Path(scratch) / "bin"
-                bin_dir.mkdir()
-                stand_in = bin_dir / "dotnet"
-                stand_in.write_text(
-                    f"#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}{writer}\n", encoding="utf-8"
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                scratch = Path(directory)
+                env = dotnet_tree(
+                    scratch,
+                    {"AppTests.csproj": "net10.0"},
+                    writer,
+                    {"coverage/coverage-committed.cobertura.xml": "<coverage/>"},
                 )
-                stand_in.chmod(0o755)
-                work = Path(scratch) / "work"
-                (work / "coverage").mkdir(parents=True)
-                (work / "AppTests.csproj").write_text("net10.0", encoding="utf-8")
-                for command in (["git", "init", "-q"], ["git", "add", "."]):
-                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
-                (work / "coverage/coverage-committed.cobertura.xml").write_text(
-                    "<coverage/>", encoding="utf-8"
-                )
-                verdict = run(
-                    [bash_or_skip(), "-c", script],
-                    cwd=work,
-                    env={
-                        **without_git_location(),
-                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
-                        "STUB_LOG": os.devnull,
-                        "WORKSPACES": "",
-                        "DOTNET_VERSION": "10.0",
-                        "DOTNET_TEST_EXCLUDE": "[]",
-                    },
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                )
-                self.assertEqual(
-                    expected[case], verdict.returncode, verdict.stdout + verdict.stderr
-                )
+                env |= {"DOTNET_VERSION": "10.0", "DOTNET_TEST_EXCLUDE": "[]"}
+                code, output, _ = run_dotnet_step(script, scratch, env)
+                self.assertEqual(expected[case], code, output)
                 if expected[case]:
-                    self.assertIn("::error::", verdict.stdout)
+                    self.assertIn("::error::", output)
                 else:
-                    self.assertTrue((work / "coverage/coverage-0f1e2d3c.cobertura.xml").exists())
+                    report = scratch / "work/coverage/coverage-0f1e2d3c.cobertura.xml"
+                    self.assertTrue(report.exists())
 
     @unittest.skipUnless(
         shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
@@ -2424,8 +2388,8 @@ gh() {
         multiline output over, without its last newline.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        lint = workflow.split("\n  lint:\n", 1)[1].split("\n  unit-test:\n", 1)[0]
-        unit = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        lint = job_texts(workflow)["lint"]
+        unit = job_texts(workflow)["unit-test-dotnet"]
         action = (REPO / ".github/actions/dotnet-workspaces/action.yml").read_text(encoding="utf-8")
         resolver = step_script_text(action, "Resolve .NET workspaces step")
         self.assertNotIn("dotnet_workspaces", workflow)
@@ -2530,67 +2494,68 @@ gh() {
             for (script, inputs, which), want in zip(steps, (want_style, want_tests), strict=True):
                 with (
                     self.subTest(label, step=which),
-                    tempfile.TemporaryDirectory() as scratch,
+                    tempfile.TemporaryDirectory() as directory,
                 ):
-                    bin_dir, work = Path(scratch) / "bin", Path(scratch) / "work"
-                    bin_dir.mkdir()
-                    log, output = Path(scratch) / "log", Path(scratch) / "output"
-                    output.write_text("", encoding="utf-8")
-                    stand_in = bin_dir / "dotnet"
-                    stand_in.write_text(
-                        f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
-                        'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
-                        encoding="utf-8",
-                    )
-                    stand_in.chmod(0o755)
-                    for path in tracked:
-                        (work / path).parent.mkdir(parents=True, exist_ok=True)
-                        (work / path).write_text("", encoding="utf-8")
-                    for command in (["git", "init", "-q"], ["git", "add", "."]):
-                        run(
-                            command,
-                            cwd=work,
-                            env=without_git_location(),
-                            check=True,
-                            timeout=60,
-                        )
-                    workspaces = ""
+                    scratch = Path(directory)
+                    env = dotnet_tree(scratch, dict.fromkeys(tracked, ""))
+                    env |= {"WORKSPACES": "", "DOTNET_VERSION": "10.0", "DOTNET_TEST_EXCLUDE": "[]"}
                     if inputs is not None:
-                        resolved = run(
-                            [bash_or_skip(), "-c", resolver],
-                            cwd=work,
-                            env={**without_git_location(), **inputs, "GITHUB_OUTPUT": str(output)},
-                            capture_output=True,
-                            text=True,
-                            encoding="utf-8",
-                            timeout=60,
-                            check=False,
+                        code, stdout, stderr, written = run_step_script(
+                            resolver,
+                            scratch / "work",
+                            inputs,
+                            scratch=scratch,
+                            base=without_git_location(),
                         )
-                        self.assertEqual(0, resolved.returncode, resolved.stdout + resolved.stderr)
-                        written = output.read_text(encoding="utf-8")
+                        self.assertEqual(0, code, stdout + stderr)
                         match = re.fullmatch(r"workspaces<<(\S+)\n((?:.+\n)*)\1\n", written)
                         self.assertIsNotNone(match, written)
                         assert match is not None
-                        workspaces = match.group(2).removesuffix("\n")
-                    result = run(
-                        [bash_or_skip(), "-c", script],
-                        cwd=work,
-                        env={
-                            **without_git_location(),
-                            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
-                            "STUB_LOG": str(log),
-                            "WORKSPACES": workspaces,
-                            "DOTNET_VERSION": "10.0",
-                            "DOTNET_TEST_EXCLUDE": "[]",
-                        },
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        timeout=60,
-                        check=False,
-                    )
-                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                    self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+                        env["WORKSPACES"] = match.group(2).removesuffix("\n")
+                    code, output, ran = run_dotnet_step(script, scratch, env)
+                    self.assertEqual(0, code, output)
+                    self.assertEqual(want, ran)
+
+    def test_validator_style_step_restores_a_windows_desktop_project(self) -> None:
+        """WORKFLOW.md D1.2: the lint job still covers a project the .NET legs skip, a Windows-only one included.
+
+        On a Linux host, restoring a Windows desktop project fails NETSDK1100 unless MSBuild reads
+        EnableWindowsTargeting. So the step's own script runs against the real SDK there, once with
+        the environment its YAML declares and once without that variable.
+        """
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        lint = job_texts(workflow)["lint"]
+        step = yaml_step(lint, "Check C# style step")
+        self.assertEqual("'true'", yaml_value(step, "env", "EnableWindowsTargeting"))
+        script = step_script_text(lint, "Check C# style step")
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            env, major = dotnet_fixture_env(scratch)
+            env.pop("EnableWindowsTargeting", None)
+            work = scratch / "work"
+            work.mkdir()
+            (work / "WinTests.csproj").write_text(
+                '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
+                f"    <TargetFramework>net{major}.0-windows</TargetFramework>\n"
+                "    <UseWindowsForms>true</UseWindowsForms>\n"
+                "  </PropertyGroup>\n</Project>\n",
+                encoding="utf-8",
+            )
+            (work / "Probe.cs").write_text(
+                "namespace WinTests;\n\npublic static class Probe\n{\n    public static int Value => 1;\n}\n",
+                encoding="utf-8",
+            )
+            declared = {"WORKSPACES": "", "EnableWindowsTargeting": "true"}
+            code, stdout, stderr, _ = run_step_script(
+                script, work, declared, timeout=600, scratch=scratch, base=env
+            )
+            self.assertEqual(0, code, stdout + stderr)
+            if sys.platform.startswith("linux"):
+                code, stdout, stderr, _ = run_step_script(
+                    script, work, {"WORKSPACES": ""}, timeout=600, scratch=scratch, base=env
+                )
+                self.assertNotEqual(0, code, stdout + stderr)
+                self.assertIn("NETSDK1100", stdout + stderr)
 
     @unittest.skipUnless(
         shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
@@ -2605,7 +2570,7 @@ gh() {
         They are a prefix match, one property ignored, no trim, no case fold, and an empty selection passing.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = job_texts(workflow)["unit-test-dotnet"]
         script = step_script_text(job, "Run unit tests step")
         self.assertIn("-getProperty:TargetFramework -getProperty:TargetFrameworks", script)
         flags = "--coverage --coverage-output-format cobertura --results-directory ./coverage"
@@ -2743,10 +2708,11 @@ gh() {
         """WORKFLOW.md D1.9: a leg skips and names each excluded project.
 
         A leg passes with a notice where the list holds every test project, or every one declaring
-        its line. A line no project declares still fails while a project stays unlisted.
+        its line. A line no project declares still fails while a project stays unlisted. A listed
+        project whose evaluation fails counts as a declarer, while an unlisted one fails the leg.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        job = job_texts(workflow)["unit-test-dotnet"]
         self.assertEqual(
             "${{ needs.test-matrix.outputs.dotnet-test-exclude }}",
             yaml_value(yaml_step(job, "Run unit tests step"), "env", "DOTNET_TEST_EXCLUDE"),
@@ -2821,6 +2787,18 @@ gh() {
                 [],
                 [skipped("W/WTests.csproj"), notice.format(line="10.0")],
             ),
+            "a listed Windows-only project declaring the line beside an unlisted project": (
+                {"W/WTests.csproj": "net10.0-windows|", "\u00dc/\u00dcTests.csproj": "net8.0|"},
+                "10.0",
+                ["W/WTests.csproj"],
+                0,
+                [],
+                [
+                    skipped("W/WTests.csproj"),
+                    "Skipping \u00dc/\u00dcTests.csproj, which does not declare net10.0.",
+                    notice.format(line="10.0"),
+                ],
+            ),
             "a line no project declares": (
                 projects,
                 "9.0",
@@ -2828,6 +2806,37 @@ gh() {
                 1,
                 [],
                 [skipped("A/ATests.csproj"), "::error::No test project declares net9.0"],
+            ),
+            "a listed project whose evaluation fails as the only possible declarer": (
+                {**projects, "W/WTests.csproj": "evaluation-fails"},
+                "9.0",
+                ["W/WTests.csproj"],
+                0,
+                [],
+                [
+                    skipped("W/WTests.csproj"),
+                    "Could not evaluate W/WTests.csproj on this runner",
+                    notice.format(line="9.0"),
+                ],
+            ),
+            "a listed project whose evaluation fails": (
+                {**projects, "W/WTests.csproj": "evaluation-fails"},
+                "10.0",
+                ["W/WTests.csproj"],
+                0,
+                [
+                    f"test --framework net10.0 --project A/ATests.csproj {flags}",
+                    f"test --framework net10.0 --project B/BTests.csproj {flags}",
+                ],
+                [skipped("W/WTests.csproj")],
+            ),
+            "an unlisted project whose evaluation fails": (
+                {**projects, "W/WTests.csproj": "evaluation-fails"},
+                "10.0",
+                ["A/ATests.csproj"],
+                1,
+                [],
+                ["error MSB4019: W/WTests.csproj imports a missing project."],
             ),
         }
         for label, (tree, line, excluded, status, want, logged) in cases.items():
@@ -2897,8 +2906,8 @@ gh() {
         `host_capability.bash_path` gives.
         """
         workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  test-matrix:\n", 1)[1].split("\n  lint:\n", 1)[0]
-        unit_test = workflow.split("\n  unit-test:\n", 1)[1].split("\n  unit-test-dotnet:\n", 1)[0]
+        job = job_texts(workflow)["test-matrix"]
+        unit_test = job_texts(workflow)["unit-test"]
 
         # The guard has to precede the build it guards, and the unit-test job runs only after this job.
         # Matched on the dash rather than on a name: key, or a step leading with uses: would slip in ahead unseen.
@@ -2913,8 +2922,11 @@ gh() {
         script = step_script_text(job, "Validate python-versions input step")
         self.assertIn("jq -e", script)
         self.assertIn("::error::The python-versions input must be", script)
-        guard_script = Path(self.enterContext(tempfile.TemporaryDirectory())) / "guard.sh"
-        guard_script.write_text(script, encoding="utf-8", newline="\n")
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def check(value: str) -> tuple[int, str]:
+            code, stdout, stderr, _ = run_step_script(script, scratch, {"PYTHON_VERSIONS": value})
+            return code, stdout + stderr
 
         cases = {
             # Reachable: a non-empty JSON array expands into legs whatever its entries hold.
@@ -2937,57 +2949,27 @@ gh() {
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
-                verdict = run(
-                    [bash_or_skip(), str(guard_script)],
-                    env={**os.environ, "PYTHON_VERSIONS": value},
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                )
-                self.assertEqual(expected, verdict.returncode)
+                self.assertEqual(expected, check(value)[0])
 
         # The annotation carries the rejected value back.
         # The runner reads a workflow command off any line starting with one, so an unescaped newline starts a second.
-        injected = '["3.13"]\n::error::injected'
-        verdict = run(
-            [bash_or_skip(), str(guard_script)],
-            env={**os.environ, "PYTHON_VERSIONS": injected},
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        self.assertEqual(1, verdict.returncode)
-        emitted = (verdict.stdout + verdict.stderr).splitlines()
+        code, output = check('["3.13"]\n::error::injected')
+        self.assertEqual(1, code)
+        emitted = output.splitlines()
         self.assertEqual(1, len(emitted))
         self.assertIn("%0A", emitted[0])
 
         # A carriage return is the third escape, and without this nothing here would notice its removal.
-        verdict = run(
-            [bash_or_skip(), str(guard_script)],
-            env={**os.environ, "PYTHON_VERSIONS": "x\ry"},
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        self.assertEqual(1, verdict.returncode)
-        self.assertIn("got: x%0Dy", verdict.stdout + verdict.stderr)
+        code, output = check("x\ry")
+        self.assertEqual(1, code)
+        self.assertIn("got: x%0Dy", output)
 
         # A bare percent must reach the annotation encoded.
         # Their order is what the %0A assertion above covers instead, not this one.
         # Substituting the percent last renders a newline %250A, which fails there and passes here.
-        verdict = run(
-            [bash_or_skip(), str(guard_script)],
-            env={**os.environ, "PYTHON_VERSIONS": "%"},
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        self.assertEqual(1, verdict.returncode)
-        self.assertIn("got: %25", verdict.stdout + verdict.stderr)
+        code, output = check("%")
+        self.assertEqual(1, code)
+        self.assertIn("got: %25", output)
 
     def test_audit_bash_blocks_are_not_labeled_as_posix_shell(self) -> None:
         audit = (REPO / "AUDIT.md").read_text(encoding="utf-8")
@@ -3013,11 +2995,65 @@ gh() {
 
 
 # Answers the property read the way dotnet msbuild does, from a project file holding TargetFramework|TargetFrameworks.
+# A project file holding evaluation-fails fails the read, as a project importing targets the runner lacks does.
 DOTNET_MSBUILD_STAND_IN = (
     'if [ "$1" = msbuild ]; then fw="$(cat "$2")"; fw="${fw:-|net10.0}"; '
+    'if [ "$fw" = evaluation-fails ]; then echo "error MSB4019: $2 imports a missing project." >&2; exit 1; fi; '
     'printf \'{"Properties":{"TargetFramework":"%s","TargetFrameworks":"%s"}}\\n\' '
     '"${fw%%|*}" "${fw#*|}"; exit 0; fi\n'
 )
+
+# What the stand-in dotnet does after logging a call other than msbuild: write one report, as dotnet test does.
+DOTNET_REPORT_WRITER = (
+    'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"'
+)
+
+
+def dotnet_tree(
+    scratch: Path,
+    projects: dict[str, str],
+    writer: str = DOTNET_REPORT_WRITER,
+    untracked: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a tracked tree under `scratch`/work holding `projects`, and a stand-in dotnet beside it.
+
+    Each project file holds its TargetFramework|TargetFrameworks content, which the stand-in
+    answers msbuild with. It logs any other call, then runs `writer`. Each `untracked` file is
+    written after the tree is tracked. Returns the environment that puts the stand-in on PATH.
+    """
+    bin_dir, work, log = scratch / "bin", scratch / "work", scratch / "log"
+    bin_dir.mkdir()
+    stand_in = bin_dir / "dotnet"
+    stand_in.write_text(
+        f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n{writer}\n',
+        encoding="utf-8",
+    )
+    stand_in.chmod(0o755)
+    work.mkdir()
+    for path, frameworks in projects.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(frameworks, encoding="utf-8")
+    for command in (["git", "init", "-q"], ["git", "add", "."]):
+        run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+    for path, text in (untracked or {}).items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text, encoding="utf-8")
+    log.write_text("", encoding="utf-8")
+    return {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+        "STUB_LOG": str(log),
+    }
+
+
+def run_dotnet_step(script: str, scratch: Path, env: dict[str, str]) -> tuple[int, str, list[str]]:
+    """Run a .NET step's `script` in the tree `dotnet_tree` built under `scratch`, with `env` added.
+
+    Returns the exit status, the step's output, and each call the stand-in dotnet logged.
+    """
+    code, stdout, stderr, _ = run_step_script(
+        script, scratch / "work", env, scratch=scratch, base=without_git_location()
+    )
+    return code, stdout + stderr, (scratch / "log").read_text(encoding="utf-8").splitlines()
 
 
 def run_dotnet_leg(
@@ -3025,63 +3061,40 @@ def run_dotnet_leg(
 ) -> tuple[int, str, list[str]]:
     """Run the .NET leg's `script` on `line` over a tracked tree holding `projects`.
 
-    Each project file holds its TargetFramework|TargetFrameworks content, which the stand-in
-    dotnet answers msbuild with. `excluded` is the list the entry job hands the leg. Returns the
-    exit status, the step's output, and each dotnet test call the stand-in logged.
+    `excluded` is the list the entry job hands the leg. Returns what `run_dotnet_step` returns.
     """
-    with tempfile.TemporaryDirectory() as scratch:
-        bin_dir, work, log = Path(scratch) / "bin", Path(scratch) / "work", Path(scratch) / "log"
-        bin_dir.mkdir()
-        stand_in = bin_dir / "dotnet"
-        stand_in.write_text(
-            f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
-            'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
-            encoding="utf-8",
-        )
-        stand_in.chmod(0o755)
-        for path, frameworks in projects.items():
-            (work / path).parent.mkdir(parents=True, exist_ok=True)
-            (work / path).write_text(frameworks, encoding="utf-8")
-        for command in (["git", "init", "-q"], ["git", "add", "."]):
-            run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
-        log.write_text("", encoding="utf-8")
-        result = run(
-            [bash_or_skip(), "-c", script],
-            cwd=work,
-            env={
-                **without_git_location(),
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
-                "STUB_LOG": str(log),
-                "DOTNET_VERSION": line,
-                "DOTNET_TEST_EXCLUDE": json.dumps(excluded),
-            },
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=60,
-            check=False,
-        )
-        ran = log.read_text(encoding="utf-8").splitlines()
-        return result.returncode, result.stdout + result.stderr, ran
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory)
+        env = dotnet_tree(scratch, projects)
+        env |= {"DOTNET_VERSION": line, "DOTNET_TEST_EXCLUDE": json.dumps(excluded)}
+        return run_dotnet_step(script, scratch, env)
 
 
 def run_step_script(
-    script: str, workspace: Path, env: dict[str, str], timeout: int = 60
+    script: str,
+    workspace: Path,
+    env: dict[str, str],
+    timeout: int = 60,
+    *,
+    scratch: Path | None = None,
+    base: Mapping[str, str] | None = None,
 ) -> tuple[int, str, str, str]:
     """Run a step's `script` in `workspace`, with `env` added, for at most `timeout` seconds.
 
-    Returns the exit status, the step's stdout where its workflow commands go, its stderr, and
-    the text it wrote to GITHUB_OUTPUT.
+    The step file and GITHUB_OUTPUT sit in `scratch`, defaulting to `workspace`. The environment
+    starts from `base`, defaulting to the process environment. Returns the exit status, the step's
+    stdout where its workflow commands go, its stderr, and the text it wrote to GITHUB_OUTPUT.
     """
-    output = workspace / "github-output"
+    where = workspace if scratch is None else scratch
+    output = where / "github-output"
     output.write_text("", encoding="utf-8")
     # A file rather than bash -c, since Git Bash collapses the script's doubled backslashes in a -c argument.
-    step = workspace / "step.sh"
+    step = where / "step.sh"
     step.write_text(script, encoding="utf-8", newline="\n")
     result = run(
         [bash_or_skip(), str(step)],
         cwd=workspace,
-        env={**os.environ, "GITHUB_OUTPUT": str(output), **env},
+        env={**(os.environ if base is None else base), "GITHUB_OUTPUT": str(output), **env},
         capture_output=True,
         text=True,
         encoding="utf-8",

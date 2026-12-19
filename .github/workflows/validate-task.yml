@@ -33,7 +33,7 @@ on:
         default: ''
       # Read by the test-matrix job's Validate dotnet-test-exclude input step, which refuses a path naming no tracked test project.
       dotnet-test-exclude:
-        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all.
+        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring netX.Y-windows or another platform form of the line counts as a declarer, and so does one whose evaluation fails on the runner.
         required: false
         type: string
         default: ''
@@ -434,9 +434,11 @@ jobs:
 
       # The dotnet SDK ships dotnet format, so it needs no tool restore.
       # The severity and verbosity flags match the fleet's canonical invocation, per CODESTYLE.md and PhotoCleaner's own gate.
+      # MSBuild reads EnableWindowsTargeting from the environment, so a Windows desktop or Windows SDK project restores on this Linux runner rather than failing NETSDK1100.
       - name: Check C# style step
         if: hashFiles('**/*.csproj') != ''
         env:
+          EnableWindowsTargeting: 'true'
           WORKSPACES: ${{ steps.dotnet.outputs.workspaces }}
         run: |
           set -Eeuo pipefail
@@ -1101,12 +1103,11 @@ jobs:
 
       # A system tool a .NET test shells out to must reach the runner before the tests, which no later hook can do.
       - name: Run caller pre-test hook step
-        if: hashFiles('**/*Tests*.csproj') != '' && hashFiles('.github/actions/pre-test/action.yml') != ''
+        if: hashFiles('.github/actions/pre-test/action.yml') != ''
         uses: ./.github/actions/pre-test
 
       # The lint job fails a caller with no selector, so this step's fallback never decides a passing run.
       - name: Setup .NET SDK step
-        if: hashFiles('**/*Tests*.csproj') != ''
         uses: $/.github/actions/dotnet-sdk
         with:
           versions: ${{ inputs.dotnet-versions }}
@@ -1115,7 +1116,6 @@ jobs:
       # The default <guid>.cobertura.xml written instead is a name codecov-cli's finder does not match.
       # Each report is therefore prefixed rather than renamed, keeping the guid that makes it unique.
       - name: Run unit tests step
-        if: hashFiles('**/*Tests*.csproj') != ''
         env:
           DOTNET_VERSION: ${{ matrix.dotnet-version }}
           DOTNET_TEST_EXCLUDE: ${{ needs.test-matrix.outputs.dotnet-test-exclude }}
@@ -1127,6 +1127,11 @@ jobs:
           # Git quotes a non-ASCII path by default, which neither dotnet nor the excluded list would match.
           projects="$(git -c core.quotePath=false ls-files -- ':(glob)**/*Tests*.csproj')"
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
+          # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
+          # A second argument also matches a platform form such as netX.Y-windows, which the caller's own job runs.
+          declares() {
+            jq -e --arg line "net$DOTNET_VERSION" --arg platform "${2:-}" '[.Properties.TargetFramework, .Properties.TargetFrameworks] | map(select(. != null) | split(";")[] | gsub("\\s"; "") | ascii_downcase) | any(. == $line or ($platform != "" and startswith($line + "-")))' <<< "$1" > /dev/null
+          }
           selected=()
           excluded=0
           listed=0
@@ -1134,26 +1139,27 @@ jobs:
           while IFS= read -r project; do
             [ -n "$project" ] || continue
             total=$((total + 1))
-            properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"
-            # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
-            declares=false
-            if jq -e --arg line "net$DOTNET_VERSION" '[.Properties.TargetFramework, .Properties.TargetFrameworks] | map(select(. != null) | split(";")[] | gsub("\\s"; "") | ascii_downcase) | any(. == $line)' <<< "$properties" > /dev/null; then
-              declares=true
-            fi
             if jq -e --arg project "$project" 'any(.[]; . == $project)' <<< "$DOTNET_TEST_EXCLUDE" > /dev/null; then
               echo "Skipping $project, which the dotnet-test-exclude input excludes."
               listed=$((listed + 1))
-              if [ "$declares" = true ]; then
+              # A project bound to another platform can fail evaluation here, so the leg reads a failure as a possible declarer.
+              if ! properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"; then
+                echo "Could not evaluate $project on this runner, so the leg counts it as declaring net$DOTNET_VERSION."
+                excluded=$((excluded + 1))
+              elif declares "$properties" platform; then
                 excluded=$((excluded + 1))
               fi
-            elif [ "$declares" = true ]; then
+              continue
+            fi
+            properties="$(dotnet msbuild "$project" -nologo -getProperty:TargetFramework -getProperty:TargetFrameworks < /dev/null)"
+            if declares "$properties"; then
               selected+=("$project")
             else
               echo "Skipping $project, which does not declare net$DOTNET_VERSION."
             fi
           done <<< "$projects"
           # The caller's own validator job runs each excluded project, so a leg the list leaves nothing to run is covered there.
-          # A fully excluded tree passes too, since a Windows-only project declares netX.Y-windows rather than the leg's line.
+          # A fully excluded tree passes too, whatever lines its projects declare.
           if [ "${#selected[@]}" -eq 0 ] && { [ "$excluded" -gt 0 ] || { [ "$listed" -gt 0 ] && [ "$listed" -eq "$total" ]; }; }; then
             echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run, so the caller's own validator job runs the excluded ones."
             exit 0
@@ -1182,7 +1188,6 @@ jobs:
 
       # Report-only: fail_ci_if_error is false so a Codecov hiccup or an absent token never fails the gate.
       - name: Upload coverage to Codecov step
-        if: hashFiles('**/*Tests*.csproj') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           directory: ./coverage
