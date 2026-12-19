@@ -54,6 +54,7 @@ GH_AUTH_LISTED=false
 GH_SIGNING_PENDING=false
 GH_AUTH_PENDING=false
 GH_ACCOUNT=""
+PUB_FILE="$KEY.pub"
 GENERAL_USER=""
 GENERAL_PROBED=false
 KEY_REGISTERED=false
@@ -215,15 +216,18 @@ ensure_prerequisites() {
 
 # --- Key ---
 
+# Without the private key a real run generates a new pair over any public key left behind.
+# So a dry run reads that leftover as no key, since its registrations say nothing about the key the run registers.
+public_key_ready() { [[ -f $PUB_FILE ]] && [[ $DRY_RUN == false || $MODE == status || -f $KEY ]]; }
+
 # The key as its type and body, without the trailing comment.
 # That is the form both of GitHub's published lists carry:
 #   - The .keys endpoint publishes two fields per line.
 #   - The signing keys API keeps the comment in a separate title field rather than in the key.
 # A local public key carries three fields, so a comparison that skipped this would never match.
 key_body() {
-    local file="${1:-$KEY.pub}"
-    [[ -f $file ]] || return 1
-    awk '{ print $1" "$2 }' "$file"
+    public_key_ready || return 1
+    awk '{ print $1" "$2 }' "$PUB_FILE"
 }
 
 ensure_key() {
@@ -240,6 +244,9 @@ ensure_key() {
         step "Deriving the missing public key from the private key"
         if [[ $DRY_RUN == true ]]; then
             info "[dry run] ssh-keygen -y -f $KEY > $KEY.pub"
+            # The checks below then read the key a real run registers, from a copy that leaves the host untouched.
+            ssh-keygen -y -f "$KEY" >"$TMP_DIR/id_ed25519.pub"
+            PUB_FILE="$TMP_DIR/id_ed25519.pub"
             return 0
         fi
         ssh-keygen -y -f "$KEY" >"$KEY.pub"
@@ -364,7 +371,7 @@ resolve_github_user() {
 }
 
 # A key not created yet, or a deploy key's greeting naming a repository rather than an account, has no published list to read.
-published_list_applies() { [[ -f $KEY.pub ]] && ! deploy_key_greeting "$GITHUB_USER"; }
+published_list_applies() { public_key_ready && ! deploy_key_greeting "$GITHUB_USER"; }
 
 # GitHub publishes both key lists for an account.
 # So a registration can be checked from the host without a token and without the browser that made it.
@@ -414,8 +421,8 @@ registration_needed() {
     log ""
     # A dry run reports what it would create rather than creating it, so the key this block exists to print may not be there.
     # Reaching for it anyway ends the run on a cat error, at the one line the reader came for.
-    if [[ -f $KEY.pub ]]; then
-        cat "$KEY.pub"
+    if public_key_ready; then
+        cat "$PUB_FILE"
     else
         info "No key at $KEY.pub yet, so there is nothing to paste. A run that is not a dry run creates it."
     fi
@@ -446,6 +453,11 @@ gh_key_registered() {
         GITHUB_USER="$GH_ACCOUNT" github_signing_key_registered && return 0
     fi
     return 1
+}
+
+gh_lists_keys() {
+    local -x GH_HOST=github.com
+    gh ssh-key list >/dev/null
 }
 
 # Where gh's own list showed the signing key this run, or this run's gh add of it succeeded, gh's lists are the check.
@@ -479,7 +491,7 @@ register_through_gh() {
     local -x GH_HOST=github.com
     KEY_REGISTERED=false
     # A dry run before the key exists has nothing to read or register, so it says what a real run would do.
-    if [[ ! -f $KEY.pub ]]; then
+    if ! public_key_ready; then
         if [[ $DRY_RUN == true ]]; then
             info "[dry run] gh ssh-key add $KEY.pub --type $kind"
             mark_registration_pending "$kind"
@@ -558,8 +570,13 @@ register_keys_through_gh() {
     # So the scope remedy is the answer here, rather than the ssh probe's.
     # A dry run before the key exists has no key to list, which is a different case.
     # It goes on to say what a real run would do.
-    if ((auth_rc == 2)) && [[ -f $KEY.pub ]]; then
+    if ((auth_rc == 2)) && public_key_ready; then
         register_through_gh authentication 2
+        return 0
+    fi
+    # A dry run with no key yet still asks whether gh can list keys, since a real run that cannot registers nothing.
+    if [[ $DRY_RUN == true ]] && ! public_key_ready && ! gh_lists_keys; then
+        warn "gh could not list its keys, so a real run registers nothing through gh. A login missing the admin:public_key or admin:ssh_signing_key scope is one cause, and $GH_SCOPE_COMMAND adds them."
         return 0
     fi
     if ((auth_rc != 0 || signing_rc != 0)) && ! gh_registration_allowed "$account"; then
@@ -670,7 +687,7 @@ configure_signing() {
 
     # The allowed signers file is what verifies a signature locally, and it is appended to rather than rewritten, since it can carry other identities.
     local entry
-    entry="$EMAIL namespaces=\"git\" $(cat "$KEY.pub" 2>/dev/null || true)"
+    entry="$EMAIL namespaces=\"git\" $(public_key_ready && cat "$PUB_FILE" 2>/dev/null || true)"
     if ! grep -qxF "$entry" "$ALLOWED_SIGNERS" 2>/dev/null; then
         run mkdir -p "$(dirname "$ALLOWED_SIGNERS")"
         if [[ $DRY_RUN == true ]]; then
@@ -889,11 +906,15 @@ status() {
 
 # Returns 1 where nothing reaches GitHub, since without that the signing check has no account to read.
 # Returns 2 where ssh reached nothing but gh lists the key, since a paste would only send the reader to register it again.
+# A dry run returns 0 where a real run registers the key through gh, since that run then reaches GitHub as gh's account.
 report_authentication() {
     resolve_github_user
+    # GitHub refuses the authentication add of a key that already authenticates, and the signing add follows only one that took.
     [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
     if [[ $GH_AUTH_PENDING == true ]]; then
-        info "[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting."
+        # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
+        GITHUB_USER="$GH_ACCOUNT"
+        info "[dry run] Where gh does not list the managed key yet, a real run registers it as an authentication key through gh, so nothing needs pasting."
         return 0
     fi
     if [[ -z $GITHUB_USER && $GH_AUTH_LISTED == true ]]; then
@@ -931,7 +952,7 @@ report_authentication() {
 report_signing() {
     local signing_rc=0
     if [[ $GH_SIGNING_PENDING == true ]]; then
-        info "[dry run] The signing key is not registered yet, and a real run registers it through gh where the login holds the admin:ssh_signing_key scope."
+        info "[dry run] Where gh does not list the signing key yet, a real run registers it through gh where the login holds the admin:ssh_signing_key scope."
         return 0
     fi
     signing_registration_state || signing_rc=$?

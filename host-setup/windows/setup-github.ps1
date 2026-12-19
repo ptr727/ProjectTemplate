@@ -198,8 +198,14 @@ function Test-Prerequisite {
 
 # --- Key ---
 
+# Without the private key a real run generates a new pair over any public key left behind.
+# So a dry run reads that leftover as no key, since its registrations say nothing about the key the run registers.
+function Test-PublicKeyReady {
+    return (Test-Path "$($script:KEY).pub") -and (-not $script:DRY_RUN -or $script:MODE -eq 'status' -or (Test-Path $script:KEY))
+}
+
 function Get-KeyBody {
-    if (-not (Test-Path "$script:KEY.pub")) { return $null }
+    if (-not (Test-PublicKeyReady)) { return $null }
     $text = (Get-Content "$script:KEY.pub" -Raw).Trim()
     if (-not $text) { return $null }
     return $text
@@ -492,6 +498,9 @@ function Set-Signing {
             }
             $changed++
         }
+    } elseif ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
+        info "[dry run] append this host's key to $($script:ALLOWED_SIGNERS)"
+        $changed++
     }
 
     if ($changed -eq 0) { info 'Already configured' } else { info "$changed setting(s) written" }
@@ -676,8 +685,9 @@ function Set-RegistrationPending {
 # The checks that follow report any key still unregistered and print the paste.
 function Register-KeyThroughGh {
     param([ValidateSet('authentication', 'signing')][string]$Kind, [ValidateSet('registered', 'missing', 'unknown')][string]$State)
-    if (-not (Test-Path "$($script:KEY).pub")) {
-        if ($script:DRY_RUN) {
+    if (-not (Test-PublicKeyReady)) {
+        # A real run creates a missing key pair, but never derives a missing public key, so a private key alone is not pending.
+        if ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
             info "[dry run] gh ssh-key add $($script:KEY).pub --type $Kind"
             Set-RegistrationPending -Kind $Kind
         }
@@ -750,9 +760,17 @@ function Register-KeysThroughGh {
     # So the scope remedy is the answer here, rather than the ssh probe's.
     # A dry run before the key exists has no key to list, which is a different case.
     # It goes on to say what a real run would do.
-    if ($authState -eq 'unknown' -and (Test-Path "$($script:KEY).pub")) {
+    if ($authState -eq 'unknown' -and (Test-PublicKeyReady)) {
         $null = Register-KeyThroughGh -Kind 'authentication' -State 'unknown'
         return
+    }
+    # A dry run with no key yet still asks whether gh can list keys, since a real run that cannot registers nothing.
+    if ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
+        $null = Invoke-GhOnGitHubCom { & gh ssh-key list | Out-String }
+        if ($LASTEXITCODE -ne 0) {
+            warn "gh could not list its keys, so a real run registers nothing through gh. A login missing the admin:public_key or admin:ssh_signing_key scope is one cause, and $($script:GH_SCOPE_COMMAND) adds them."
+            return
+        }
     }
     if (($authState -ne 'registered' -or $signingState -ne 'registered') -and -not (Test-GhRegistrationAllowed -Account $account)) {
         return
@@ -765,14 +783,18 @@ function Register-KeysThroughGh {
 }
 
 # Returns whether anything reaches GitHub, since without that the signing check has no account to read.
+# A dry run returns true where a real run registers the key through gh, since that run then reaches GitHub as gh's account.
 function Test-Authentication {
     Resolve-GitHubUser
+    # GitHub refuses the authentication add of a key that already authenticates, and the signing add follows only one that took.
     if ($script:MANAGED_KEY_AUTHENTICATES -and $script:GH_AUTH_PENDING) {
         $script:GH_AUTH_PENDING = $false
         $script:GH_SIGNING_PENDING = $false
     }
     if ($script:GH_AUTH_PENDING) {
-        info '[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting.'
+        # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
+        $script:GITHUB_USER = $script:GH_ACCOUNT
+        info '[dry run] Where gh does not list the managed key yet, a real run registers it as an authentication key through gh, so nothing needs pasting.'
         return $true
     }
     # Where ssh reached nothing but gh lists the key, a paste would only send the reader to register it again.
@@ -812,7 +834,7 @@ function Test-Authentication {
 
 function Show-SigningRegistration {
     if ($script:GH_SIGNING_PENDING) {
-        info '[dry run] The signing key is not registered yet, and a real run registers it through gh where the login holds the admin:ssh_signing_key scope.'
+        info '[dry run] Where gh does not list the signing key yet, a real run registers it through gh where the login holds the admin:ssh_signing_key scope.'
         return
     }
     switch (Get-SigningRegistrationState) {
@@ -914,6 +936,10 @@ function Invoke-Configure {
 
     step 'Signing a commit to check the configuration'
     if ($script:DRY_RUN) {
+        # A real run never derives a missing public key, so its signing check fails where only the private key exists.
+        if ((Test-Path $script:KEY) -and -not (Test-Path "$($script:KEY).pub")) {
+            die "[dry run] A real run stops here, since a commit cannot sign: $($script:KEY).pub does not exist, and this script does not derive it from the private key."
+        }
         info '[dry run] sign and verify a commit in a throwaway repository'
     } elseif (Test-Signing) {
         info 'A commit signs and verifies'
