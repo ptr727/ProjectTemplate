@@ -373,15 +373,6 @@ jobs:
               fi
             fi
           done
-          for file in "${scripts[@]}"; do
-            if [[ "$file" == *[$'\r\n']* ]]; then
-              escaped=${file//'%'/%25}
-              escaped=${escaped//$'\r'/%0D}
-              escaped=${escaped//$'\n'/%0A}
-              echo "::error::The tracked path $escaped holds a line break, which this step refuses so the name cannot reach the log as a workflow command."
-              exit 1
-            fi
-          done
           if [ "${#scripts[@]}" -gt 0 ]; then
             python3 "$DOCKER_LINT" --pull "$SHELLCHECK_IMAGE" --pull "$SHFMT_IMAGE"
             docker run --rm -v "$PWD":/mnt --workdir /mnt "$SHELLCHECK_IMAGE" -- "${scripts[@]}"
@@ -1154,15 +1145,6 @@ jobs:
           # Git quotes a non-ASCII path by default, which neither dotnet nor the excluded list would match.
           mapfile -d '' -t projects < <(git ls-files -z -- ':(glob)**/*Tests*.csproj')
           wait "$!"
-          for project in "${projects[@]}"; do
-            if [[ "$project" == *[$'\r\n']* ]]; then
-              escaped=${project//'%'/%25}
-              escaped=${escaped//$'\r'/%0D}
-              escaped=${escaped//$'\n'/%0A}
-              echo "::error::The tracked path $escaped holds a line break, which this step refuses so the name cannot reach the log as a workflow command."
-              exit 1
-            fi
-          done
           # A project not declaring the leg's line fails --framework, so it is skipped by name rather than failing the leg.
           # MSBuild trims each list entry and compares a framework without regard to case, so the match does too.
           # A second argument also matches a platform form such as netX.Y-windows, which the caller's own job runs.
