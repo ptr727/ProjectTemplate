@@ -1129,9 +1129,10 @@ def check_workflow_inputs(root: Path, files: list[str]) -> list[str]:
     workflow's own commit, so no pin bump moves it, but an edit to either side does. actionlint does
     not read that form yet, so its callee is read from the scanned tree and compared the same way.
     Only a caller directly under `.github/workflows/` is read so, since that is where GitHub runs one
-    and so where `$/` names this repository. A `$/` call anywhere else is counted. A `$/` path
-    naming anything but a `.yml` or `.yaml` file directly under `.github/workflows/` is a finding,
-    since GitHub reads a callee from nowhere else.
+    and so where `$/` names this repository. A `$/` call in any other file the scan reads as a
+    workflow is counted. GitHub reads a callee only from a `.yml` or `.yaml` file directly under
+    `.github/workflows/`, so a `$/.github/workflows/` path naming any other file is a finding. A
+    `$/` path outside that directory is left to actionlint, whose ignore matches only that prefix.
     Remote reading is scoped to the scanned repository's owner, as sha-pin's resolution is and for
     the same reason. A callee GitHub did not answer for is counted rather than failed. A floating
     ref is sha-pin's finding, so it is counted and not read here. A file naming no such call is
