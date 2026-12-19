@@ -35,7 +35,7 @@ import backlog_metrics as bm
 import gh_graphql
 import pr_review_copilot
 import pr_review_rounds
-from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
+from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group, wait_until_started
 
 
 def issue(*labels: str) -> dict[str, object]:
@@ -2196,7 +2196,7 @@ class MainTests(unittest.TestCase):
         )
 
 
-HELD_GH = '#!/bin/sh\n: > "$GH_READY"\nexec sleep 60\n'
+HELD_GH = f'#!/bin/sh\n: > "$GH_READY"\nexec sleep {5 * WAIT_SECONDS}\n'
 
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
@@ -2206,6 +2206,7 @@ class InterruptTests(unittest.TestCase):
     The script runs under this interpreter directly, since `uv run` would exit with a status
     rather than die by the signal. The `gh` it starts is `HELD_GH`, a stub ahead of the real one on
     PATH. The stub marks itself started and then holds the run open, so the signal lands mid-call.
+    It sleeps well past the wait that checks the group, so a stub the script failed to stop fails it.
     The script leads a process group of its own, so the pre-commit hook test's harness can read
     whether its `gh` outlived it.
     """
@@ -2252,11 +2253,13 @@ class InterruptTests(unittest.TestCase):
             for each in sigs:
                 script.send_signal(each)
             _, stderr = script.communicate(timeout=60)
+            assert_group_ended(script.pid)
         finally:
             if reader != -1:
                 os.close(reader)
             end_group(script)
-        assert_group_ended(script.pid)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(script.pid, signal.SIGKILL)
         return script, stderr or ""
 
     @unittest.skipIf(

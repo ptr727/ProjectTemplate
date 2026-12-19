@@ -83,11 +83,13 @@ def signal_mid_run(
             reader = -1
         script.send_signal(sig)
         _, stderr = script.communicate(timeout=60)
+        assert_group_ended(script.pid)
     finally:
         if reader != -1:
             os.close(reader)
         end_group(script)
-    assert_group_ended(script.pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(script.pid, signal.SIGKILL)
     return script, stderr or ""
 
 
@@ -105,10 +107,12 @@ def entry_as_run(module: ModuleType) -> ModuleType:
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
 class SignalMidRunTests(unittest.TestCase):
-    """A signal mid-run stops the tool, removes the temporary tree, and ends the script by it.
+    """A signal mid-run stops the tool and ends the script by it, and a self-test removes its tree.
 
     Each script leads a process group of its own, so the harness can read whether the stub
-    outlived it. Its temporary root is a directory of this test's own, so a tree it left is seen.
+    outlived it. Only the two self-tests make a temporary tree, under a root of this test's own, so
+    only they are read for one left behind. The two actions make none, so they are read for the
+    exit status and the group alone.
     """
 
     def interrupted(
@@ -164,7 +168,8 @@ class SignalMidRunTests(unittest.TestCase):
                     with self.subTest(site=relative, signal=sig.name, dead_stderr=dead_stderr):
                         script, stderr, temp_root = self.interrupted(relative, sig, dead_stderr)
                         self.assertEqual(-sig, script.returncode, stderr)
-                        self.assertEqual([], sorted(p.name for p in temp_root.iterdir()))
+                        if relative in (NUGET_SELFTEST, PYPI_SELFTEST):
+                            self.assertEqual([], sorted(p.name for p in temp_root.iterdir()))
                         if not dead_stderr:
                             name = Path(relative).name
                             self.assertEqual(f"{name}: interrupted by {sig.name}.\n", stderr)
