@@ -3368,7 +3368,9 @@ class ReadmeCase(unittest.TestCase):
     def test_link_cases(self) -> None:
         for label, text, want_letter, want_drift in LINK_CASES:
             with self.subTest(label):
-                got = audit_markdown.readme_link_findings(link_run(text, self.rm, "o/r"))
+                got = audit_markdown.readme_link_findings(
+                    link_run(text, self.rm, "o/r"), audit._readme
+                )
                 gl = sum(1 for k, _ in got if k == "LETTER")
                 gd = sum(1 for k, _ in got if k == "DRIFT")
                 self.assertEqual(
@@ -6537,8 +6539,13 @@ class RegistryCase(unittest.TestCase):
         for check in audit.registered_checks():
             with self.subTest(check["id"]):
                 params = inspect.signature(audit.check_function(check)).parameters.values()
-                arity = sum(p.default is p.empty for p in params)
-                self.assertEqual(arity, 1 if check["scope"] == "repo" else 2)
+                required = [p for p in params if p.default is p.empty]
+                self.assertEqual(len(required), 1 if check["scope"] == "repo" else 2)
+                positional = (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+                self.assertTrue(all(p.kind in positional for p in required), required)
 
     def test_a_check_resolves_its_module_function_and_helpers(self) -> None:
         import audit_environments

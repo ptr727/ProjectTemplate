@@ -19,6 +19,7 @@ import argparse
 import ast
 import collections
 import fnmatch
+import functools
 import importlib
 import json
 import pathlib
@@ -279,20 +280,31 @@ CHECK_KEYS |= {"module", "function", "helpers"}
 CHECK_ARITY = {"repo": 1, "baseline": 2, "file": 2}
 
 
+@functools.cache
+def _parsed_functions(path, mtime_ns, size):
+    """`{name: [(parameter, kind)]}` for each top-level function in the file at `path`, kind being posonly, positional, or kwonly.
+
+    The file's modification time and size are part of the key, so a file rewritten in place is parsed again.
+    """
+    out = {}
+    for node in ast.parse(pathlib.Path(path).read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef):
+            out[node.name] = [(a.arg, "posonly") for a in node.args.posonlyargs]
+            out[node.name] += [(a.arg, "positional") for a in node.args.args]
+            out[node.name] += [(a.arg, "kwonly") for a in node.args.kwonlyargs]
+    return out
+
+
 def spec_functions(module):
-    """`{name: parameter names}` for each top-level function spec/<module>.py defines, read without importing it.
+    """Each top-level function spec/<module>.py defines with its parameters, read without importing it.
 
     None where no such file exists, so a registry naming a module that is absent is reported, not raised.
     """
     path = ROOT / "spec" / f"{module}.py"
     if not path.is_file():
         return None
-    out = {}
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.FunctionDef):
-            params = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
-            out[node.name] = [a.arg for a in params]
-    return out
+    stat = path.stat()
+    return _parsed_functions(str(path), stat.st_mtime_ns, stat.st_size)
 
 
 def check_callable_errors(check, where, functions=spec_functions):
@@ -322,17 +334,23 @@ def check_callable_errors(check, where, functions=spec_functions):
         return [f"{where} helpers must be a list of spec/audit.py function names"]
     if helpers and "module" not in check:
         return [f"{where} helpers applies only to a check naming a module"]
+    kinds = dict(defined[name])
     for helper in helpers:
         if helper not in (functions("audit") or {}):
             return [f"{where} helper '{helper}' is no function spec/audit.py defines"]
-        if helper not in defined[name]:
+        if helper not in kinds:
             return [f"{where} helper '{helper}' is no parameter of {name}"]
+        if kinds[helper] == "posonly":
+            return [
+                f"{where} helper '{helper}' is positional-only in {name}, so no keyword reaches it"
+            ]
     arity = CHECK_ARITY.get(check.get("scope"))
-    rest = [a for a in defined[name] if a not in helpers]
-    if arity is not None and len(rest) != arity:
-        scope = check["scope"]
+    positional = [a for a, kind in defined[name] if kind != "kwonly"]
+    rest = [a for a in kinds if a not in helpers]
+    if arity is not None and (len(rest) != arity or positional[:arity] != rest):
+        scope, called = check["scope"], "the run" if arity == 1 else "the run, then the path"
         return [
-            f"{where} {name} takes {len(rest)} argument(s) besides its helpers, where a {scope} check is called with {arity}"
+            f"{where} {name} must take {called} as its first positional parameter(s) and nothing else besides its helpers, since a {scope} check is called that way"
         ]
     return []
 

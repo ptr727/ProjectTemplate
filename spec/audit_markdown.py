@@ -611,11 +611,12 @@ def canonical_name_findings(defs, model, slug, rendered=(), prefixes=()):
     return findings
 
 
-def readme_link_findings(run):
+def readme_link_findings(run, _readme):
     """Reference-definition naming and grouping, per the linkGroups, linkNaming and canonicalLinks model."""
-    text, model, slug, findings = run.docs.get("README.md"), run.spec.get("readme"), run.slug, []
-    if text is None or model is None:
+    text, findings = _readme(run), []
+    if text is None:
         return []
+    model, slug = run.spec["readme"], run.slug
     suffixes = {n["kind"]: n["suffix"] for n in model["linkNaming"]}
     prefixes = distribution_prefixes(model, slug)
     groups = model["linkGroups"]

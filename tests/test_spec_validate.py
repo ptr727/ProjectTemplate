@@ -112,7 +112,7 @@ class CheckRegistryCase(unittest.TestCase):
             (
                 "a function of another scope's arity",
                 [self.check(scope="baseline", function="check_branch_facts")],
-                "where a baseline check is called with 2",
+                "must take the run, then the path",
             ),
             ("a list id", [self.check(id=["a.b"])], "dotted lowercase"),
             (
@@ -136,6 +136,52 @@ class CheckRegistryCase(unittest.TestCase):
                 errors = self.errors(checks)
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(needle, errors[0])
+
+    def test_a_check_takes_the_run_and_the_path_by_position_and_each_helper_by_keyword(
+        self,
+    ) -> None:
+        run, path, gh = ("run", "positional"), ("path", "positional"), ("gh", "positional")
+        defined = {
+            "fits": [run, path, ("gh", "kwonly")],
+            "fits_with_a_trailing_helper": [run, path, gh],
+            "helper_before_path": [run, gh, path],
+            "keyword_only_path": [run, gh, ("path", "kwonly")],
+            "positional_only_helper": [("gh", "posonly"), run, path],
+        }
+        cases = [
+            ("fits", None),
+            ("fits_with_a_trailing_helper", None),
+            ("helper_before_path", "must take the run, then the path"),
+            ("keyword_only_path", "must take the run, then the path"),
+            ("positional_only_helper", "positional-only"),
+        ]
+
+        def functions(module: str) -> dict[str, list[tuple[str, str]]]:
+            return {"gh": []} if module == "audit" else defined
+
+        for name, needle in cases:
+            with self.subTest(name):
+                check = self.check(scope="file", module="audit_x", function=name, helpers=["gh"])
+                errors = validate.check_callable_errors(check, "c", functions)
+                if needle is None:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(needle, errors[0])
+
+    def test_a_rewritten_module_is_parsed_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            module = Path(tmp) / "spec" / "audit_x.py"
+            module.parent.mkdir()
+            module.write_text("def check(run):\n    return []\n", encoding="utf-8")
+            with unittest.mock.patch.object(validate, "ROOT", Path(tmp)):
+                self.assertEqual(
+                    validate.spec_functions("audit_x"), {"check": [("run", "positional")]}
+                )
+                module.write_text("def check(run, path):\n    return []\n", encoding="utf-8")
+                os.utime(module, ns=(0, module.stat().st_mtime_ns + 1_000_000))
+                got = validate.spec_functions("audit_x")
+        self.assertEqual(got, {"check": [("run", "positional"), ("path", "positional")]})
 
     def test_a_driftnote_id_resolves_against_the_registry_or_the_catalog(self) -> None:
         notes = ("Vendored (a.b).", "Typed (python.typed).", "Unknown (no.such-check).")
