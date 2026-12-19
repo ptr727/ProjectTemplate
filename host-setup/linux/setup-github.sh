@@ -54,6 +54,7 @@ GH_AUTH_LISTED=false
 GH_SIGNING_PENDING=false
 GH_AUTH_PENDING=false
 GH_ACCOUNT=""
+PUB_FILE="$KEY.pub"
 GENERAL_USER=""
 GENERAL_PROBED=false
 KEY_REGISTERED=false
@@ -217,7 +218,7 @@ ensure_prerequisites() {
 
 # Without the private key a real run generates a new pair over any public key left behind.
 # So a dry run reads that leftover as no key, since its registrations say nothing about the key the run registers.
-public_key_ready() { [[ -f $KEY.pub ]] && [[ $DRY_RUN == false || -f $KEY ]]; }
+public_key_ready() { [[ -f $PUB_FILE ]] && [[ $DRY_RUN == false || $MODE == status || -f $KEY ]]; }
 
 # The key as its type and body, without the trailing comment.
 # That is the form both of GitHub's published lists carry:
@@ -226,7 +227,7 @@ public_key_ready() { [[ -f $KEY.pub ]] && [[ $DRY_RUN == false || -f $KEY ]]; }
 # A local public key carries three fields, so a comparison that skipped this would never match.
 key_body() {
     public_key_ready || return 1
-    awk '{ print $1" "$2 }' "$KEY.pub"
+    awk '{ print $1" "$2 }' "$PUB_FILE"
 }
 
 ensure_key() {
@@ -243,6 +244,9 @@ ensure_key() {
         step "Deriving the missing public key from the private key"
         if [[ $DRY_RUN == true ]]; then
             info "[dry run] ssh-keygen -y -f $KEY > $KEY.pub"
+            # The checks below then read the key a real run registers, from a copy that leaves the host untouched.
+            ssh-keygen -y -f "$KEY" >"$TMP_DIR/id_ed25519.pub"
+            PUB_FILE="$TMP_DIR/id_ed25519.pub"
             return 0
         fi
         ssh-keygen -y -f "$KEY" >"$KEY.pub"
@@ -418,7 +422,7 @@ registration_needed() {
     # A dry run reports what it would create rather than creating it, so the key this block exists to print may not be there.
     # Reaching for it anyway ends the run on a cat error, at the one line the reader came for.
     if public_key_ready; then
-        cat "$KEY.pub"
+        cat "$PUB_FILE"
     else
         info "No key at $KEY.pub yet, so there is nothing to paste. A run that is not a dry run creates it."
     fi
@@ -449,6 +453,11 @@ gh_key_registered() {
         GITHUB_USER="$GH_ACCOUNT" github_signing_key_registered && return 0
     fi
     return 1
+}
+
+gh_lists_keys() {
+    local -x GH_HOST=github.com
+    gh ssh-key list >/dev/null
 }
 
 # Where gh's own list showed the signing key this run, or this run's gh add of it succeeded, gh's lists are the check.
@@ -565,6 +574,11 @@ register_keys_through_gh() {
         register_through_gh authentication 2
         return 0
     fi
+    # A dry run with no key yet still asks whether gh can list keys, since a real run that cannot registers nothing.
+    if [[ $DRY_RUN == true ]] && ! public_key_ready && ! gh_lists_keys; then
+        warn "gh could not list its keys, so a real run registers nothing through gh. A login missing the admin:public_key or admin:ssh_signing_key scope is one cause, and $GH_SCOPE_COMMAND adds them."
+        return 0
+    fi
     if ((auth_rc != 0 || signing_rc != 0)) && ! gh_registration_allowed "$account"; then
         return 0
     fi
@@ -673,7 +687,7 @@ configure_signing() {
 
     # The allowed signers file is what verifies a signature locally, and it is appended to rather than rewritten, since it can carry other identities.
     local entry
-    entry="$EMAIL namespaces=\"git\" $(public_key_ready && cat "$KEY.pub" 2>/dev/null || true)"
+    entry="$EMAIL namespaces=\"git\" $(public_key_ready && cat "$PUB_FILE" 2>/dev/null || true)"
     if ! grep -qxF "$entry" "$ALLOWED_SIGNERS" 2>/dev/null; then
         run mkdir -p "$(dirname "$ALLOWED_SIGNERS")"
         if [[ $DRY_RUN == true ]]; then

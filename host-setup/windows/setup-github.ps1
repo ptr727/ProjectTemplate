@@ -201,7 +201,7 @@ function Test-Prerequisite {
 # Without the private key a real run generates a new pair over any public key left behind.
 # So a dry run reads that leftover as no key, since its registrations say nothing about the key the run registers.
 function Test-PublicKeyReady {
-    return (Test-Path "$($script:KEY).pub") -and (-not $script:DRY_RUN -or (Test-Path $script:KEY))
+    return (Test-Path "$($script:KEY).pub") -and (-not $script:DRY_RUN -or $script:MODE -eq 'status' -or (Test-Path $script:KEY))
 }
 
 function Get-KeyBody {
@@ -504,6 +504,9 @@ function Set-Signing {
             }
             $changed++
         }
+    } elseif ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
+        info "[dry run] append this host's key to $($script:ALLOWED_SIGNERS)"
+        $changed++
     }
 
     if ($changed -eq 0) { info 'Already configured' } else { info "$changed setting(s) written" }
@@ -766,6 +769,14 @@ function Register-KeysThroughGh {
     if ($authState -eq 'unknown' -and (Test-PublicKeyReady)) {
         $null = Register-KeyThroughGh -Kind 'authentication' -State 'unknown'
         return
+    }
+    # A dry run with no key yet still asks whether gh can list keys, since a real run that cannot registers nothing.
+    if ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
+        $null = Invoke-GhOnGitHubCom { & gh ssh-key list | Out-String }
+        if ($LASTEXITCODE -ne 0) {
+            warn "gh could not list its keys, so a real run registers nothing through gh. A login missing the admin:public_key or admin:ssh_signing_key scope is one cause, and $($script:GH_SCOPE_COMMAND) adds them."
+            return
+        }
     }
     if (($authState -ne 'registered' -or $signingState -ne 'registered') -and -not (Test-GhRegistrationAllowed -Account $account)) {
         return
