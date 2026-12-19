@@ -189,7 +189,7 @@ PowerShell is the native shell on Windows, so a Windows bootstrap and a Windows 
 
 PowerShell's in-code suppression, the narrowest scope "Analyzer Diagnostics and Suppressions" above prefers, is `[Diagnostics.CodeAnalysis.SuppressMessageAttribute('<RuleName>', '', Justification = '<reason>')]` on the `param()` block of the function holding the finding. A finding outside any function takes the script's own `param()` block.
 
-The check is clean when `Invoke-ScriptAnalyzer -Path "<file>" -Settings ./PSScriptAnalyzerSettings.psd1` reports no finding for any tracked `.ps1` file, as CI requires. Run the check per `GOVERNANCE.md` "Running the Linters Locally (Known-Working Invocations)", not by probing `command -v pwsh`. That section is hub-only, read in a hub checkout rather than carried into every fleet repo. Windows batch (`.cmd` and `.bat`) appears only as a shim that puts a command on `PATH`, by decision, so it has no section here.
+The check is clean when `Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape("<file>")) -Settings ./PSScriptAnalyzerSettings.psd1` reads every tracked `.ps1` file and reports no finding, as CI requires. Run the check per `GOVERNANCE.md` "Running the Linters Locally (Known-Working Invocations)", not by probing `command -v pwsh`. That section is hub-only, read in a hub checkout rather than carried into every fleet repo. Windows batch (`.cmd` and `.bat`) appears only as a shim that puts a command on `PATH`, by decision, so it has no section here.
 
 <!-- Repo -->
 
