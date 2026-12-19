@@ -2586,12 +2586,14 @@ gh() {
         Git quotes a name holding a non-ASCII byte, a double quote, a backslash, or a tab on a line read.
         Each step runs against a stand-in docker that logs its arguments, so a quoted spelling fails here.
         Where pwsh is present, the PowerShell step's own decoding line reads back the list it passed.
+        Its analyzer line then runs against a stand-in resolving each path as PowerShell does, wildcards included.
+        That leaves out a name holding a backslash, which PowerShell reads as a separator on Linux.
         A list git or jq fails to produce fails the step before any linter starts.
         """
         lint = job_texts(
             (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
         )["lint"]
-        stems = ("\u00dcnicode", "Tab\there", 'Quote"d', "Back\\slash", "-dash", "sp ace")
+        stems = ("\u00dcnicode", "Tab\there", 'Quote"d', "Back\\slash", "-dash", "sp ace", "B[1]r")
         shell = sorted((f"{stem}.sh" for stem in stems), key=str.encode)
         powershell = sorted((f"{stem}.ps1" for stem in stems), key=str.encode)
         bare = "T\u00f6\tol"
@@ -2672,6 +2674,34 @@ gh() {
                 )
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(powershell, result.stdout.split("\0")[:-1])
+                analyzer_line = next(
+                    line.strip()
+                    for line in analyzer.splitlines()
+                    if "Invoke-ScriptAnalyzer -Path" in line
+                )
+                stand_in = (
+                    "function Invoke-ScriptAnalyzer { param([string]$Path, [string]$Settings) "
+                    "Get-Item -Path $Path | ForEach-Object Name }"
+                )
+                resolvable = [name for name in powershell if "\\" not in name]
+                written = "foreach ($name in $found) { [Console]::Out.Write($name + [char]0) }"
+                result = run(
+                    [
+                        pwsh,
+                        "-NoProfile",
+                        "-Command",
+                        f"{stand_in}; {decode}; $found = @(); {analyzer_line}; {written}",
+                    ],
+                    cwd=work,
+                    env={**os.environ, "PS_SCRIPTS": json.dumps(resolvable)},
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=120,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(resolvable, result.stdout.split("\0")[:-1])
 
             steps = ("Check shell scripts step", "Check PowerShell scripts step")
             failing = scratch / "failing"

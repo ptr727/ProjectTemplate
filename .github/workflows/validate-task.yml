@@ -402,7 +402,7 @@ jobs:
                 Import-Module PSScriptAnalyzer
                 $files = @($env:PS_SCRIPTS | ConvertFrom-Json)
                 $found = @()
-                foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path $file -Settings ./PSScriptAnalyzerSettings.psd1 }
+                foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape($file)) -Settings ./PSScriptAnalyzerSettings.psd1 }
                 Write-Host "Checked $($files.Count) file(s)"
                 if ($found) { $found | Format-Table RuleName,Severity,ScriptName,Line,Message -AutoSize | Out-String -Width 200 | Write-Host; exit 1 }
                 Write-Host "no findings"
