@@ -424,7 +424,7 @@ registration_needed() {
     if public_key_ready; then
         cat "$PUB_FILE"
     else
-        info "No key at $KEY.pub yet, so there is nothing to paste. A run that is not a dry run creates it."
+        info "There is no key to paste yet. A run that is not a dry run generates a new pair at $KEY, replacing any public key left there, and prints that public key here."
     fi
     log ""
 }
@@ -913,6 +913,11 @@ report_authentication() {
     [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
     if [[ $GH_AUTH_PENDING == true ]]; then
         # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
+        # A host identity answering as anyone else, such as a deploy key's owner/repo, still answers so after the add.
+        # So the real run warns of it, and the dry run does too.
+        if [[ -n $GENERAL_USER && $GENERAL_USER != "$GH_ACCOUNT" ]]; then
+            warn "This host authenticates as $GENERAL_USER with another key, while the managed key belongs to $GH_ACCOUNT"
+        fi
         GITHUB_USER="$GH_ACCOUNT"
         info "[dry run] Where gh does not list the managed key yet, a real run registers it as an authentication key through gh, so nothing needs pasting."
         return 0
