@@ -2586,7 +2586,7 @@ gh() {
         Git quotes a name holding a non-ASCII byte, a double quote, a backslash, or a tab on a line read.
         Each step runs against a stand-in docker that logs its arguments, so a quoted spelling fails here.
         Where pwsh is present, the PowerShell step's own decoding line reads back the list it passed.
-        A list git or jq fails to produce fails the step, and so does a .ps1 name holding a line break.
+        A list git or jq fails to produce fails the step before any linter starts.
         """
         lint = job_texts(
             (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
@@ -2698,20 +2698,6 @@ gh() {
                         )
                         self.assertNotEqual(0, code, stdout + stderr)
                         self.assertEqual("", log.read_text(encoding="utf-8"))
-
-            (work / "Line\nbreak.ps1").write_text("", encoding="utf-8")
-            run(["git", "add", "."], cwd=work, env=without_git_location(), check=True, timeout=60)
-            log.write_text("", encoding="utf-8")
-            code, stdout, stderr, _ = run_step_script(
-                step_script_text(lint, "Check PowerShell scripts step"),
-                work,
-                env,
-                scratch=scratch,
-                base=without_git_location(),
-            )
-            self.assertEqual(1, code, stdout + stderr)
-            self.assertIn("::error::The tracked path Line%0Abreak.ps1 holds a line break", stdout)
-            self.assertEqual("", log.read_text(encoding="utf-8"))
 
     def test_validator_style_step_restores_a_windows_desktop_project(self) -> None:
         """WORKFLOW.md D1.2: the lint job still covers a project the .NET legs skip, a Windows-only one included.

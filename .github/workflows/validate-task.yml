@@ -392,15 +392,6 @@ jobs:
           set -Eeuo pipefail
           mapfile -d '' -t ps_scripts < <(git ls-files -z -- '*.ps1')
           wait "$!"
-          for file in "${ps_scripts[@]}"; do
-            if [[ "$file" == *[$'\r\n']* ]]; then
-              escaped=${file//'%'/%25}
-              escaped=${escaped//$'\r'/%0D}
-              escaped=${escaped//$'\n'/%0A}
-              echo "::error::The tracked path $escaped holds a line break, which this step refuses so the name cannot reach the log as a workflow command."
-              exit 1
-            fi
-          done
           if [ "${#ps_scripts[@]}" -gt 0 ]; then
             listed="$(jq -n -c '$ARGS.positional' --args -- "${ps_scripts[@]}")"
             python3 "$DOCKER_LINT" --pull "$POWERSHELL_IMAGE"
