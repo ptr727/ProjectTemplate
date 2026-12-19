@@ -50,7 +50,7 @@ Install with `uv tool install pre-commit` once per host. Enable it once per clon
 `pre-commit` itself is never added as a project dependency.
 The lint-only profile has no
 project environment to add it to, and `uv tool install` gives a persistent command independent
-of any project. The hooks use `uvx` to run tools independently of the project.
+of any project. The tool hooks run via `uvx` by default, independently of the project. The doc-gate hooks run the hub tooling through `uv run --no-project`.
 If `pre-commit install` reports the command not found right after installing it, `uv tool
 install`'s own bin directory is not yet on `PATH`.
 Run `uv tool update-shell` and restart or
