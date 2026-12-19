@@ -429,7 +429,8 @@ bullet calls identifying data.
    content, that is the repository authoring the content rather than the one carrying it. A
    record filed where nobody may make the fix is a deferral nobody can close. Where a final report
    or a handoff names a finding this outcome records in an issue or a ledger line, it cites that
-   record. Naming one without that citation is a defect in the report. The ledger exists because filing
+   record. The issue the cross-repository bullet above files, and the local blocker record it
+   requires, are such records. Naming one without that citation is a defect in the report. The ledger exists because filing
    every finding as an issue of its own is the expensive path. From 2026-10-16 to 2026-10-23, 108
    of 329 non-handoff issues filed across four fleet repositories carried `pre-existing`. Each
    one costs a lane, a pull request, and a review once worked. A fix inside a pull request
