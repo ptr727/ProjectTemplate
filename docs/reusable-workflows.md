@@ -31,7 +31,7 @@ The design for moving the fleet's standard GitHub Actions workflows out of every
 
 ## Why
 
-A standard workflow copied into twenty repos is twenty files that go stale at twenty different rates. A fix to a shared job is a fleet sweep rather than one edit. A defect in a snippet seeds itself into every repo that adopted it. The carry-versus-reach test in [GOVERNANCE.md "Hub-Hosted Tooling"][governance-hub-hosted-tooling] already decides this for scripts. A file holding no per-repo content is a copy whose only future is to go stale. A workflow whose job graph is identical across repos of a type is that file.
+A standard workflow copied into twenty repos is twenty files that go stale at twenty different rates. A fix to a shared job is a fleet sweep rather than one edit. A defect in a snippet seeds itself into every repo that adopted it. The carry-versus-reach test in [GOVERNANCE.md "Hub-Hosted Tooling"][governance-hub-hosted-tooling] already decides this for scripts. A workflow whose job graph is identical across repos of a type meets the same test, so it is reached rather than carried.
 
 The audit today grades a carried workflow at `interface` fidelity, meaning it checks the job keys and the artifact seam and leaves the body owned. That was the strongest contract the schema could express for a copied file. Two of the most-copied files, `publish-release.yml` and `validate-task.yml`, could not even take that. This is because their job lists come in six and twelve shapes across the fleet. Hosting the job graph in the hub is the contract the schema could not express.
 
@@ -402,7 +402,6 @@ jobs:
       enable_docker: false
       enable_pypi: false
       # A PyPI caller sets python-versions here to the value it passes validate-task.yml.
-      # The built wheel and sdist are then consumed under the lines its tests run under (WORKFLOW.md D1.8).
       enable_dotnet_publish: false
       nuget_project: ./Widget/Widget.csproj
       # On a pull_request event github.ref_name is the PR ref (for example 123/merge), never the target branch.
@@ -528,7 +527,7 @@ A repo whose .NET suite passes only on a platform the hub's Ubuntu legs do not r
 
 The `Build test matrix job` fails the run on a path naming no tracked test project, with an error naming it. Each .NET leg then skips and names each listed project. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring a platform form of the line, such as `net10.0-windows`, counts as a declarer. So does one whose evaluation fails on Ubuntu, rather than failing the leg. The `lint` job and every other check still cover the listed projects. The `lint` job sets `EnableWindowsTargeting`, so a Windows desktop or Windows SDK project restores on its Ubuntu runner. The repo runs the listed projects, with their coverage upload, in its own validator job beside the call. The aggregator requires that job to succeed (WORKFLOW.md D1.2). That job renames each Cobertura report to `coverage-<guid>.cobertura.xml`, since `codecov-cli`'s finder does not match the default name. It also fails its test step when its run wrote no report, since the best-effort upload passes a missing report too (WORKFLOW.md D1.6).
 
-A PyPI repo names the lines its built package must work under in the `python-versions` input of `build-release-task.yml`, as it does for `validate-task.yml`. The two inputs hold the same value, so the lines its tests run under are the lines its wheel and sdist are consumed under. The input is validated like the unit-test one. Empty consumes under the one line the root `.python-version` selects. With none the default `build-pypi` leaf fails before it builds, and the `lint` job also fails the caller where it detects the Python directory. A caller's own `build-pypi` hook skips that step. After the hub default builds, the `build-pypi` job installs the wheel and, separately, the sdist into a fresh environment per line, outside the checkout. It then installs the project's locked dependency groups without the project. It asserts the installed version and that the package imports from site-packages. It runs the caller's `tests/` folder against the installed copy, from outside the project. The suite must read no path relative to the project root, and no tool setting from the working directory. It must import a sibling helper as part of a package. The project directory must hold its own `uv.lock`. A smoke run runs it unchanged and uploads nothing, and a caller's own `build-pypi` hook is outside it. WORKFLOW.md D1.8 states the guarantee.
+A PyPI repo names the lines its built package must work under in the `python-versions` input of `build-release-task.yml`, as it does for `validate-task.yml`. The two inputs hold the same value. The input is validated like the unit-test one. Empty consumes under the one line the root `.python-version` selects. With none the default `build-pypi` leaf fails before it builds, and the `lint` job also fails the caller where it detects the Python directory. A caller's own `build-pypi` hook skips that step. After the hub default builds, the `build-pypi` job installs the wheel and, separately, the sdist into a fresh environment per line, outside the checkout. It then installs the project's locked dependency groups without the project. It asserts the installed version and that the package imports from site-packages. It runs the caller's `tests/` folder against the installed copy, from outside the project. The suite must read no path relative to the project root, and no tool setting from the working directory. It must import a sibling helper as part of a package. The project directory must hold its own `uv.lock`. A smoke run runs it unchanged and uploads nothing, and a caller's own `build-pypi` hook is outside it. WORKFLOW.md D1.8 states the guarantee.
 
 A repo whose pytest legs differ by dependency versions names them in `test-matrix`, a JSON array of objects, one leg per entry. It replaces the `python-versions` legs. Each entry needs a string `label` naming the leg and its Codecov flag. It may carry a `python-version`, defaulting to the first `python-versions` entry, or to the selected line where `python-versions` is empty. Any other key is the repo's own, passed through to its hook.
 
@@ -657,7 +656,6 @@ jobs:
       enable_docker: false
       enable_pypi: false
       # A PyPI caller sets python-versions here to the value it passes validate-task.yml.
-      # The built wheel and sdist are then consumed under the lines its tests run under (WORKFLOW.md D1.8).
       enable_dotnet_publish: false
       nuget_project: ./Widget/Widget.csproj
 
