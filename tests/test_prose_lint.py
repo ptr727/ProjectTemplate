@@ -28,7 +28,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
 from typing import Any, ClassVar
@@ -37,7 +37,7 @@ from unittest import mock
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
 from test_hub_fetch_run import InterruptExitCases
-from test_pre_commit_hook import wait_until_started
+from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 from workflow_steps import job_texts, step_script, yaml_step, yaml_value
 
 try:
@@ -2780,7 +2780,7 @@ class TestCommentAddedRule(BaitCase):
         """The harness feeds the variables, so nothing else reads the step's own wiring.
 
         The default is pinned too, since a caller declaring nothing is a release repository by the
-        registry's own default. Flipping it would run the rule on every such promotion.
+        registry's own default. Flipping it would run the rule on every promotion such a caller opens.
         """
         self.label_setup()
         text = VALIDATE_TASK_WORKFLOW.read_text(encoding="utf-8")
@@ -6180,7 +6180,7 @@ class TestDiscovery(unittest.TestCase):
         shape of a gate that has silently stopped gating.
         """
         done = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-        with mock.patch.object(prose_lint.subprocess, "run", return_value=done):
+        with mock.patch.object(prose_lint, "run_child", return_value=done):
             self.assertIsNone(prose_lint.tracked_paths(self.tmp))
 
     def test_a_dot_prefixed_path_keeps_its_prefix(self) -> None:
@@ -6276,10 +6276,10 @@ class TestDiscovery(unittest.TestCase):
 
     def test_an_unreadable_root_is_not_a_file_set(self) -> None:
         """`tracked_paths` answers None on the error paths, never an empty list read as clean."""
-        with mock.patch.object(prose_lint.subprocess, "run", side_effect=OSError):
+        with mock.patch.object(prose_lint, "run_child", side_effect=OSError):
             self.assertIsNone(prose_lint.tracked_paths(self.tmp))
         failed = subprocess.CompletedProcess(args=[], returncode=128, stdout="", stderr="")
-        with mock.patch.object(prose_lint.subprocess, "run", return_value=failed):
+        with mock.patch.object(prose_lint, "run_child", return_value=failed):
             self.assertIsNone(prose_lint.tracked_paths(self.tmp))
 
     def test_an_unopenable_path_is_not_text(self) -> None:
@@ -6340,6 +6340,26 @@ class TestCarriedContent(unittest.TestCase):
         )
 
 
+class TestGitLocationTracksTheSpecList(unittest.TestCase):
+    """The gate cannot import `spec/git_env.py`, so this holds its own list in step with that one.
+
+    The config variables pass through, since they carry settings rather than a repository's location.
+    """
+
+    CONFIG = frozenset({"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"})
+
+    def test_each_location_variable_the_spec_names_is_dropped(self) -> None:
+        sys.path.insert(0, str(REPO / "spec"))
+        try:
+            import git_env
+        finally:
+            sys.path.remove(str(REPO / "spec"))
+        named = set(git_env.GIT_LOCATION_VARS)
+        self.assertLessEqual(self.CONFIG, named)
+        self.assertEqual(set(), named - self.CONFIG - prose_lint.GIT_LOCATION)
+        self.assertEqual(set(), self.CONFIG & prose_lint.GIT_LOCATION)
+
+
 class TestChangedLines(unittest.TestCase):
     """The `--diff` scope, which decides which findings a CI run is allowed to report.
 
@@ -6371,14 +6391,12 @@ class TestChangedLines(unittest.TestCase):
         # Bytes, matching the real call's capture: a str here would hide a decode-site regression.
         # `changed_lines` now makes a second, `--numstat`-flagged call this class holds no case for.
         # That call gets an empty, undiffable-free answer rather than the same patch text, which a numstat parse would misread.
-        def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        def fake_run(cmd: list[str], *_: object) -> subprocess.CompletedProcess[bytes]:
             body = b"" if "--numstat" in cmd else stdout.encode("utf-8")
-            # Always a success, since the real call passes `check=True` and a non-zero code there raises rather than returning.
-            # A mock handing back a failing CompletedProcess would exercise no failure path at all while looking as though it did.
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=body, stderr=b"")
 
         with (
-            mock.patch.object(prose_lint.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(prose_lint, "run_child", side_effect=fake_run),
             mock.patch.object(prose_lint, "untracked_paths", return_value=[]),
         ):
             return prose_lint.changed_lines("origin/develop", Path("."))
@@ -6415,11 +6433,10 @@ class TestChangedLines(unittest.TestCase):
 
     def test_a_git_failure_is_none_rather_than_an_empty_scope(self) -> None:
         """An empty scope filters every file out and reports a clean run, which is a false pass."""
-        with mock.patch.object(
-            prose_lint.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "git")
-        ):
+        failed = subprocess.CompletedProcess(args=[], returncode=1, stdout=b"", stderr=b"")
+        with mock.patch.object(prose_lint, "run_child", return_value=failed):
             self.assertIsNone(prose_lint.changed_lines("origin/develop", Path(".")))
-        with mock.patch.object(prose_lint.subprocess, "run", side_effect=FileNotFoundError):
+        with mock.patch.object(prose_lint, "run_child", side_effect=FileNotFoundError):
             self.assertIsNone(prose_lint.changed_lines("origin/develop", Path(".")))
 
     def real_repo(self) -> Path:
@@ -9346,16 +9363,17 @@ class TestDiffCommitChoosesTheBaseACommitAddsTo(unittest.TestCase):
 
 # Runs the gate as `__main__` with its first git call held open, so a signal lands mid-run.
 INTERRUPT_LAUNCHER = """
-import pathlib, runpy, subprocess, sys, time
+import pathlib, runpy, subprocess, sys
 
 READY = pathlib.Path(sys.argv[2])
+start = subprocess.Popen
 
-def held(*args, **kwargs):
+def held(cmd, *args, **kwargs):
+    child = start([sys.executable, "-c", "import time; time.sleep(600)"], *args, **kwargs)
     READY.touch()
-    for _ in range(1200):
-        time.sleep(0.05)
+    return child
 
-subprocess.run = held
+subprocess.Popen = held
 sys.argv = [sys.argv[1], *sys.argv[3:]]
 # A script run directly has its own directory first on the path, which run_path does not do.
 sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
@@ -9368,8 +9386,8 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
     """A signal mid-run prints one line and ends the gate by the signal, with no traceback.
 
     The gate runs under this interpreter directly, since `uv run` would exit with a status rather
-    than die by the signal. Its git call is a stub that marks itself started and sleeps.
-    It sleeps in short steps, since a signal landing just before a long sleep waits it out.
+    than die by the signal. Its git call starts a stand-in child that sleeps past every wait here.
+    The gate leads a process group of its own, so the harness can read whether that child outlived it.
     """
 
     def interrupted(
@@ -9395,6 +9413,7 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                start_new_session=True,
             )
         finally:
             if dead_stderr:
@@ -9410,9 +9429,8 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
         finally:
             if reader != -1:
                 os.close(reader)
-            if gate.poll() is None:
-                gate.kill()
-                gate.communicate(timeout=60)
+            end_group(gate)
+        assert_group_ended(gate.pid)
         return gate, stderr or ""
 
     @unittest.skipIf(
@@ -9467,6 +9485,62 @@ class TestTheGateReRaisesAnInterrupt(unittest.TestCase):
         self.assertEqual([signal.SIGINT], prose_lint.received)
 
 
+class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
+    """A signal landing while `Popen` starts git is held until the child is bound, so the stop reaches it.
+
+    The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
+    would unwind with no child bound, and the git it started would run on.
+    """
+
+    def setUp(self) -> None:
+        prose_lint.received.clear()
+        self.addCleanup(prose_lint.received.clear)
+
+    def interrupted(self, call: Callable[[], object]) -> mock.MagicMock:
+        """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
+        prose_lint.received.clear()
+        child = mock.MagicMock(returncode=None)
+
+        def start(*_args: object, **_kwargs: object) -> mock.MagicMock:
+            prose_lint.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(prose_lint.subprocess, "Popen", side_effect=start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            call()
+        return child
+
+    def test_each_git_call_stops_its_child_and_then_raises(self) -> None:
+        calls: dict[str, Callable[[], object]] = {
+            "git_text": lambda: prose_lint.git_text("status"),
+            "git_bytes": lambda: prose_lint.git_bytes(Path("."), "diff", "HEAD"),
+        }
+        for name, call in calls.items():
+            with self.subTest(site=name):
+                child = self.interrupted(call)
+                child.terminate.assert_called_once_with()
+                child.communicate.assert_not_called()
+                self.assertEqual([signal.SIGTERM], prose_lint.received)
+                self.assertEqual([], prose_lint.held)
+
+    def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
+        """`git_text` reads a missing git as no answer, so the held signal must not go with it."""
+
+        def start(*_args: object, **_kwargs: object) -> None:
+            prose_lint.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError("git")
+
+        with (
+            mock.patch.object(prose_lint.subprocess, "Popen", side_effect=start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            prose_lint.git_text("status")
+        self.assertEqual([signal.SIGTERM], prose_lint.received)
+        self.assertEqual([], prose_lint.held)
+
+
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""
 
@@ -9495,8 +9569,34 @@ def is_word(text: str) -> bool:
     return re.fullmatch(r"[A-Za-z]+(?:[ '-][A-Za-z]+)*", text) is not None
 
 
+def split_words(node: ast.AST | None) -> int | None:
+    """How many words a string literal split at runtime holds, or None where `node` is no such split."""
+    if not (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "split"
+        and isinstance(node.func.value, ast.Constant)
+        and isinstance(node.func.value.value, str)
+        and not node.keywords
+    ):
+        return None
+    if not node.args:
+        return sum(map(is_word, node.func.value.value.split()))
+    sep = node.args[0]
+    if (
+        len(node.args) == 1
+        and isinstance(sep, ast.Constant)
+        and isinstance(sep.value, str)
+        and sep.value
+    ):
+        return sum(map(is_word, node.func.value.value.split(sep.value)))
+    return None
+
+
 def words_in(node: ast.expr | None) -> int:
     """How many words a literal holds, nested literals included and a mapping's keys only beside one."""
+    if (split := split_words(node)) is not None:
+        return split
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return int(is_word(node.value))
     if isinstance(node, (ast.Set, ast.List, ast.Tuple)):
@@ -9532,14 +9632,20 @@ def vocabulary_in(source: str, data: dict[str, dict[str, Any]]) -> list[str]:
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Constant) and node.value in entries:
             found.append(f"{node.lineno}: {node.value!r} is a data file entry")
-        if not isinstance(node, COLLECTIONS):
-            continue
         if isinstance(node, ast.Dict):
             counted = [key for key, value in zip(node.keys, node.values) if words_in(value)]
             children: list[ast.expr | None] = [*counted, *node.values]
-        else:
+        elif isinstance(node, (ast.Set, ast.List, ast.Tuple)):
             children = list(node.elts)
-        nested.update(id(child) for child in children if isinstance(child, COLLECTIONS))
+        elif isinstance(node, ast.Call) and split_words(node) is not None:
+            children = []
+        else:
+            continue
+        nested.update(
+            id(child)
+            for child in children
+            if isinstance(child, COLLECTIONS) or split_words(child) is not None
+        )
         words = words_in(node)
         if id(node) not in nested and words > VOCABULARY_CAP:
             found.append(f"{node.lineno}: a literal of {words} words")
@@ -9577,6 +9683,16 @@ class TestVocabularyLivesInTheData(unittest.TestCase):
         found = vocabulary_in(f"WORDS = frozenset({set(words)!r})\n", self.DATA)
         self.assertEqual(["1: a literal of 6 words"], found)
         self.assertEqual([], vocabulary_in(f"WORDS = {words[:VOCABULARY_CAP]!r}\n", self.DATA))
+
+    def test_a_word_list_split_at_runtime_is_vocabulary(self) -> None:
+        for source in (
+            'WORDS = "alpha bravo charlie delta echo foxtrot".split()\n',
+            'WORDS = "alpha,bravo,charlie,delta,echo,foxtrot".split(",")\n',
+            'WORDS = ["alpha bravo charlie delta echo foxtrot".split()]\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(["1: a literal of 6 words"], vocabulary_in(source, self.DATA))
+        self.assertEqual([], vocabulary_in('WORDS = "alpha bravo charlie".split()\n', self.DATA))
 
     def test_a_word_mapping_counts_both_sides(self) -> None:
         found = vocabulary_in('WORDS = {"aa": "bb", "cc": "dd", "ee": "ff"}\n', self.DATA)

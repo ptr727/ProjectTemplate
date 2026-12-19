@@ -40,6 +40,7 @@ from types import FrameType, ModuleType
 CORE = (
     Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "markdown_toc.py"
 )
+STOP_TIMEOUT = 10
 
 
 def load_core() -> ModuleType:
@@ -53,12 +54,49 @@ def load_core() -> ModuleType:
     return module
 
 
+def stop(child: subprocess.Popen[bytes]) -> None:
+    """Stop `child`, killing it if it outlasts SIGTERM, since the handler passes over a second Ctrl-C."""
+    child.terminate()
+    try:
+        child.wait(timeout=STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def run_child(cmd: list[str], capture: bool = True) -> subprocess.CompletedProcess[bytes]:
+    """Run `cmd` to its end, capturing its output as bytes unless `capture` is off.
+
+    While `Popen` starts the child, the handler only records a signal. It is raised once `child` is
+    bound, or once `Popen` has failed. Raised inside `Popen`, it would unwind past a child already
+    started, which nothing would stop.
+    """
+    pipe = subprocess.PIPE if capture else None
+    child: subprocess.Popen[bytes] | None = None
+    try:
+        held.append(True)
+        child = subprocess.Popen(cmd, stdout=pipe, stderr=pipe)
+        held.clear()
+        if received:
+            raise KeyboardInterrupt
+        stdout, stderr = child.communicate()
+    finally:
+        held.clear()
+        if child is not None:
+            with child:
+                if child.returncode is None:
+                    stop(child)
+        elif received:
+            raise KeyboardInterrupt
+    return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
+
+
 def git_fields(*args: str) -> list[str]:
     """Output of a git command in the working directory split on NUL, raising where it fails.
 
     A name is decoded with surrogateescape, so a byte that is not UTF-8 still round-trips.
     """
-    done = subprocess.run(["git", *args], capture_output=True, check=False)
+    done = run_child(["git", *args])
     if done.returncode != 0:
         detail = done.stderr.decode("utf-8", "replace").strip() or f"exit {done.returncode}"
         raise RuntimeError(f"git {' '.join(args)} failed: {detail}")
@@ -67,14 +105,10 @@ def git_fields(*args: str) -> list[str]:
 
 def toplevel() -> Path | None:
     """The root of the repository the working directory is in, or None outside one."""
-    done = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
+    done = run_child(["git", "rev-parse", "--show-toplevel"])
+    if done.returncode != 0:
+        return None
+    return Path(done.stdout.decode("utf-8").strip()).resolve()
 
 
 def rerun_under_uv(argv: list[str]) -> int:
@@ -85,8 +119,9 @@ def rerun_under_uv(argv: list[str]) -> int:
             "toc_lint.py: markdown-it-py and uv are both missing, so nothing ran.", file=sys.stderr
         )
         return 2
-    return subprocess.run(
-        [uv, "run", "--no-project", "--script", str(Path(__file__).resolve()), *argv], check=False
+    script = str(Path(__file__).resolve())
+    return run_child(
+        [uv, "run", "--no-project", "--script", script, *argv], capture=False
     ).returncode
 
 
@@ -180,6 +215,7 @@ def main(argv: list[str]) -> int:
     return status
 
 
+held: list[bool] = []
 received: list[int] = []
 
 
@@ -187,11 +223,13 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     """Record the signal and raise KeyboardInterrupt, so both signals unwind one path.
 
     A later signal is passed over, since it would cut the unwinding short.
+    While `held` is set the signal is only recorded, and `run_child` raises it once the child is bound.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def run(argv: list[str]) -> int | signal.Signals:

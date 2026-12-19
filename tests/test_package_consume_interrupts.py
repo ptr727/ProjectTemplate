@@ -12,6 +12,7 @@ Run as `python3 tests/test_package_consume_interrupts.py`, or under `python3 -m 
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import signal
 import subprocess
@@ -167,6 +168,72 @@ class SignalMidRunTests(unittest.TestCase):
                         if not dead_stderr:
                             name = Path(relative).name
                             self.assertEqual(f"{name}: interrupted by {sig.name}.\n", stderr)
+
+
+class StartWindowTests(unittest.TestCase):
+    """A signal landing while `Popen` starts a tool is held until it is bound, so the stop reaches it.
+
+    The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
+    would unwind with no child bound, and the msbuild or dotnet it started would run on.
+    """
+
+    def setUp(self) -> None:
+        self.module = load(ACTION)
+        self.module.received.clear()
+
+    def interrupted(self, call: Callable[[], object]) -> mock.MagicMock:
+        """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
+        self.module.received.clear()
+        child = mock.MagicMock(returncode=None)
+
+        def start(*_args: object, **_kwargs: object) -> mock.MagicMock:
+            self.module.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            call()
+        return child
+
+    def test_each_tool_run_stops_its_child_and_then_raises(self) -> None:
+        calls: dict[str, Callable[[], object]] = {
+            "project_properties": lambda: self.module.project_properties("Contoso.Widget.csproj"),
+            "run": lambda: self.module.run(["dotnet", "build"], Path("."), {}),
+        }
+        for name, call in calls.items():
+            with self.subTest(site=name):
+                child = self.interrupted(call)
+                child.terminate.assert_called_once_with()
+                child.communicate.assert_not_called()
+                self.assertEqual([signal.SIGTERM], self.module.received)
+                self.assertEqual([], self.module.held)
+
+    def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
+        def start(*_args: object, **_kwargs: object) -> None:
+            self.module.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError("dotnet")
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        self.assertEqual([signal.SIGTERM], self.module.received)
+        self.assertEqual([], self.module.held)
+
+    def test_a_timed_out_tool_is_stopped_before_the_timeout_is_raised(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.terminate.assert_called_once_with()
+        self.assertEqual([], self.module.received)
 
 
 class InterruptExitBase(InterruptExitCases):
