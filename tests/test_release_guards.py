@@ -2586,8 +2586,9 @@ gh() {
         Git quotes a name holding a non-ASCII byte, a double quote, a backslash, or a tab on a line read.
         Each step runs against a stand-in docker that logs its arguments, so a quoted spelling fails here.
         Where pwsh is present, the PowerShell step's own decoding line reads back the list it passed.
-        Its analyzer line then runs against a stand-in resolving each path as PowerShell does, wildcards included.
-        That leaves out a name holding a backslash, which PowerShell reads as a separator on Linux.
+        Its whole analyzer script then runs against a stand-in resolving each path as PowerShell does, wildcards included.
+        A name holding a backslash, which PowerShell reads as a separator on Linux, fails that script by name.
+        Every other name is still analyzed.
         A list git or jq fails to produce fails the step before any linter starts.
         """
         lint = job_texts(
@@ -2674,34 +2675,41 @@ gh() {
                 )
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(powershell, result.stdout.split("\0")[:-1])
-                analyzer_line = next(
-                    line.strip()
-                    for line in analyzer.splitlines()
-                    if "Invoke-ScriptAnalyzer -Path" in line
+                stand_ins = (
+                    "function Set-PSRepository { }; function Install-Module { }; "
+                    "function Import-Module { }; "
+                    "function Invoke-ScriptAnalyzer { [CmdletBinding()] "
+                    "param([string]$Path, [string]$Settings) $item = Get-Item -Path $Path; "
+                    "[IO.File]::AppendAllText($env:ANALYZED, $item.Name + [char]0) }; "
                 )
-                stand_in = (
-                    "function Invoke-ScriptAnalyzer { param([string]$Path, [string]$Settings) "
-                    "Get-Item -Path $Path | ForEach-Object Name }"
-                )
-                resolvable = [name for name in powershell if "\\" not in name]
-                written = "foreach ($name in $found) { [Console]::Out.Write($name + [char]0) }"
-                result = run(
-                    [
-                        pwsh,
-                        "-NoProfile",
-                        "-Command",
-                        f"{stand_in}; {decode}; $found = @(); {analyzer_line}; {written}",
-                    ],
-                    cwd=work,
-                    env={**os.environ, "PS_SCRIPTS": json.dumps(resolvable)},
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
-                    timeout=120,
-                )
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual(resolvable, result.stdout.split("\0")[:-1])
+                analyzed = scratch / "analyzed"
+
+                def analyze_with(listing: str) -> tuple[int, str, list[str]]:
+                    analyzed.write_text("", encoding="utf-8")
+                    result = run(
+                        [pwsh, "-NoProfile", "-Command", stand_ins + analyzer],
+                        cwd=work,
+                        env={**os.environ, "PS_SCRIPTS": listing, "ANALYZED": str(analyzed)},
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=False,
+                        timeout=120,
+                    )
+                    names = analyzed.read_text(encoding="utf-8").split("\0")[:-1]
+                    return result.returncode, result.stdout + result.stderr, names
+
+                unread = "Back\\slash.ps1"
+                resolvable = [name for name in powershell if name != unread]
+                code, output, names = analyze_with(json.dumps(resolvable))
+                self.assertEqual(0, code, output)
+                self.assertEqual(resolvable, names)
+                self.assertEqual("no findings", output.splitlines()[-1], output)
+                code, output, names = analyze_with(listed)
+                self.assertEqual(1, code, output)
+                self.assertEqual(resolvable, names)
+                self.assertIn(f"::error::PSScriptAnalyzer could not analyze {unread}: ", output)
+                self.assertNotIn("no findings", output)
 
             steps = ("Check shell scripts step", "Check PowerShell scripts step")
             failing = scratch / "failing"

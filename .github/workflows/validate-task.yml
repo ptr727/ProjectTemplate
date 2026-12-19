@@ -402,9 +402,11 @@ jobs:
                 Import-Module PSScriptAnalyzer
                 $files = @($env:PS_SCRIPTS | ConvertFrom-Json)
                 $found = @()
-                foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape($file)) -Settings ./PSScriptAnalyzerSettings.psd1 }
+                $unread = 0
+                foreach ($file in $files) { try { $found += Invoke-ScriptAnalyzer -Path ([WildcardPattern]::Escape($file)) -Settings ./PSScriptAnalyzerSettings.psd1 -ErrorAction Stop } catch { $unread++; $message = "PSScriptAnalyzer could not analyze $($file): $($_.Exception.Message)".Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A"); Write-Host "::error::$message" } }
                 Write-Host "Checked $($files.Count) file(s)"
-                if ($found) { $found | Format-Table RuleName,Severity,ScriptName,Line,Message -AutoSize | Out-String -Width 200 | Write-Host; exit 1 }
+                if ($found) { $found | Format-Table RuleName,Severity,ScriptName,Line,Message -AutoSize | Out-String -Width 200 | Write-Host }
+                if ($found -or $unread) { exit 1 }
                 Write-Host "no findings"
               '
           else
