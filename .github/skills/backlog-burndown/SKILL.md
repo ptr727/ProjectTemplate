@@ -363,7 +363,7 @@ for, and it binds harder than any throughput target.
   ```sh
   set -o pipefail
   git diff --name-only --no-renames -z "origin/<base>...<branch>" |
-    while IFS= read -r -d '' path; do printf '[%s]\n' "$path"; done
+    while IFS= read -r -d '' path; do printf '%s\n' "$path"; done
   ```
 
   For a registered worktree, this read lists what it holds uncommitted:
@@ -371,21 +371,20 @@ for, and it binds harder than any throughput target.
   ```sh
   set -o pipefail
   git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all |
-    while IFS= read -r -d '' entry; do printf '[%s]\n' "${entry#???}"; done
+    while IFS= read -r -d '' entry; do printf '%s\n' "${entry#???}"; done
   ```
 
   Both reads are NUL-delimited, since plain output quotes an unusual path. Each splits that
   stream in the shell with `read -d ''`, as the baseline cleanup in "Dispatching a Worker" does,
-  and prints one bracketed path per line. Take each path from those lines, never from the raw
-  stream. A tool display that drops the NUL bytes shows two paths as one string that matches no
-  claim. The brackets show a path's leading or trailing space. A read that exits non-zero is
-  unavailable rather than empty. With `--no-renames`, a rename lists its source path as a
+  and prints one path per line. Take each path from those lines, never from the raw stream. A
+  tool display that drops the NUL bytes shows two paths as one string that matches no claim. A
+  read that exits non-zero is unavailable rather than empty. With `--no-renames`, a rename lists its source path as a
   deletion of its own.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
   rather than a miss. Where
-  neither read is available the set is unknown rather than empty, and an unknown set collides with
+  any read it needs is unavailable the set is unknown rather than empty, and an unknown set collides with
   every group. So ask the maintainer what that branch holds, per "Raising a Blocked Question".
 - **A file a parked group claims can pass to a live group**, which then need not wait for it. It
   passes only where the parked branch, read live, holds no commit touching that file. After the prune
@@ -531,8 +530,10 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   The orchestrator continues it once no other worker of the run holds a merge turn. The worker
   then runs `status` immediately before its `merge`, per that step. Where `status` prints
   `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
-  round's report names it beside that merge. The turn ends when the worker reports its merge
-  outcome.
+  round's report names it beside that merge. The turn ends when the worker reports any result,
+  merged or not, or when "Bounding the Wait on a Worker" confirms it gone. A worker whose `merge`
+  is refused gives up the turn and returns to the `drive-pr` loop. It hands back as ready to
+  merge again once the gate is met.
 - **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
   The brief says so per `local-strict-review` "Running It", and says the orchestrator can continue the same worker after recording.
 - **The brief names the branch the worker will use**, which is what lets the claim comment record
