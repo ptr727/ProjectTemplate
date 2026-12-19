@@ -435,6 +435,8 @@ class InterruptTests(unittest.TestCase):
             assert_group_ended(helper.pid)
         finally:
             end_group(helper)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(helper.pid, signal.SIGKILL)
         return helper.returncode, stderr or "", [p.name for p in scratch.iterdir()]
 
     def test_a_signal_mid_run_stops_the_script_and_removes_the_tree(self) -> None:
