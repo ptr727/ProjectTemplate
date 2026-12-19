@@ -2392,6 +2392,7 @@ gh() {
                         "STUB_LOG": os.devnull,
                         "WORKSPACES": "",
                         "DOTNET_VERSION": "10.0",
+                        "DOTNET_TEST_EXCLUDE": "[]",
                     },
                     capture_output=True,
                     text=True,
@@ -2580,6 +2581,7 @@ gh() {
                             "STUB_LOG": str(log),
                             "WORKSPACES": workspaces,
                             "DOTNET_VERSION": "10.0",
+                            "DOTNET_TEST_EXCLUDE": "[]",
                         },
                         capture_output=True,
                         text=True,
@@ -2660,6 +2662,7 @@ gh() {
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
                         "STUB_LOG": str(log),
                         "DOTNET_VERSION": line,
+                        "DOTNET_TEST_EXCLUDE": "[]",
                     },
                     capture_output=True,
                     text=True,
@@ -2676,6 +2679,190 @@ gh() {
                     self.assertIn("Skipping A/ATests.csproj", output)
                 if line == "10.0":
                     self.assertIn("Skipping C/CTests.csproj", output)
+
+    @unittest.skipUnless(
+        shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
+        "the step reads the tracked tree with git and runs under bash with jq",
+    )
+    def test_validator_refuses_a_dotnet_test_exclude_path_naming_no_test_project(self) -> None:
+        """WORKFLOW.md D1.2: an excluded path naming no tracked test project fails at entry, naming it.
+
+        The entry job writes the trimmed list the legs read, so a leg matches what was checked.
+        """
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        declared = yaml_value(workflow, "on", "workflow_call", "inputs", "dotnet-test-exclude")
+        self.assertIsNotNone(declared)
+        self.assertEqual(
+            "false",
+            yaml_value(
+                workflow, "on", "workflow_call", "inputs", "dotnet-test-exclude", "required"
+            ),
+        )
+        job = job_texts(workflow)["test-matrix"]
+        name = "Validate dotnet-test-exclude input step"
+        steps = re.findall(r"(?m)^      - name: (.*)$", job)
+        self.assertLess(steps.index("Checkout code step"), steps.index(name))
+        step = yaml_step(job, name)
+        self.assertNotIn("        if:", step.split("run: |", 1)[0])
+        self.assertEqual(
+            "${{ inputs.dotnet-test-exclude }}", yaml_value(step, "env", "DOTNET_TEST_EXCLUDE")
+        )
+        step_id = yaml_value(step, "id")
+        self.assertIn(f"dotnet-test-exclude: ${{{{ steps.{step_id}.outputs.paths }}}}\n", job)
+        script = step_script_text(job, name)
+
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in ("App/App.csproj", "AppTests/AppTests.csproj", "WinTests/WinTests.csproj"):
+            (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+            (workspace / path).write_text("", encoding="utf-8")
+        for command in (["git", "init", "-q"], ["git", "add", "."]):
+            run(command, cwd=workspace, env=without_git_location(), check=True, timeout=60)
+        (workspace / "LooseTests.csproj").write_text("", encoding="utf-8")
+
+        def check(value: str) -> tuple[int, str, str]:
+            code, stdout, stderr, written = run_step_script(
+                script, workspace, {**without_git_location(), "DOTNET_TEST_EXCLUDE": value}
+            )
+            return code, stdout + stderr, written
+
+        accepted = {
+            "": [],
+            "WinTests/WinTests.csproj\n": ["WinTests/WinTests.csproj"],
+            "\n  WinTests/WinTests.csproj \r\n\nAppTests/AppTests.csproj\n": [
+                "WinTests/WinTests.csproj",
+                "AppTests/AppTests.csproj",
+            ],
+        }
+        for value, want in accepted.items():
+            with self.subTest(value=value):
+                status, log, written = check(value)
+                self.assertEqual(0, status, log)
+                self.assertEqual(f"paths={json.dumps(want, separators=(',', ':'))}\n", written)
+
+        refused = {
+            "an absent path": ("WinTests/Absent.csproj", "WinTests/Absent.csproj"),
+            "a tracked project that is not a test project": ("App/App.csproj", "App/App.csproj"),
+            "an untracked test project": ("LooseTests.csproj", "LooseTests.csproj"),
+            "a directory": ("WinTests", "lists WinTests,"),
+            "a path beside a valid one": (
+                "WinTests/WinTests.csproj\nMissingTests.csproj",
+                "MissingTests.csproj",
+            ),
+            "a percent sign": ("100%Tests.csproj", "100%25Tests.csproj"),
+        }
+        for label, (value, named) in refused.items():
+            with self.subTest(label):
+                status, log, written = check(value)
+                self.assertEqual(1, status, log)
+                self.assertRegex(log, r"(?m)^::error::The dotnet-test-exclude input lists ")
+                self.assertIn(named, log)
+                self.assertEqual("", written)
+
+    @unittest.skipUnless(
+        shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
+        "the step reads the tracked tree with git and runs under bash against a stand-in dotnet",
+    )
+    def test_validator_dotnet_leg_skips_each_excluded_project_by_name(self) -> None:
+        """WORKFLOW.md D1.9: a leg skips and names each excluded project.
+
+        A leg whose every declarer of its line is excluded passes with a notice. A line no project
+        declares still fails, whatever the list holds.
+        """
+        workflow = (REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  unit-test-dotnet:\n", 1)[1].split("\n  validate:\n", 1)[0]
+        self.assertEqual(
+            "${{ needs.test-matrix.outputs.dotnet-test-exclude }}",
+            yaml_value(yaml_step(job, "Run unit tests step"), "env", "DOTNET_TEST_EXCLUDE"),
+        )
+        script = step_script_text(job, "Run unit tests step")
+        flags = "--coverage --coverage-output-format cobertura --results-directory ./coverage"
+        projects = {"A/ATests.csproj": "net10.0|", "B/BTests.csproj": "|net10.0;net11.0"}
+        excluded_a = "Skipping A/ATests.csproj, which the dotnet-test-exclude input excludes."
+        excluded_b = "Skipping B/BTests.csproj, which the dotnet-test-exclude input excludes."
+        notice = "::notice::Every test project declaring net{line} is listed"
+        cases = {
+            "one of two declarers excluded": (
+                "10.0",
+                ["A/ATests.csproj"],
+                0,
+                [f"test --framework net10.0 --project B/BTests.csproj {flags}"],
+                [excluded_a],
+            ),
+            "an excluded project not declaring the line": (
+                "11.0",
+                ["A/ATests.csproj"],
+                0,
+                [f"test --framework net11.0 --project B/BTests.csproj {flags}"],
+                [excluded_a],
+            ),
+            "every project excluded": (
+                "10.0",
+                ["A/ATests.csproj", "B/BTests.csproj"],
+                0,
+                [],
+                [excluded_a, excluded_b, notice.format(line="10.0")],
+            ),
+            "the only declarer of the line excluded": (
+                "11.0",
+                ["B/BTests.csproj"],
+                0,
+                [],
+                [
+                    "Skipping A/ATests.csproj, which does not declare net11.0.",
+                    excluded_b,
+                    notice.format(line="11.0"),
+                ],
+            ),
+            "a line no project declares": (
+                "9.0",
+                ["A/ATests.csproj"],
+                1,
+                [],
+                [excluded_a, "::error::No test project declares net9.0"],
+            ),
+        }
+        for label, (line, excluded, status, want, logged) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
+                bin_dir, work, log = (
+                    Path(scratch) / "bin",
+                    Path(scratch) / "work",
+                    Path(scratch) / "log",
+                )
+                bin_dir.mkdir()
+                stand_in = bin_dir / "dotnet"
+                stand_in.write_text(
+                    f'#!/usr/bin/env bash\n{DOTNET_MSBUILD_STAND_IN}echo "$*" >> "$STUB_LOG"\n'
+                    'mkdir -p ./coverage && echo "<coverage/>" > "./coverage/$RANDOM.cobertura.xml"\n',
+                    encoding="utf-8",
+                )
+                stand_in.chmod(0o755)
+                for path, frameworks in projects.items():
+                    (work / path).parent.mkdir(parents=True, exist_ok=True)
+                    (work / path).write_text(frameworks, encoding="utf-8")
+                for command in (["git", "init", "-q"], ["git", "add", "."]):
+                    run(command, cwd=work, env=without_git_location(), check=True, timeout=60)
+                log.write_text("", encoding="utf-8")
+                result = run(
+                    [bash_or_skip(), "-c", script],
+                    cwd=work,
+                    env={
+                        **without_git_location(),
+                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                        "STUB_LOG": str(log),
+                        "DOTNET_VERSION": line,
+                        "DOTNET_TEST_EXCLUDE": json.dumps(excluded),
+                    },
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=60,
+                    check=False,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(status, result.returncode, output)
+                self.assertEqual(want, log.read_text(encoding="utf-8").splitlines())
+                for text in logged:
+                    self.assertIn(text, output)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
     def test_validator_refuses_a_first_python_entry_off_the_selected_line(self) -> None:
