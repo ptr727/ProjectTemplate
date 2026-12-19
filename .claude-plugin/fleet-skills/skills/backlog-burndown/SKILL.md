@@ -244,7 +244,8 @@ closes the issue at the promotion merge, since a squash merge can copy a pull re
 commit. Read those keywords with the commit-message scan `branching-and-release-model` gives in its
 negated-keyword bullet. Count only a reference to this repository's own issue that follows the
 keyword with at most a colon between them. The scan's exit 1 is an empty set rather than a failed read. A read that fails there
-stops the ranking and is reported, as it stops the assembly.
+stops the ranking and is reported, as it stops the assembly. Then leave out each issue that
+"Assembling the Promotion Body" leaves out for a `Reopens on promotion:` line, however it entered the set.
 The round's report names each such issue as awaiting promotion.
 
 The repository's findings ledger, which `pr-review-conduct` outcome 4 defines, is not
@@ -468,8 +469,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   enough, the worker reads it into that directory with no baseline tree, using
   `git show "$(git merge-base HEAD refs/remotes/origin/develop):<path>"`. Where it has to run the
   old tree, it adds a baseline worktree. Before removing it, the worker lists that tree with
-  `git -C "<baseline>" status --porcelain --untracked-files=all`. It deletes each `??` path that
-  prints, as `<baseline>/<path>`, since it created every one. Git refuses a non-force removal while an
+  `git -C "<baseline>" status --porcelain -z --untracked-files=all`. It deletes each `??` path read
+  from that NUL-delimited output, as `<baseline>/<path>`, since it created every one. Git refuses a non-force removal while an
   untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
   extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
