@@ -2891,6 +2891,13 @@ gh() {
                 self.assertIn(named, log)
                 self.assertEqual("", written)
 
+        with self.subTest("git cannot list"), git_location_cleared():
+            code, stdout, stderr, written = run_step_script(
+                script, workspace, {"DOTNET_TEST_EXCLUDE": "", "GIT_DIR": str(workspace / "absent")}
+            )
+            self.assertNotEqual(0, code, stdout + stderr)
+            self.assertEqual("", written)
+
     @unittest.skipUnless(
         shutil.which("git") and shutil.which("bash") and shutil.which("jq") and os.name == "posix",
         "the step reads the tracked tree with git and runs under bash against a stand-in dotnet",
@@ -3052,6 +3059,19 @@ gh() {
                 self.assertEqual(want, ran)
                 for text in logged:
                     self.assertIn(text, output)
+
+        with self.subTest("git cannot list"), tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            env = dotnet_tree(scratch, projects)
+            env |= {
+                "DOTNET_VERSION": "10.0",
+                "DOTNET_TEST_EXCLUDE": "[]",
+                "GIT_DIR": str(scratch / "absent"),
+            }
+            code, output, ran = run_dotnet_step(script, scratch, env)
+            self.assertNotEqual(0, code, output)
+            self.assertNotIn("::error::No test project declares", output)
+            self.assertEqual([], ran)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is what the step under test runs")
     def test_validator_refuses_a_first_python_entry_off_the_selected_line(self) -> None:
