@@ -530,8 +530,9 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   request meets every Merge Gate item hand back as ready to merge, which is not a final return.
   A worker whose brief carries the no-merge line from "What Invoking This Skill Authorizes" is
   the exception. It stops at the gate as that section says, so it takes no merge turn. A resumed
-  worker whose brief carries the maintainer's go-ahead for that pull request takes one like any
-  other. The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
+  worker whose brief carries the maintainer's go-ahead for that pull request takes one while its
+  head is the one the maintainer read. A worker that pushes after that go-ahead stops for the
+  maintainer again per "Raising a Blocked Question", in place of handing back ready to merge. The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
   then runs `status` immediately before its `merge`, per that step. Where `status` prints
   `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
   round's report names it beside that merge. The turn ends when the worker reports any result,
