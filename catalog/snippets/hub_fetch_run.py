@@ -147,6 +147,7 @@ def stop(child: subprocess.Popen[bytes]) -> None:
     A process group of the child's own would leave it outside the group a terminal's Ctrl-C reaches.
     On Windows, `os.killpg` is POSIX-only, so a group kill there would need a different mechanism.
     """
+    # The launcher-only stop is a chosen bound, and the docstring says what each platform leaves.
     child.terminate()
     try:
         child.wait(timeout=STOP_TIMEOUT)
