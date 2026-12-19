@@ -281,13 +281,10 @@ CHECK_ARITY = {"repo": 1, "baseline": 2, "file": 2}
 
 
 @functools.cache
-def _parsed_functions(path, mtime_ns, size):
-    """`{name: [(parameter, kind)]}` for each top-level function in the file at `path`, kind being posonly, positional, or kwonly.
-
-    The file's modification time and size are part of the key, so a file rewritten in place is parsed again.
-    """
+def _parsed_functions(path):
+    """`{name: [(parameter, kind)]}` for each top-level function in the file at `path`, kind being posonly, positional, or kwonly."""
     out = {}
-    for node in ast.parse(pathlib.Path(path).read_text(encoding="utf-8")).body:
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.FunctionDef):
             out[node.name] = [(a.arg, "posonly") for a in node.args.posonlyargs]
             out[node.name] += [(a.arg, "positional") for a in node.args.args]
@@ -303,8 +300,7 @@ def spec_functions(module):
     path = ROOT / "spec" / f"{module}.py"
     if not path.is_file():
         return None
-    stat = path.stat()
-    return _parsed_functions(str(path), stat.st_mtime_ns, stat.st_size)
+    return _parsed_functions(path.resolve())
 
 
 def check_callable_errors(check, where, functions=spec_functions):

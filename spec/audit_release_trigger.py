@@ -92,7 +92,8 @@ def check(
 ):
     """The registered check, on the publisher read at interface fidelity in a repo declaring a known model.
 
-    spec/audit.py passes in its fidelity reader and its YAML helpers, since importing it here would be circular.
+    spec/audit.py passes in its fidelity reader and its YAML helpers. Imported here, it would be a second copy when it runs
+    as a script, holding none of that run's state or patches.
     """
     text = run.content.get(path)
     model = run.entry.get("releaseTrigger")
