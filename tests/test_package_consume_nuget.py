@@ -278,7 +278,7 @@ class PropertyTimeoutTests(unittest.TestCase):
     def test_a_timed_out_property_read_is_a_reported_failure_not_a_traceback(self) -> None:
         timeout = subprocess.TimeoutExpired(["dotnet", "msbuild"], 900)
         with (
-            mock.patch.object(pcn.subprocess, "run", side_effect=timeout),
+            mock.patch.object(pcn, "run_child", side_effect=timeout),
             contextlib.redirect_stdout(io.StringIO()) as printed,
             self.assertRaises(SystemExit) as raised,
         ):
