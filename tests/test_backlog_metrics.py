@@ -2253,11 +2253,13 @@ class InterruptTests(unittest.TestCase):
             for each in sigs:
                 script.send_signal(each)
             _, stderr = script.communicate(timeout=60)
+            assert_group_ended(script.pid)
         finally:
             if reader != -1:
                 os.close(reader)
             end_group(script)
-        assert_group_ended(script.pid)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(script.pid, signal.SIGKILL)
         return script, stderr or ""
 
     @unittest.skipIf(
