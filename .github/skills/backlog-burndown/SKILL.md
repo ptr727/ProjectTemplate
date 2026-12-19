@@ -60,6 +60,8 @@ Working them is out of this skill's scope, and a fleet-wide backlog sweep is a d
   on a maintainer-only question, and "Raising a Blocked Question" puts the merge go-ahead to the
   maintainer. The go-ahead covers the head SHA the maintainer read. Once the maintainer gives it,
   the resumed worker's brief carries that go-ahead and that SHA in place of the no-merge line.
+  The go-ahead holds only in the session it was given in. A resume in a later session asks the
+  maintainer again, naming the full head SHA.
 - **The grant is bounded by the session it was named in.** A run interrupted and resumed in a new
   session needs the skill named again. Naming it again costs one sentence, and it is the
   difference between a grant and a mode. A grant read back from a note is one nobody gave.
@@ -807,7 +809,7 @@ rather than a decision.
   group blocking the promotion pull request, never arrive at all. Where several groups stop
   close together, their questions go in one prompt, which is batching without deferral.
 - **The question is also written on its issue, and so is the answer**, so both survive the session that asked it.
-  An agent-safety merge question names the head SHA it asks about, and the answer written there
+  An agent-safety merge question names the full head SHA it asks about, and the answer written there
   records it. The resumed brief takes the SHA from that recorded answer.
 - **A stopped group keeps its branch and its claim.** Its worktree is left exactly as it stands
   while the question is open, since the answer may be that the work in it continues. Say in the
