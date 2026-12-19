@@ -352,10 +352,10 @@ for, and it binds harder than any throughput target.
   worktree and a hand-driven task's branch are enumerated above and carry no claim comment. So
   reading only the comments records them as holding nothing. That is the collision this section
   exists to prevent rather than the absence of one. Read the branch itself instead:
-  `git diff --name-only -z "origin/<base>...<branch>"` for what it has committed, and, for a
-  registered worktree, `git -C "<worktree>" status --porcelain -z --untracked-files=all` for what it
+  `git diff --name-only --no-renames -z "origin/<base>...<branch>"` for what it has committed, and, for a
+  registered worktree, `git -C "<worktree>" status --porcelain --no-renames -z --untracked-files=all` for what it
   holds uncommitted. Take each path from that NUL-delimited output, since plain output quotes an
-  unusual path.
+  unusual path. With `--no-renames`, a rename lists its source path as a deletion of its own.
   `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
   otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
   `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
@@ -473,7 +473,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   tree's NUL-delimited status lists, as `<baseline>/<path>`, since it created every one:
 
   ```sh
-  git -C "<baseline>" status --porcelain -z --untracked-files=all |
+  git -C "<baseline>" status --porcelain --no-renames -z --untracked-files=all |
     while IFS= read -r -d '' entry; do case $entry in '?? '*) rm -- "<baseline>/${entry#'?? '}" ;; esac; done
   ```
 
