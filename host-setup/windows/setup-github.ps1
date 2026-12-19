@@ -78,6 +78,8 @@ $GITHUB_USER = ''
 $MANAGED_KEY_AUTHENTICATES = $false
 $GH_SIGNING_LISTED = $false
 $GH_AUTH_LISTED = $false
+$GH_SIGNING_PENDING = $false
+$GH_AUTH_PENDING = $false
 $GH_ACCOUNT = ''
 $GENERAL_USER = ''
 $GENERAL_PROBED = $false
@@ -661,6 +663,11 @@ function Get-SigningRegistrationState {
     return Test-KeyRegistered -Kind 'signing'
 }
 
+function Set-RegistrationPending {
+    param([ValidateSet('authentication', 'signing')][string]$Kind)
+    if ($Kind -eq 'signing') { $script:GH_SIGNING_PENDING = $true } else { $script:GH_AUTH_PENDING = $true }
+}
+
 # Registers one kind of key through gh, for an account gh is already logged in as.
 # The kind is 'authentication' or 'signing', which is also gh's own --type value.
 # The state is Get-GhKeyState's answer for that kind, read once by the caller so the gate and the add act on one listing.
@@ -670,7 +677,10 @@ function Get-SigningRegistrationState {
 function Register-KeyThroughGh {
     param([ValidateSet('authentication', 'signing')][string]$Kind, [ValidateSet('registered', 'missing', 'unknown')][string]$State)
     if (-not (Test-Path "$($script:KEY).pub")) {
-        if ($script:DRY_RUN) { info "[dry run] gh ssh-key add $($script:KEY).pub --type $Kind" }
+        if ($script:DRY_RUN) {
+            info "[dry run] gh ssh-key add $($script:KEY).pub --type $Kind"
+            Set-RegistrationPending -Kind $Kind
+        }
         return $true
     }
     if ($state -eq 'registered') {
@@ -696,6 +706,8 @@ function Register-KeyThroughGh {
             $script:GENERAL_PROBED = $false
             $script:GH_AUTH_LISTED = $true
         }
+    } else {
+        Set-RegistrationPending -Kind $Kind
     }
     return $true
 }
@@ -752,10 +764,17 @@ function Register-KeysThroughGh {
     }
 }
 
-# Reports which account this host authenticates as, and prints the authentication paste wherever the managed key is not shown registered.
 # Returns whether anything reaches GitHub, since without that the signing check has no account to read.
 function Test-Authentication {
     Resolve-GitHubUser
+    if ($script:MANAGED_KEY_AUTHENTICATES -and $script:GH_AUTH_PENDING) {
+        $script:GH_AUTH_PENDING = $false
+        $script:GH_SIGNING_PENDING = $false
+    }
+    if ($script:GH_AUTH_PENDING) {
+        info '[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting.'
+        return $true
+    }
     # Where ssh reached nothing but gh lists the key, a paste would only send the reader to register it again.
     if (-not $script:GITHUB_USER -and $script:GH_AUTH_LISTED) {
         warn "ssh could not reach GitHub, so this host's authentication was not checked. gh lists the managed key as $($script:GH_ACCOUNT)'s authentication key, so nothing needs pasting. Check this host's network or ssh config, then run again."
@@ -792,6 +811,10 @@ function Test-Authentication {
 }
 
 function Show-SigningRegistration {
+    if ($script:GH_SIGNING_PENDING) {
+        info '[dry run] The signing key is not registered yet, and a real run registers it through gh where the login holds the admin:ssh_signing_key scope.'
+        return
+    }
     switch (Get-SigningRegistrationState) {
         'registered' { info 'The signing key is registered' }
         'missing' {

@@ -51,6 +51,8 @@ GITHUB_USER=""
 MANAGED_KEY_AUTHENTICATES=false
 GH_SIGNING_LISTED=false
 GH_AUTH_LISTED=false
+GH_SIGNING_PENDING=false
+GH_AUTH_PENDING=false
 GH_ACCOUNT=""
 GENERAL_USER=""
 GENERAL_PROBED=false
@@ -459,6 +461,12 @@ signing_registration_state() {
     github_signing_key_registered
 }
 
+mark_registration_pending() {
+    [[ $1 == "signing" ]] && GH_SIGNING_PENDING=true
+    [[ $1 == "authentication" ]] && GH_AUTH_PENDING=true
+    return 0
+}
+
 # Registers one kind of key through gh, for an account gh is already logged in as.
 # The kind is "authentication" or "signing", which is also gh's own --type value.
 # The second argument is gh_key_registered's answer for that kind, read once by the caller so the gate and the add act on one listing.
@@ -472,7 +480,10 @@ register_through_gh() {
     KEY_REGISTERED=false
     # A dry run before the key exists has nothing to read or register, so it says what a real run would do.
     if [[ ! -f $KEY.pub ]]; then
-        [[ $DRY_RUN == true ]] && info "[dry run] gh ssh-key add $KEY.pub --type $kind"
+        if [[ $DRY_RUN == true ]]; then
+            info "[dry run] gh ssh-key add $KEY.pub --type $kind"
+            mark_registration_pending "$kind"
+        fi
         KEY_REGISTERED=true
         return 0
     fi
@@ -496,6 +507,8 @@ register_through_gh() {
             [[ $kind == "signing" ]] && GH_SIGNING_LISTED=true
             # The host's own answer may now be this key, so the next probe asks again.
             [[ $kind == "authentication" ]] && GENERAL_PROBED=false && GH_AUTH_LISTED=true
+        else
+            mark_registration_pending "$kind"
         fi
         KEY_REGISTERED=true
         return 0
@@ -874,11 +887,15 @@ status() {
     fi
 }
 
-# Reports which account this host authenticates as, and prints the authentication paste wherever the managed key is not shown registered.
 # Returns 1 where nothing reaches GitHub, since without that the signing check has no account to read.
 # Returns 2 where ssh reached nothing but gh lists the key, since a paste would only send the reader to register it again.
 report_authentication() {
     resolve_github_user
+    [[ $MANAGED_KEY_AUTHENTICATES == true && $GH_AUTH_PENDING == true ]] && GH_AUTH_PENDING=false && GH_SIGNING_PENDING=false
+    if [[ $GH_AUTH_PENDING == true ]]; then
+        info "[dry run] The managed key is not registered yet, and a real run registers it as an authentication key through gh, so nothing needs pasting."
+        return 0
+    fi
     if [[ -z $GITHUB_USER && $GH_AUTH_LISTED == true ]]; then
         warn "ssh could not reach GitHub, so this host's authentication was not checked. gh lists the managed key as $GH_ACCOUNT's authentication key, so nothing needs pasting. Check this host's network or ssh config, then run again."
         return 2
@@ -913,6 +930,10 @@ report_authentication() {
 
 report_signing() {
     local signing_rc=0
+    if [[ $GH_SIGNING_PENDING == true ]]; then
+        info "[dry run] The signing key is not registered yet, and a real run registers it through gh where the login holds the admin:ssh_signing_key scope."
+        return 0
+    fi
     signing_registration_state || signing_rc=$?
     case "$signing_rc" in
     0) info "Registered as a signing key" ;;

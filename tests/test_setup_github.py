@@ -892,6 +892,41 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         self.assertIn("--type signing", result.stdout)
         self.assertEqual(result.stderr, "")
 
+    def test_a_dry_run_treats_a_key_a_real_run_registers_through_gh_as_pending(self) -> None:
+        result, adds = self.register(dry_run=True, general=ACCOUNT, then=REPORTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(adds, [])
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("a real run registers it", result.stdout)
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
+        self.assertNotIn("registered nowhere", result.stderr)
+
+    def test_a_dry_run_does_not_call_a_key_pending_where_the_managed_key_is_on_another_account(
+        self,
+    ) -> None:
+        result, adds = self.register(dry_run=True, managed=SECOND, then=REPORTS)
+        self.assertEqual(adds, [])
+        self.assertNotIn("not registered yet", result.stdout)
+
+    def test_a_dry_run_with_no_ssh_identity_pastes_nothing_for_a_key_gh_would_register(
+        self,
+    ) -> None:
+        result, adds = self.register(dry_run=True, then=REPORTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(adds, [])
+        self.assertIn("rc=0", result.stdout)
+        self.assertIn("a real run registers it", result.stdout)
+        self.assertNotIn(AUTH_PASTE, result.stdout)
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
+
+    def test_a_dry_run_with_the_managed_key_already_authenticating_pastes_no_signing_key(
+        self,
+    ) -> None:
+        result, adds = self.register(dry_run=True, registered="auth", managed=ACCOUNT, then=REPORTS)
+        self.assertEqual(adds, [])
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
+
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         result, adds = self.register(managed=SECOND, add_rc=1)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1164,6 +1199,7 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Test-KeyRegistered",
     "Get-SigningRegistrationState",
     "Register-KeyThroughGh",
+    "Set-RegistrationPending",
     "Test-GhRegistrationAllowed",
     "Register-KeysThroughGh",
     "Show-RegistrationNeeded",
@@ -1243,6 +1279,8 @@ foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
     $script:GH_SIGNING_LISTED = $false
     $script:GH_ACCOUNT = ''
     $script:GH_AUTH_LISTED = $false
+    $script:GH_AUTH_PENDING = $false
+    $script:GH_SIGNING_PENDING = $false
     $script:GENERAL_USER = ''
     $script:GENERAL_PROBED = $false
     $script:SshCalls = @()
@@ -1363,6 +1401,18 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 auth=True,
             ),
             windows_register_case("config-only-host", general=ACCOUNT, reports=True),
+            windows_register_case("dry-run-pending", dry_run=True, general=ACCOUNT, reports=True),
+            windows_register_case(
+                "dry-run-managed-other", dry_run=True, managed=SECOND, reports=True
+            ),
+            windows_register_case(
+                "dry-run-managed-same",
+                dry_run=True,
+                registered=["authentication"],
+                managed=ACCOUNT,
+                reports=True,
+            ),
+            windows_register_case("dry-run-pending-no-identity", dry_run=True, reports=True),
             windows_register_case(
                 "dry-run-no-key-other-identity",
                 account="",
@@ -1535,6 +1585,33 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self.assertIn("--type authentication", output)
         self.assertIn("--type signing", output)
         self.assertNotIn("WARNING", output)
+
+    def test_a_dry_run_treats_a_key_a_real_run_registers_through_gh_as_pending(self) -> None:
+        self.assertEqual(self.adds("dry-run-pending"), [])
+        output = self.output("dry-run-pending")
+        self.assertIn("a real run registers it", output)
+        self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_a_dry_run_does_not_call_a_key_pending_where_the_managed_key_is_on_another_account(
+        self,
+    ) -> None:
+        self.assertEqual(self.adds("dry-run-managed-other"), [])
+        self.assertNotIn("not registered yet", self.output("dry-run-managed-other"))
+
+    def test_a_dry_run_with_no_ssh_identity_pastes_nothing_for_a_key_gh_would_register(
+        self,
+    ) -> None:
+        self.assertEqual(self.adds("dry-run-pending-no-identity"), [])
+        output = self.output("dry-run-pending-no-identity")
+        self.assertIn("a real run registers it", output)
+        self.assertNotIn(AUTH_PASTE, output)
+        self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_a_dry_run_with_the_managed_key_already_authenticating_pastes_no_signing_key(
+        self,
+    ) -> None:
+        self.assertNotIn(SIGNING_PASTE, self.output("dry-run-managed-same"))
 
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         adds = self.adds("other-account")
