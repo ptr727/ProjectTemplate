@@ -246,7 +246,7 @@ negated-keyword bullet. Count only a reference to this repository's own issue th
 keyword with at most a colon between them. The scan's exit 1 is an empty set rather than a failed read. A read that fails there
 stops the ranking and is reported, as it stops the assembly. Then leave out each issue that
 "Assembling the Promotion Body" leaves out for a `Reopens on promotion:` line.
-The round's report names each such issue as awaiting promotion.
+The round's report names each issue left in that set as awaiting promotion.
 
 The repository's findings ledger, which `pr-review-conduct` outcome 4 defines, is not
 ranked. Each ranking reads its open lines. The first command below lists every open ledger, and
