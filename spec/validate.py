@@ -303,9 +303,18 @@ def spec_functions(module):
     return _parsed_functions(path.resolve())
 
 
+def check_callable(check):
+    """`(module, function)` a checks.json entry names, spec/audit.py's check_function and the shape check both reading it here.
+
+    An absent module is `audit`, spec/audit.py itself. An absent function is `check_<id>`, each dot and hyphen as an underscore.
+    """
+    derived = f"check_{re.sub(r'[.-]', '_', str(check.get('id')))}"
+    return check.get("module", "audit"), check.get("function", derived)
+
+
 def check_callable_errors(check, where, functions=spec_functions):
     """A checks.json entry's module, function, and helpers, each resolving as spec/audit.py's check_function reads them."""
-    module, cid = check.get("module", "audit"), check.get("id")
+    (module, name), cid = check_callable(check), check.get("id")
     if (
         not isinstance(module, str)
         or not module.isidentifier()
@@ -320,7 +329,6 @@ def check_callable_errors(check, where, functions=spec_functions):
         return [f"{where} module '{module}' is not a file spec/{module}.py"]
     if "function" not in check and not isinstance(cid, str):
         return []
-    name = check.get("function", f"check_{re.sub(r'[.-]', '_', str(cid))}")
     if not isinstance(name, str) or not name.isidentifier():
         return [f"{where} function must be a Python identifier"]
     if name not in defined:

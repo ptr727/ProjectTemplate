@@ -1974,10 +1974,10 @@ def check_function(check):
 
     A module or function that does not resolve raises here, and spec/validate.py refuses that registry first.
     """
-    names = vars(importlib.import_module(check["module"])) if "module" in check else globals()
-    function = names[check.get("function", "check_" + re.sub(r"[.-]", "_", check["id"]))]
+    module, name = validate.check_callable(check)
+    function = (globals() if module == "audit" else vars(importlib.import_module(module)))[name]
     return functools.partial(
-        function, **{name: globals()[name] for name in check.get("helpers", ())}
+        function, **{helper: globals()[helper] for helper in check.get("helpers", ())}
     )
 
 
