@@ -771,6 +771,7 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         dry_run: bool = False,
         managed: str = "",
         key: bool = True,
+        private: bool | None = None,
         general: str = "",
         list_rc: int = 0,
         add_signing_rc: int | None = None,
@@ -787,8 +788,10 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         functions.write_text(linux_functions(), encoding="utf-8")
         home = directory / "home"
         (home / ".ssh").mkdir(parents=True)
-        if key:
+        has_private = key if private is None else private
+        if has_private:
             (home / ".ssh" / "id_ed25519").write_text("", encoding="ascii")
+        if key:
             (home / ".ssh" / "id_ed25519.pub").write_text(
                 PUBLIC_KEY + " comment\n", encoding="ascii"
             )
@@ -926,6 +929,53 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         result, adds = self.register(dry_run=True, registered="auth", managed=ACCOUNT, then=REPORTS)
         self.assertEqual(adds, [])
         self.assertNotIn(SIGNING_PASTE, result.stdout)
+
+    def test_a_dry_run_deriving_the_public_key_keeps_signing_pending_on_gh_s_account(
+        self,
+    ) -> None:
+        result, adds = self.register(
+            dry_run=True, key=False, private=True, managed=ACCOUNT, then=REPORTS
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(adds, [])
+        self.assertIn(f"Authenticated as {ACCOUNT}, with the managed key", result.stdout)
+        self.assertIn("a real run registers it through gh where the login holds", result.stdout)
+        self.assertNotIn(SIGNING_PASTE, result.stdout)
+        self.assertNotIn("not registered yet", result.stdout)
+
+    def test_a_dry_run_registering_only_authentication_reads_signing_from_gh_s_account(
+        self,
+    ) -> None:
+        for general in ("", DEPLOY_KEY):
+            with self.subTest(general=general):
+                result, adds = self.register(
+                    dry_run=True, registered="signing", general=general, then=REPORTS
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(adds, [])
+                self.assertIn("Registered as a signing key", result.stdout)
+                self.assertNotIn(SIGNING_PASTE, result.stdout)
+                self.assertNotIn("could not be reached", result.stderr)
+
+    def test_a_dry_run_reads_a_public_key_left_without_its_private_key_as_no_key(self) -> None:
+        result, adds = self.register(
+            dry_run=True, private=False, registered="auth signing", then=REPORTS
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(adds, [])
+        self.assertIn("--type authentication", result.stdout)
+        self.assertIn("--type signing", result.stdout)
+        self.assertIn("a real run registers it", result.stdout)
+        self.assertNotIn("Already registered", result.stdout)
+        self.assertNotIn("gh lists the managed key", result.stderr)
+
+    def test_a_dry_run_with_a_leftover_public_key_still_asks_the_account_gate(self) -> None:
+        result, adds = self.register(
+            dry_run=True, private=False, registered="auth signing", general=SECOND, then=REPORTS
+        )
+        self.assertEqual(adds, [])
+        self.assertIn(HOST_MISMATCH, result.stderr)
+        self.assertNotIn("a real run registers it", result.stdout)
 
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         result, adds = self.register(managed=SECOND, add_rc=1)
@@ -1187,6 +1237,7 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "info",
     "step",
     "run",
+    "Test-PublicKeyReady",
     "Get-KeyBody",
     "Get-GhAccount",
     "Get-SshGreeting",
@@ -1286,8 +1337,8 @@ foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
     $script:SshCalls = @()
     Remove-Item "$($script:KEY)*" -ErrorAction SilentlyContinue
     if (-not $case.noKey) {
-        Set-Content -Path $script:KEY -Value ''
-        Set-Content -Path "$($script:KEY).pub" -Value "$($case.pub) comment"
+        if (-not $case.noPrivate) { Set-Content -Path $script:KEY -Value '' }
+        if (-not $case.noPublic) { Set-Content -Path "$($script:KEY).pub" -Value "$($case.pub) comment" }
     }
     $output = & {
         Register-KeysThroughGh
@@ -1323,6 +1374,8 @@ def windows_register_case(
     dry_run: bool = False,
     managed: str = "",
     no_key: bool = False,
+    no_private: bool = False,
+    no_public: bool = False,
     general: str = "",
     list_rc: int = 0,
     add_signing_rc: int | None = None,
@@ -1351,6 +1404,8 @@ def windows_register_case(
         "addSigningRc": add_rc if add_signing_rc is None else add_signing_rc,
         "publicSigning": public_signing,
         "noKey": no_key,
+        "noPrivate": no_private,
+        "noPublic": no_public,
         "resolve": resolve,
         "check": check,
         "paste": paste,
@@ -1413,6 +1468,37 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 reports=True,
             ),
             windows_register_case("dry-run-pending-no-identity", dry_run=True, reports=True),
+            windows_register_case(
+                "dry-run-private-only", dry_run=True, no_public=True, reports=True
+            ),
+            windows_register_case(
+                "dry-run-signing-listed",
+                dry_run=True,
+                registered=["signing"],
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-signing-listed-deploy-key",
+                dry_run=True,
+                registered=["signing"],
+                general=DEPLOY_KEY,
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-leftover-public",
+                dry_run=True,
+                no_private=True,
+                registered=["authentication", "signing"],
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-leftover-public-other-identity",
+                dry_run=True,
+                no_private=True,
+                registered=["authentication", "signing"],
+                general=SECOND,
+                reports=True,
+            ),
             windows_register_case(
                 "dry-run-no-key-other-identity",
                 account="",
@@ -1612,6 +1698,40 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         self,
     ) -> None:
         self.assertNotIn(SIGNING_PASTE, self.output("dry-run-managed-same"))
+
+    def test_a_dry_run_with_no_public_key_marks_nothing_pending(self) -> None:
+        self.assertEqual(self.adds("dry-run-private-only"), [])
+        output = self.output("dry-run-private-only")
+        self.assertNotIn("[dry run] gh ssh-key add", output)
+        self.assertNotIn("a real run registers it", output)
+        self.assertIn("does not derive one from the private key", output)
+        self.assertNotIn("A run that is not a dry run creates it", output)
+
+    def test_a_dry_run_registering_only_authentication_reads_signing_from_gh_s_account(
+        self,
+    ) -> None:
+        for name in ("dry-run-signing-listed", "dry-run-signing-listed-deploy-key"):
+            with self.subTest(name=name):
+                self.assertEqual(self.adds(name), [])
+                output = self.output(name)
+                self.assertIn("The signing key is registered", output)
+                self.assertNotIn(SIGNING_PASTE, output)
+                self.assertNotIn("could not be reached", output)
+
+    def test_a_dry_run_reads_a_public_key_left_without_its_private_key_as_no_key(self) -> None:
+        self.assertEqual(self.adds("dry-run-leftover-public"), [])
+        output = self.output("dry-run-leftover-public")
+        self.assertIn("--type authentication", output)
+        self.assertIn("--type signing", output)
+        self.assertIn("a real run registers it", output)
+        self.assertNotIn("Already registered", output)
+        self.assertNotIn("gh lists the managed key", output)
+
+    def test_a_dry_run_with_a_leftover_public_key_still_asks_the_account_gate(self) -> None:
+        self.assertEqual(self.adds("dry-run-leftover-public-other-identity"), [])
+        output = self.output("dry-run-leftover-public-other-identity")
+        self.assertIn(HOST_MISMATCH, output)
+        self.assertNotIn("a real run registers it", output)
 
     def test_a_key_on_another_account_is_left_to_github_s_refusal(self) -> None:
         adds = self.adds("other-account")
