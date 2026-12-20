@@ -1,7 +1,8 @@
 """The Python lines a default-leaf PyPI caller tests under against those it consumes its package under, per WORKFLOW.md D1.8.
 
 Each caller is read on its own, its validate job against each of its build-release-task.yml calls with PyPI on.
-A call counts only where the job's own `uses:` reaches the hub task, so a local or another owner's copy is not read.
+A call counts only where the job's own `uses:` reaches the hub task.
+A carried local copy elsewhere, or another owner's copy, is not read.
 An empty or absent input selects the root .python-version line, so it equals a one-line list naming that line.
 """
 

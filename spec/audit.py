@@ -1189,7 +1189,7 @@ def job_nodes(text):
 
 
 def job_hub_tasks(job, hub, is_hub):
-    """The hub tasks a job node's own `uses:` reaches, per audit_contract.hub_tasks, so a local or another owner's copy is none."""
+    """The hub tasks a job node's own `uses:` reaches, per audit_contract.hub_tasks, so a carried local copy elsewhere, or another owner's copy, is none."""
     return audit_contract.hub_tasks(_plain_list(_mapping(job).get("uses")), hub, is_hub)
 
 

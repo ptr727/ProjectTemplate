@@ -176,6 +176,14 @@ class CheckCase(unittest.TestCase):
         self.assertEqual(self.check(run, other), [])
         self.assertEqual(run.reads, [])
 
+    def test_a_local_call_is_read_only_in_the_hub(self) -> None:
+        for is_hub, expected in ((False, 0), (True, 1)):
+            with self.subTest(is_hub=is_hub):
+                run = self.run_for({PUBLISHER, ".python-version"})
+                run.content[PUBLISHER] = run.content[PUBLISHER].replace(HUB, "./.github/workflows")
+                run.hub = is_hub
+                self.assertEqual(len(self.check(run, PUBLISHER)), expected)
+
     def test_own_build_pypi_hook_is_out_of_scope(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version", audit_python_lines.HOOK})
         self.assertEqual(self.check(run, PUBLISHER), [])
