@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-import re
 import sys
 from datetime import UTC, datetime
 from typing import TextIO
@@ -39,7 +38,6 @@ from pr_review_digest import one_line
 GATE_TIMEOUT = 60
 MERGE_TIMEOUT = 120
 UNRUN = "gh could not be run or did not finish"
-FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class Tee(io.TextIOBase):
@@ -262,6 +260,4 @@ def main(argv: list[str] | None = None) -> int:
     owner, _, repo = a.repo.partition("/")
     if not owner or not repo or "/" in repo:
         ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
-    if a.expect_head is not None and not FULL_SHA.fullmatch(a.expect_head):
-        ap.error(f"--expect-head takes a full 40-character lowercase SHA, not {a.expect_head!r}")
     return merge(owner, repo, a.number, a.cleanup, a.checkout, a.expect_head)

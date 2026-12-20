@@ -1104,14 +1104,6 @@ class TestArguments(MergeCase):
         self.assertIn("unrecognized arguments: --timeout", err)
         self.assert_not_merged()
 
-    def test_an_expected_head_that_is_no_full_sha_is_refused(self) -> None:
-        for sha in (HEAD[:8], HEAD.upper(), f"{HEAD}0", "g" * 40):
-            with self.subTest(sha=sha):
-                err = self.error(["merge", "123", "--repo", "example/repo", "--expect-head", sha])
-                self.assertIn("--expect-head takes a full 40-character lowercase SHA", err)
-        self.gate.assert_not_called()
-        self.assert_not_merged()
-
     def test_an_expected_head_is_refused_off_merge(self) -> None:
         err = self.error(["status", "123", "--repo", "example/repo", "--expect-head", HEAD])
         self.assertTrue(
