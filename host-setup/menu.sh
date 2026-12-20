@@ -557,7 +557,7 @@ carry_action() {
     # So a non-default --ref is refused here, and the message names that case.
     [[ $REF == "$DEFAULT_REF" ]] ||
         {
-            fail "Pulling hub files needs the hub's $DEFAULT_REF branch, and this session was started with --ref $REF. Run without --ref, or start a separate session on $DEFAULT_REF for this task. A repository whose registry entry is on develop only is carried outside the menu, by running scripts/carry.py from a hub checkout at develop."
+            fail "Pulling hub files needs the hub's $DEFAULT_REF branch, and this session was started with --ref $REF. Run without --ref, or start a separate session on $DEFAULT_REF for this task. A repository whose registry entry is on develop only is carried outside the menu, by running scripts/carry.py from a hub checkout at develop, fast-forwarded with git pull --ff-only."
             return 1
         }
     local default="$DOWNSTREAM_NAME"
