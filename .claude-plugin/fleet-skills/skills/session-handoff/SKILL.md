@@ -394,8 +394,8 @@ chain, since `new` then archives and rewrites whatever `default` holds, and `clo
 `<hub-checkout>` below is a hub checkout of the session's own, never the maintainer's. In an
 attended session it is the clone "The Attended Session" step 0 makes, in the hub itself as in any
 other repository. Write it as that clone's absolute path from the filesystem root, never `~` or
-`.`, since `~` does not expand inside the quotes below. Set `handoff` in the same command that uses it, since a shell variable
-does not carry from one tool call to the next.
+`.`, since `~` does not expand inside the quotes below. A shell variable does not carry from one tool call to the next. So each line below that uses
+`$handoff` runs in a tool call that sets `handoff` first.
 
 ```sh
 handoff="<hub-checkout>/scripts/handoff.py"   # a hub checkout of the session's own
