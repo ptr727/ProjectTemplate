@@ -81,7 +81,7 @@ BADGE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 QUOTED = re.compile(r"^\s*(?:>\s?)+")
-WRAPPER = re.compile(r"(?:\s|</?(?:dl|dd)\s*>)*", re.IGNORECASE)
+WRAPPER = re.compile(r"<(/?)(?:dl|dd)\s*>", re.IGNORECASE)
 COUNT_ONLY = re.compile(r"(?:&nbsp;|\s)*(?P<n>[1-9]\d*)")
 SPOT = re.compile(r"(?P<path>.+):L?(?P<start>\d+)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?")
 EXCUSED = ("ADDED", "MODIFIED", "RENAMED", "DELETED")
@@ -844,9 +844,9 @@ def headed(
     A paragraph spelled as an `open` section is left to the paragraph pass, which counts it, and one
     spelled as `vetted` heads nothing. Any other kind heads the `<details>` siblings following it
     as its findings. Only blank lines at the paragraph's own quote depth may separate them. A line
-    holding only the `<dl>` and `<dd>` tags a layout wraps its run in reads as blank. So the run
-    ends at any other line, which a closing quote is, or at a sibling spelled as a section of its
-    own. A spelling stating no count heads one section per sibling instead, each with its own text.
+    holding only the `<dl>` and `<dd>` tags a layout wraps its run in reads as blank. The run ends
+    where the wrapper it opened in closes. It also ends at any other line, which a closing quote
+    is, or at a sibling spelled as a section of its own. A spelling stating no count heads one section per sibling instead, each with its own text.
     A sibling there whose summary states nothing but a nonzero count groups that many findings,
     and any other holds one. One heading no sibling follows is one section. A reader vetting its layout
     does not call this, so an unknown `<details>` stays a note rather than a finding.
@@ -864,11 +864,19 @@ def headed(
         outer = next((d for d in reversed(found) if d.start < start <= (d.end or start)), None)
         counts = "n" in heading[1].groupdict()
         run: list[tuple[int, int, re.Match[str]]] = []
+        wrapped, opened, closed = 0, False, False
         for node in (d for d in found if d.parent is outer and d.start >= end):
             gap = lines[end : node.start + 1]
+            between = [QUOTED.sub("", ln) for ln in lines[end : node.start]]
             if any(depth_of(ln) != depth for ln in gap) or any(
-                not WRAPPER.fullmatch(QUOTED.sub("", ln)) for ln in lines[end : node.start]
+                WRAPPER.sub("", ln).strip() for ln in between
             ):
+                break
+            for tag in WRAPPER.finditer("\n".join(between)):
+                wrapped += -1 if tag[1] else 1
+                closed = closed or (opened and wrapped <= 0)
+                opened = opened or wrapped > 0
+            if closed:
                 break
             name = label(node.summary or "")
             if spelled(vocab, name) is not None:

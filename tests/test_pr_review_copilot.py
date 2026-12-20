@@ -1564,21 +1564,30 @@ def cr_entry(level: str, *texts: str) -> str:
     )
 
 
-def cr_findings_layout(*sections: tuple[str, str]) -> str:
+CR_PROMPT = (
+    "---\n\n<details>\n<summary>Prompt to fix all issues</summary>\n<dl>\n<dd>\n\n"
+    "```\nArchitecture findings:\n- minor: The cache outlives its key.\n```\n\n"
+    "</dd>\n</dl>\n</details>\n"
+)
+CR_PRE_MERGE = (
+    "<details>\n<summary><strong>Pre-merge checks: 1 failed</strong></summary>\n<dl>\n<dd>\n\n"
+    "The title check failed on its casing.\n\n</dd>\n</dl>\n</details>\n\n"
+)
+
+
+def cr_findings_layout(*sections: tuple[str, str], tail: str = CR_PROMPT) -> str:
     """A CodeRabbit review body in its `actionable-findings-layout:v1` shape.
 
-    Each section is a heading and its entries, wrapped in the layout's `<dl><dd>`. The prompt
-    block the layout closes on repeats every finding as plain text and is no finding of its own.
+    Each section is a heading and its entries, wrapped in the layout's `<dl><dd>`. `tail` follows
+    the last wrapper directly. The prompt block the layout closes on repeats every finding as
+    plain text. Neither it nor a pre-merge checks block is a finding of its own.
     """
     headed = "".join(
         f"#### {heading}\n\n<dl><dd>\n\n{entries}</dd></dl>\n\n" for heading, entries in sections
     )
     return (
         "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n"
-        f"## Review comments\n\n{headed}---\n\n"
-        "<details>\n<summary>Prompt to fix all issues</summary>\n<dl>\n<dd>\n\n"
-        "```\nArchitecture findings:\n- minor: The cache outlives its key.\n```\n\n"
-        "</dd>\n</dl>\n</details>\n"
+        f"## Review comments\n\n{headed}{tail}"
     )
 
 
@@ -1635,6 +1644,18 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         text = " ".join(s.text for s in adapter.read(CR_ARCHITECTURE, "coderabbit").sections)
         self.assertNotIn("Threaded already.", text)
         self.assertNotIn("Architecture findings:", text)
+
+    def test_a_block_right_after_the_last_wrapper_is_no_finding(self) -> None:
+        for heading, entries, want in (
+            ("Architecture Findings", cr_entry("minor", CR_CACHE), [1]),
+            ("Outside the diff (1)", cr_entry("minor", CR_CACHE), [1]),
+        ):
+            with self.subTest(heading=heading):
+                body = cr_findings_layout((heading, entries), tail=CR_PRE_MERGE + CR_PROMPT)
+                found = adapter.read(body, "coderabbit")
+                self.assertEqual(want, [s.findings for s in found.sections])
+                self.assertIn(CR_CACHE, found.sections[0].text)
+                self.assertNotIn("title check", found.sections[0].text)
 
     def test_counted_headings_of_the_layout_each_count_their_run(self) -> None:
         body = cr_findings_layout(
