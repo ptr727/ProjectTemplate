@@ -255,8 +255,7 @@ def render(
         if run_log:
             lines.append(run_log)
     if notes:
-        ack = f"`comment {num} --repo {owner}/{repo} --ack <key>=<outcome> --body <outcomes>`"
-        said = adapter.advice([n.text for n in notes], hub, ack)
+        said = adapter.advice([n.text for n in notes], hub, answers.ack_hint(owner, repo, num))
         lines.append(f"  {NOTED} ({len(notes)}): {said}")
         lines += [
             f"    {note.text}" + (f" ({m.strip()})" if (m := answers.mark(note, acks)) else "")
