@@ -9540,6 +9540,29 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         self.assertEqual([signal.SIGTERM], prose_lint.received)
         self.assertEqual([], prose_lint.held)
 
+    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_git(self) -> None:
+        """Git outlasts SIGTERM after a failed read, and the first signal lands in the stop's wait.
+
+        Raised there, the signal would skip the kill, and git would run on after the script.
+        """
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = OSError("read failed")
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                prose_lint.on_signal(signal.SIGTERM, None)
+            return -signal.SIGKILL
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            prose_lint.run_child(["git", "status"], None)
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual([signal.SIGTERM], prose_lint.received)
+
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""

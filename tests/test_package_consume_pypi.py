@@ -414,7 +414,7 @@ class InterruptTests(unittest.TestCase):
 
     def test_a_signal_as_the_child_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it."""
-        child = mock.Mock()
+        child = mock.MagicMock(returncode=None)
         child.poll.return_value = None
         self.addCleanup(pcp.held.clear)
 
@@ -432,6 +432,32 @@ class InterruptTests(unittest.TestCase):
         child.communicate.assert_not_called()
         self.assertEqual([signal.SIGTERM], pcp.received)
         self.assertEqual([], pcp.held)
+
+    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_the_child(self) -> None:
+        """The child outlasts the bound and ignores SIGTERM, and the first signal lands in that wait.
+
+        Raised there, the signal would skip the kill, and the child would run on after the script.
+        """
+        child = mock.MagicMock(returncode=None)
+        child.poll.return_value = None
+        child.communicate.side_effect = subprocess.TimeoutExpired(["uv"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                pcp.on_signal(signal.SIGTERM, None)
+            return -signal.SIGKILL
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            pcp.run(["uv", "venv"], Path.cwd(), {})
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+        child.__exit__.assert_called_once()
+        self.assertEqual([signal.SIGTERM], pcp.received)
 
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
