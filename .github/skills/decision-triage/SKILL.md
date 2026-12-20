@@ -176,8 +176,9 @@ of its own.
    Maintainer" does not count, under that reason. List each `HELD` owed action that is the
    maintainer's as a step to take. Beside them, list each one whose step is an agent's as a
    session to start. Name the skill or seat that takes it, such as a `resync-a-repo` session.
-   The maintainer dispatches that session. It takes the step, comments on the issue what it did,
-   and closes the issue. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
+   The maintainer dispatches that session once any promotion or release the step waits on has
+   landed. It takes the step unless it finds it already done, comments on the issue what it did or
+   found, and closes the issue. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
    can now work the rest.
 
 ## Return Lines

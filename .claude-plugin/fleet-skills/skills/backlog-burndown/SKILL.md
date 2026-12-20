@@ -106,8 +106,8 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    Any other issue stays open with no done comment. That includes an action the run only
    believes done, and a declined or unfinished walk-through. Where the step is the maintainer's,
    the maintainer confirms it there. Where it is an agent's, the maintainer starts a session for
-   it from `decision-triage` step 8's list. That session takes the step, comments what it did,
-   and closes the issue.
+   it from `decision-triage` step 8's list. That session takes the step unless it finds it
+   already done, comments what it did or found, and closes the issue.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
