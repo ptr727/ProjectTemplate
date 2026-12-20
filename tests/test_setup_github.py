@@ -705,6 +705,11 @@ HOST_MISMATCH = f"gh is logged in as {ACCOUNT}, while this host's ssh identity a
 DEPLOY_KEY = "example-owner/example-repo"
 REPORTS = "rc=0\nreport_authentication || rc=$?\necho rc=$rc\n[[ $rc != 0 ]] || report_signing"
 DERIVE = "ssh-keygen() { printf '%s derived\\n' \"$PUB\"; }\nensure_key"
+NO_KEY_TO_PASTE = "There is no key to paste yet"
+ANOTHER_KEY = (
+    f"This host authenticates as {DEPLOY_KEY} with another key,"
+    f" while the managed key belongs to {ACCOUNT}"
+)
 
 
 # A gh answering the calls the registration makes, recording each, and keeping the registered kinds in $STATE.
@@ -1193,12 +1198,78 @@ class TestLinuxKeyRegistration(unittest.TestCase):
     def test_a_dry_run_without_a_key_beside_another_identity_says_so_rather_than_unreachable(
         self,
     ) -> None:
-        result, _ = self.register(
-            account="", general=ACCOUNT, key=False, dry_run=True, then=REPORTS
-        )
-        self.assertIn("rc=0", result.stdout)
-        self.assertIn("nothing to paste", result.stdout)
-        self.assertNotIn("could not be reached", result.stderr)
+        for private in (None, False):
+            with self.subTest(leftover_public=private is False):
+                result, _ = self.register(
+                    account="",
+                    general=ACCOUNT,
+                    key=private is False,
+                    private=private,
+                    dry_run=True,
+                    then=REPORTS,
+                )
+                self.assertIn("rc=0", result.stdout)
+                self.assertIn(NO_KEY_TO_PASTE, result.stdout)
+                self.assertNotIn("No key at", result.stdout)
+                self.assertNotIn("could not be reached", result.stderr)
+
+    def test_a_dry_run_with_no_way_to_register_names_no_key_beside_a_leftover_public_key(
+        self,
+    ) -> None:
+        for private in (None, False):
+            with self.subTest(leftover_public=private is False):
+                result, _ = self.register(
+                    account="",
+                    key=private is False,
+                    private=private,
+                    dry_run=True,
+                    then=REPORTS,
+                )
+                self.assertIn("rc=1", result.stdout)
+                self.assertIn(AUTH_PASTE, result.stdout)
+                self.assertIn(NO_KEY_TO_PASTE, result.stdout)
+                self.assertNotIn(PUBLIC_KEY, result.stdout)
+
+    def test_a_dry_run_pending_beside_a_deploy_key_warns_as_a_real_run_does(self) -> None:
+        dry, adds = self.register(dry_run=True, general=DEPLOY_KEY, then=REPORTS)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(adds, [])
+        self.assertIn("a real run registers it", dry.stdout)
+        self.assertIn(ANOTHER_KEY, dry.stderr)
+        real, adds = self.register(general=DEPLOY_KEY, managed=ACCOUNT, then=REPORTS)
+        self.assertEqual(real.returncode, 0, real.stderr)
+        self.assertEqual(len(adds), 2, adds)
+        self.assertIn(ANOTHER_KEY, real.stderr)
+
+    def test_a_dry_run_pending_warns_of_no_other_key_where_none_answers_as_another(
+        self,
+    ) -> None:
+        for general in ("", ACCOUNT):
+            with self.subTest(general=general):
+                result, _ = self.register(dry_run=True, general=general, then=REPORTS)
+                self.assertIn("a real run registers it", result.stdout)
+                self.assertNotIn("with another key", result.stderr)
+
+    def test_a_real_run_writes_the_public_key_it_derives(self) -> None:
+        result, adds = self.register(key=False, private=True, prepare=DERIVE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(adds), 2, adds)
+        public = self.tmp / "home" / ".ssh" / "id_ed25519.pub"
+        self.assertEqual(public.read_text(encoding="ascii"), f"{PUBLIC_KEY} derived\n")
+
+    def test_a_key_that_cannot_be_derived_ends_the_run(self) -> None:
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                result, adds = self.register(
+                    dry_run=dry_run,
+                    key=False,
+                    private=True,
+                    prepare="ssh-keygen() { echo partial; return 255; }\nensure_key\necho reached",
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("reached", result.stdout)
+                self.assertEqual(adds, [])
+                self.assertFalse((self.tmp / "home" / ".ssh" / "id_ed25519.pub").exists())
 
     def test_a_deploy_key_identity_gets_the_paste_rather_than_unreachable(self) -> None:
         result, _ = self.register(account="", general=DEPLOY_KEY, then=REPORTS)
@@ -1304,9 +1375,16 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Set-Signing",
     "Test-Authentication",
     "Show-SigningRegistration",
+    "New-KeyIfAbsent",
 ]
 WINDOWS_REGISTER_BODY = r"""
 function warn { param([string]$Message) Write-Host "WARNING: $Message" }
+# The public key a real ssh-keygen -y prints from the private key, recorded so a case can tell whether it ran.
+function ssh-keygen {
+    $script:KeygenCalls += ($args -join ' ')
+    $global:LASTEXITCODE = 0
+    return "$($script:Case.pub) derived"
+}
 # GitHub's public lists stay empty and gh's are kept in $script:Reg, so a check reading the wrong one reports a missing key.
 function Invoke-RestMethod {
     param([string]$Uri, [int]$TimeoutSec)
@@ -1370,6 +1448,7 @@ $directory = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $directory | Out-Null
 $script:KEY = Join-Path $directory 'id_ed25519'
 $script:ALLOWED_SIGNERS = Join-Path $directory 'allowed_signers'
+$script:WANT_EMAIL = 'someone@example.com'
 $results = [ordered]@{}
 foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
     $script:Case = $case
@@ -1385,13 +1464,16 @@ foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
     $script:GH_SIGNING_PENDING = $false
     $script:GENERAL_USER = ''
     $script:GENERAL_PROBED = $false
+    $script:DERIVED_PUBLIC_KEY = ''
     $script:SshCalls = @()
+    $script:KeygenCalls = @()
     Remove-Item "$($script:KEY)*" -ErrorAction SilentlyContinue
     if (-not $case.noKey) {
         if (-not $case.noPrivate) { Set-Content -Path $script:KEY -Value '' }
         if (-not $case.noPublic) { Set-Content -Path "$($script:KEY).pub" -Value "$($case.pub) comment" }
     }
     $output = & {
+        if ($case.ensure) { New-KeyIfAbsent }
         if ($case.signing) { Set-Signing; return }
         if ($case.body) { "body=$(Get-KeyBody)"; return }
         Register-KeysThroughGh
@@ -1411,7 +1493,8 @@ foreach ($case in (Get-Content $Cases -Raw | ConvertFrom-Json)) {
             if ((Get-SigningRegistrationState) -ne 'registered') { Show-RegistrationNeeded -Kind 'signing' -Type 'Signing' }
         }
     } 6>&1 | ForEach-Object { "$_" }
-    $results[$case.name] = [ordered]@{ output = @($output); calls = @($script:Calls | Where-Object { $_ -like 'ssh-key add*' }); lists = @($script:Calls | Where-Object { $_ -eq 'ssh-key list' }).Count; logins = @($script:Calls | Where-Object { $_ -like 'auth login*' -or $_ -like 'auth refresh*' }); probes = @($script:SshCalls | Where-Object { $_ -like '*IdentitiesOnly*' }); host = @($script:SshCalls | Where-Object { $_ -notlike '*IdentitiesOnly*' }) }
+    $publicFile = if (Test-Path "$($script:KEY).pub") { (Get-Content "$($script:KEY).pub" -Raw).Trim() } else { '' }
+    $results[$case.name] = [ordered]@{ output = @($output); publicFile = $publicFile; keygen = @($script:KeygenCalls); calls = @($script:Calls | Where-Object { $_ -like 'ssh-key add*' }); lists = @($script:Calls | Where-Object { $_ -eq 'ssh-key list' }).Count; logins = @($script:Calls | Where-Object { $_ -like 'auth login*' -or $_ -like 'auth refresh*' }); probes = @($script:SshCalls | Where-Object { $_ -like '*IdentitiesOnly*' }); host = @($script:SshCalls | Where-Object { $_ -notlike '*IdentitiesOnly*' }) }
 }
 Remove-Item $directory -Recurse
 $results | ConvertTo-Json -Depth 4
@@ -1447,6 +1530,7 @@ def windows_register_case(
     list_title: str = "",
     public_error_after: bool = False,
     check_user: str = "",
+    ensure: bool = False,
 ) -> dict[str, object]:
     return {
         "name": name,
@@ -1476,6 +1560,7 @@ def windows_register_case(
         "listTitle": list_title,
         "publicErrorAfter": public_error_after,
         "checkUser": check_user,
+        "ensure": ensure,
         "pub": PUBLIC_KEY,
     }
 
@@ -1501,7 +1586,7 @@ try { Invoke-Configure } finally { Remove-Item $directory -Recurse }
 
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")
 class TestWindowsDryRunSigningCheck(unittest.TestCase):
-    """A `-DryRun` stops where a real run's signing check fails, rather than reporting steps it never reaches."""
+    """A `-DryRun` passes the signing check wherever a real run's does, and goes on to registration."""
 
     def configure(self, *, public: bool) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
@@ -1515,17 +1600,55 @@ class TestWindowsDryRunSigningCheck(unittest.TestCase):
             arguments = ["-File", str(harness), "-Script", str(WINDOWS_SCRIPT)]
             return run_pwsh([*arguments, "-Public"] if public else arguments)
 
-    def test_a_private_key_with_no_public_half_stops_at_the_signing_check(self) -> None:
+    def test_a_private_key_with_no_public_half_goes_on_to_registration(self) -> None:
         result = self.configure(public=False)
-        self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn("A real run stops here", result.stdout)
-        self.assertNotIn("reached registration", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[dry run] sign and verify", result.stdout)
+        self.assertIn("reached registration", result.stdout)
 
     def test_a_key_pair_goes_on_to_registration(self) -> None:
         result = self.configure(public=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[dry run] sign and verify", result.stdout)
         self.assertIn("reached registration", result.stdout)
+
+
+WINDOWS_DERIVE_FAILS_BODY = r"""
+function ssh-keygen { $global:LASTEXITCODE = 255; return 'partial' }
+function die { param([string]$Message) Write-Host "ERROR: $Message"; exit 3 }
+$directory = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $directory | Out-Null
+$script:KEY = Join-Path $directory 'id_ed25519'
+Set-Content -Path $script:KEY -Value ''
+$script:DRY_RUN = [bool]$DryRun
+$script:DERIVED_PUBLIC_KEY = ''
+try { New-KeyIfAbsent; Write-Host 'reached' } finally {
+    Write-Host "public=$(Test-Path "$($script:KEY).pub")"
+    Remove-Item $directory -Recurse
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")
+class TestWindowsKeyDerivation(unittest.TestCase):
+    """A private key whose public half cannot be derived ends the run, dry or real, as on Linux."""
+
+    def test_a_key_that_cannot_be_derived_ends_the_run(self) -> None:
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), tempfile.TemporaryDirectory() as directory:
+                harness = Path(directory, "harness.ps1")
+                text = windows_harness(
+                    "[switch]$DryRun",
+                    ["log", "info", "step", "New-KeyIfAbsent"],
+                    WINDOWS_DERIVE_FAILS_BODY,
+                )
+                harness.write_text(text, encoding="utf-8")
+                arguments = ["-File", str(harness), "-Script", str(WINDOWS_SCRIPT)]
+                result = run_pwsh([*arguments, "-DryRun"] if dry_run else arguments)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("could not be derived", result.stdout)
+                self.assertNotIn("reached", result.stdout)
+                self.assertIn("public=False", result.stdout)
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows script's own functions")
@@ -1576,7 +1699,47 @@ class TestWindowsKeyRegistration(unittest.TestCase):
             ),
             windows_register_case("dry-run-pending-no-identity", dry_run=True, reports=True),
             windows_register_case(
-                "dry-run-private-only", dry_run=True, no_public=True, reports=True
+                "dry-run-private-only", dry_run=True, no_public=True, ensure=True, reports=True
+            ),
+            windows_register_case(
+                "dry-run-derive-listed",
+                dry_run=True,
+                no_public=True,
+                ensure=True,
+                registered=["authentication", "signing"],
+                managed=ACCOUNT,
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-derive-signing-pending",
+                dry_run=True,
+                no_public=True,
+                ensure=True,
+                registered=["authentication"],
+                managed=ACCOUNT,
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-derive-signing", dry_run=True, no_public=True, ensure=True, signing=True
+            ),
+            windows_register_case("real-derive", no_public=True, ensure=True),
+            windows_register_case("real-key-pair", ensure=True),
+            windows_register_case("dry-run-no-key-create", dry_run=True, no_key=True, ensure=True),
+            windows_register_case(
+                "dry-run-pending-deploy-key", dry_run=True, general=DEPLOY_KEY, reports=True
+            ),
+            windows_register_case(
+                "real-deploy-key", general=DEPLOY_KEY, managed=ACCOUNT, reports=True
+            ),
+            windows_register_case(
+                "dry-run-no-way-to-register", account="", dry_run=True, no_key=True, reports=True
+            ),
+            windows_register_case(
+                "dry-run-leftover-no-way-to-register",
+                account="",
+                dry_run=True,
+                no_private=True,
+                reports=True,
             ),
             windows_register_case(
                 "dry-run-no-key-list-fails", dry_run=True, no_key=True, list_rc=1, reports=True
@@ -1631,6 +1794,14 @@ class TestWindowsKeyRegistration(unittest.TestCase):
                 general=ACCOUNT,
                 dry_run=True,
                 no_key=True,
+                reports=True,
+            ),
+            windows_register_case(
+                "dry-run-leftover-other-identity",
+                account="",
+                general=ACCOUNT,
+                dry_run=True,
+                no_private=True,
                 reports=True,
             ),
             windows_register_case(
@@ -1825,11 +1996,82 @@ class TestWindowsKeyRegistration(unittest.TestCase):
     ) -> None:
         self.assertNotIn(SIGNING_PASTE, self.output("dry-run-managed-same"))
 
-    def test_a_dry_run_with_no_public_key_marks_nothing_pending(self) -> None:
+    def test_a_dry_run_deriving_the_public_key_marks_its_registration_pending(self) -> None:
         self.assertEqual(self.adds("dry-run-private-only"), [])
         output = self.output("dry-run-private-only")
+        self.assertIn("[dry run] ssh-keygen -y -f", output)
+        self.assertIn("[dry run] gh ssh-key add", output)
+        self.assertIn("a real run registers it", output)
+        self.assertEqual(self.results["dry-run-private-only"]["publicFile"], "")
+
+    def test_a_dry_run_deriving_the_public_key_reads_what_gh_lists_for_it(self) -> None:
+        self.assertEqual(self.adds("dry-run-derive-listed"), [])
+        output = self.output("dry-run-derive-listed")
         self.assertNotIn("[dry run] gh ssh-key add", output)
-        self.assertNotIn("a real run registers it", output)
+        self.assertIn(f"Authenticated as {ACCOUNT}, with the managed key", output)
+        self.assertIn("The signing key is registered", output)
+        self.assertEqual(self.results["dry-run-derive-listed"]["publicFile"], "")
+
+    def test_a_dry_run_deriving_the_public_key_keeps_signing_pending_on_gh_s_account(
+        self,
+    ) -> None:
+        self.assertEqual(self.adds("dry-run-derive-signing-pending"), [])
+        output = self.output("dry-run-derive-signing-pending")
+        self.assertIn("--type signing", output)
+        self.assertIn(f"Authenticated as {ACCOUNT}, with the managed key", output)
+        self.assertIn("a real run registers it through gh where the login holds", output)
+        self.assertNotIn(SIGNING_PASTE, output)
+
+    def test_a_dry_run_deriving_the_public_key_names_its_allowed_signers_append(self) -> None:
+        output = self.output("dry-run-derive-signing")
+        self.assertIn("[dry run] append this host's key", output)
+        self.assertEqual(self.results["dry-run-derive-signing"]["publicFile"], "")
+
+    def test_a_real_run_derives_the_missing_public_key_rather_than_regenerating(self) -> None:
+        keygen = self.listed("real-derive", "keygen")
+        self.assertEqual(len(keygen), 1, keygen)
+        self.assertTrue(keygen[0].startswith("-y -f "), keygen)
+        self.assertTrue(keygen[0].endswith("id_ed25519"), keygen)
+        self.assertEqual(self.results["real-derive"]["publicFile"], f"{PUBLIC_KEY} derived")
+        adds = self.adds("real-derive")
+        self.assertEqual(len(adds), 2, adds)
+
+    def test_a_key_pair_is_left_as_it_is(self) -> None:
+        self.assertEqual(self.listed("real-key-pair", "keygen"), [])
+        self.assertIn("Already at", self.output("real-key-pair"))
+
+    def test_a_dry_run_without_a_key_derives_nothing(self) -> None:
+        self.assertEqual(self.listed("dry-run-no-key-create", "keygen"), [])
+        output = self.output("dry-run-no-key-create")
+        self.assertIn("[dry run] ssh-keygen -t ed25519", output)
+        self.assertEqual(self.results["dry-run-no-key-create"]["publicFile"], "")
+
+    def test_a_dry_run_pending_beside_a_deploy_key_warns_as_a_real_run_does(self) -> None:
+        self.assertEqual(self.adds("dry-run-pending-deploy-key"), [])
+        dry = self.output("dry-run-pending-deploy-key")
+        self.assertIn("a real run registers it", dry)
+        self.assertIn(ANOTHER_KEY, dry)
+        self.assertEqual(len(self.adds("real-deploy-key")), 2)
+        self.assertIn(ANOTHER_KEY, self.output("real-deploy-key"))
+
+    def test_a_dry_run_pending_warns_of_no_other_key_where_none_answers_as_another(
+        self,
+    ) -> None:
+        for name in ("dry-run-pending", "dry-run-pending-no-identity"):
+            with self.subTest(name=name):
+                output = self.output(name)
+                self.assertIn("a real run registers it", output)
+                self.assertNotIn("with another key", output)
+
+    def test_a_dry_run_with_no_way_to_register_names_no_key_beside_a_leftover_public_key(
+        self,
+    ) -> None:
+        for name in ("dry-run-no-way-to-register", "dry-run-leftover-no-way-to-register"):
+            with self.subTest(name=name):
+                output = self.output(name)
+                self.assertIn(AUTH_PASTE, output)
+                self.assertIn(NO_KEY_TO_PASTE, output)
+                self.assertNotIn(PUBLIC_KEY, output)
 
     def test_a_dry_run_without_a_key_names_a_listing_gh_cannot_read(self) -> None:
         for name in ("dry-run-no-key-list-fails", "dry-run-leftover-list-fails"):
@@ -2002,9 +2244,12 @@ class TestWindowsKeyRegistration(unittest.TestCase):
     def test_a_dry_run_without_a_key_beside_another_identity_says_so_rather_than_unreachable(
         self,
     ) -> None:
-        output = self.output("dry-run-no-key-other-identity")
-        self.assertIn("nothing to paste", output)
-        self.assertNotIn("could not be reached", output)
+        for name in ("dry-run-no-key-other-identity", "dry-run-leftover-other-identity"):
+            with self.subTest(name=name):
+                output = self.output(name)
+                self.assertIn(NO_KEY_TO_PASTE, output)
+                self.assertNotIn("No key at", output)
+                self.assertNotIn("could not be reached", output)
 
     def test_a_deploy_key_identity_gets_the_paste_rather_than_unreachable(self) -> None:
         output = self.output("deploy-key-identity")

@@ -30,11 +30,12 @@ from types import ModuleType
 from typing import Self
 from unittest import mock
 
-from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
+from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group, wait_until_started
 
 ROOT = Path(__file__).resolve().parent.parent
 SNIPPET = ROOT / "catalog" / "snippets" / "hub_fetch_run.py"
 TIMEOUT = 30
+HELD_SECONDS = 5 * WAIT_SECONDS
 SHA = "0123456789abcdef0123456789abcdef01234567"
 GIT_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 
@@ -375,7 +376,8 @@ class InterruptTests(unittest.TestCase):
     """A signal mid-run stops the script, removes the fetched tree, and ends the helper by it.
 
     The script is a stub uv that marks itself started and then sleeps, so the signal lands while
-    the helper holds both. The helper runs under its interpreter directly, since `uv run` would
+    the helper holds both. The stub sleeps well past the wait that checks the group, so a stub the
+    helper failed to stop fails the case. The helper runs under its interpreter directly, since `uv run` would
     exit with a status rather than die by the signal.
     """
 
@@ -384,7 +386,7 @@ class InterruptTests(unittest.TestCase):
         sigs: tuple[signal.Signals, ...],
         group: bool,
         trap: str = "",
-        sleep: int = TIMEOUT,
+        sleep: int = HELD_SECONDS,
         dead_stderr: bool = False,
     ) -> tuple[int, str, list[str]]:
         """Signal the helper mid-run, returning its status, its stderr, and what it left behind.
@@ -433,6 +435,8 @@ class InterruptTests(unittest.TestCase):
             assert_group_ended(helper.pid)
         finally:
             end_group(helper)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(helper.pid, signal.SIGKILL)
         return helper.returncode, stderr or "", [p.name for p in scratch.iterdir()]
 
     def test_a_signal_mid_run_stops_the_script_and_removes_the_tree(self) -> None:
@@ -448,11 +452,9 @@ class InterruptTests(unittest.TestCase):
                     self.assertEqual([], left)
 
     def test_a_uv_ignoring_sigterm_is_killed_once_the_stop_times_out(self) -> None:
-        """The stub uv ignores SIGTERM and outlives TIMEOUT, so an unbounded wait fails the case."""
+        """The stub uv ignores SIGTERM and outlives the group wait, so an unbounded wait fails the case."""
         self.assertLess(hub.STOP_TIMEOUT, TIMEOUT)
-        status, stderr, left = self.interrupt(
-            (signal.SIGTERM,), False, "trap '' TERM\n", sleep=TIMEOUT * 4
-        )
+        status, stderr, left = self.interrupt((signal.SIGTERM,), False, "trap '' TERM\n")
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("hub_fetch_run: interrupted by SIGTERM.", stderr)
         self.assertEqual([], left)
@@ -596,6 +598,30 @@ class InterruptExitTests(InterruptExitCases, unittest.TestCase):
             self.assertIs(signal.SIGTERM, hub.run(["scripts/x.py"]))
         child.terminate.assert_called_once_with()
         self.assertNotIn(mock.call(), child.wait.call_args_list, "main waited on a stopped run")
+        self.assertEqual([], hub.held)
+
+    def test_a_signal_held_while_the_child_fails_to_start_is_still_raised(self) -> None:
+        """A signal recorded inside a `Popen` that then raises ends the run by that signal.
+
+        The stand-in `Popen` takes the signal and then fails, so no child is bound to stop.
+        The held signal must still reach `run`, rather than the startup error replacing it.
+        """
+
+        def start(cmd: list[str], env: dict[str, str]) -> mock.Mock:
+            hub.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError(cmd[0])
+
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(hub, "fetch_all", return_value={"scripts/x.py": b""}),
+            mock.patch.object(hub.shutil, "which", return_value="uv"),
+            mock.patch.object(hub.subprocess, "Popen", side_effect=start),
+            mock.patch.object(hub, "stop") as stop,
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertIs(signal.SIGTERM, hub.run(["scripts/x.py"]))
+        stop.assert_not_called()
+        self.assertIn("interrupted by SIGTERM", stderr.getvalue())
         self.assertEqual([], hub.held)
 
 

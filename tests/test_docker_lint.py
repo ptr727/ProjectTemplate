@@ -8,6 +8,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -457,6 +458,55 @@ class DockerLintCase(unittest.TestCase):
             self.root, linter, "example@sha256:123", ["-release.sh"]
         )
         self.assertEqual(["-d", "--", "-release.sh"], command[-3:])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "the analyzer command runs under pwsh")
+    def test_powershell_command_fails_by_name_on_a_file_it_cannot_read(self) -> None:
+        """A name the analyzer cannot read fails the run by name, and every other name is still analyzed.
+
+        PowerShell reads a backslash as a separator on Linux, so that name is the unreadable one there.
+        A stand-in resolves each path as PowerShell does, wildcards included.
+        """
+        stand_ins = (
+            "function Import-Module { }; "
+            "function Invoke-ScriptAnalyzer { [CmdletBinding()] "
+            "param([string]$Path, [string]$Settings) $item = Get-Item -Path $Path; "
+            "[IO.File]::AppendAllText($env:ANALYZED, $item.Name + [char]0) }; "
+        )
+        analyzed = self.outside / "analyzed"
+        readable = ["B[1]r.ps1", "it's.ps1", "ok.ps1"]
+        for name in readable:
+            (self.root / name).write_text("", encoding="utf-8")
+
+        def analyze(files: list[str]) -> tuple[int, str, list[str]]:
+            analyzed.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(shutil.which("pwsh")),
+                    "-NoProfile",
+                    "-Command",
+                    stand_ins + docker_lint.powershell_command(files),
+                ],
+                cwd=self.root,
+                env={**os.environ, "ANALYZED": str(analyzed)},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=120,
+            )
+            names = analyzed.read_text(encoding="utf-8").split("\0")[:-1]
+            return result.returncode, result.stdout + result.stderr, names
+
+        code, output, names = analyze(readable)
+        self.assertEqual(0, code, output)
+        self.assertEqual(readable, names)
+        if os.name == "posix":
+            unread = "Back\\slash.ps1"
+            (self.root / unread).write_text("", encoding="utf-8")
+            code, output, names = analyze([readable[0], unread, *readable[1:]])
+            self.assertEqual(1, code, output)
+            self.assertEqual(readable, names)
+            self.assertIn(f"PSScriptAnalyzer could not analyze {unread}: ", output)
 
     def test_shellcheck_and_shfmt_pick_up_an_extensionless_shebang_script(self) -> None:
         self.track("ops/vps-backup-pull", "#!/usr/bin/env bash\nset -Eeuo pipefail\necho hi\n")

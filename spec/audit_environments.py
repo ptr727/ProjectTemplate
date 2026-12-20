@@ -1,4 +1,7 @@
-"""The secret and variable names each deployment environment holds, against the registry's declaration.
+"""The audit's secret-name checks: the repository stores and each deployment environment, each read against what it must hold.
+
+secrets.names reads the names the repository's actions and dependabot stores hold, against what spec/secrets.json's
+applicable mechanisms require and forbid. secrets.environments reads each deployment environment against the registry.
 
 A registry `environments[]` entry declares the names its environment's two stores hold, in `secrets` and
 `variables`, and an absent list declares an empty store. Every environment GitHub has is read, not only the
@@ -16,6 +19,7 @@ from collections.abc import Set as AbstractSet
 from typing import Any
 
 import resolve_secrets
+import secret_names
 
 Finding = tuple[str, str]
 Reader = Callable[[str, str], list[str]]
@@ -112,3 +116,20 @@ def environment_findings(
     return compare(
         declared_stores(entry), held(slug, read or resolve_secrets.read_names), forbidden
     )
+
+
+def check_secrets_names(run: Any) -> list[Finding]:
+    """The registered secrets.names check: secret names per store, never values, against what the applicable mechanisms require and forbid."""
+    stores = resolve_secrets.read_live_names(run.slug)
+    required, forbidden = secret_names.resolve_secret_stores(
+        run.spec["secrets"], run.entry, run.tree, run.read_project
+    )
+    return [f for f in secret_names.compare_stores(required, forbidden, stores) if f[0] != "OK"]
+
+
+def check_secrets_environments(run: Any) -> list[Finding]:
+    """The registered secrets.environments check, with the forbidden set the repository stores resolve to."""
+    stores = secret_names.resolve_secret_stores(
+        run.spec["secrets"], run.entry, run.tree, run.read_project
+    )
+    return environment_findings(run.slug, run.entry, stores[1])

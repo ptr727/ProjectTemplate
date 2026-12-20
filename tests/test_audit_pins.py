@@ -317,9 +317,9 @@ class AuditWiringCase(unittest.TestCase):
 
         with (
             mock.patch.object(audit, "hub_repo_name", lambda: "hub"),
-            mock.patch.object(audit.audit_pins, "pin_age_findings", fake),
+            mock.patch.object(audit_pins, "pin_age_findings", fake),
         ):
-            self.assertEqual(audit.check_pins_age(run), [])
+            self.assertEqual(audit.check_function(audit.registered_check("pins.age"))(run), [])
         self.assertEqual(seen, [(HUB, {".github/workflows/test.yml"}, True, True)])
 
     def test_a_hold_is_a_suppression_on_every_repository(self) -> None:
@@ -330,7 +330,7 @@ class AuditWiringCase(unittest.TestCase):
         entry = {"name": "Widget", "driftNotes": ["Rollout still owed."]}
         run = audit.Run(entry, {"types": {"types": {}}}, "o/r", "main", {}, None, None)
         run.findings = [("ADVISORY", "pins: behind")]
-        got = audit.check_registry_driftnotes(run)
+        got = audit.check_function(audit.registered_check("registry.driftnotes"))(run)
         self.assertEqual(len(got), 1)
         self.assertIn("but the audit is clean", got[0][1])
 
@@ -385,7 +385,7 @@ class AuditWiringCase(unittest.TestCase):
                 self.assertIn(word, audit.PENDING_MARKERS)
         entry = {"name": "Widget", "driftNotes": ["Rollout is planned."]}
         run = audit.Run(entry, {"types": {"types": {}}}, "o/r", "main", {}, None, None)
-        got = audit.check_registry_driftnotes(run)
+        got = audit.check_function(audit.registered_check("registry.driftnotes"))(run)
         self.assertEqual(len(got), 1)
         self.assertIn("but the audit is clean", got[0][1])
 

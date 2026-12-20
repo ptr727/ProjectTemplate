@@ -723,10 +723,14 @@ def powershell_command(files: Sequence[str]) -> str:
         "Import-Module PSScriptAnalyzer; "
         f"$files = @({quoted}); "
         "$found = @(); "
-        "foreach ($file in $files) { $found += Invoke-ScriptAnalyzer -Path $file "
-        "-Settings ./PSScriptAnalyzerSettings.psd1 }; "
+        "$unread = 0; "
+        "foreach ($file in $files) { try { $found += Invoke-ScriptAnalyzer "
+        "-Path ([WildcardPattern]::Escape($file)) -Settings ./PSScriptAnalyzerSettings.psd1 "
+        "-ErrorAction Stop } catch { $unread++; "
+        'Write-Host "PSScriptAnalyzer could not analyze $($file): $($_.Exception.Message)" } }; '
         "if ($found) { $found | Format-Table RuleName,Severity,ScriptName,Line,Message "
-        "-AutoSize | Out-String -Width 200 | Write-Host; exit 1 }"
+        "-AutoSize | Out-String -Width 200 | Write-Host }; "
+        "if ($found -or $unread) { exit 1 }"
     )
 
 

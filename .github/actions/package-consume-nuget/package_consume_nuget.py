@@ -41,6 +41,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
 COMMAND_TIMEOUT_SECONDS = 900
+STOP_TIMEOUT_SECONDS = 10
 FALLBACK_LINE = "10.0"
 PROPERTIES = (
     "TargetFrameworks",
@@ -170,11 +171,63 @@ def global_json_line(path: Path) -> str | None:
     return match.group(1) if match else None
 
 
+def stop(child: subprocess.Popen[str]) -> None:
+    """Stop `child`, killing and reaping it if it outlasts SIGTERM or a signal cuts the wait short.
+
+    The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
+    A first signal raised in the wait would skip the kill on its way out and leave that child running.
+    """
+    try:
+        child.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=STOP_TIMEOUT_SECONDS)
+    finally:
+        if child.returncode is None:
+            child.kill()
+            child.wait()
+
+
+def run_child(
+    command: Sequence[str], cwd: Path | None = None, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run `command` to its end with its output captured as UTF-8, raising `TimeoutExpired` at the bound.
+
+    While `Popen` starts the child, the handler only records a signal. It is raised once `child` is
+    bound, or once `Popen` has failed. Raised inside `Popen`, it would unwind past a child already
+    started, which nothing would stop.
+    """
+    child: subprocess.Popen[str] | None = None
+    try:
+        held.append(True)
+        child = subprocess.Popen(
+            list(command),
+            cwd=cwd,
+            env=None if env is None else dict(env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        held.clear()
+        if received:
+            raise KeyboardInterrupt
+        stdout, stderr = child.communicate(timeout=COMMAND_TIMEOUT_SECONDS)
+    finally:
+        held.clear()
+        if child is not None:
+            with child:
+                if child.returncode is None:
+                    stop(child)
+        elif received:
+            raise KeyboardInterrupt
+    return subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
+
+
 def project_properties(project: str) -> dict[str, str]:
     # The leaf packs Release on main and Debug elsewhere, and a property can be conditioned on it.
     configuration = "Release" if os.environ.get("BRANCH") == "main" else "Debug"
     try:
-        result = subprocess.run(
+        result = run_child(
             [
                 "dotnet",
                 "msbuild",
@@ -182,12 +235,7 @@ def project_properties(project: str) -> dict[str, str]:
                 "-nologo",
                 f"-property:Configuration={configuration}",
                 "-getProperty:" + ",".join(PROPERTIES),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=COMMAND_TIMEOUT_SECONDS,
+            ]
         )
     except subprocess.TimeoutExpired as error:
         # An uncaught timeout is a bare traceback, so it is reported as the annotated failure it is.
@@ -356,16 +404,7 @@ def run(
     command: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> subprocess.CompletedProcess[str]:
     print("$ " + " ".join(command))
-    result = subprocess.run(
-        list(command),
-        cwd=cwd,
-        env=dict(env),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=COMMAND_TIMEOUT_SECONDS,
-    )
+    result = run_child(command, cwd=cwd, env=env)
     print(neutralize(result.stdout + result.stderr), end="")
     return result
 
@@ -615,6 +654,7 @@ def main(argv: Sequence[str] = ()) -> int:
     return check(project, version, package_dir, work)
 
 
+held: list[bool] = []
 received: list[int] = []
 
 
@@ -623,11 +663,13 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
     A later signal is passed over, since it would cut the unwinding short.
     A later signal can start inside this handler, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run_child` raises it once the child is bound.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def interrupted() -> int:

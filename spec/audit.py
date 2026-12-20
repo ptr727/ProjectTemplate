@@ -19,6 +19,7 @@ import argparse
 import fnmatch
 import functools
 import hashlib
+import importlib
 import itertools
 import json
 import pathlib
@@ -34,19 +35,12 @@ from typing import Any
 import audit_contract
 import audit_dependabot
 import audit_develop
-import audit_environments
-import audit_floor
 import audit_hooks
-import audit_pins
 import audit_python_lines
-import audit_release_trigger
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
-    description_findings,
     heading_texts,
-    markdown_toc_findings,
-    readme_link_findings,
     readme_section_findings,
     readme_shield_findings,
     root_workspaces,
@@ -56,7 +50,6 @@ from audit_markdown import (
     title_and_intro,
     toc_selftest_cases,
     undeclared_h2_headings,
-    workspace_check_findings,
 )
 from fidelity_text import (
     extract_anchored,
@@ -292,11 +285,12 @@ def spanned_notes(entry, cid, pattern, what):
     return findings, spanned
 
 
-def python_type_findings(entry, tree):
+def python_type_findings(run):
     """The discovery advisory for tracked `.py` files while the registry's `types` omits 'python'.
 
-    `tree` is the blob path set, or None when unread, which reports nothing.
+    `run.tree` is the blob path set, or None when unread, which reports nothing.
     """
+    entry, tree = run.entry, run.tree
     if tree is None or "python" in declared_types(entry):
         return []
     suppressed = bool(notes_naming(entry, "python.directories.declared"))
@@ -328,11 +322,12 @@ def python_type_findings(entry, tree):
     return []
 
 
-def python_undeclared_root_findings(entry, tree):
+def python_undeclared_root_findings(run):
     """DRIFT where a registry declaring no Python directory leaves a root suite no gate runs.
 
-    `tree` is the blob path set, or None when unread, which reports nothing.
+    `run.tree` is the blob path set, or None when unread, which reports nothing.
     """
+    entry, tree = run.entry, run.tree
     if tree is None or "python" not in declared_types(entry):
         return []
     if python_directories_of(entry) or "pyproject.toml" not in tree:
@@ -355,11 +350,12 @@ def python_undeclared_root_findings(entry, tree):
     ]
 
 
-def python_directory_coverage_findings(entry, tree):
+def python_directory_coverage_findings(run):
     """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects.
 
-    `tree` is the blob path set, or None when unread, which reports nothing.
+    `run.tree` is the blob path set, or None when unread, which reports nothing.
     """
+    entry, tree = run.entry, run.tree
     if tree is None or "python" not in declared_types(entry):
         return []
     directories = expected_python_directories(entry, tree)
@@ -417,12 +413,13 @@ FILE_NAMING_ID = "filenaming.scripts"
 CODE_SPAN = re.compile(r"`([^`]+)`")
 
 
-def file_naming_findings(entry, blobs, read_text):
+def file_naming_findings(run):
     """DRIFT for script file names that break CODESTYLE.md "Script and Utility File Names".
 
-    `blobs` maps each blob path to its mode, or is None when unread, which reports nothing.
-    `read_text` returns a path's text or None, and is called only for an extensionless executable.
+    `run.blobs` maps each blob path to its SHA and mode, or is None when unread, which reports nothing.
+    `run.read_text` returns a path's text or None, and is called only for an extensionless executable.
     """
+    entry, blobs, read_text = run.entry, blob_field(run.blobs, 1), run.read_text
     if blobs is None:
         return []
     python_stems = {}
@@ -777,19 +774,20 @@ def named_secret_signals(tree, read_text, directories, holding):
     return sorted(bare), listed, unread
 
 
-def secret_stem_findings(tree, read_text=None):
+def secret_stem_findings(run):
     """DRIFT naming each env or secret file whose name breaks CODESTYLE.md's env and secret file rule.
 
     Every tracked file directly in a `.secrets/` directory, in any letter case, is one. So is a
     `.env` file elsewhere whose name opens on no dot. A `.secrets/` spelled in another case is
     reported. So is a bare `secrets/` directory, in any case, holding its own tracked .gitignore,
     .gitkeep, or .example template. A file beside its own template counts as one of those. Each
-    file directly in that bare one other than its README.md, .gitignore, and .gitkeep is judged. With `read_text`, which
+    file directly in that bare one other than its README.md, .gitignore, and .gitkeep is judged. With `run.read_text`, which
     returns a path's text or None, the tracked .gitignore, compose, and editor config files are read
     too. They report a secrets directory not named `.secrets/` and judge each secret file they name
     that the tree lacks.
-    `tree` is the blob path set, or None when unread, which reports nothing.
+    `run.tree` is the blob path set, or None when unread, which reports nothing.
     """
+    tree, read_text = run.tree, run.read_text
     if tree is None:
         return []
     broken = []
@@ -1018,9 +1016,10 @@ def is_suppression_id(entry, cid):
     return ending_type is None or ending_type not in declared_types(entry)
 
 
-def driftnote_findings(entry, spec, open_count):
+def driftnote_findings(run):
     """Freshness findings over one repo's registry driftNotes, given how many findings the audit already has."""
-    out = []
+    entry, spec, out = run.entry, run.spec, []
+    open_count = sum(k != "ADVISORY" for k, _ in run.findings)
     known = lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
     for note in entry.get("driftNotes", []):
         quoted = quote_note(note)
@@ -1329,9 +1328,14 @@ def normalize_declared_python_directory(line):
     return posixpath.normpath(path)
 
 
-def python_directories_caller_findings(path, text, entry):
-    """DRIFT where a caller's declared `python-directories` input disagrees with the registry's own."""
-    if path not in PYTHON_DIRECTORIES_CALLERS:
+def python_directories_caller_findings(run, path):
+    """DRIFT where a caller read at interface fidelity declares a `python-directories` input other than the registry's own."""
+    text, entry = run.content.get(path), run.entry
+    if (
+        path not in PYTHON_DIRECTORIES_CALLERS
+        or text is None
+        or _fidelity(run, path)[1] != "interface"
+    ):
         return []
     jobs = job_nodes(text)
     others = sorted(
@@ -1455,10 +1459,10 @@ def _schedule_never_publishes(doc):
     return release_jobs > 0
 
 
-def concurrency_caller_findings(path, text):
-    """DRIFT where the publisher or the merge-bot declares a concurrency group other than the one WORKFLOW.md pins."""
-    base = CONCURRENCY_CALLERS.get(path)
-    if base is None:
+def concurrency_caller_findings(run, path):
+    """DRIFT where the publisher or the merge-bot, read at interface fidelity, declares a concurrency group other than the one WORKFLOW.md pins."""
+    base, text = CONCURRENCY_CALLERS.get(path), run.content.get(path)
+    if base is None or text is None or _fidelity(run, path)[1] != "interface":
         return []
     unreadable = [
         (
@@ -1966,8 +1970,15 @@ def registered_checks():
 
 
 def check_function(check):
-    """The function a registered check names, `check_<id>` with each dot and hyphen as an underscore."""
-    return globals()["check_" + re.sub(r"[.-]", "_", check["id"])]
+    """The callable a registered check names, resolved as spec/checks.json's description states, its helpers bound.
+
+    A module or function that does not resolve raises here, and spec/validate.py refuses that registry first.
+    """
+    module, name = validate.check_callable(check)
+    function = (globals() if module == "audit" else vars(importlib.import_module(module)))[name]
+    return functools.partial(
+        function, **{helper: globals()[helper] for helper in check.get("helpers", ())}
+    )
 
 
 @dataclass
@@ -2237,40 +2248,6 @@ def check_rulesets_payload(run):
     return findings + stale_pull_request_check(run.entry, sources, run.branch_workflow)
 
 
-def check_python_directories_declared(run):
-    return python_type_findings(run.entry, run.tree)
-
-
-def check_python_directories_coverage(run):
-    return python_directory_coverage_findings(run.entry, run.tree)
-
-
-def check_python_directories_root(run):
-    return python_undeclared_root_findings(run.entry, run.tree)
-
-
-def check_filenaming_scripts(run):
-    return file_naming_findings(run.entry, blob_field(run.blobs, 1), run.read_text)
-
-
-def check_secrets_stems(run):
-    return secret_stem_findings(run.tree, run.read_text)
-
-
-def check_secrets_names(run):
-    """Secret names per store, never values, against what the applicable mechanisms require and forbid."""
-    stores = audit_environments.resolve_secrets.read_live_names(run.slug)
-    required, forbidden = resolve_secret_stores(
-        run.spec["secrets"], run.entry, run.tree, run.read_project
-    )
-    return [f for f in compare_stores(required, forbidden, stores) if f[0] != "OK"]
-
-
-def check_secrets_environments(run):
-    forbidden = resolve_secret_stores(run.spec["secrets"], run.entry, run.tree, run.read_project)[1]
-    return audit_environments.environment_findings(run.slug, run.entry, forbidden)
-
-
 def check_dependabot_ecosystems(run):
     """An ecosystem the tree implies is declared: github-actions for workflows, devcontainers for .devcontainer/ or .devcontainer.json, and pip or uv per Python directory."""
     text = contents_text(
@@ -2311,11 +2288,6 @@ def check_dependabot_ecosystems(run):
     return findings
 
 
-def check_pins_age(run):
-    hub = hub_slug(run)
-    return audit_pins.pin_age_findings(run.entry, hub, run.tree, run.read_text, gh, run.content)
-
-
 def check_files_presence(run, path):
     content, text, findings = baseline_file_findings(
         run.slug, run.ground, path, run.baseline[path][0], run.ref
@@ -2351,33 +2323,11 @@ def check_interface_contract(run, path):
     return check_interface(path, contract, run.content[path], hub, run.hub)
 
 
-def check_interface_python_directories(run, path):
-    if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
-        return []
-    return python_directories_caller_findings(path, run.content[path], run.entry)
-
-
 def check_interface_workflow_model(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     model = workflow_model_of(run.entry, run.spec["registry"].get("defaults", {}))
     return workflow_model_caller_findings(path, run.content[path], model)
-
-
-def check_interface_release_trigger(run, path):
-    helpers = (_compose, _mapping, _plain, workflow_events, _schedule_never_publishes)
-    return audit_release_trigger.check(run, path, _fidelity(run, path)[1], helpers)
-
-
-def check_interface_concurrency(run, path):
-    if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
-        return []
-    return concurrency_caller_findings(path, run.content[path])
-
-
-def check_interface_python_versions(run, path):
-    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
-    return audit_python_lines.check(run, path, _fidelity(run, path)[1], helpers)
 
 
 def check_verbatim_jobs(run, path):
@@ -2613,11 +2563,6 @@ def check_hubonly_carried(run):
     return findings
 
 
-def check_verbatim_hook_helper(run):
-    """A tracked root hook helper matches its catalog snippet, per audit_hooks.helper_findings."""
-    return audit_hooks.helper_findings(run, check_verbatim)
-
-
 def check_history_mirror(run):
     """HISTORY.md opens as the README's twin, the same H1 and the same tagline (spec/readme-structure.md)."""
     if len(run.docs) < 2:
@@ -2641,14 +2586,6 @@ def check_history_mirror(run):
     return []
 
 
-def check_version_floor_agent(run: Any) -> list[tuple[str, str]]:
-    return audit_floor.check(run, gh, spanned_notes, read_baseline_file)
-
-
-def check_readme_description(run):
-    return description_findings(run.docs, run.entry, run.live, run.slug)
-
-
 def _readme(run):
     """The README text where the README model is loaded and the README was read, else None."""
     return run.docs.get("README.md") if run.spec.get("readme") else None
@@ -2668,11 +2605,6 @@ def check_readme_shields(run):
     if text is None:
         return []
     return readme_shield_findings(text, run.spec["readme"], run.entry, run.coverage_types)
-
-
-def check_readme_links(run):
-    text = _readme(run)
-    return [] if text is None else readme_link_findings(text, run.spec["readme"], run.slug)
 
 
 def check_readme_tools(run):
@@ -2708,18 +2640,6 @@ def check_cspell_workspace(run):
     return findings
 
 
-def check_markdown_toc(run):
-    return markdown_toc_findings(run, gh)
-
-
-def check_workspace_fragments(run):
-    return workspace_check_findings(run, gh, applies, canonical_current_text)
-
-
-def check_registry_driftnotes(run):
-    return driftnote_findings(run.entry, run.spec, sum(k != "ADVISORY" for k, _ in run.findings))
-
-
 def _selftest_cases():
     """A smoke check of each helper family on constructed fixtures."""
     pr = "name: T\non: pull_request\njobs:\n  check:\n    name: Check job\n    runs-on: ubuntu-latest\n"
@@ -2731,23 +2651,19 @@ def _selftest_cases():
         "    with:\n      python-directories: |\n        scripts\n"
     )
     doc = "# T\n\nTagline [link](https://example.invalid).\n\n## A\n\n```\n## B\n```\n\n## C\n"
+    run = Run(
+        {"types": ["python"], "pythonDirectories": ["scripts"]}, {}, "o/h", "main", {}, None, None
+    )
+    caller = ".github/workflows/publish-release.yml"
+    run.__dict__.update(
+        baseline={caller: ({"fidelity": "interface"}, (), ())}, tree={".secrets/Bad.txt"}
+    )
+    run.content[caller] = publisher
     cases = [
         ("a conformant workflow", len(check_interface("wf", contract, pr, *hub)), 0),
         ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n", *hub)), 2),
-        (
-            "a pinned concurrency group",
-            concurrency_caller_findings(".github/workflows/publish-release.yml", publisher),
-            [],
-        ),
-        (
-            "a declared python directory",
-            python_directories_caller_findings(
-                ".github/workflows/publish-release.yml",
-                publisher,
-                {"types": ["python"], "pythonDirectories": ["scripts"]},
-            ),
-            [],
-        ),
+        ("a pinned concurrency group", concurrency_caller_findings(run, caller), []),
+        ("a declared python directory", python_directories_caller_findings(run, caller), []),
         (
             "a fenced heading is not a boundary",
             extract_section(doc, "A"),
@@ -2758,7 +2674,7 @@ def _selftest_cases():
         ("the title and intro", title_and_intro(doc)[0], "T"),
         ("an undeclared heading", undeclared_h2_headings(doc, ["a"]), ["c"]),
         ("a version literal", version_literals_outside_verbatim("uses 1.2.3\n", []), ["1.2.3"]),
-        ("an env or secret file name", len(secret_stem_findings({".secrets/Bad.txt"})), 1),
+        ("an env or secret file name", len(secret_stem_findings(run)), 1),
         *toc_selftest_cases(),
         ("the selftest flag", parse_args(["--selftest"]).selftest, True),
     ]

@@ -121,9 +121,13 @@ class CheckCase(unittest.TestCase):
             reads=reads,
         )
 
+    def check(self, run: SimpleNamespace, path: str) -> list[tuple[str, str]]:
+        """The registered check, its YAML helpers bound from spec/audit.py as audit_repo binds them."""
+        return audit.check_function(audit.registered_check("interface.python-versions"))(run, path)
+
     def test_default_leaf_caller_is_checked_against_its_root_line(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version"})
-        self.assertEqual(len(audit.check_interface_python_versions(run, PUBLISHER)), 1)
+        self.assertEqual(len(self.check(run, PUBLISHER)), 1)
         self.assertEqual(run.reads, [".python-version"])
 
     def test_another_interface_file_reads_nothing(self) -> None:
@@ -131,25 +135,25 @@ class CheckCase(unittest.TestCase):
         other = ".github/workflows/merge-bot-pull-request.yml"
         run.baseline[other] = run.baseline[PUBLISHER]
         run.content[other] = run.content[PUBLISHER]
-        self.assertEqual(audit.check_interface_python_versions(run, other), [])
+        self.assertEqual(self.check(run, other), [])
         self.assertEqual(run.reads, [])
 
     def test_own_build_pypi_hook_is_out_of_scope(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version", audit_python_lines.HOOK})
-        self.assertEqual(audit.check_interface_python_versions(run, PUBLISHER), [])
+        self.assertEqual(self.check(run, PUBLISHER), [])
 
     def test_unread_tree_or_other_fidelity_reports_nothing(self) -> None:
         run = self.run_for(set())
         run.tree = None
-        self.assertEqual(audit.check_interface_python_versions(run, PUBLISHER), [])
+        self.assertEqual(self.check(run, PUBLISHER), [])
         self.assertEqual(
-            audit.check_interface_python_versions(self.run_for({PUBLISHER}, "presence"), PUBLISHER),
+            self.check(self.run_for({PUBLISHER}, "presence"), PUBLISHER),
             [],
         )
 
     def test_audit_registers_the_check(self) -> None:
         [check] = [c for c in audit.registered_checks() if c["id"] == "interface.python-versions"]
-        self.assertIs(audit.check_function(check), audit.check_interface_python_versions)
+        self.assertIs(audit.check_function(check).func, audit_python_lines.check)
 
 
 if __name__ == "__main__":

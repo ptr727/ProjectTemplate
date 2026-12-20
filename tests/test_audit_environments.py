@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import audit_environments
 import resolve_secrets
+import secret_names
 
 SLUG = "acme/Widget"
 Live = dict[str, dict[str, list[str]]]
@@ -210,16 +211,16 @@ class ReadCase(unittest.TestCase):
             audit_environments.environment_findings(SLUG, entry(), frozenset())
 
     def check(self, live: Live, forbidden: set[str]) -> list[Any]:
-        """audit.check_secrets_environments, its forbidden set and its reads both replaced."""
+        """The registered secrets.environments check, its forbidden set and its reads both replaced."""
         run = audit.Run(entry(STAGING), {"secrets": {}}, SLUG, "main", {}, None, None)
         with (
-            mock.patch.object(audit, "resolve_secret_stores", lambda *_: ({}, forbidden)),
+            mock.patch.object(secret_names, "resolve_secret_stores", lambda *_: ({}, forbidden)),
             mock.patch.object(resolve_secrets, "read_names", reader(live)),
         ):
-            return audit.check_secrets_environments(run)
+            return audit.check_function(audit.registered_check("secrets.environments"))(run)
 
     def test_the_audit_check_reads_through_the_module_reader(self) -> None:
-        """audit.check_secrets_environments calls the module, so replacing its reader reaches the check."""
+        """The registered check calls the module, so replacing its reader reaches the check."""
         self.assertEqual(
             self.check({"staging": {"secrets": ["DEPLOY_KEY"], "variables": []}}, set()),
             [("DEFECT", "secrets: variable SITE_URL missing from environment staging")],
@@ -240,11 +241,11 @@ class ReadCase(unittest.TestCase):
 
         run = audit.Run(entry(STAGING), {"secrets": {}}, SLUG, "main", {}, None, None)
         with (
-            mock.patch.object(audit, "resolve_secret_stores", lambda *_: ({}, set())),
+            mock.patch.object(secret_names, "resolve_secret_stores", lambda *_: ({}, set())),
             mock.patch.object(resolve_secrets, "read_names", fail),
             self.assertRaisesRegex(resolve_secrets.ResolveError, "HTTP 403"),
         ):
-            audit.check_secrets_environments(run)
+            audit.check_function(audit.registered_check("secrets.environments"))(run)
 
 
 if __name__ == "__main__":

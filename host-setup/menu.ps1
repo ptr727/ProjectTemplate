@@ -581,7 +581,7 @@ function Invoke-CarryAction {
     # A develop checkout is also accepted by scripts/carry.py for an entry not yet promoted, and that case runs outside the menu.
     # So a non-default -Ref is refused here, and the message names that case.
     if ($script:REF -ne $script:DEFAULT_REF) {
-        fail "Pulling hub files needs the hub's $script:DEFAULT_REF branch, and this session was started with -Ref $script:REF. Run without -Ref, or start a separate session on $script:DEFAULT_REF for this task. A repository whose registry entry is on develop only is carried outside the menu, by running scripts/carry.py from a hub checkout at develop."
+        fail "Pulling hub files needs the hub's $script:DEFAULT_REF branch, and this session was started with -Ref $script:REF. Run without -Ref, or start a separate session on $script:DEFAULT_REF for this task. A repository whose registry entry is on develop only is carried outside the menu, by running scripts/carry.py from a hub checkout at develop, fast-forwarded with git pull --ff-only."
         return 1
     }
     $default = $script:DOWNSTREAM_NAME

@@ -228,13 +228,12 @@ class CheckCase(unittest.TestCase):
 
     def test_audit_registers_the_check(self) -> None:
         [check] = [c for c in audit.registered_checks() if c["id"] == audit_floor.CHECK_ID]
-        self.assertIs(audit.check_function(check), audit.check_version_floor_agent)
+        self.assertIs(audit.check_function(check).func, audit_floor.check)
         self.assertEqual(check["scope"], "repo")
         gh = self.gh_for([commit(2, AGENT)], {1: version("2.14") or "", 2: version("2.15") or ""})
         with mock.patch.object(audit, "gh", gh):
-            self.assertEqual(
-                len(audit.check_version_floor_agent(self.run_for({"version.json"}))), 1
-            )
+            registered = audit.check_function(check)
+            self.assertEqual(len(registered(self.run_for({"version.json"}))), 1)
 
     def test_an_acknowledging_driftnote_is_not_a_stale_note(self) -> None:
         self.assertTrue(audit.is_suppression_id({"types": []}, audit_floor.CHECK_ID))

@@ -34,6 +34,7 @@ class CheckRegistryCase(unittest.TestCase):
     """spec/checks.json's shape and the driftNote ids that must resolve against it."""
 
     def check(self, **fields: object) -> dict[str, object]:
+        """A well-formed entry with `fields` over it, naming an audit.py function its scope can call."""
         base: dict[str, object] = {
             "id": "a.b",
             "family": "a",
@@ -42,7 +43,9 @@ class CheckRegistryCase(unittest.TestCase):
             "hub": True,
             "scope": "repo",
         }
-        return {**base, **fields}
+        check = {**base, **fields}
+        default = "check_branch_facts" if check["scope"] == "repo" else "check_files_presence"
+        return {"function": default, **check}
 
     def errors(self, checks: list[object], notes: tuple[str, ...] = ()) -> list[str]:
         repos = {"repos": [{"name": "Widget", "driftNotes": list(notes)}]}
@@ -75,6 +78,42 @@ class CheckRegistryCase(unittest.TestCase):
             ("a check that is no object", ["a.b"], "must be an object"),
             ("a file check with nothing read", [self.check(scope="file")], "no baseline check"),
             ("a misspelled key", [self.check(grond=False)], "unknown key(s) grond"),
+            ("a module that does not exist", [self.check(module="audit_absent")], "not a file"),
+            ("a module naming audit.py", [self.check(module="audit")], "leaving module out"),
+            ("a module that is no name", [self.check(module="../audit")], "must name a spec/"),
+            ("a function no module defines", [self.check(function="check_absent")], "not define"),
+            ("a function that is no name", [self.check(function=["check"])], "identifier"),
+            (
+                "a derived function audit.py lacks",
+                [{k: v for k, v in self.check().items() if k != "function"}],
+                "'check_a_b', which spec/audit.py does not define",
+            ),
+            (
+                "a function its module lacks",
+                [self.check(module="audit_hooks", function="check_branch_facts")],
+                "spec/audit_hooks.py does not define",
+            ),
+            ("helpers on spec/audit.py", [self.check(helpers=["gh"])], "only to a check naming"),
+            (
+                "helpers that are no list",
+                [self.check(module="audit_floor", function="check", helpers="gh")],
+                "must be a list",
+            ),
+            (
+                "a helper audit.py does not define",
+                [self.check(module="audit_pins", function="pin_age_findings", helpers=["hub"])],
+                "no function spec/audit.py defines",
+            ),
+            (
+                "a helper that is no parameter",
+                [self.check(module="audit_hooks", function="helper_findings", helpers=["gh"])],
+                "no parameter of helper_findings",
+            ),
+            (
+                "a function of another scope's arity",
+                [self.check(scope="baseline", function="check_branch_facts")],
+                "must take the run, then the path",
+            ),
             ("a list id", [self.check(id=["a.b"])], "dotted lowercase"),
             (
                 "a list suppression type",
@@ -97,6 +136,52 @@ class CheckRegistryCase(unittest.TestCase):
                 errors = self.errors(checks)
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(needle, errors[0])
+
+    def test_a_check_takes_the_run_and_the_path_by_position_and_each_helper_by_keyword(
+        self,
+    ) -> None:
+        run, path, gh = ("run", "positional"), ("path", "positional"), ("gh", "positional")
+        defined = {
+            "fits": [run, path, ("gh", "kwonly")],
+            "fits_with_a_trailing_helper": [run, path, gh],
+            "helper_before_path": [run, gh, path],
+            "keyword_only_path": [run, gh, ("path", "kwonly")],
+            "positional_only_helper": [("gh", "posonly"), run, path],
+        }
+        cases = [
+            ("fits", None),
+            ("fits_with_a_trailing_helper", None),
+            ("helper_before_path", "must take the run, then the path"),
+            ("keyword_only_path", "must take the run, then the path"),
+            ("positional_only_helper", "positional-only"),
+        ]
+
+        def functions(module: str) -> dict[str, list[tuple[str, str]]]:
+            return {"gh": []} if module == "audit" else defined
+
+        for name, needle in cases:
+            with self.subTest(name):
+                check = self.check(scope="file", module="audit_x", function=name, helpers=["gh"])
+                errors = validate.check_callable_errors(check, "c", functions)
+                if needle is None:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(needle, errors[0])
+
+    def test_an_unhashable_scope_is_reported_not_raised(self) -> None:
+        for label, scope in (("a list", ["repo"]), ("an object", {"repo": 1})):
+            with self.subTest(label):
+                errors = self.errors([self.check(scope=scope, function="check_branch_facts")])
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("scope must be", errors[0])
+                check = self.check(scope=scope, function="check_branch_facts")
+                self.assertEqual(
+                    validate.check_callable_errors(
+                        check, "c", lambda _m: {"check_branch_facts": []}
+                    ),
+                    [],
+                )
 
     def test_a_driftnote_id_resolves_against_the_registry_or_the_catalog(self) -> None:
         notes = ("Vendored (a.b).", "Typed (python.typed).", "Unknown (no.such-check).")
@@ -1118,6 +1203,138 @@ class RepoOwnedTreeGateCase(unittest.TestCase):
         for owned in shipped["repoOwnedTrees"]:
             with self.subTest(source=owned["source"]):
                 self.assertNotIn(f"repo-owned tree {owned['source']} ", output)
+
+
+class HostToolsGateCase(unittest.TestCase):
+    """Each refusal the gate makes of spec/host-tools.json, run as the real script against a scratch tree.
+
+    The block lives inside `main()`, so each case writes its declaration over the scratch tree's copy.
+    Each malformed entry is an accepted entry with one defect over it, so each draws its own refusal and nothing else.
+    The accepted entries sit in the same run as the refusals, which is what keeps their absence assertion from being vacuous.
+    """
+
+    PLATFORMS: ClassVar[dict[str, str]] = {"linux": "apt", "macos": "brew", "windows": "winget"}
+
+    def entry(self, name: str, drop: tuple[str, ...] = (), **fields: object) -> dict[str, object]:
+        """An entry the gate accepts, with `fields` over it and each key in `drop` removed."""
+        entry: dict[str, object] = {
+            "name": name,
+            "required": True,
+            "probes": [["tool", "--version"]],
+            "pattern": r"(\d+(?:\.\d+)*)",
+            "minimum": "1.0",
+            "why": "The floor is the first release carrying the flag the build passes.",
+            "source": dict(self.PLATFORMS),
+            "remedy": dict(self.PLATFORMS),
+            **fields,
+        }
+        for key in drop:
+            del entry[key]
+        return entry
+
+    @staticmethod
+    def refusals(declaration: object) -> list[str]:
+        """The host-tools.json lines the gate prints for `declaration`, without their list marker."""
+
+        def write(root: Path) -> None:
+            (root / "spec" / "host-tools.json").write_text(
+                json.dumps(declaration), encoding="utf-8"
+            )
+
+        output = run_gate_on_files({}, write)
+        return [
+            line.strip().removeprefix("- ")
+            for line in output.splitlines()
+            if line.strip().startswith("- host-tools.json: ")
+        ]
+
+    def test_each_malformed_entry_draws_its_own_refusal_alone(self) -> None:
+        source = dict(self.PLATFORMS)
+        cases: list[tuple[dict[str, object], str | None]] = [
+            (self.entry("accepted"), None),
+            (self.entry("null-floor-without-source", ("source", "remedy"), minimum=None), None),
+            (self.entry("no-why", why=""), "needs a non-empty why"),
+            (self.entry("string-required", required="false"), "required must be true or false"),
+            (self.entry("no-pattern", ("pattern",)), "needs a non-empty pattern"),
+            (self.entry("uncompilable-pattern", pattern=r"(\d+"), "pattern does not compile ("),
+            (
+                self.entry("captureless-pattern", pattern=r"\d+(?:\.\d+)*"),
+                "pattern has no capturing group to read the version from",
+            ),
+            (
+                self.entry("empty-probe-argument", probes=[["tool", ""]]),
+                "needs 'probes' as a non-empty array of non-empty string arrays",
+            ),
+            (self.entry("no-minimum", ("minimum",)), "must declare 'minimum'"),
+            (
+                self.entry("unparsable-minimum", minimum="1.x"),
+                "minimum '1.x' must be dot-separated integers or null",
+            ),
+            (self.entry("floor-without-source", ("source",)), "declares a floor and no 'source'"),
+            (
+                self.entry("misspelled-source-platform", source={**source, "macOS": "brew"}),
+                "source names macOS, which no platform reads",
+            ),
+            (
+                self.entry("empty-source-value", source={**source, "windows": ""}),
+                "source.windows must be a non-empty string",
+            ),
+            (self.entry("floor-without-remedy", ("remedy",)), "declares a floor and no 'remedy'"),
+            (
+                self.entry("misspelled-remedy-platform", remedy={**source, "win": "winget"}),
+                "remedy names win, which no platform reads",
+            ),
+            (
+                self.entry("empty-remedy-value", remedy={**source, "linux": ""}),
+                "remedy.linux must be a non-empty string",
+            ),
+            (self.entry("dup"), None),
+            (self.entry("DUP"), "duplicate tool name 'DUP'"),
+        ]
+        cases.sort(key=lambda case: str(case[0]["name"]).lower())
+        refusals = self.refusals({"tools": ["stray", {"name": ""}] + [e for e, _ in cases]})
+        self.assertIn("host-tools.json: entry 'stray' needs a non-empty name", refusals)
+        self.assertIn("host-tools.json: entry {'name': ''} needs a non-empty name", refusals)
+        for entry, expected in cases:
+            with self.subTest(name=entry["name"]):
+                named = [r for r in refusals if f"'{entry['name']}'" in r]
+                self.assertEqual(len(named), 0 if expected is None else 1, named)
+                if expected is not None:
+                    self.assertIn(expected, named[0])
+        self.assertEqual(len(refusals), 2 + sum(expected is not None for _, expected in cases))
+
+    def test_a_declaration_that_is_not_an_object_is_refused(self) -> None:
+        self.assertEqual(
+            self.refusals([self.entry("accepted")]),
+            ["host-tools.json: top level is not an object"],
+        )
+
+    def test_a_missing_or_empty_tools_array_is_refused(self) -> None:
+        declarations: list[dict[str, object]] = [
+            {},
+            {"tools": []},
+            {"tools": {"accepted": self.entry("accepted")}},
+        ]
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                self.assertEqual(
+                    self.refusals(declaration),
+                    ["host-tools.json: 'tools' must be a non-empty array"],
+                )
+
+    def test_the_tools_are_sorted_by_their_folded_name(self) -> None:
+        unsorted = (
+            "host-tools.json: 'tools' is not sorted by name, which is how a reader finds an entry"
+        )
+        for names, expected in (
+            (("b", "a"), [unsorted]),
+            (("B", "a"), [unsorted]),
+            (("a", "B"), []),
+        ):
+            with self.subTest(names=names):
+                self.assertEqual(
+                    self.refusals({"tools": [self.entry(name) for name in names]}), expected
+                )
 
 
 class RegistryNameUniquenessCase(unittest.TestCase):

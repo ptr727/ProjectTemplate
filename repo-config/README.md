@@ -97,6 +97,10 @@ A parked handoff also carries `blocked`, and differs from the paragraph above in
 
 - **`canonical-sweep`**: the periodic canonical content review sweep, one open issue while any carried unit owes a read.
 
+`findings-ledger` is a surface marker too. It goes on the repository's findings ledger, an open issue holding one comment per review finding that breaks nothing. A ledger issue carries no triage label either, since its lines are findings rather than one unit of work. So a backlog ranking reads its open lines and never ranks the issue itself.
+
+- **`findings-ledger`**: the standing ledger of review findings that break nothing, per the `pr-review-conduct` Skill's outcome 4.
+
 `history-data` is a surface marker on a pull request, or on an issue the maintainer was told shows observed data in its text. A pull request whose title, body, conversation comment, or review shows it carries it too. It goes on a pull request that recorded observed data still present in a private repository's git history. It also goes on the pull request whose review raised it, per [GOVERNANCE.md "Representative Data in Agent-Authored Text"][governance-representative-data]. Before such a repository becomes public, the maintainer lists the pull requests and issues carrying it or an `Observed data recorded` heading. Each pull request such a heading names joins the list. Where the label is missing, a git history exposure's record is its pull request's body heading. An exposure in an issue's or a pull request's text is recorded in a comment on it under that heading. That list holds every exposure this record caught, and the maintainer's own notes hold any escalated or reported ones.
 
 - **`history-data`**: a pull request that recorded, or whose review raised, observed data still present in git history. Also an issue or pull request the maintainer was told shows observed data in its text.
@@ -105,7 +109,7 @@ The class labels `introduced` and `pre-existing` record which class, per the `lo
 
 ## Repo Settings
 
-The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api PATCH /repos/{owner}/{repo}`). Two settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`) and `default_branch` (main-must-exist). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
+The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api --method PATCH repos/{owner}/{repo}`). Two settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`) and `default_branch` (main-must-exist). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
 
 - **Default branch `main`** (the script sets it only when a `main` branch exists, never pointing the default at a missing branch).
 - **Merge methods**: `Allow merge commits` and `Allow squash merging` on, **rebase off**, and each branch ruleset then picks its method (merge on `main`, squash on `develop`).
