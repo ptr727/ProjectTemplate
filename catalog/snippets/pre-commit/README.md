@@ -7,7 +7,7 @@ already keeps is the discriminator, not the repo's own languages. Husky.Net runs
 framework needs none.
 In a repo with Python, it runs `ruff format --check` and `ruff check`. It also runs that repo's
 declared type checker, `pyright` or `mypy`, matching whichever `python-codestyle` says its CI
-runs. Each tool runs via `uvx`, native tooling, never Docker. `uvx` needs no project dependency, matching CI's own
+runs. Each tool runs via `uvx` by default, native tooling, never Docker. `uvx` needs no project dependency, matching CI's own
 invocation for the lint-only profile (`CODESTYLE.md` "Two profiles"). A repo on the build
 profile with a `uv.lock` may swap in `uv run "<tool>"` per entry to pin the project's own
 version instead. Each ruff entry keeps ruff off the root `hub_fetch_run.py` copy below with `--extend-exclude ./hub_fetch_run.py --force-exclude`. A swapped entry keeps both flags. They apply whether or not the repo has a ruff config of its own, so no repo adds the helper to its config. The hub's validator passes the same flags in CI. The `./` anchors the pattern to the directory ruff runs from, so a nested file of the same name is still linted. `--force-exclude` keeps the exclude in force for a path named explicitly, as a hook with `pass_filenames` on names each staged file. The config also runs the same two shared doc gates the Husky.Net snippet
@@ -50,7 +50,7 @@ Install with `uv tool install pre-commit` once per host. Enable it once per clon
 `pre-commit` itself is never added as a project dependency.
 The lint-only profile has no
 project environment to add it to, and `uv tool install` gives a persistent command independent
-of any project. The hooks use `uvx` to run tools independently of the project.
+of any project. The tool hooks run via `uvx` by default, independently of the project. The doc-gate hooks run the hub tooling through `uv run --no-project`.
 If `pre-commit install` reports the command not found right after installing it, `uv tool
 install`'s own bin directory is not yet on `PATH`.
 Run `uv tool update-shell` and restart or
