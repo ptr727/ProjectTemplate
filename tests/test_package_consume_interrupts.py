@@ -24,7 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import (
     WAIT_SECONDS,
@@ -280,6 +280,22 @@ class StartWindowTests(unittest.TestCase):
         self.assertEqual(
             ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
         )
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop the tool whole.
+
+        Deleting that second call leaves the tool running, which this case fails on.
+        """
+        child = FakeChild(communicate=subprocess.TimeoutExpired(["dotnet"], 900))
+        with (
+            signal_as_called(self.module.run_deadline.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.run_child(child)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGTERM], self.module.received)
 
     def test_a_finished_tool_is_not_stopped(self) -> None:
         child = FakeChild()

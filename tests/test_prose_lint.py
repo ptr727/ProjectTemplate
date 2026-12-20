@@ -34,7 +34,7 @@ from types import FrameType
 from typing import Any, ClassVar
 from unittest import mock
 
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
 from test_hub_fetch_run import InterruptExitCases
@@ -9578,6 +9578,22 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         self.assertEqual(
             ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
         )
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop git whole.
+
+        Deleting that second call leaves git running, which this case fails on.
+        """
+        child = FakeChild(communicate=OSError("read failed"))
+        with (
+            signal_as_called(prose_lint.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.run_child(child)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGTERM], prose_lint.received)
 
     def test_a_git_ending_in_the_stop_wait_is_not_killed(self) -> None:
         child = FakeChild(communicate=OSError("read failed"), ends_on_sigterm=True)

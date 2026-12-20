@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import interrupt
 import run_deadline
-from fake_child import KILLED, TERMINATED, WINDOWS, FakeChild, deliver
+from fake_child import KILLED, TERMINATED, WINDOWS, FakeChild, deliver, signal_as_called
 
 COPIES = (
     ".github/actions/prose-gate/prose_lint.py",
@@ -197,6 +197,31 @@ class StartWindowTests(HandlerCase):
 class KillWindowTests(HandlerCase):
     """A first signal landing while a timed-out child is killed is held until the child is reaped."""
 
+    def test_a_first_signal_as_the_first_kill_starts_leaves_the_second_call_to_kill(self) -> None:
+        """Raised before the first call's hold, the signal leaves `run_with_deadline`'s second call.
+
+        That call kills and reaps the timed-out child, and the signal still ends the run.
+        """
+        process = mock.Mock(pid=1, returncode=None)
+        process.communicate.side_effect = subprocess.TimeoutExpired(["child"], 60)
+
+        def wait(timeout: float | None = None) -> int:
+            process.returncode = KILLED
+            return KILLED
+
+        process.wait.side_effect = wait
+        with (
+            mock.patch.object(run_deadline.subprocess, "Popen", return_value=process),
+            mock.patch.object(run_deadline, "kill_process_tree") as kill,
+            signal_as_called(run_deadline.kill_and_reap.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_deadline.run_with_deadline(["child"], 60)
+        kill.assert_called_once_with(process)
+        process.wait.assert_called_once_with()
+        self.assertEqual([signal.SIGTERM], received)
+        self.assert_handlers_restored()
+
     def test_a_first_signal_in_the_kill_is_raised_once_the_child_is_reaped(self) -> None:
         """Raised in the kill, the signal would leave the timed-out child unkilled and unreaped.
 
@@ -283,19 +308,12 @@ class StopTests(HandlerCase):
 
     def test_a_first_signal_as_the_first_call_starts_leaves_the_second_call_to_stop(self) -> None:
         """Python runs a pending signal's handler at a call's first instruction, before any `try`."""
-
-        def enter(frame: FrameType, event: str, _arg: object) -> None:
-            if event == "call" and frame.f_code is run_deadline.stop.__code__:
-                sys.setprofile(None)
-                deliver(signal.SIGTERM)
-
         child = FakeChild()
-        sys.setprofile(enter)
-        try:
-            with self.assertRaises(KeyboardInterrupt):
-                stop_as_a_caller_does(child)
-        finally:
-            sys.setprofile(None)
+        with (
+            signal_as_called(run_deadline.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            stop_as_a_caller_does(child)
         self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
         self.assertEqual([signal.SIGTERM], received)
         self.assert_handlers_restored()

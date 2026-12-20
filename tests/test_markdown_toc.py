@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import requires_symlink
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
@@ -1128,6 +1128,23 @@ class TestASignalAsAChildStartsStillStopsIt(unittest.TestCase):
             ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
         )
         self.assertEqual([signal.SIGINT], self.module.received)
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop the child whole.
+
+        Deleting that second call leaves the child running, which this case fails on.
+        """
+        child = FakeChild(communicate=OSError("read failed"))
+        with (
+            unittest.mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            signal_as_called(self.module.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.toplevel()
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGTERM], self.module.received)
 
     def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
         def start(*_args: object, **_kwargs: object) -> None:

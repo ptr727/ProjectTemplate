@@ -7,8 +7,12 @@ order the stop reaches them. This module changes no import path, so importing it
 
 from __future__ import annotations
 
+import contextlib
 import signal
 import subprocess
+import sys
+from collections.abc import Iterator
+from types import CodeType, FrameType
 from typing import Self
 
 KILLED = -9
@@ -23,12 +27,33 @@ def deliver(signum: int) -> None:
     handler(signum, None)
 
 
+@contextlib.contextmanager
+def signal_as_called(code: CodeType, signum: int = signal.SIGTERM) -> Iterator[None]:
+    """Deliver a first `signum` as the first call running `code` starts, before its first line.
+
+    Python runs a pending signal's handler at a call's first instruction, before any `try` in it.
+    A profile hook makes that call's `call` event the point, so the order is fixed, not raced.
+    """
+
+    def enter(frame: FrameType, event: str, _arg: object) -> None:
+        if event == "call" and frame.f_code is code:
+            sys.setprofile(None)
+            deliver(signum)
+
+    sys.setprofile(enter)
+    try:
+        yield
+    finally:
+        sys.setprofile(None)
+
+
 class FakeChild:
     """A live `Popen` stand-in that ignores SIGTERM unless told otherwise, recording each call.
 
     Where `signal_at` names one of `WINDOWS`, a first `signum` is delivered as that point starts.
     The kill check is the read of `returncode` that follows the expired timed wait. The timed wait
-    times out unless the child ends on SIGTERM, and the untimed wait reaps it.
+    times out unless the child ends on SIGTERM, and the untimed wait reaps it. A `wait_error` is
+    raised by the first untimed wait instead, as a run's own wait failing.
     """
 
     def __init__(
@@ -37,11 +62,13 @@ class FakeChild:
         signum: int = signal.SIGINT,
         ends_on_sigterm: bool = False,
         communicate: BaseException | None = None,
+        wait_error: BaseException | None = None,
     ) -> None:
         self.signal_at = signal_at
         self.signum = signum
         self.ends_on_sigterm = ends_on_sigterm
         self.communicate_error = communicate
+        self.wait_error = wait_error
         self.calls: list[str] = []
         self.code: int | None = None
         self.args = ["child"]
@@ -70,6 +97,10 @@ class FakeChild:
         self.calls.append("kill")
 
     def wait(self, timeout: float | None = None) -> int | None:
+        if timeout is None and self.wait_error is not None:
+            error, self.wait_error = self.wait_error, None
+            self.calls.append("wait")
+            raise error
         if timeout is None:
             self.at("reap")
             self.calls.append("reap")

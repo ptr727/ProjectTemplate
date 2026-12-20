@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from test_hub_fetch_run import InterruptExitCases
 from test_package_consume_interrupts import entry_as_run
 
@@ -478,6 +478,23 @@ class InterruptTests(unittest.TestCase):
         self.assertEqual(
             ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
         )
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop the child whole.
+
+        Deleting that second call leaves the child running, which this case fails on.
+        """
+        self.handle_signals()
+        child = FakeChild(communicate=subprocess.TimeoutExpired(["uv"], 900))
+        with (
+            signal_as_called(pcp.run_deadline.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.run_child(child)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGTERM], pcp.received)
 
     def test_a_child_ending_in_the_stop_wait_is_not_killed(self) -> None:
         child = FakeChild(communicate=subprocess.TimeoutExpired(["uv"], 900), ends_on_sigterm=True)

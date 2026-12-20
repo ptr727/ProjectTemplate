@@ -32,7 +32,7 @@ import unittest.mock
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import RUNNING_AS_ROOT
 from test_interrupt import InterruptCase
 
@@ -2634,6 +2634,26 @@ class TestInterrupt(unittest.TestCase):
 
 class TestInterruptExit(InterruptCase):
     """The start-window hold, driven in this process."""
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop `op` whole.
+
+        Deleting that second call leaves `op` running, which this case fails on.
+        """
+        child = FakeChild(communicate=OSError("read failed"))
+
+        def interrupted(_argv: Sequence[str]) -> int:
+            REAL_RUN_OP(["whoami"], {}, attached=False)
+            return 0
+
+        with (
+            unittest.mock.patch.object(ss.subprocess, "Popen", return_value=child),
+            unittest.mock.patch.object(ss, "main", interrupted),
+            contextlib.redirect_stderr(io.StringIO()),
+            signal_as_called(ss.run_deadline.stop.__code__),
+        ):
+            self.assertEqual(signal.SIGTERM, interrupt.run("secrets_sync", lambda: ss.main([])))
+        self.assertEqual(["communicate", "terminate", "timed-wait", "kill", "reap"], child.calls)
 
     def test_a_signal_as_op_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.

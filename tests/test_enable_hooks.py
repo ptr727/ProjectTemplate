@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "enable_hooks.py"
 sys.path.insert(0, str(ROOT / "spec"))
 import git_env
-from fake_child import FakeChild, deliver
+from fake_child import FakeChild, deliver, signal_as_called
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
@@ -426,6 +426,27 @@ class TestInterruptExit(InterruptExitCases, unittest.TestCase):
 
     def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
         return mock.patch.object(sys, "platform", "win32" if on else "linux")
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop the step whole.
+
+        Deleting that second call leaves the step running, which this case fails on.
+        """
+        child = FakeChild(wait_error=OSError("wait failed"))
+
+        def step(_argv: list[str]) -> int:
+            self.module.run_step(["step"], "step", Path())
+            return 0
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            mock.patch.object(self.module, "main", step),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+            signal_as_called(self.module.stop.__code__),
+        ):
+            self.assertEqual(signal.SIGTERM, self.module.run([]))
+        self.assertEqual(["wait", "terminate", "timed-wait", "kill", "reap"], child.calls)
 
     def test_a_signal_as_the_step_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it.
