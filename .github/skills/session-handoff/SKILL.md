@@ -312,8 +312,8 @@ it.
    first. Change to a directory outside it, such as the session's own checkout, in a call of its
    own. Then delete it in a command of its own, as `rm -rf -- "<path>"` in a POSIX shell or
    `Remove-Item -LiteralPath "<path>" -Recurse -Force` in PowerShell. `<path>` is the clone's
-   absolute path spelled out from `/`, never from `~`, which does not expand inside quotes, and
-   never from a variable. Confirm the directory is gone afterwards, since `rm -f` exits `0` on a
+   absolute path spelled out from the filesystem root, `/` or a Windows drive letter. It never
+   starts from `~`, which does not expand inside quotes, or from a variable. Confirm the directory is gone afterwards, since `rm -f` exits `0` on a
    path that does not exist. Claude Code's built-in removal check refuses to delete the shell's
    current directory, or a target that starts with a variable. No permission or auto-mode rule
    lifts that refusal, so leave the directory rather than reach the delete through another tool.
@@ -393,8 +393,8 @@ chain, since `new` then archives and rewrites whatever `default` holds, and `clo
 
 `<hub-checkout>` below is a hub checkout of the session's own, never the maintainer's. In an
 attended session it is the clone "The Attended Session" step 0 makes, in the hub itself as in any
-other repository. Write it as that clone's absolute path from `/`, never `~` or `.`, since `~`
-does not expand inside the quotes below. Set `handoff` in the same command that uses it, since a shell variable
+other repository. Write it as that clone's absolute path from the filesystem root, never `~` or
+`.`, since `~` does not expand inside the quotes below. Set `handoff` in the same command that uses it, since a shell variable
 does not carry from one tool call to the next.
 
 ```sh
