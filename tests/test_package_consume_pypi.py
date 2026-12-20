@@ -445,7 +445,7 @@ class InterruptTests(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 pcp.on_signal(signal.SIGTERM, None)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (
@@ -472,7 +472,7 @@ class InterruptTests(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 raise subprocess.TimeoutExpired(["uv"], timeout)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (

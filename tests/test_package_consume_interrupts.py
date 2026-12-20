@@ -251,7 +251,7 @@ class StartWindowTests(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 self.module.on_signal(signal.SIGTERM, None)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (
@@ -275,7 +275,7 @@ class StartWindowTests(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 raise subprocess.TimeoutExpired(["dotnet"], timeout)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (

@@ -9551,7 +9551,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 prose_lint.on_signal(signal.SIGTERM, None)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (
@@ -9575,7 +9575,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         def wait(timeout: float | None = None) -> int:
             if timeout is not None:
                 raise subprocess.TimeoutExpired(["git"], timeout)
-            return -signal.SIGKILL
+            return 1
 
         child.wait.side_effect = wait
         with (
