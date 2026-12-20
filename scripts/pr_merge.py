@@ -24,10 +24,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import sys
 from datetime import UTC, datetime
-from typing import TextIO
 
 import pr_cleanup
 import pr_review as core
@@ -38,20 +36,6 @@ from pr_review_digest import one_line
 GATE_TIMEOUT = 60
 MERGE_TIMEOUT = 120
 UNRUN = "gh could not be run or did not finish"
-
-
-class Tee(io.TextIOBase):
-    """Standard output passed through as written, with its text kept for the route."""
-
-    def __init__(self, out: TextIO) -> None:
-        self.out, self.text = out, io.StringIO()
-
-    def write(self, s: str) -> int:
-        self.text.write(s)
-        return self.out.write(s)
-
-    def flush(self) -> None:
-        self.out.flush()
 
 
 def ready(owner: str, repo: str, num: int) -> dict | None:
@@ -135,7 +119,7 @@ def merge(
 
     A refusal routed to `redrive` or the maintainer prints `pending=` first, naming what still runs.
     """
-    tee = Tee(sys.stdout)
+    tee = core.Tee(sys.stdout)
     with contextlib.redirect_stdout(tee):
         refused = pr_cleanup.cleanup_scope(owner, repo, "merged")
         code = (
@@ -154,9 +138,6 @@ def gated_merge(
     owner: str, repo: str, num: int, cleanup: bool, checkout: str | None, expect: str | None = None
 ) -> int:
     """Gate, merge, and confirm pull request `num`, then clean it up where asked.
-
-    Under `expect`, the head this run gates and pins has to be that SHA, and a head compared against
-    it refuses as `HEAD_NOT_EXPECTED`. A head pushed while the gate reads can fail the gate instead.
 
     The gate's short `GATE_TIMEOUT` absorbs a merge state still settling where `wait` polls checks,
     on a head an attested local pass covers. A failed read inside
