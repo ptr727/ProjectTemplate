@@ -9,14 +9,16 @@ refuses it too.
 of its own or a line on the findings ledger, and the body links it. A line linking nothing is the leak this
 closes, since nothing reads a body again once its pull request merges.
 
-A findings heading holds `findings`, or opens with `Out of scope` or `Held for the maintainer`.
-One opening with `Fixed`, `Declined`, `Resolved`, or `Disproven` is not, since those end states
-need no record. Such a subheading inside a section ends that part of it. A section runs to
-the next heading at its level or above. Each entry in it references an issue other than the pull
-request itself, in the forms `pr_review_references.py` states. An entry is a list item at the
-outer list level with what is nested in it, a paragraph, a quote, or a table row. A paragraph
-reading `None` is not one. An entry is read as the reviewer adapter's CommonMark parser parses it.
-So a reference-style link resolves, and code, HTML, and a rule are passed over.
+A findings heading holds `findings`, or opens with `Out of scope` or `Held for the maintainer`. One
+opening with `Fixed`, `Declined`, `Resolved`, or `Disproven` is not, since those end states need no
+record. Such a subheading inside a section ends that part of it. A section runs to the next heading
+at its level or above. Each entry in it references an issue other than the pull request itself, in
+the forms `pr_review_references.py` states. An entry is a list item at the outer list level with
+what is nested in it, a paragraph, a quote, or a table row. A paragraph reading `None` is not one.
+Nor is the line `\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)` alone as
+the body's last non-blank line, not counting a CodeRabbit release-notes block that ends the body. An
+entry is read as the reviewer adapter's CommonMark parser parses it. So a reference-style link
+resolves, and code, HTML, and a rule are passed over.
 
 The check reads on any open head, since a body edit owes no review. An unrecorded entry holds the
 verdict at `50` where it would otherwise read `0`, and a code it already holds keeps its meaning.
@@ -35,6 +37,8 @@ STATUS = "FINDINGS_UNRECORDED"
 EXEMPT = re.compile(r"\W*(?:fixed|declined|resolved|disproven)\b", re.IGNORECASE)
 HEADING = re.compile(r".*\bfindings\b|\W*(?:out of scope|held for the maintainer)", re.IGNORECASE)
 NONE = re.compile(r"\s*none\.?\s*", re.IGNORECASE)
+ATTRIBUTION = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
+NOTES = "<!-- {} auto-generated comment: release notes by coderabbit.ai -->"
 ENTRIES = frozenset(("paragraph_open", "blockquote_open"))
 EXCERPT = 80
 
@@ -47,6 +51,12 @@ def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
     rows = BREAK.split(body)
     tokens = PARSER.parse(body)
     found: list[str] = []
+    filled = [row for row, line in enumerate(rows) if line.strip()]
+    opening, closing = NOTES.format("This is an"), NOTES.format("end of")
+    if filled and rows[filled[-1]] == closing and opening in rows:
+        filled = [row for row in filled if row < len(rows) - rows[::-1].index(opening) - 1]
+    last = filled[-1] if filled else -1
+    tail = [last, last + 1] if rows[last].strip() == ATTRIBUTION else None
     depth = skip = 0
     rows_open = False
     for index, token in enumerate(tokens):
@@ -66,7 +76,7 @@ def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
             or (token.type == "list_item_open" and token.level == 1)
             or (token.type == "tr_open" and rows_open and token.level == 2)
         )
-        if not depth or skip or not entry or not token.map:
+        if not depth or skip or not entry or not token.map or token.map == tail:
             continue
         text = "\n".join(rows[token.map[0] : token.map[1]])
         if not recorded(tokens, index, repo, own) and not NONE.fullmatch(text):

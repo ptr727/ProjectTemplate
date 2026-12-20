@@ -567,7 +567,9 @@ bullet calls identifying data.
    ledger line links its own comment by URL. A findings heading is any heading whose text holds `findings`
    or opens with `Out of scope` or `Held for the maintainer`. One opening with `Fixed`, `Declined`,
    `Resolved`, or `Disproven` is not, since those end states need no record. Such a subheading
-   inside a findings section ends that part of it. A paragraph reading `None` is not an entry. A ledger line's own
+   inside a findings section ends that part of it. A paragraph reading `None` is not an entry. Nor is the line
+   `🤖 Generated with [Claude Code](https://claude.com/claude-code)` alone as the body's last non-blank
+   line, not counting a CodeRabbit release-notes block that ends the body. A ledger line's own
    `From #<PR>` naming this pull request is not its link. Every entry under one links an
    issue, and "Merge Gate" item 3 holds one that does not. A thread raising a recorded finding is
    answered with that link and resolved. A reviewer's suppressed finding has no thread, so its
