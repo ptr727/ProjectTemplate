@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import fnmatch
 import functools
 import hashlib
 import io
@@ -3034,6 +3035,66 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
         self.assertEqual(1, code, out.getvalue())
         self.assertIn("tool.sh:2: comment-case", out.getvalue())
         self.assertNotIn("comment-added", out.getvalue())
+
+    def test_a_run_without_the_rule_names_no_skip(self) -> None:
+        """A skip note beside the stand-down note would claim a rule the run never ran."""
+        key, data = next(iter(self.canonicals().items()))
+        self.carry(key, data)
+        for args in (
+            ["--check", "comment-added", "--allow-comments", "--diff", "HEAD"],
+            ["--check", "comment-added"],
+            ["--check", "comment-case", "--diff", "HEAD"],
+        ):
+            err = io.StringIO()
+            with (
+                self.subTest(args=args),
+                mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                prose_lint.main([*args, str(self.root)])
+                self.assertNotIn("comment-added skips", err.getvalue())
+
+    def test_every_carried_file_holding_comments_has_its_canonical(self) -> None:
+        """A carried file the data misses refuses a re-vendor of the hub's own comment edit.
+
+        The expected set is read from the baseline manifest. A path carried where the hub keeps it
+        is left out, since it is its own canonical. Whether the gate reads comments in a file is
+        the gate's own lexer choice for the carried path.
+        """
+        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        carried: dict[str, str] = {}
+        for tree in manifest["trees"]:
+            if tree["fidelity"] != "verbatim-tree":
+                continue
+            listed = subprocess.run(
+                ["git", "-C", str(REPO), "ls-files", "-z", "--", tree["source"]],
+                check=True,
+                capture_output=True,
+            ).stdout.decode("utf-8")
+            for source in filter(None, listed.split("\0")):
+                rel_path = source.removeprefix(tree["source"] + "/")
+                if any(
+                    fnmatch.fnmatch(rel_path, p)
+                    or (p.startswith("**/") and fnmatch.fnmatch(rel_path, p[3:]))
+                    for p in tree["include"]
+                ):
+                    carried[f"{tree['target']}/{rel_path}"] = source
+        for entry in manifest["baseline"]:
+            if entry.get("fidelity") == "verbatim" and entry.get("whole"):
+                carried[entry["path"]] = entry.get("reference", entry["path"])
+        self.assertIn("lib/fleet/sh/secrets.sh", carried)
+        pinned = prose_lint.BASE["hub_canonical"]
+        for key, source in sorted(carried.items()):
+            if key == source:
+                continue
+            text = (REPO / source).read_text(encoding="utf-8")
+            units, _fenced, _plain = prose_lint.extract(Path(key), text)
+            if not any(u.kind == "comment" and u.lines for u in units):
+                continue
+            with self.subTest(key=key):
+                self.assertIn(key, pinned)
+                self.assertEqual(source, pinned[key]["canonical"])
 
 
 class TestSentenceSplitRule(BaitCase):
