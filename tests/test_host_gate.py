@@ -1448,7 +1448,8 @@ class TestShippedDeclaration(unittest.TestCase):
         does not exist. That is the failure the two-kinds wording was written to prevent.
         The set is asserted rather than one entry, so a target floor added without the wording
         fails here instead of reading as measured. Each one is named individually, since a check
-        that only counted them would pass on a wrong substitution.
+        that only counted them would pass on a wrong substitution. python3 alone does not call a run
+        below its floor unverified, since code using its named features is known to fail there.
         """
         targets = {
             "docker": "29.6.2",
@@ -1461,6 +1462,8 @@ class TestShippedDeclaration(unittest.TestCase):
             entry = by_name[name]
             self.assertEqual(entry["minimum"], floor)
             self.assertIn("target rather than a measured breakage", entry["why"])
+            if name != "python3":
+                self.assertIn("unverified rather than known broken", entry["why"])
 
     def test_the_docker_floor_is_read_from_the_engine_before_the_client_banner(self):
         """The docker floor is an engine number, so the engine is what has to be asked for it.
