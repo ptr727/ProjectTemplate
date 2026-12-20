@@ -274,7 +274,7 @@ A human-readable index of the rules agents enforce, implement, and audit. The au
 
 ### If Both C# and Python
 
-- Both sections above apply, and a repo can be both (a C# app plus a Python subtree). The Python is either a full uv project (`uv.lock`, `uv run`) or a lint-only `uvx` scripts subtree (no `uv.lock`, `pyproject.toml` carries lint/type config only). See the [`python-codestyle`][python-codestyle] Skill "Two profiles".
+- Both sections above apply, and a repo can be both (a C# app plus a Python subtree). The Python is either a build-profile project or a lint-only `uvx` scripts subtree. A build-profile project is a uv project (`uv.lock`, `uv run`) or a `pyproject.toml` beside a `requirements*.txt`, installed with pip. A scripts subtree has no `uv.lock`, and its `pyproject.toml` carries tool configuration only. See the [`python-codestyle`][python-codestyle] Skill "Two profiles".
 
 ### If Publishing a Package (NuGet or PyPI)
 
