@@ -317,7 +317,7 @@ if [ -f "$registry" ]; then
             exit 1
         fi
         if [ "$entry_count" = 0 ]; then
-            echo "$repo has no entry in $registry, so apply makes no write. The entry may be on develop only. Run apply from a hub checkout at develop once the entry has merged there. Otherwise add the entry first." >&2
+            echo "$repo has no entry in $registry, so apply makes no write. The entry may be on develop only. Run apply from a hub checkout at develop once the entry has merged there, fast-forwarded with git pull --ff-only. Otherwise add the entry first." >&2
             exit 1
         fi
     fi
