@@ -75,12 +75,16 @@ def _listed(criteria: list[str]) -> str:
 
 
 def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
-    """The config's own gaps, and where it sets `extend`, one finding naming what only its resolved settings show.
+    """The config's own gaps, and where it sets `extend`, one finding naming what the files it extends leave open.
 
     ruff adds an extending config's extend-exclude to the one it extends, and its exclude and force-exclude replace them.
+    ruff anchors an entry to the directory of the file holding it, so an anchored entry counts only in a root config.
+    --show-settings prints each entry as written, so it shows an unanchored entry but not where an anchored one points.
+    That is settled by its effect, ruff check run on the root helper from the root.
     """
     findings: list[Finding] = []
-    unsettled = [] if "extend" not in table else [f"no inherited entry names {HELPER} unanchored"]
+    inherited = f"no inherited entry names {HELPER} unanchored"
+    unsettled = [] if "extend" not in table else [inherited]
     lists: dict[str, list[str]] = {}
     for key in ("extend-exclude", "exclude"):
         value = table.get(key, [])
@@ -105,7 +109,9 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
                 )
             )
         elif "extend" in table:
-            unsettled.insert(0, f"the resolved extend-exclude lists {ANCHORED!r}")
+            unsettled.insert(
+                0, f"a config in the repository root lists {ANCHORED!r} in extend-exclude"
+            )
         elif not unanchored:
             findings.append(
                 (
@@ -125,10 +131,17 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
             )
         )
     if unsettled:
+        hows = [
+            f"ruff check --show-settings prints each entry as written, so read it for an unanchored {HELPER} entry"
+        ]
+        if unsettled != [inherited]:
+            hows.append(
+                f"ruff check {HELPER} run from the repository root reports no Python files found only where the exclusion and force-exclude both take effect, since ruff anchors an entry to its own file's directory"
+            )
         findings.append(
             (
                 "DRIFT",
-                f"ruff: {where} extends {table['extend']!r}, so the audit cannot check {_listed(unsettled)}. Check each by hand, such as with ruff check --show-settings, per {SNIPPET_README}",
+                f"ruff: {where} extends {table['extend']!r}, so the audit cannot check {_listed(unsettled)}. Check by hand, per {SNIPPET_README}: {'; '.join(hows)}",
             )
         )
     return findings

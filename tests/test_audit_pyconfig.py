@@ -101,23 +101,30 @@ class RuffHelperExclusionCase(unittest.TestCase):
 
     def test_an_extending_config_hands_only_what_it_leaves_unsettled_to_the_reader(self) -> None:
         inherited = "that no inherited entry names hub_fetch_run.py unanchored"
-        listed = "that the resolved extend-exclude lists './hub_fetch_run.py'"
+        listed = "that a config in the repository root lists './hub_fetch_run.py' in extend-exclude"
+        show = "ruff check --show-settings prints each entry as written"
+        effect = (
+            "ruff check hub_fetch_run.py run from the repository root reports no Python files found"
+        )
         force = "that the resolved force-exclude is true"
         findings = ruff({"ruff.toml": 'extend = "./pyproject.toml"\n'})
-        self.assert_one(
-            findings, "ruff: ruff.toml extends './pyproject.toml'", "Check each by hand"
-        )
-        self.assertIn(f"{listed}, {inherited}, and {force}.", findings[0])
+        self.assert_one(findings, "ruff: ruff.toml extends './pyproject.toml'", show, effect)
+        self.assertIn(f"{listed}, {inherited}, and {force}. Check by hand", findings[0])
         findings = ruff({"pyproject.toml": f'[tool.ruff]\nextend = "base.toml"\n{CONFORMANT}'})
         self.assert_one(findings, "ruff: pyproject.toml [tool.ruff] extends 'base.toml'")
-        self.assertIn(f"cannot check {inherited}. Check each", findings[0])
+        self.assertIn(f"cannot check {inherited}. Check by hand", findings[0])
+        self.assertIn(show, findings[0])
+        self.assertNotIn(effect, findings[0])
 
     def test_an_extending_config_is_still_held_to_what_it_settles_itself(self) -> None:
         bare = 'extend = "base.toml"\nextend-exclude = ["hub_fetch_run.py"]\nforce-exclude = true\n'
         findings = ruff({"ruff.toml": bare})
         self.assertEqual(len(findings), 2, findings)
         self.assertIn("extend-exclude lists 'hub_fetch_run.py', which is unanchored", findings[0])
-        self.assertIn("that the resolved extend-exclude lists './hub_fetch_run.py'", findings[1])
+        self.assertIn(
+            "that a config in the repository root lists './hub_fetch_run.py'", findings[1]
+        )
+        self.assertIn("reports no Python files found", findings[1])
         self.assertNotIn("force-exclude is true", findings[1])
         unforced = (
             'extend = "base.toml"\nextend-exclude = ["./hub_fetch_run.py"]\nforce-exclude = false\n'
