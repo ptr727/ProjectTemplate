@@ -1530,11 +1530,12 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
 
 
 def cr_badge(level: str) -> str:
-    """CodeRabbit's severity badge, a `picture` whose alt text names the level."""
+    """CodeRabbit's severity badge, a `picture` whose alt text names the level in words."""
     return (
         '<sub><picture><source media="(prefers-color-scheme: dark)" '
         f'srcset="https://example.test/{level}-dark.svg" /><img width="37" height="16" '
-        f'alt="{level.title()}" src="https://example.test/{level}.svg" /></picture></sub>'
+        f'alt="{level.replace("-", " ").capitalize()}" src="https://example.test/{level}.svg" />'
+        "</picture></sub>"
     )
 
 
@@ -1594,6 +1595,27 @@ def cr_findings_layout(*sections: tuple[str, str], tail: str = CR_PROMPT) -> str
 CR_CACHE = "The cache outlives its key, so a renamed entry reads stale data."
 CR_RETRY = "The retry loop has no bound, so a refused call spins until the job times out."
 CR_LOG = "The log line prints the whole request, which a later reader cannot page through."
+
+
+def cr_additional(*texts: str) -> str:
+    """The group of findings CodeRabbit lists under its inline heading and opens no thread for.
+
+    Only its badge sets it apart from a threaded group. Each finding is a list item carrying its
+    own collapsed prompt block.
+    """
+    items = "".join(
+        f"<li><div><strong>{t}</strong></div>\n<div><code>a.py</code>, lines <code>1{n}</code></div>"
+        "\n\n<details>\n<summary>Prompt to fix issue</summary>\n<dl>\n<dd>\n\n"
+        f"```\nReview comment at @a.py at line 1{n}:\n{t}\n```\n\n</dd>\n</dl>\n</details>\n\n"
+        "</li>\n"
+        for n, t in enumerate(texts)
+    )
+    return (
+        f"<details>\n<summary>&nbsp;&nbsp;{cr_badge('additional-comments')} \u00b7 {len(texts)}"
+        f"</summary>\n\n<dl><dd>\n\n<ol>\n{items}</ol>\n\n</dd></dl>\n\n</details>\n\n"
+    )
+
+
 CR_ARCHITECTURE = cr_findings_layout(
     (
         "Architecture Findings",
@@ -1619,11 +1641,10 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         return fixtures.review(login="coderabbitai", body=body, at=fixtures.LATE, rid="PRR_cr")
 
     @staticmethod
-    def owed(pr: dict) -> list[str]:
-        """The counts `merge` reads as unanswered, every other count read as zero."""
-        return answers.unanswered(
-            pr, dict.fromkeys(answers.COUNTED, "0") | {"cr_outside_diff": "3"}
-        )[0]
+    def owed(pr: dict, count: str = "3") -> list[str]:
+        """The counts `merge` reads as unanswered, `cr_outside_diff` reading `count`, others zero."""
+        fields = dict.fromkeys(answers.COUNTED, "0") | {"cr_outside_diff": count}
+        return answers.unanswered(pr, fields)[0]
 
     def test_each_architecture_entry_is_a_section_of_its_own(self) -> None:
         found = adapter.read(CR_ARCHITECTURE, "coderabbit")
@@ -1639,6 +1660,26 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         self.assertIn(CR_LOG, found.sections[1].text)
         self.assertEqual(3, found.counts["previously_missed"])
         self.assertEqual((), found.notes)
+
+    def test_the_unthreaded_group_under_inline_comments_is_read_and_the_others_are_not(
+        self,
+    ) -> None:
+        inline = cr_entry("minor", "Threaded already.", "So is this one.")
+        body = cr_findings_layout(("Inline Comments", inline + cr_additional(CR_RETRY, CR_LOG)))
+        found = adapter.read(body, "coderabbit")
+        self.assertEqual([("previously_missed", 2)], [(s.kind, s.findings) for s in found.sections])
+        self.assertIn(CR_RETRY, found.sections[0].text)
+        self.assertIn(CR_LOG, found.sections[0].text)
+        self.assertNotIn("Threaded already.", found.sections[0].text)
+        self.assertEqual((), found.notes)
+        pr = fixtures.payload([fixtures.review(), self.rabbit(body)], files=["a.py"])
+        (item,) = [i for i in answers.items(pr) if i.kind == "cr_outside_diff"]
+        self.assertEqual(["cr_outside_diff=2"], self.owed(pr, "2"))
+        mark = answers.FINDING_ACK.format(item.key, "declined")
+        acked = fixtures.ack("0" * 12, "OWNER", text=f"Declined: disproved.\n\n{mark}")
+        rounds = [fixtures.review(), self.rabbit(body)]
+        answered = fixtures.payload(rounds, comments=[acked], files=["a.py"])
+        self.assertEqual([], self.owed(answered, "2"))
 
     def test_the_inline_comments_and_the_prompt_block_are_not_findings_of_their_own(self) -> None:
         text = " ".join(s.text for s in adapter.read(CR_ARCHITECTURE, "coderabbit").sections)

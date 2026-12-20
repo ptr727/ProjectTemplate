@@ -20,7 +20,8 @@
       "outside diff range comments \\((?P<n>\\d+)\\)",
       "outside the diff \\((?P<n>\\d+)\\)",
       "additional findings \\((?P<n>\\d+)\\)",
-      "architecture findings"
+      "architecture findings",
+      "(?:&nbsp;\\s*)*\\[additional comments\\]\\s*(?P<n>\\d+)"
     ],
     "vetted": []
   },

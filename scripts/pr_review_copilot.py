@@ -264,6 +264,16 @@ def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
 
 
+def badged(vocab: dict, summary: str) -> tuple[str, re.Match[str]] | None:
+    """The section kind a `<details>` summary is spelled as, its badges dropped or else read.
+
+    A summary no spelling matches with its badges dropped is matched again with each badge read
+    as its alt text in brackets. So a group told apart only by its badge, such as
+    `[additional comments] 3`, can be spelled.
+    """
+    return spelled(vocab, label(summary)) or spelled(vocab, label(plain(summary)))
+
+
 def skips_vetted(vocab: dict, block: str) -> tuple[int, int] | None:
     """How many files a section of skipped files lists, and how many its cut leaves out.
 
@@ -570,7 +580,7 @@ def _read(
             continue
         summary = node.summary or ""
         name = label(summary)
-        kind, match = spelled(vocab, name) or ("", None)
+        kind, match = badged(vocab, summary) or ("", None)
         skipped = None if match else skips_vetted(vocab, "\n".join(lines[node.start : end + 1]))
         if skipped is not None:
             claimed.append((node.start, end + 1))
