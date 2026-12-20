@@ -66,19 +66,25 @@ def _declares_dependencies(doc: dict[str, Any]) -> bool:
     return bool(project.get("dependencies")) or any(optional.values())
 
 
-def _globs(workspace: dict[str, Any], key: str) -> list[str]:
-    """The string globs of the workspace's `key` array, empty where it is absent or not an array."""
-    value = workspace.get(key)
-    return [g for g in value if isinstance(g, str)] if isinstance(value, list) else []
+def _globs(workspace: dict[str, Any], key: str) -> list[str] | None:
+    """The globs of the workspace's `key` array, empty where absent, None where it is not an array of strings."""
+    value = workspace.get(key, [])
+    return value if isinstance(value, list) and all(isinstance(g, str) for g in value) else None
 
 
 def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> bool:
-    """Whether `directory` matches a `members` glob of the workspace at `root` and no `exclude` glob."""
+    """Whether `directory` matches a `members` glob of the workspace at `root` and no `exclude` glob.
+
+    A workspace whose `members` or `exclude` is not an array of strings is one uv refuses, so it covers no member.
+    """
     if root == directory or not (root == "." or directory.startswith(root + "/")):
         return False
+    members, exclude = _globs(workspace, "members"), _globs(workspace, "exclude")
+    if members is None or exclude is None:
+        return False
     relative = PurePosixPath(posixpath.relpath(directory, root))
-    return any(relative.full_match(g) for g in _globs(workspace, "members")) and not any(
-        relative.full_match(g) for g in _globs(workspace, "exclude")
+    return any(relative.full_match(g) for g in members) and not any(
+        relative.full_match(g) for g in exclude
     )
 
 
