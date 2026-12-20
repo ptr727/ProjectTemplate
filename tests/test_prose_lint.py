@@ -34,6 +34,7 @@ from types import FrameType
 from typing import Any, ClassVar
 from unittest import mock
 
+from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines
 from test_hub_fetch_run import InterruptExitCases
@@ -9489,20 +9490,28 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
     """A signal landing while `Popen` starts git is held until the child is bound, so the stop reaches it.
 
     The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
-    would unwind with no child bound, and the git it started would run on.
+    would unwind with no child bound, and the git it started would run on. Each signal goes
+    through the handler installed at that moment, so the stop's hold takes it there.
     """
 
     def setUp(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            signal.signal(sig, prose_lint.on_signal)
         prose_lint.received.clear()
         self.addCleanup(prose_lint.received.clear)
 
-    def interrupted(self, call: Callable[[], object]) -> mock.MagicMock:
+    def run_child(self, child: FakeChild) -> None:
+        with mock.patch.object(prose_lint.subprocess, "Popen", return_value=child):
+            prose_lint.run_child(["git", "status"], None)
+
+    def interrupted(self, call: Callable[[], object]) -> FakeChild:
         """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
         prose_lint.received.clear()
-        child = mock.MagicMock(returncode=None)
+        child = FakeChild()
 
-        def start(*_args: object, **_kwargs: object) -> mock.MagicMock:
-            prose_lint.on_signal(signal.SIGTERM, None)
+        def start(*_args: object, **_kwargs: object) -> FakeChild:
+            deliver(signal.SIGTERM)
             return child
 
         with (
@@ -9520,8 +9529,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         for name, call in calls.items():
             with self.subTest(site=name):
                 child = self.interrupted(call)
-                child.terminate.assert_called_once_with()
-                child.communicate.assert_not_called()
+                self.assertEqual(["terminate", "timed-wait", "kill", "reap", "close"], child.calls)
                 self.assertEqual([signal.SIGTERM], prose_lint.received)
                 self.assertEqual([], prose_lint.held)
 
@@ -9529,7 +9537,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         """`git_text` reads a missing git as no answer, so the held signal must not go with it."""
 
         def start(*_args: object, **_kwargs: object) -> None:
-            prose_lint.on_signal(signal.SIGTERM, None)
+            deliver(signal.SIGTERM)
             raise FileNotFoundError("git")
 
         with (
@@ -9540,27 +9548,21 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         self.assertEqual([signal.SIGTERM], prose_lint.received)
         self.assertEqual([], prose_lint.held)
 
-    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_git(self) -> None:
-        """Git outlasts SIGTERM after a failed read, and the first signal lands in the stop's wait.
+    def test_a_first_signal_as_the_stop_wait_expires_still_kills_and_reaps_git(self) -> None:
+        """Git outlasts SIGTERM after a failed read, and the first signal lands at the kill.
 
         Raised there, the signal would skip the kill, and git would run on after the script.
+        Held, it replaces the failed read once git is reaped.
         """
-        child = mock.MagicMock(returncode=None)
-        child.communicate.side_effect = OSError("read failed")
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                prose_lint.on_signal(signal.SIGTERM, None)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            prose_lint.run_child(["git", "status"], None)
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
+        child = FakeChild(
+            signal_at="kill-check", signum=signal.SIGTERM, communicate=OSError("read failed")
+        )
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            self.run_child(child)
+        self.assertIsInstance(caught.exception.__context__, OSError)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
         self.assertEqual([signal.SIGTERM], prose_lint.received)
 
     def test_a_git_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
@@ -9568,41 +9570,36 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
 
         The wait's own timeout is suppressed, so the caller sees the error that started the stop.
         """
-        child = mock.MagicMock(returncode=None)
         original = OSError("read failed")
-        child.communicate.side_effect = original
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                raise subprocess.TimeoutExpired(["git"], timeout)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
-            self.assertRaises(OSError) as caught,
-        ):
-            prose_lint.run_child(["git", "status"], None)
+        child = FakeChild(communicate=original)
+        with self.assertRaises(OSError) as caught:
+            self.run_child(child)
         self.assertIs(original, caught.exception)
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+
+    def test_a_first_signal_as_the_first_stop_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Raised before the first stop's hold, the signal leaves the second call to stop git whole.
+
+        Deleting that second call leaves git running, which this case fails on.
+        """
+        child = FakeChild(communicate=OSError("read failed"))
+        with (
+            signal_as_called(prose_lint.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.run_child(child)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGTERM], prose_lint.received)
 
     def test_a_git_ending_in_the_stop_wait_is_not_killed(self) -> None:
-        child = mock.MagicMock(returncode=None)
-        child.communicate.side_effect = OSError("read failed")
-
-        def wait(timeout: float | None = None) -> int:
-            child.returncode = -signal.SIGTERM
-            return child.returncode
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
-            self.assertRaises(OSError),
-        ):
-            prose_lint.run_child(["git", "status"], None)
-        child.terminate.assert_called_once_with()
-        child.kill.assert_not_called()
+        child = FakeChild(communicate=OSError("read failed"), ends_on_sigterm=True)
+        with self.assertRaises(OSError):
+            self.run_child(child)
+        self.assertEqual(["communicate", "terminate", "timed-wait", "close"], child.calls)
 
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):

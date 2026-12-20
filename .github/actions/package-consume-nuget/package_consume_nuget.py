@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -36,7 +37,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import FrameType
+from types import FrameType, ModuleType
 from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
@@ -171,20 +172,22 @@ def global_json_line(path: Path) -> str | None:
     return match.group(1) if match else None
 
 
-def stop(child: subprocess.Popen[str]) -> None:
-    """Stop `child`, killing and reaping it if it outlasts SIGTERM or a signal cuts the wait short.
+def hub_run_deadline() -> ModuleType:
+    """The hub's `scripts/run_deadline.py`, whose child stop this action shares, loaded by path.
 
-    The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
-    A first signal raised in the wait would skip the kill on its way out and leave that child running.
+    The action runs from the whole hub tree at its pin, so the module sits three levels above it.
     """
-    try:
-        child.terminate()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            child.wait(timeout=STOP_TIMEOUT_SECONDS)
-    finally:
-        if child.returncode is None:
-            child.kill()
-            child.wait()
+    path = Path(__file__).resolve().parents[3] / "scripts" / "run_deadline.py"
+    spec = importlib.util.spec_from_file_location("package_consume_nuget_run_deadline", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+run_deadline = hub_run_deadline()
 
 
 def run_child(
@@ -213,13 +216,16 @@ def run_child(
             raise KeyboardInterrupt
         stdout, stderr = child.communicate(timeout=COMMAND_TIMEOUT_SECONDS)
     finally:
-        held.clear()
-        if child is not None:
-            with child:
-                if child.returncode is None:
-                    stop(child)
-        elif received:
-            raise KeyboardInterrupt
+        if child is None:
+            held.clear()
+            if received:
+                raise KeyboardInterrupt
+        else:
+            try:
+                run_deadline.stop(child, STOP_TIMEOUT_SECONDS)
+            finally:
+                with child:
+                    run_deadline.stop(child, STOP_TIMEOUT_SECONDS)
     return subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
 
 
