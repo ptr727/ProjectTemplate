@@ -53,6 +53,7 @@ trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 # In the background that tool would ignore SIGINT, and the trap's SIGTERM would reach it only through a launcher that forwards it.
 run_child() {
     "$@" &
+    reaped=""
     status=0
     wait "$!" || status=$?
     reaped=$!
