@@ -16,7 +16,12 @@
   "sections": {
     "open": [],
     "suppressed": [],
-    "previously_missed": ["outside diff range comments \\((?P<n>\\d+)\\)"],
+    "previously_missed": [
+      "outside diff range comments \\((?P<n>\\d+)\\)",
+      "outside the diff \\((?P<n>\\d+)\\)",
+      "additional findings \\((?P<n>\\d+)\\)",
+      "architecture findings"
+    ],
     "vetted": []
   },
   "closed_badges": [],

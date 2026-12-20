@@ -81,6 +81,8 @@ BADGE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 QUOTED = re.compile(r"^\s*(?:>\s?)+")
+WRAPPER = re.compile(r"(?:\s|</?(?:dl|dd)\s*>)*", re.IGNORECASE)
+COUNT_ONLY = re.compile(r"(?:&nbsp;|\s)*(?P<n>[1-9]\d*)")
 SPOT = re.compile(r"(?P<path>.+):L?(?P<start>\d+)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?")
 EXCUSED = ("ADDED", "MODIFIED", "RENAMED", "DELETED")
 # A count longer than this is an identifier rather than anything a review states.
@@ -559,7 +561,7 @@ def _read(
     for head in [] if vet else headed(tokens, found, vocab, lines):
         claimed.append((head.start, head.end))
         counted.append((head.start, head.end))
-        content = unquoted(lines[head.start + 1 : head.end])
+        content = unquoted(lines[head.body : head.end])
         findings = count_of(head.match, label(head.title), head.start)
         sections.append(Section(head.kind, findings, head.title, content))
     for node in found:
@@ -821,30 +823,37 @@ def _read(
 
 
 class Headed(NamedTuple):
-    """One section a paragraph heads: its kind, matched spelling, title, and source line range."""
+    """One section a paragraph or heading heads: its kind, matched spelling, title, and lines.
+
+    `start` to `end` is the lines it claims, and `body` the first of them its text holds.
+    """
 
     kind: str
     match: re.Match[str]
     title: str
     start: int
     end: int
+    body: int
 
 
 def headed(
     tokens: list[Token], found: list[_Details], vocab: dict, lines: list[str]
 ) -> list[Headed]:
-    """Each section a paragraph of its own heads, with the `<details>` run following it.
+    """Each section a paragraph or heading of its own heads, with the `<details>` run following it.
 
     A paragraph spelled as an `open` section is left to the paragraph pass, which counts it, and one
     spelled as `vetted` heads nothing. Any other kind heads the `<details>` siblings following it
-    as its findings. Only blank lines at the paragraph's own quote depth may separate them. So the
-    run ends at any other line, which a closing quote is, or at a sibling spelled as a section of
-    its own. A reader vetting its layout does not call this, so an unknown `<details>` stays a note
-    rather than a finding.
+    as its findings. Only blank lines at the paragraph's own quote depth may separate them. A line
+    holding only the `<dl>` and `<dd>` tags a layout wraps its run in reads as blank. So the run
+    ends at any other line, which a closing quote is, or at a sibling spelled as a section of its
+    own. A spelling stating no count heads one section per sibling instead, each with its own text.
+    A sibling there whose summary states nothing but a nonzero count groups that many findings,
+    and any other holds one. One heading no sibling follows is one section. A reader vetting its layout
+    does not call this, so an unknown `<details>` stays a note rather than a finding.
     """
     out: list[Headed] = []
     for n, token in enumerate(tokens[:-1]):
-        if token.type != "paragraph_open" or token.map is None:
+        if token.type not in ("paragraph_open", "heading_open") or token.map is None:
             continue
         title = " ".join(inline_text(tokens[n + 1]).split())
         heading = spelled(vocab, label(title))
@@ -853,16 +862,23 @@ def headed(
         start, end = token.map
         depth = depth_of(lines[start])
         outer = next((d for d in reversed(found) if d.start < start <= (d.end or start)), None)
+        counts = "n" in heading[1].groupdict()
+        run: list[tuple[int, int, re.Match[str]]] = []
         for node in (d for d in found if d.parent is outer and d.start >= end):
             gap = lines[end : node.start + 1]
             if any(depth_of(ln) != depth for ln in gap) or any(
-                QUOTED.sub("", ln).strip() for ln in lines[end : node.start]
+                not WRAPPER.fullmatch(QUOTED.sub("", ln)) for ln in lines[end : node.start]
             ):
                 break
-            if spelled(vocab, label(node.summary or "")) is not None:
+            name = label(node.summary or "")
+            if spelled(vocab, name) is not None:
                 break
             end = node.end + 1 if node.end is not None else len(lines)
-        out.append(Headed(*heading, title, start, end))
+            run.append((node.start, end, COUNT_ONLY.fullmatch(name) or heading[1]))
+        if run and not counts:
+            out += [Headed(heading[0], m, title, a, b, a) for a, b, m in run]
+        else:
+            out.append(Headed(*heading, title, start, end, start + 1))
     return out
 
 

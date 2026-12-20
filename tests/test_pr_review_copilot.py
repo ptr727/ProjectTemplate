@@ -1529,5 +1529,155 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
         self.assertIn("shapes=HELD ", self.out.getvalue())
 
 
+def cr_badge(level: str) -> str:
+    """CodeRabbit's severity badge, a `picture` whose alt text names the level."""
+    return (
+        '<sub><picture><source media="(prefers-color-scheme: dark)" '
+        f'srcset="https://example.test/{level}-dark.svg" /><img width="37" height="16" '
+        f'alt="{level.title()}" src="https://example.test/{level}.svg" /></picture></sub>'
+    )
+
+
+def cr_row(text: str) -> str:
+    """One architecture row, the finding's text between the layout's row markers."""
+    return (
+        "<dl><dd>\n\n<!-- actionable-architecture-row:start -->\n\n"
+        f"<div>{text}</div>\n\n<!-- actionable-architecture-row:end -->\n\n</dd></dl>\n\n"
+    )
+
+
+def cr_entry(level: str, *texts: str) -> str:
+    """One collapsed entry under a findings heading, a group of several rows where it has them.
+
+    One row titles the entry with its own opening words. Several title it with their count and
+    each open on their badge, the way the layout groups findings of one severity.
+    """
+    title = f"{texts[0][:24]}\u2026" if len(texts) == 1 else str(len(texts))
+    rows = (
+        cr_row(texts[0])
+        if len(texts) == 1
+        else "".join(f"{cr_badge(level)} \u00b7 {t[:24]}\u2026\n\n{cr_row(t)}" for t in texts)
+    )
+    return (
+        f"<details>\n<summary>&nbsp;&nbsp;{cr_badge(level)} \u00b7 {title}</summary>\n\n"
+        f"<dl><dd>\n\n{rows}</dd></dl>\n\n</details>\n\n"
+    )
+
+
+def cr_findings_layout(*sections: tuple[str, str]) -> str:
+    """A CodeRabbit review body in its `actionable-findings-layout:v1` shape.
+
+    Each section is a heading and its entries, wrapped in the layout's `<dl><dd>`. The prompt
+    block the layout closes on repeats every finding as plain text and is no finding of its own.
+    """
+    headed = "".join(
+        f"#### {heading}\n\n<dl><dd>\n\n{entries}</dd></dl>\n\n" for heading, entries in sections
+    )
+    return (
+        "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n"
+        f"## Review comments\n\n{headed}---\n\n"
+        "<details>\n<summary>Prompt to fix all issues</summary>\n<dl>\n<dd>\n\n"
+        "```\nArchitecture findings:\n- minor: The cache outlives its key.\n```\n\n"
+        "</dd>\n</dl>\n</details>\n"
+    )
+
+
+CR_CACHE = "The cache outlives its key, so a renamed entry reads stale data."
+CR_RETRY = "The retry loop has no bound, so a refused call spins until the job times out."
+CR_LOG = "The log line prints the whole request, which a later reader cannot page through."
+CR_ARCHITECTURE = cr_findings_layout(
+    (
+        "Architecture Findings",
+        cr_entry("minor", CR_CACHE) + cr_entry("trivial", CR_RETRY, CR_LOG),
+    ),
+    ("Inline Comments", cr_entry("minor", "Threaded already.", "So is this one.")),
+)
+
+
+class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
+    """CodeRabbit's unthreaded findings in its headed layout, read and held until answered."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        default = pr_review.review_policy.load_default()
+        self.enterContext(
+            mock.patch.object(pr_review.review_policy, "policy_for", return_value=default)
+        )
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    @staticmethod
+    def rabbit(body: str) -> dict:
+        return fixtures.review(login="coderabbitai", body=body, at=fixtures.LATE, rid="PRR_cr")
+
+    @staticmethod
+    def owed(pr: dict) -> list[str]:
+        """The counts `merge` reads as unanswered, every other count read as zero."""
+        return answers.unanswered(
+            pr, dict.fromkeys(answers.COUNTED, "0") | {"cr_outside_diff": "3"}
+        )[0]
+
+    def test_each_architecture_entry_is_a_section_of_its_own(self) -> None:
+        found = adapter.read(CR_ARCHITECTURE, "coderabbit")
+        self.assertEqual(
+            [("previously_missed", 1), ("previously_missed", 2)],
+            [(s.kind, s.findings) for s in found.sections],
+        )
+        self.assertEqual({"Architecture Findings"}, {s.title for s in found.sections})
+        self.assertIn(CR_CACHE, found.sections[0].text)
+        self.assertIn("[Minor]", found.sections[0].text)
+        self.assertNotIn(CR_RETRY, found.sections[0].text)
+        self.assertIn(CR_RETRY, found.sections[1].text)
+        self.assertIn(CR_LOG, found.sections[1].text)
+        self.assertEqual(3, found.counts["previously_missed"])
+        self.assertEqual((), found.notes)
+
+    def test_the_inline_comments_and_the_prompt_block_are_not_findings_of_their_own(self) -> None:
+        text = " ".join(s.text for s in adapter.read(CR_ARCHITECTURE, "coderabbit").sections)
+        self.assertNotIn("Threaded already.", text)
+        self.assertNotIn("Architecture findings:", text)
+
+    def test_counted_headings_of_the_layout_each_count_their_run(self) -> None:
+        body = cr_findings_layout(
+            ("Outside the diff (1)", cr_entry("minor", CR_CACHE)),
+            ("Additional findings (2)", cr_entry("minor", CR_RETRY) + cr_entry("major", CR_LOG)),
+        )
+        found = adapter.read(body.replace("<dl><dd>\n\n<details>", "<details>"), "coderabbit")
+        self.assertEqual(
+            [("Outside the diff (1)", 1), ("Additional findings (2)", 2)],
+            [(s.title, s.findings) for s in found.sections],
+        )
+        self.assertIn(CR_CACHE, found.sections[0].text)
+        self.assertIn(CR_LOG, found.sections[1].text)
+
+    def test_an_architecture_heading_with_no_entry_still_counts_one(self) -> None:
+        found = adapter.read(cr_findings_layout(("Architecture Findings", "")), "coderabbit")
+        self.assertEqual([("previously_missed", 1)], [(s.kind, s.findings) for s in found.sections])
+
+    def test_an_entry_whose_summary_states_zero_still_holds_one(self) -> None:
+        entry = cr_entry("minor", CR_CACHE).replace(f"\u00b7 {CR_CACHE[:24]}\u2026", "\u00b7 0")
+        found = adapter.read(cr_findings_layout(("Architecture Findings", entry)), "coderabbit")
+        self.assertEqual([1], [s.findings for s in found.sections])
+        self.assertIn(CR_CACHE, found.sections[0].text)
+
+    def test_the_digest_keys_each_entry_and_merge_holds_until_each_is_answered(self) -> None:
+        pr = fixtures.payload([fixtures.review(), self.rabbit(CR_ARCHITECTURE)], files=["a.py"])
+        self.answer(pr)
+        self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
+        out = self.out.getvalue()
+        self.assertIn("cr_outside_diff=3 (on_head=3 earlier=0)", out)
+        self.assertEqual(2, len(re.findall(r"CODERABBIT OUTSIDE-DIFF \(on head\) key=", out)))
+        self.assertIn(CR_CACHE, out)
+        found = [i for i in answers.items(pr) if i.kind == "cr_outside_diff"]
+        self.assertEqual(2, len({i.key for i in found}))
+        self.assertEqual(["cr_outside_diff=3"], self.owed(pr))
+        marks = [answers.FINDING_ACK.format(i.key, "declined") for i in found]
+        one = fixtures.ack("0" * 12, "OWNER", text=f"Declined: disproved.\n\n{marks[0]}")
+        rounds = [fixtures.review(), self.rabbit(CR_ARCHITECTURE)]
+        half = fixtures.payload(rounds, comments=[one], files=["a.py"])
+        self.assertEqual(["cr_outside_diff=3"], self.owed(half))
+        both = fixtures.ack("0" * 12, "OWNER", text="Declined: disproved.\n\n" + "\n".join(marks))
+        self.assertEqual([], self.owed(fixtures.payload(rounds, comments=[both], files=["a.py"])))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
