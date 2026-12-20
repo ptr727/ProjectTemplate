@@ -1446,16 +1446,17 @@ class TestShippedDeclaration(unittest.TestCase):
 
         A reader who takes a target floor for a measured one goes looking for a defect report that
         does not exist. That is the failure the two-kinds wording was written to prevent.
-        The set is asserted rather than one entry, so a target floor added without the wording
-        fails here instead of reading as measured. Each one is named individually, since a check
-        that only counted them would pass on a wrong substitution. python3 alone does not call a run
-        below its floor unverified, since code using its named features is known to fail there.
+        The spec carries no field naming a floor's kind, so the set of target floors is listed here
+        by hand. Each one is named individually, since a check that only counted them would pass on
+        a wrong substitution. python3 alone does not call a run below its floor unverified, since
+        code using its named features is known to fail there.
         """
         targets = {
             "docker": "29.6.2",
             "jq": "1.7",
             "python3": "3.13",
             "ripgrep": "13.0.0",
+            "uv": "0.12.2",
         }
         by_name = {t["name"]: t for t in self.data["tools"]}
         for name, floor in targets.items():
