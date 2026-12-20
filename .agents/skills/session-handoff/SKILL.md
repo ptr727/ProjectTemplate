@@ -226,7 +226,7 @@ the whole procedure below. Run every step without being reminded of any of them.
    runs the chain's script there. Name the clone by its absolute path where a command allows it,
    as `git -C` does. A command run from inside it, such as `pr_review.py` per `pr-review-conduct`,
    leaves the shell there. On Claude Code a `cd` under a working directory carries to the next
-   call, so step 4 leaves the clone before deleting it. Bring it up to date with
+   call, so "Closing a Session" step 4 leaves the clone before deleting it. Bring it up to date with
    `git -C ~/repos/worktrees/ProjectTemplate-hub-"<unique>" pull --ff-only` before
    step 6 writes, since a clone is whatever it last fetched. Wherever this skill was loaded from is
    never this session's hub checkout, whatever checkout or snapshot holds it. So no step reads that
