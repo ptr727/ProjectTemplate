@@ -74,7 +74,7 @@ def _listed(criteria: list[str]) -> str:
     return " and ".join(shown) if len(shown) < 3 else f"{', '.join(shown[:-1])}, and {shown[-1]}"
 
 
-def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
+def _exclusion_findings(name: str, where: str, table: dict[str, Any]) -> list[Finding]:
     """The config's own gaps, and where it sets `extend`, one finding naming what the files it extends leave open.
 
     ruff adds an extending config's extend-exclude to the one it extends, and its exclude and force-exclude replace them.
@@ -132,7 +132,7 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
     if unsettled:
         placed = f"{ANCHORED!r} must sit under file_resolver.extend_exclude, not file_resolver.exclude, and "
         hows = [
-            f"ruff check --show-settings, run from the repository root with no path, prints each entry as written. There {placed if rooted in unsettled else ''}no {HELPER} entry may be unanchored"
+            f"ruff check --show-settings {name}, run from the repository root, prints each entry as written. There {placed if rooted in unsettled else ''}no {HELPER} entry may be unanchored"
         ]
         if unsettled != [inherited]:
             hows.append(
@@ -167,7 +167,7 @@ def ruff_findings(run: Any) -> list[Finding]:
         if table is None:
             return []
         where = name if table is doc else f"{name} [tool.ruff]"
-        return _exclusion_findings(where, table)
+        return _exclusion_findings(name, where, table)
     return []
 
 
