@@ -261,6 +261,21 @@ class TestUnrecorded(unittest.TestCase):
         body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", *NOTES[1:])
         self.assertEqual([excerpt], findings.unrecorded(body))
 
+    def test_setting_the_block_aside_still_reads_every_entry_inside_it(self) -> None:
+        """Only the last line moves, so an entry under the heading inside the block still counts."""
+        body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", OPENING, "")
+        body += f"\n{UNLINKED}\n\n{CLOSING}\n"
+        self.assertEqual([UNLINKED], findings.unrecorded(body))
+
+    def test_only_the_block_from_the_last_start_marker_is_set_aside(self) -> None:
+        """Setting aside from the first marker would also drop the prose and skip the line."""
+        tail = ("Prose.", "", OPENING, "", CLOSING)
+        body = section(
+            "Recorded findings", "None", "", findings.ATTRIBUTION, "", OPENING, "", *tail
+        )
+        excerpt = findings.ATTRIBUTION[: findings.EXCERPT]
+        self.assertEqual([excerpt, "Prose."], findings.unrecorded(body))
+
     def test_an_attribution_line_not_last_or_not_exact_is_still_an_entry(self) -> None:
         """Only the exact line, alone and last, is passed over, so the hold stays closed."""
         excerpt = findings.ATTRIBUTION[: findings.EXCERPT]
