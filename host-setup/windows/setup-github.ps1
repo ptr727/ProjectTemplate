@@ -83,6 +83,7 @@ $GH_AUTH_PENDING = $false
 $GH_ACCOUNT = ''
 $GENERAL_USER = ''
 $GENERAL_PROBED = $false
+$DERIVED_PUBLIC_KEY = ''
 
 # --- Output ---
 
@@ -200,12 +201,15 @@ function Test-Prerequisite {
 
 # Without the private key a real run generates a new pair over any public key left behind.
 # So a dry run reads that leftover as no key, since its registrations say nothing about the key the run registers.
+# A dry run that derived the public key from the private key holds it in memory rather than in the file.
 function Test-PublicKeyReady {
+    if ($script:DERIVED_PUBLIC_KEY) { return $true }
     return (Test-Path "$($script:KEY).pub") -and (-not $script:DRY_RUN -or $script:MODE -eq 'status' -or (Test-Path $script:KEY))
 }
 
 function Get-KeyBody {
     if (-not (Test-PublicKeyReady)) { return $null }
+    if ($script:DERIVED_PUBLIC_KEY) { return $script:DERIVED_PUBLIC_KEY }
     $text = (Get-Content "$script:KEY.pub" -Raw).Trim()
     if (-not $text) { return $null }
     return $text
@@ -214,7 +218,25 @@ function Get-KeyBody {
 function New-KeyIfAbsent {
     step 'Checking the SSH key'
     if (Test-Path $script:KEY) {
-        info "Already at $($script:KEY)"
+        if (Test-Path "$($script:KEY).pub") {
+            info "Already at $($script:KEY)"
+            return
+        }
+        # A private key with no public half is the harder case, because everything downstream reads the public one:
+        #   - The registration paste.
+        #   - The allowed signers entry.
+        #   - Both registration checks.
+        # The public key is derived from the private key rather than the pair being regenerated, since regenerating would invalidate a key that is already registered.
+        info "Deriving the missing $($script:KEY).pub from the private key"
+        $derived = (& ssh-keygen -y -f $script:KEY | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { die "ssh-keygen -y exited $LASTEXITCODE, so the public key could not be derived from $($script:KEY)" }
+        if ($script:DRY_RUN) {
+            info "[dry run] ssh-keygen -y -f $($script:KEY) > $($script:KEY).pub"
+            # The checks below then read the key a real run registers, held in memory so the host is left untouched.
+            $script:DERIVED_PUBLIC_KEY = $derived
+            return
+        }
+        [IO.File]::WriteAllText("$($script:KEY).pub", "$derived`n")
         return
     }
     $directory = Split-Path -Parent $script:KEY
@@ -396,7 +418,7 @@ function Show-RegistrationNeeded {
     log ''
     # A dry run reports what it would create rather than creating it, so the key this block exists to print may not be there.
     $body = Get-KeyBody
-    if ($body) { log $body } else { info "No key at $($script:KEY).pub yet, so there is nothing to paste. A run that is not a dry run creates it." }
+    if ($body) { log $body } else { info "There is no key to paste yet. A run that is not a dry run generates a new pair at $($script:KEY), replacing any public key left there, and prints that public key here." }
     log ''
 }
 
@@ -686,8 +708,8 @@ function Set-RegistrationPending {
 function Register-KeyThroughGh {
     param([ValidateSet('authentication', 'signing')][string]$Kind, [ValidateSet('registered', 'missing', 'unknown')][string]$State)
     if (-not (Test-PublicKeyReady)) {
-        # A real run creates a missing key pair, but never derives a missing public key, so a private key alone is not pending.
-        if ($script:DRY_RUN -and -not (Test-Path $script:KEY)) {
+        # A dry run before the key exists has nothing to read or register, so it says what a real run would do.
+        if ($script:DRY_RUN) {
             info "[dry run] gh ssh-key add $($script:KEY).pub --type $Kind"
             Set-RegistrationPending -Kind $Kind
         }
@@ -793,6 +815,12 @@ function Test-Authentication {
     }
     if ($script:GH_AUTH_PENDING) {
         # After the real run's add the managed key answers as gh's account, so that is the account the signing check reads.
+        # A host identity answering as anyone else, such as a deploy key's owner/repo, still answers so after the add.
+        # So the real run warns of it, and the dry run does too.
+        $general = Get-GeneralUser
+        if ($general -and $general -ne $script:GH_ACCOUNT) {
+            warn "This host authenticates as $general with another key, while the managed key belongs to $($script:GH_ACCOUNT)"
+        }
         $script:GITHUB_USER = $script:GH_ACCOUNT
         info '[dry run] Where gh does not list the managed key yet, a real run registers it as an authentication key through gh, so nothing needs pasting.'
         return $true
@@ -936,10 +964,6 @@ function Invoke-Configure {
 
     step 'Signing a commit to check the configuration'
     if ($script:DRY_RUN) {
-        # A real run never derives a missing public key, so its signing check fails where only the private key exists.
-        if ((Test-Path $script:KEY) -and -not (Test-Path "$($script:KEY).pub")) {
-            die "[dry run] A real run stops here, since a commit cannot sign: $($script:KEY).pub does not exist, and this script does not derive it from the private key."
-        }
         info '[dry run] sign and verify a commit in a throwaway repository'
     } elseif (Test-Signing) {
         info 'A commit signs and verifies'

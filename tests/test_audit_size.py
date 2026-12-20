@@ -15,6 +15,7 @@ CEILINGS = {
     "audit_dependabot.py": 200,
     "audit_environments.py": 200,
     "audit_python_lines.py": 200,
+    "audit_release_trigger.py": 200,
     "audit_floor.py": 200,
     "audit_develop.py": 100,
     "audit_hooks.py": 50,
@@ -28,7 +29,7 @@ class AuditSizeCase(unittest.TestCase):
         for name, ceiling in CEILINGS.items():
             with self.subTest(name=name):
                 lines = len((SPEC / name).read_text(encoding="utf-8").splitlines())
-                self.assertLessEqual(lines, ceiling, f"{name} has {lines} lines")
+                self.assertLess(lines, ceiling, f"{name} has {lines} lines")
 
 
 if __name__ == "__main__":

@@ -1955,6 +1955,7 @@ FLAG_OWNERS = (
     ("--request", ("wait",), False),
     ("--checkout", ("attest", "cleanup", "merge"), False),
     ("--cleanup", ("merge",), False),
+    ("--expect-head", ("merge",), False),
     ("--fingerprint", ("comment",), True),
     ("--ack", ("comment",), True),
     ("--body", ("comment", "reply"), True),
@@ -1970,7 +1971,7 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("first", nargs="?")
-    for flag in ("--repo", "--checkout", "--min-age-hours"):
+    for flag in ("--repo", "--checkout", "--min-age-hours", "--expect-head"):
         pre.add_argument(flag)
     first = pre.parse_known_args(args)[0].first
     if first in ("cleanup", "merge"):
@@ -2085,6 +2086,11 @@ def main(argv: list[str] | None = None) -> int:
         "--cleanup",
         action="store_true",
         help="merge: run `cleanup` on the pull request once its merge is confirmed",
+    )
+    ap.add_argument(
+        "--expect-head",
+        metavar="SHA",
+        help="merge: refuse unless the pull request's head is this full SHA",
     )
     a = ap.parse_args(args)
 

@@ -87,12 +87,17 @@ def findings(path, text, root, helpers):
     return out
 
 
-def check(run, path, fidelity, helpers):
-    """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own."""
+def check(run, path, _fidelity, job_nodes, code_view, _mapping, _plain, _scalar_text):
+    """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own.
+
+    spec/audit.py passes in its fidelity reader and its YAML helpers. Imported here, it would be a second copy when it runs
+    as a script, holding none of that run's state or patches.
+    """
     text = run.content.get(path)
-    if fidelity != "interface" or text is None or path not in CALLERS:
+    if text is None or path not in CALLERS or run.tree is None or HOOK in run.tree:
         return []
-    if run.tree is None or HOOK in run.tree:
+    if _fidelity(run, path)[1] != "interface":
         return []
+    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
     root = run.read_text(".python-version") if ".python-version" in run.tree else None
     return findings(path, text, root_line(root), helpers)

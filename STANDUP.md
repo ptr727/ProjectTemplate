@@ -221,7 +221,7 @@ A caller stub copied from a snippet carries that snippet's minimum known-good hu
 - **Topics.** Set the repository's topics before the first pull request, each one matching the repository's content.
 - **Brand assets.** Ship them under `custom_components/<domain>/brand/` before the first pull request.
 
-## 4. Apply Settings, Rulesets, and Secrets
+## 4. Apply Repository Configuration
 
 **Read the remote and the repository before the first `configure.sh` run**. In a standup following section 0B step 5, that run is the secrets-only one, so that step runs this read before it. That is because `configure.sh` is the first command reading the repository itself, where section 2 reads only `origin` and its `develop` branch. The commands follow:
 

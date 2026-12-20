@@ -92,6 +92,7 @@ BOM = chr(0xFEFF)
 GENERATED_ROOTS = frozenset(BASE["generated_roots"])
 INSTRUCTION_DOCS = frozenset(BASE["instruction_docs"])
 DUP_ALLOW = frozenset(BASE["exemptions"]["dupword_allow"])
+STOP_TIMEOUT = 10
 # A floor on what a healthy sweep of this repo reaches, asserted by the tests.
 LEAST_PLAUSIBLE = 60
 # The label and the variable that stand `comment-added` down, and the values that read as off.
@@ -203,18 +204,66 @@ def repo_key(path: Path, root: Path) -> str:
         return rel(path)
 
 
+def stop(child: subprocess.Popen[Any]) -> None:
+    """Stop `child`, killing and reaping it if it outlasts SIGTERM or a signal cuts the wait short.
+
+    The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
+    A first signal raised in the wait would skip the kill on its way out and leave that child running.
+    """
+    try:
+        child.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=STOP_TIMEOUT)
+    finally:
+        if child.returncode is None:
+            child.kill()
+            child.wait()
+
+
+def run_child(
+    cmd: list[str], env: dict[str, str] | None, text: bool = False
+) -> subprocess.CompletedProcess[Any]:
+    """Run `cmd` to its end with its output captured, as bytes or, with `text`, decoded as UTF-8.
+
+    While `Popen` starts the child, the handler only records a signal. It is raised once `child` is
+    bound, or once `Popen` has failed. Raised inside `Popen`, it would unwind past a child already
+    started, which nothing would stop.
+    """
+    pipe = subprocess.PIPE
+    child: subprocess.Popen[Any] | None = None
+    try:
+        held.append(True)
+        if text:
+            child = subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=pipe,
+                stderr=pipe,
+                text=True,
+                encoding="utf-8",
+                errors="surrogateescape",
+            )
+        else:
+            child = subprocess.Popen(cmd, env=env, stdout=pipe, stderr=pipe)
+        held.clear()
+        if received:
+            raise KeyboardInterrupt
+        stdout, stderr = child.communicate()
+    finally:
+        held.clear()
+        if child is not None:
+            with child:
+                if child.returncode is None:
+                    stop(child)
+        elif received:
+            raise KeyboardInterrupt
+    return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
+
+
 def git_text(*args: str, env: dict[str, str] | None = None) -> str | None:
     """A git command's standard output, or None where git cannot run or fails."""
     try:
-        r = subprocess.run(
-            ["git", *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            check=False,
-            env=env,
-        )
+        r = run_child(["git", *args], env, text=True)
     except (OSError, ValueError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -223,11 +272,10 @@ def git_text(*args: str, env: dict[str, str] | None = None) -> str | None:
 def git_bytes(root: Path, args: str, base: str) -> str | None:
     """A diff against `base`, captured as bytes so a lone carriage return breaks no line."""
     try:
-        cmd = ["git", "-C", str(root), *args.split(), base, "--"]
-        raw = subprocess.run(cmd, capture_output=True, check=True, env=tree_env()).stdout
-    except (subprocess.CalledProcessError, FileNotFoundError):
+        done = run_child(["git", "-C", str(root), *args.split(), base, "--"], tree_env())
+    except FileNotFoundError:
         return None
-    return raw.decode("utf-8", "surrogateescape")
+    return done.stdout.decode("utf-8", "surrogateescape") if done.returncode == 0 else None
 
 
 def untracked_paths(root: Path) -> list[str]:
@@ -439,10 +487,15 @@ GIT_LOCATION = frozenset(
         "GIT_COMMON_DIR",
         "GIT_DIR",
         "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
         "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
+        "GIT_NO_REPLACE_OBJECTS",
         "GIT_OBJECT_DIRECTORY",
         "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
         "GIT_WORK_TREE",
     }
 )
@@ -599,7 +652,7 @@ def discover(
     found: list[tuple[Path, str]] = []
     for raw in paths:
         p = Path(raw)
-        base = p if p.is_dir() else (p.parent if p.is_file() else Path("."))
+        base = lookup_start(p)
         anchor = root if root is not None else Path(repo_root(base) or base)
         trees = config_for(str(anchor)).exempt["generated_trees"]
         if p.is_file():
@@ -1275,7 +1328,12 @@ class Context(NamedTuple):
 
 # The one sentence boundary every reader shares, a terminator that no initial or abbreviation ends.
 # The last dot of an ellipsis ends nothing either.
-TERMINATOR = r"(?<!\b[A-Z])(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\betc)(?:(?<!\.)\.|[!?])"
+ABBREVIATIONS = ("e.g", "i.e", "vs", "etc")
+TERMINATOR = (
+    r"(?<!\b[A-Z])"
+    + "".join(rf"(?<!\b{re.escape(abbreviation)})" for abbreviation in ABBREVIATIONS)
+    + r"(?:(?<!\.)\.|[!?])"
+)
 # In Markdown a sentence may close inside emphasis, a code span, a quotation, or a bracket.
 SENTENCE_BREAK = re.compile(TERMINATOR + r"[*_`\"')\]]*\s+")
 # On a comment line the second sentence opens on a letter, in either case.
@@ -2903,6 +2961,7 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if total else 0
 
 
+held: list[bool] = []
 # The first signal the handler took, where one interrupted the run.
 received: list[int] = []
 
@@ -2912,11 +2971,13 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
 
     A later signal is passed over, since it would cut the unwinding short.
     A later signal's handler can start inside this one, so a call from this frame returns too.
+    While `held` is set the signal is only recorded, and `run_child` raises it once the child is bound.
     """
     if received or (frame is not None and frame.f_code is on_signal.__code__):
         return
     received.append(signum)
-    raise KeyboardInterrupt
+    if not held:
+        raise KeyboardInterrupt
 
 
 def run(argv: list[str] | None = None) -> int | signal.Signals:

@@ -12,6 +12,7 @@ Run as `python3 tests/test_package_consume_interrupts.py`, or under `python3 -m 
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import signal
 import subprocess
@@ -82,11 +83,13 @@ def signal_mid_run(
             reader = -1
         script.send_signal(sig)
         _, stderr = script.communicate(timeout=60)
+        assert_group_ended(script.pid)
     finally:
         if reader != -1:
             os.close(reader)
         end_group(script)
-    assert_group_ended(script.pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(script.pid, signal.SIGKILL)
     return script, stderr or ""
 
 
@@ -104,10 +107,12 @@ def entry_as_run(module: ModuleType) -> ModuleType:
 
 @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
 class SignalMidRunTests(unittest.TestCase):
-    """A signal mid-run stops the tool, removes the temporary tree, and ends the script by it.
+    """A signal mid-run stops the tool and ends the script by it, and a self-test removes its tree.
 
     Each script leads a process group of its own, so the harness can read whether the stub
-    outlived it. Its temporary root is a directory of this test's own, so a tree it left is seen.
+    outlived it. Only the two self-tests make a temporary tree, under a root of this test's own, so
+    only they are read for one left behind. The two actions make none, so they are read for the
+    exit status and the group alone.
     """
 
     def interrupted(
@@ -163,10 +168,141 @@ class SignalMidRunTests(unittest.TestCase):
                     with self.subTest(site=relative, signal=sig.name, dead_stderr=dead_stderr):
                         script, stderr, temp_root = self.interrupted(relative, sig, dead_stderr)
                         self.assertEqual(-sig, script.returncode, stderr)
-                        self.assertEqual([], sorted(p.name for p in temp_root.iterdir()))
+                        if relative in (NUGET_SELFTEST, PYPI_SELFTEST):
+                            self.assertEqual([], sorted(p.name for p in temp_root.iterdir()))
                         if not dead_stderr:
                             name = Path(relative).name
                             self.assertEqual(f"{name}: interrupted by {sig.name}.\n", stderr)
+
+
+class StartWindowTests(unittest.TestCase):
+    """A signal landing while `Popen` starts a tool is held until it is bound, so the stop reaches it.
+
+    The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
+    would unwind with no child bound, and the msbuild or dotnet it started would run on.
+    """
+
+    def setUp(self) -> None:
+        self.module = load(ACTION)
+        self.module.received.clear()
+
+    def interrupted(self, call: Callable[[], object]) -> mock.MagicMock:
+        """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
+        self.module.received.clear()
+        child = mock.MagicMock(returncode=None)
+
+        def start(*_args: object, **_kwargs: object) -> mock.MagicMock:
+            self.module.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            call()
+        return child
+
+    def test_each_tool_run_stops_its_child_and_then_raises(self) -> None:
+        calls: dict[str, Callable[[], object]] = {
+            "project_properties": lambda: self.module.project_properties("Contoso.Widget.csproj"),
+            "run": lambda: self.module.run(["dotnet", "build"], Path("."), {}),
+        }
+        for name, call in calls.items():
+            with self.subTest(site=name):
+                child = self.interrupted(call)
+                child.terminate.assert_called_once_with()
+                child.communicate.assert_not_called()
+                self.assertEqual([signal.SIGTERM], self.module.received)
+                self.assertEqual([], self.module.held)
+
+    def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
+        def start(*_args: object, **_kwargs: object) -> None:
+            self.module.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError("dotnet")
+
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        self.assertEqual([signal.SIGTERM], self.module.received)
+        self.assertEqual([], self.module.held)
+
+    def test_a_timed_out_tool_is_stopped_before_the_timeout_is_raised(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.terminate.assert_called_once_with()
+        self.assertEqual([], self.module.received)
+
+    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_the_tool(self) -> None:
+        """The tool outlasts the bound and ignores SIGTERM, and the first signal lands in that wait.
+
+        Raised there, the signal would skip the kill, and the tool would run on after the script.
+        """
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                self.module.on_signal(signal.SIGTERM, None)
+            return 1
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual([signal.SIGTERM], self.module.received)
+
+    def test_a_tool_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
+        """With no signal, the tool still running after the stop's wait is killed and reaped.
+
+        The wait's own timeout is suppressed, so the caller sees the error that started the stop.
+        """
+        child = mock.MagicMock(returncode=None)
+        original = subprocess.TimeoutExpired(["dotnet"], 900)
+        child.communicate.side_effect = original
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["dotnet"], timeout)
+            return 1
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired) as caught,
+        ):
+            self.module.run_child(["dotnet", "build"])
+        self.assertIs(original, caught.exception)
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+
+    def test_a_tool_ending_in_the_stop_wait_is_not_killed(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            child.returncode = -signal.SIGTERM
+            return child.returncode
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.terminate.assert_called_once_with()
+        child.kill.assert_not_called()
 
 
 class InterruptExitBase(InterruptExitCases):

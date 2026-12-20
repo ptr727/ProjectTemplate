@@ -19,6 +19,7 @@ import tempfile
 import types
 import unittest
 import unittest.mock
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -849,7 +850,7 @@ class TestCli(unittest.TestCase):
         stderr = io.StringIO()
         with (
             unittest.mock.patch.object(toc_lint, "toplevel", return_value=root),
-            unittest.mock.patch.object(subprocess, "run", return_value=failure),
+            unittest.mock.patch.object(toc_lint, "run_child", return_value=failure),
             contextlib.redirect_stderr(stderr),
         ):
             status = toc_lint.main([])
@@ -1061,6 +1062,63 @@ class TestInterrupt(unittest.TestCase):
             with self.subTest(signal=sig.name):
                 script, _ = self.interrupted((sig,), dead_stderr=True)
                 self.assertEqual(-sig, script.returncode)
+
+
+class TestASignalAsAChildStartsStillStopsIt(unittest.TestCase):
+    """A signal landing while `Popen` starts a child is held until it is bound, so the stop reaches it.
+
+    The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
+    would unwind with no child bound, and the git or `uv run` it started would run on.
+    """
+
+    def setUp(self) -> None:
+        self.module = load_toc_lint()
+        self.module.received.clear()
+        self.addCleanup(self.module.received.clear)
+
+    def interrupted(self, call: Callable[[], object]) -> unittest.mock.MagicMock:
+        """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
+        self.module.received.clear()
+        child = unittest.mock.MagicMock(returncode=None)
+
+        def start(*_args: object, **_kwargs: object) -> unittest.mock.MagicMock:
+            self.module.on_signal(signal.SIGTERM, None)
+            return child
+
+        with (
+            unittest.mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            unittest.mock.patch.object(self.module.shutil, "which", return_value="uv"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            call()
+        return child
+
+    def test_each_child_is_stopped_and_then_the_signal_raised(self) -> None:
+        calls: dict[str, Callable[[], object]] = {
+            "git_fields": lambda: self.module.git_fields("ls-files"),
+            "toplevel": self.module.toplevel,
+            "rerun_under_uv": lambda: self.module.rerun_under_uv(["--check"]),
+        }
+        for name, call in calls.items():
+            with self.subTest(site=name):
+                child = self.interrupted(call)
+                child.terminate.assert_called_once_with()
+                child.communicate.assert_not_called()
+                self.assertEqual([signal.SIGTERM], self.module.received)
+                self.assertEqual([], self.module.held)
+
+    def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
+        def start(*_args: object, **_kwargs: object) -> None:
+            self.module.on_signal(signal.SIGTERM, None)
+            raise FileNotFoundError("git")
+
+        with (
+            unittest.mock.patch.object(self.module.subprocess, "Popen", side_effect=start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.toplevel()
+        self.assertEqual([signal.SIGTERM], self.module.received)
+        self.assertEqual([], self.module.held)
 
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):

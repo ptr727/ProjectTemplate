@@ -221,3 +221,10 @@ def pin_age_findings(
     except RuntimeError as e:
         return [("ERROR", f"pins: could not read the caller pins or {hub}'s releases: {e}")]
     return pin_findings(entry, pins, releases, shas, now or datetime.now(UTC), set(content))
+
+
+def check_pins_age(
+    run: Any, gh: Callable[..., Any], hub_slug: Callable[[Any], str]
+) -> list[Finding]:
+    """The registered check, with spec/audit.py's `gh` reader and its hub slug passed in."""
+    return pin_age_findings(run.entry, hub_slug(run), run.tree, run.read_text, gh, run.content)
