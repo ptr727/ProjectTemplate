@@ -1495,7 +1495,9 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
         self.assertIn(f"{answers.NOTED} (1): a skipped-files list names only some", out)
         self.assertIn("anything the read finds its outcome under `pr-review-conduct`", out)
         self.assertIn("answer the note's key with that outcome", out)
-        self.assertIn("as `declined`, naming the files read, only where none needed a change", out)
+        self.assertIn(
+            "Where the read finds nothing, answer it as `declined`, naming the files read", out
+        )
         self.assertIn("`comment 7 --repo o/r --ack <key>=<outcome> --body <outcomes>`", out)
         self.assertNotIn("scripts/reviewers/", out)
         (item,) = [i for i in answers.items(pr) if i.kind == answers.NOTED]
