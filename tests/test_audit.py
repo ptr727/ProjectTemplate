@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
+import audit_environments
 import audit_release_trigger
 
 SLUG = "owner/Fixture"
@@ -136,7 +137,7 @@ def run_audit(
     with (
         mock.patch.object(audit, "gh", fake),
         mock.patch.object(audit, "hub_tracked", lambda rev=None: hub),
-        mock.patch.object(audit.audit_environments.resolve_secrets, "read_names", lambda *_: []),
+        mock.patch.object(audit_environments.resolve_secrets, "read_names", lambda *_: []),
     ):
         findings, _ = audit.audit_repo(ENTRY, spec)
     return findings, fake
@@ -506,6 +507,9 @@ def trigger_drift(model: str, text: str) -> list[str]:
     return [m for _, m in audit_release_trigger.findings(path, text, model, TRIGGER_HELPERS)]
 
 
+TRIGGER_CHECK = audit.check_function(audit.registered_check("interface.release-trigger"))
+
+
 class ReleaseTriggerCase(unittest.TestCase):
     """spec/audit_release_trigger.py reads a publisher against the publishing model the registry declares."""
 
@@ -612,10 +616,11 @@ class ReleaseTriggerCase(unittest.TestCase):
             ("interface", path, None),
         ):
             with self.subTest(fidelity=fidelity, where=where, model=model):
-                run = mock.MagicMock(content={where: bad}, entry={"releaseTrigger": model})
-                self.assertEqual(
-                    audit_release_trigger.check(run, where, fidelity, TRIGGER_HELPERS), []
+                baseline = {where: ({"fidelity": fidelity}, (), ())}
+                run = mock.MagicMock(
+                    content={where: bad}, entry={"releaseTrigger": model}, baseline=baseline
                 )
+                self.assertEqual(TRIGGER_CHECK(run, where), [])
 
     def test_the_hub_and_the_catalog_publishers_match_their_models(self) -> None:
         """The hub's own publisher matches its registry entry, and the catalog stub is a bot-push example."""
@@ -630,7 +635,7 @@ class ReleaseTriggerCase(unittest.TestCase):
     def test_the_check_is_registered(self) -> None:
         ids = [c["id"] for c in audit.load("spec/checks.json")["checks"]]
         self.assertIn("interface.release-trigger", ids)
-        self.assertTrue(callable(audit.check_interface_release_trigger))
+        self.assertIs(TRIGGER_CHECK.func, audit_release_trigger.check)
 
 
 if __name__ == "__main__":

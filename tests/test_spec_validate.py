@@ -34,6 +34,7 @@ class CheckRegistryCase(unittest.TestCase):
     """spec/checks.json's shape and the driftNote ids that must resolve against it."""
 
     def check(self, **fields: object) -> dict[str, object]:
+        """A well-formed entry with `fields` over it, naming an audit.py function its scope can call."""
         base: dict[str, object] = {
             "id": "a.b",
             "family": "a",
@@ -42,7 +43,9 @@ class CheckRegistryCase(unittest.TestCase):
             "hub": True,
             "scope": "repo",
         }
-        return {**base, **fields}
+        check = {**base, **fields}
+        default = "check_branch_facts" if check["scope"] == "repo" else "check_files_presence"
+        return {"function": default, **check}
 
     def errors(self, checks: list[object], notes: tuple[str, ...] = ()) -> list[str]:
         repos = {"repos": [{"name": "Widget", "driftNotes": list(notes)}]}
@@ -75,6 +78,42 @@ class CheckRegistryCase(unittest.TestCase):
             ("a check that is no object", ["a.b"], "must be an object"),
             ("a file check with nothing read", [self.check(scope="file")], "no baseline check"),
             ("a misspelled key", [self.check(grond=False)], "unknown key(s) grond"),
+            ("a module that does not exist", [self.check(module="audit_absent")], "not a file"),
+            ("a module naming audit.py", [self.check(module="audit")], "leaving module out"),
+            ("a module that is no name", [self.check(module="../audit")], "must name a spec/"),
+            ("a function no module defines", [self.check(function="check_absent")], "not define"),
+            ("a function that is no name", [self.check(function=["check"])], "identifier"),
+            (
+                "a derived function audit.py lacks",
+                [{k: v for k, v in self.check().items() if k != "function"}],
+                "'check_a_b', which spec/audit.py does not define",
+            ),
+            (
+                "a function its module lacks",
+                [self.check(module="audit_hooks", function="check_branch_facts")],
+                "spec/audit_hooks.py does not define",
+            ),
+            ("helpers on spec/audit.py", [self.check(helpers=["gh"])], "only to a check naming"),
+            (
+                "helpers that are no list",
+                [self.check(module="audit_floor", function="check", helpers="gh")],
+                "must be a list",
+            ),
+            (
+                "a helper audit.py does not define",
+                [self.check(module="audit_pins", function="pin_age_findings", helpers=["hub"])],
+                "no function spec/audit.py defines",
+            ),
+            (
+                "a helper that is no parameter",
+                [self.check(module="audit_hooks", function="helper_findings", helpers=["gh"])],
+                "no parameter of helper_findings",
+            ),
+            (
+                "a function of another scope's arity",
+                [self.check(scope="baseline", function="check_branch_facts")],
+                "must take the run, then the path",
+            ),
             ("a list id", [self.check(id=["a.b"])], "dotted lowercase"),
             (
                 "a list suppression type",
@@ -97,6 +136,38 @@ class CheckRegistryCase(unittest.TestCase):
                 errors = self.errors(checks)
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(needle, errors[0])
+
+    def test_a_check_takes_the_run_and_the_path_by_position_and_each_helper_by_keyword(
+        self,
+    ) -> None:
+        run, path, gh = ("run", "positional"), ("path", "positional"), ("gh", "positional")
+        defined = {
+            "fits": [run, path, ("gh", "kwonly")],
+            "fits_with_a_trailing_helper": [run, path, gh],
+            "helper_before_path": [run, gh, path],
+            "keyword_only_path": [run, gh, ("path", "kwonly")],
+            "positional_only_helper": [("gh", "posonly"), run, path],
+        }
+        cases = [
+            ("fits", None),
+            ("fits_with_a_trailing_helper", None),
+            ("helper_before_path", "must take the run, then the path"),
+            ("keyword_only_path", "must take the run, then the path"),
+            ("positional_only_helper", "positional-only"),
+        ]
+
+        def functions(module: str) -> dict[str, list[tuple[str, str]]]:
+            return {"gh": []} if module == "audit" else defined
+
+        for name, needle in cases:
+            with self.subTest(name):
+                check = self.check(scope="file", module="audit_x", function=name, helpers=["gh"])
+                errors = validate.check_callable_errors(check, "c", functions)
+                if needle is None:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(needle, errors[0])
 
     def test_a_driftnote_id_resolves_against_the_registry_or_the_catalog(self) -> None:
         notes = ("Vendored (a.b).", "Typed (python.typed).", "Unknown (no.such-check).")
