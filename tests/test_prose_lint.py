@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import fnmatch
 import functools
 import hashlib
+import importlib.util
 import io
 import json
 import locale
@@ -266,6 +266,19 @@ def locale_patch_bites() -> bool:
         except UnicodeDecodeError:
             return True
     return any(issubclass(kind, UnicodeDecodeError) for kind in raised)
+
+
+@functools.cache
+def carry_module() -> Any:
+    """The carry script, loaded by path, since its directory also holds a `prose_lint.py`."""
+    if (loaded := sys.modules.get("carry")) is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location("carry", REPO / "scripts" / "carry.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["carry"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 class BaitCase(unittest.TestCase):
@@ -3055,15 +3068,23 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
                 prose_lint.main([*args, str(self.root)])
                 self.assertNotIn("comment-added skips", err.getvalue())
 
+    HAND_CARRIED: ClassVar[dict[str, str]] = {
+        ".husky/pre-commit": "catalog/snippets/husky/pre-commit",
+        ".pre-commit-config.yaml": "catalog/snippets/pre-commit/.pre-commit-config.yaml",
+    }
+
     def test_every_carried_file_holding_comments_has_its_canonical(self) -> None:
         """A carried file the data misses refuses a re-vendor of the hub's own comment edit.
 
-        The expected set is read from the baseline manifest. A path carried where the hub keeps it
-        is left out, since it is its own canonical. Whether the gate reads comments in a file is
-        the gate's own lexer choice for the carried path.
+        The expected set is read from the baseline manifest, its trees matched as `carry.py` matches
+        them. Each verbatim check carrying a catalog snippet to the root adds that snippet. The two hook
+        snippets STANDUP.md "Wire a local commit hook" carries outside the manifest are named in
+        `HAND_CARRIED`, since no spec maps them. A path carried where the hub keeps it is left out,
+        since it is its own canonical. Whether the gate reads comments in a file is the gate's own
+        lexer choice for the carried path.
         """
         manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
-        carried: dict[str, str] = {}
+        carried: dict[str, str] = dict(self.HAND_CARRIED)
         for tree in manifest["trees"]:
             if tree["fidelity"] != "verbatim-tree":
                 continue
@@ -3074,16 +3095,18 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
             ).stdout.decode("utf-8")
             for source in filter(None, listed.split("\0")):
                 rel_path = source.removeprefix(tree["source"] + "/")
-                if any(
-                    fnmatch.fnmatch(rel_path, p)
-                    or (p.startswith("**/") and fnmatch.fnmatch(rel_path, p[3:]))
-                    for p in tree["include"]
-                ):
+                if carry_module().included(rel_path, tree["include"]):
                     carried[f"{tree['target']}/{rel_path}"] = source
         for entry in manifest["baseline"]:
             if entry.get("fidelity") == "verbatim" and entry.get("whole"):
                 carried[entry["path"]] = entry.get("reference", entry["path"])
+        checks = json.loads((REPO / "spec" / "checks.json").read_text(encoding="utf-8"))
+        for check in checks["checks"]:
+            snippet = check.get("spec", "")
+            if check["family"] == "verbatim" and snippet.startswith("catalog/snippets/"):
+                carried[Path(snippet).name] = snippet
         self.assertIn("lib/fleet/sh/secrets.sh", carried)
+        self.assertIn("hub_fetch_run.py", carried)
         pinned = prose_lint.BASE["hub_canonical"]
         for key, source in sorted(carried.items()):
             if key == source:
