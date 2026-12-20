@@ -225,6 +225,46 @@ class TestUnrecorded(unittest.TestCase):
         body = section("Recorded findings", "None found here.")
         self.assertEqual(["None found here."], findings.unrecorded(body))
 
+    def test_the_closing_attribution_line_under_a_last_findings_heading_is_not_an_entry(
+        self,
+    ) -> None:
+        """The reported shape: the attribution line every agent body ends on falls under it."""
+        issue = "## Summary\n\nFixes a stale doc line.\n\nCloses on promotion: none\n\n"
+        issue += f"## Recorded findings\n\nNone\n\n{findings.ATTRIBUTION}\n"
+        self.assertEqual([], findings.unrecorded(issue))
+        for tail in ("", "\n", "\n\n  \n", "  "):
+            with self.subTest(tail=tail):
+                body = section("Recorded findings", "None", "", findings.ATTRIBUTION + tail)
+                self.assertEqual([], findings.unrecorded(body))
+        body = section("Recorded findings", UNLINKED, "", findings.ATTRIBUTION)
+        self.assertEqual([UNLINKED], findings.unrecorded(body))
+        body = section("Recorded findings", LINKED, "", findings.ATTRIBUTION)
+        self.assertEqual([], findings.unrecorded(body))
+        crlf = section("Recorded findings", "None", "", findings.ATTRIBUTION).replace("\n", "\r\n")
+        self.assertEqual([], findings.unrecorded(crlf))
+
+    def test_an_attribution_line_not_last_or_not_exact_is_still_an_entry(self) -> None:
+        """Only the exact line, alone and last, is passed over, so the hold stays closed."""
+        excerpt = findings.ATTRIBUTION[: findings.EXCERPT]
+        followed = section("Recorded findings", findings.ATTRIBUTION, "", "Trailing prose.")
+        self.assertEqual([excerpt, "Trailing prose."], findings.unrecorded(followed))
+        commented = section("Recorded findings", findings.ATTRIBUTION, "", "<!-- note -->")
+        self.assertEqual([excerpt], findings.unrecorded(commented))
+        joined = section("Recorded findings", "None", findings.ATTRIBUTION)
+        self.assertEqual(["None"], findings.unrecorded(joined))
+        for line in (
+            "Generated with [Claude Code](https://claude.com/claude-code)",
+            findings.ATTRIBUTION + ".",
+            findings.ATTRIBUTION.replace("claude.com", "example.com"),
+            "\U0001f916 Generated with [Other Agent](https://example.com/agent)",
+            "> " + findings.ATTRIBUTION,
+            "- " + findings.ATTRIBUTION,
+        ):
+            with self.subTest(line=line):
+                body = section("Recorded findings", "None", "", line)
+                want = " ".join(line.split())[: findings.EXCERPT]
+                self.assertEqual([want], findings.unrecorded(body))
+
     def test_a_setext_heading_opens_a_section(self) -> None:
         body = "Out of scope\n------------\n\n" + UNLINKED + "\n"
         self.assertEqual([UNLINKED], findings.unrecorded(body))
@@ -359,6 +399,18 @@ class TestGate(fixtures.GqlCase):
 
     def test_the_full_read_asks_for_the_body(self) -> None:
         self.assertIn(" body number reviewThreads(", pr_review.Q_FULL)
+
+    def test_the_full_read_asks_for_the_base_repository_name(self) -> None:
+        """Without it a reference to the pull request itself compares the number alone."""
+        self.assertIn("baseRepository{ nameWithOwner ", pr_review.Q_FULL)
+
+    def test_status_does_not_hold_on_the_closing_attribution_line(self) -> None:
+        body = section("Recorded findings", "None", "", findings.ATTRIBUTION)
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                code, out = self.run_main(body, command)
+                self.assertEqual(0, code, out)
+                self.assertNotIn(findings.STATUS, out)
 
 
 if __name__ == "__main__":
