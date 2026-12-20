@@ -832,10 +832,9 @@ RUFF_PINS = ROOT / ".github" / "actions" / "python-tool-pins" / "requirements.tx
 class CarriedFormatTests(unittest.TestCase):
     """The carried helper is clean under ruff's default rules, import sort, and format.
 
-    A carrier with no ruff config of its own runs ruff with its defaults and no exclusion for the
-    helper. A finding there is a failed lint, and a format or fix there drifts it from this
-    byte-locked copy. The hub's own `ruff format --check` holds it at this repository's line
-    length too.
+    `--isolated` reads no config, so these runs pin ruff's built-in defaults and nothing more. A
+    carrier keeps its own ruff runs off the helper with its root ruff config or the hook flags. The
+    hub's own `ruff format --check` holds it at this repository's line length too.
     """
 
     def ruff(self, *args: str) -> subprocess.CompletedProcess[str]:
