@@ -253,6 +253,7 @@ A human-readable index of the rules agents enforce, implement, and audit. The au
 - Pin every GitHub Action to a commit SHA with a version comment.
 - Share one lint config per tool across the editor, the CLI, and CI.
 - Run the repo's whole lint gate before pushing, not just the parts that look relevant.
+- Run the repo's whole test suite before pushing, not just the modules a change touches.
 - Make gates fail loud, since a gate that stops gating must error or annotate, never pass silently.
 - Favor VS Code tasks and launch configs for building, running, and testing over ad-hoc shell scripts.
 
@@ -273,7 +274,7 @@ A human-readable index of the rules agents enforce, implement, and audit. The au
 
 ### If Both C# and Python
 
-- Both sections above apply, and a repo can be both (a C# app plus a Python subtree). The Python is either a full uv project (`uv.lock`, `uv run`) or a stdlib-only `uvx` scripts subtree (no `uv.lock`, `pyproject.toml` carries lint/type config only). See [CODESTYLE.md][codestyle] "Two profiles".
+- Both sections above apply, and a repo can be both (a C# app plus a Python subtree). The Python is either a full uv project (`uv.lock`, `uv run`) or a lint-only `uvx` scripts subtree (no `uv.lock`, `pyproject.toml` carries lint/type config only). See the [`python-codestyle`][python-codestyle] Skill "Two profiles".
 
 ### If Publishing a Package (NuGet or PyPI)
 
@@ -420,6 +421,7 @@ Licensed under the [MIT License][license]\
 [pr-reviewer-evaluation]: ./docs/pr-reviewer-evaluation.md
 [pr-reviewer-reference]: ./docs/pr-reviewer-reference.md
 [project-types]: ./spec/project-types.json
+[python-codestyle]: ./.agents/skills/python-codestyle/SKILL.md#two-profiles
 [readme-structure]: ./spec/readme-structure.md
 [repo-config]: ./repo-config/
 [repo-config-doc]: ./docs/repo-config.md

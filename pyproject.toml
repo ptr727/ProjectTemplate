@@ -1,4 +1,4 @@
-# Config only (no [project]/[build-system]/uv.lock) - the Scripts profile, CODESTYLE.md "Two profiles".
+# Config only (no [project]/[build-system]/uv.lock), the Scripts profile in the python-codestyle Skill "Two profiles".
 
 [tool.ruff]
 target-version = "py313"
