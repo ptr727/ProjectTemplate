@@ -525,7 +525,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   `--cleanup` or `--checkout`. It also quotes, whole, the paragraph in `pr-review-conduct` "Expected review loop"
   on spelling a `scripts/pr_review.py` call. A worker that writes the call another way, adding a
   cache variable for one, sends its merge to the auto-mode classifier. That classifier refuses a merge no
-  human has approved.
+  human has approved. A brief resuming a worker on the maintainer's go-ahead adds `--expect-head`
+  with that go-ahead's full SHA, per the bullet below.
 - **The run's merges into develop go one at a time.** Its workers hold several pull requests at
   the gate at once, which is the batch `drive-pr` step 4 merges one at a time. Each worker is a
   separate seat, so the orchestrator grants merge turns. The brief has a worker whose pull
@@ -534,12 +535,18 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   the exception. It stops at the gate as that section says, so it takes no merge turn. A resumed
   worker whose brief carries the maintainer's go-ahead for that pull request takes one. It
   compares `status`'s `head=` with the first 8 characters of the go-ahead's SHA immediately before
-  its `merge`. On any mismatch, whoever moved the head, it ends stopped on a maintainer-only
+  its `merge`. Its `merge` passes the full SHA as `--expect-head "<sha>"`, so a head pushed after
+  that `status` merges nothing. On a mismatch or a `HEAD_NOT_EXPECTED` refusal, whoever moved the
+  head, it ends stopped on a maintainer-only
   question, per "Raising a Blocked Question". The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
   then runs `status` immediately before its `merge`, per that step. Where `status` prints
   `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
-  round's report names it beside that merge. The turn ends when the worker reports any result,
-  merged or not, or when "Bounding the Wait on a Worker" confirms it gone. A worker whose `merge`
+  round's report names it beside that merge. The turn ends when the worker reports a result,
+  merged or not, or when "Bounding the Wait on a Worker" confirms it gone. A result saying the
+  merge may have landed is the exception. That turn ends only once the orchestrator reads that
+  pull request's state live. `MERGED` is then a merged result, `OPEN` a merge refused, and `CLOSED`
+  a stop for the maintainer. No other worker gets a turn before then. A read that
+  cannot answer stops the run's merges into develop and goes to the maintainer. A worker whose `merge`
   is refused hands back as merge refused, which is not a final return. The orchestrator
   continues it into the `drive-pr` loop, and it hands back as ready to merge again once the gate
   is met.
