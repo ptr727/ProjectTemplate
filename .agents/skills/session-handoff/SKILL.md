@@ -315,7 +315,8 @@ it.
    absolute path spelled out from the filesystem root, `/` or a Windows drive letter. It never
    starts from `~`, which does not expand inside quotes, or from a variable. Confirm the directory is gone afterwards, since `rm -f` exits `0` on a
    path that does not exist. Claude Code's built-in removal check refuses to delete the shell's
-   current directory, or a target that starts with a variable. No permission or auto-mode rule
+   current directory or a target that starts with a variable. It also refuses one of the session's
+   working directories, or the parent of one. No permission or auto-mode rule
    lifts that refusal, so leave the directory rather than reach the delete through another tool.
    Hand the delete to the maintainer only where the check still refuses it after that.
 5. **Save memories last.** Where the host keeps a per-user memory, what goes there is the
