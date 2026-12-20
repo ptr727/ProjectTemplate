@@ -49,7 +49,7 @@
   },
   "closed_badges": [],
   "skipped_files": [
-    "<details>\\s*<summary><strong>(?P<n>\\d+) files? not reviewed</strong></summary>\\s*<ul>\\s*(?:<li><strong><code>[^<>\\n]+</code></strong>: Generated file</li>\\s*)+</ul>\\s*</details>"
+    "<details>\\s*<summary><strong>(?P<n>\\d+) files? not reviewed</strong></summary>\\s*<ul>\\s*(?:<li><strong><code>[^<>\\n]+</code></strong>: Generated file</li>\\s*)+</ul>\\s*(?:_And (?P<more>\\d+) more\\._\\s*)?</details>"
   ],
   "skipped_entry": "<li>",
   "labels": [
