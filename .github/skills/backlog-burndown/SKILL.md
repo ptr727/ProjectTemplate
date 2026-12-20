@@ -505,7 +505,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   ```
 
   Git refuses a non-force removal while an
-  untracked file remains. The baseline then goes through a non-force `git -C "<checkout>" worktree remove`, and an
+  untracked file remains. The baseline then goes through a non-force `git -C "<checkout>" worktree remove "<baseline>"`, and an
   extra comparison clone is deleted. `<checkout>` is the worktree or fallback clone the baseline was
   added over, since a fallback clone's baseline is unknown to every other repository's checkout.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
