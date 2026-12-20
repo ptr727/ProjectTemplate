@@ -169,6 +169,20 @@ class CheckRegistryCase(unittest.TestCase):
                     self.assertEqual(len(errors), 1, errors)
                     self.assertIn(needle, errors[0])
 
+    def test_an_unhashable_scope_is_reported_not_raised(self) -> None:
+        for label, scope in (("a list", ["repo"]), ("an object", {"repo": 1})):
+            with self.subTest(label):
+                errors = self.errors([self.check(scope=scope, function="check_branch_facts")])
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("scope must be", errors[0])
+                check = self.check(scope=scope, function="check_branch_facts")
+                self.assertEqual(
+                    validate.check_callable_errors(
+                        check, "c", lambda _m: {"check_branch_facts": []}
+                    ),
+                    [],
+                )
+
     def test_a_driftnote_id_resolves_against_the_registry_or_the_catalog(self) -> None:
         notes = ("Vendored (a.b).", "Typed (python.typed).", "Unknown (no.such-check).")
         errors = self.errors(
