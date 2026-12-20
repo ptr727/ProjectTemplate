@@ -1136,6 +1136,48 @@ class ReceiptCase(RepoCase):
         assert receipt is not None
         self.assertEqual(receipt["passes"][0]["findings"], 0)
 
+    def reviewed_paths_report(self, count: str, findings: list[str]) -> tuple[str, Path]:
+        """One changed path, and a report naming `count` as the paths its reviewer listed."""
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        reviewed = self.digest()
+        return reviewed, self.write_report([f"{local_review.REVIEWED_HEADER}{count}", *findings])
+
+    def test_a_matching_path_count_records_and_is_not_a_finding(self) -> None:
+        reviewed, report = self.reviewed_paths_report("1", ["a.py:1 one finding"])
+        self.assertEqual(self.main_quiet(self.record_cli(reviewed, report)), 0)
+        receipt, _ = local_review.read_receipt(self.tmp)
+        assert receipt is not None
+        self.assertEqual(receipt["passes"][0]["findings"], 1)
+
+    def test_a_clean_report_naming_its_path_count_records_no_findings(self) -> None:
+        reviewed, report = self.reviewed_paths_report("1", [])
+        self.assertEqual(self.main_quiet(self.record_cli(reviewed, report)), 0)
+        receipt, _ = local_review.read_receipt(self.tmp)
+        assert receipt is not None
+        self.assertEqual(receipt["passes"][0]["findings"], 0)
+
+    def test_record_refuses_a_path_count_the_change_set_does_not_hold(self) -> None:
+        """A reviewer that listed another change set read content this record would attest to."""
+        reviewed, report = self.reviewed_paths_report("2", [])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(local_review.main(self.record_cli(reviewed, report)), 2)
+        self.assertIn("listed 2 changed path(s), but the change set holds 1", err.getvalue())
+        self.assertFalse(local_review.receipt_path(self.tmp).exists())
+
+    def test_record_refuses_a_path_count_that_is_not_a_number(self) -> None:
+        for count in ("", "one", "-1", "\u00b2"):
+            with self.subTest(count=count):
+                reviewed, report = self.reviewed_paths_report(count, [])
+                self.assertEqual(self.main_quiet(self.record_cli(reviewed, report)), 2)
+                self.assertFalse(local_review.receipt_path(self.tmp).exists())
+
+    def test_a_caller_passing_no_path_count_counts_the_line_as_a_finding(self) -> None:
+        """The sweep's reader takes no count, and an unexpected line errs toward a count too high."""
+        reviewed, report = self.reviewed_paths_report("1", [])
+        _, findings = local_review.read_report(report, reviewed)
+        self.assertEqual(findings, 1)
+
     def test_status_names_a_report_path_outside_the_work_tree(self) -> None:
         """A report written into the tree would be untracked content, moving the digest it names."""
         (self.tmp / "a.py").write_text("x\n", encoding="utf-8")

@@ -43,7 +43,7 @@ Task: adversarial review of this branch's diff against its merge-base with its t
 Worktree: <worktree>, the checkout holding the branch.
   Start every command with `cd <worktree> &&`, since a harness can reset the working directory between calls.
   Read each listed file at its path under `<worktree>`.
-Paths: the files `git diff --name-only "$(git merge-base refs/remotes/origin/<target> HEAD)"` and
+Paths: the files `git diff --name-only --no-renames "$(git merge-base refs/remotes/origin/<target> HEAD)"` and
   `git ls-files --others --exclude-standard` list, mandatory floor. Reading a specific
   unchanged caller or consumer beyond that list is in bounds only where a candidate finding's
   proof actually depends on it, per fleet-code-review's own "follow data and control flow beyond the
@@ -62,13 +62,16 @@ Rules that bind this task: quote `fleet-code-review`'s "Review the Change" secti
   not a PR comment or a coverage marker.
 Return: one finding per line, file:line, the concrete failure scenario, or for a design finding
   what fleet-code-review's item 7 names, no severity theater.
-  Write the same finding lines to <report-path> before returning, under a first line reading
-  `contentDigest: <digest>`. Every non-blank line after that first one is counted as a finding.
-  So nothing else goes in the file, a tool's summary line included. A narrative, a summary, or a
-  "no findings" remark goes in the return text instead. A pass with no findings writes that first
-  line alone, which records a count of zero.
-Bounds: read-only apart from that one report file. No edit, no stage, no commit, no push, no
-  PR-hosted write of any kind.
+  Write the same finding lines to <report-path> before returning. Its first line reads
+  `contentDigest: <digest>`. Its second reads `reviewedPaths: <n>`, where <n> is the number of
+  distinct paths the two Paths commands above listed, counted by you. Every non-blank line after
+  those two is counted as a finding. So nothing else goes in the file, a tool's summary line
+  included. A narrative, a summary, or a "no findings" remark goes in the return text instead. A
+  pass with no findings writes those two lines alone, which records a count of zero.
+Bounds: your one write is the report at <report-path>, which this brief assigns you as the pass's
+  output. If that write is refused, do not retry it another way, and do not ask anyone else to
+  write it. Return your findings and state that the write was refused. Otherwise read-only. No
+  edit, no stage, no commit, no push, no PR-hosted write of any kind.
   Beyond what "Review the Change" allows, run only the exact commands, with their arguments,
   that Task above names.
 <AGENTS.md's own unresolved-rule closing line, quoted verbatim from "Context and Delegation Discipline", not restated here>
@@ -76,9 +79,16 @@ Bounds: read-only apart from that one report file. No edit, no stage, no commit,
 
 Before dispatching, grep the tree for other statements of each rule the diff adds or changes. Before dispatching, also add each file holding one to the `Paths:` floor. That way a statement the diff has put in disagreement is read rather than missed.
 
-`<digest>` and `<report-path>` are the `contentDigest` and `reportPath` that `status` under "Recording the Pass" reports. The report sits in the git directory rather than the working tree, since an untracked file there would move the digest it names.
+`<digest>` and `<report-path>` are the `contentDigest` and `reportPath` that `status` under "Recording the Pass" reports. The report sits in the git directory rather than the working tree, since an untracked file there would move the digest it names. `status` also prints `changedPaths`, which stays out of the brief. The `reviewedPaths` line is the reviewer's own count of what it listed, and `record` refuses it where it differs from the change set. So a reviewer that read a stale or shadowed target's diff fails there rather than being stamped as reviewed. A count handed to the reviewer would prove nothing.
 
 **Record only once the dispatched reviewer has completed.** A background dispatch has completed when the harness delivers its completion notification, and a foreground one when it returns its result. Text the driver writes itself is neither, however closely it reads like one. A worker that is itself a subagent dispatches its reviewer in the foreground, so the result returns inside its own turn. Where its harness offers no foreground dispatch, it hands the pass to whoever dispatched it, by the route below. `record` reads the count from the report file, so a pass whose report is not on disk cannot be recorded. A reviewer that finishes without writing its report owes a fresh pass. The driver never writes that report for it, since a report the driver writes binds the record to nothing the reviewer produced.
+
+Agents have broken that last rule at two moments, so each is named here:
+
+- **The delta looks small enough to read yourself.** A one-commit fix after a clean pass still goes to a dispatched reviewer. Reading the diff yourself is diligence, not the pass. A seven-line follow-up that a coordinator judged clean has already carried a real finding its reviewer then caught.
+- **The reviewer's own write was refused.** That is never a cue for another seat to write the report. The reviewer returns its findings and says the write was refused. The driver then dispatches a fresh pass, takes the hand-back route below, or stops and reports. It does not write the file, relay the findings into it, or split the write across another tool or a script.
+
+A harness refusing a report the driver wrote is this rule working, not an obstacle to route around. The same holds where it refuses the reviewer's own write. Report that refusal to the maintainer rather than finding another way to put the file on disk. A standing permission to write the report path is no fix either, since it would admit a driver's report as readily as a reviewer's.
 
 **Model tier:** `frontier`, the tier "Model Tiers" below names for adversarial review, which this pass is. Where `frontier` is not reachable, run the pass on the strongest tier below it that is, even the one that authored the change. A second, adversarially-prompted look still catches what the authoring pass's own "looks ready" judgment did not.
 
@@ -103,7 +113,7 @@ Every subcommand here, `run --backend <name>` included, runs with the repository
 
 `--expect-digest` is required rather than optional, and binding it to the earlier read is the whole point. A format-on-save or a hook autofix between the review and the record would otherwise be stamped as reviewed by a pass that never saw it. A refusal there is the content having moved, so the answer is another pass over the current content rather than another read of the digest.
 
-Record the pass whatever it found, including nothing. `record` counts the report's findings from its lines and stores the report's sha256. It refuses a report that is absent or that names another digest. The key covers the net content the branch introduces against its target rather than the commit series. So a rebase that leaves the tree alone keeps the receipt valid while the fork point holds, and changing one byte invalidates it. The key holds that fork point too, so rebasing onto a target that has moved retires the receipt although no file changed.
+Record the pass whatever it found, including nothing. `record` counts the report's findings from its lines and stores the report's sha256. It refuses a report that is absent or that names another digest. It also refuses one whose `reviewedPaths` line names another path count than the change set holds. The key covers the net content the branch introduces against its target rather than the commit series. So a rebase that leaves the tree alone keeps the receipt valid while the fork point holds, and changing one byte invalidates it. The key holds that fork point too, so rebasing onto a target that has moved retires the receipt although no file changed.
 
 **Why the commit comes first**, rather than being an ordering that could equally run the other way. A push delivers the commit, and the hook's tree check refuses a push whose tracked content differs from HEAD. So the record has to describe what HEAD holds. A commit that leaves the tree alone usually does not move the receipt's key, so diligence done before it still describes the same content. A commit putting a path back to its base state drops the path from the change set and does move the key. The order matters anyway, for these reasons. Staging a modified tracked file moves the key even though its content did not change. And a commit made after the record can carry content the pass never read. Reviewing earlier than this is still worth doing as ordinary diligence, and it does not substitute for the recorded pass. This is because the digest read and the record bracket a window in which the tree holds still. A commit inside that window ends it.
 
@@ -136,8 +146,10 @@ Return: one finding per line, the sentence quoted, and what is wrong with it. No
   So nothing else goes in the file. A narrative, a summary, or a "no findings" remark goes in the
   return text instead. A pass with no findings writes that first line alone, which records a
   count of zero.
-Bounds: read-only apart from that one report file. Report a rule that looks incomplete rather
-  than guessing at what it meant.
+Bounds: your one write is the report at <report-path>, which this brief assigns you as the pass's
+  output. If that write is refused, do not retry it another way, and do not ask anyone else to
+  write it. Return your findings and state that the write was refused. Otherwise read-only.
+  Report a rule that looks incomplete rather than guessing at what it meant.
 <AGENTS.md's own unresolved-rule closing line, quoted verbatim from "Context and Delegation Discipline", not restated here>
 ```
 
