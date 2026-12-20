@@ -536,15 +536,16 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   worker whose brief carries the maintainer's go-ahead for that pull request takes one. It
   compares `status`'s `head=` with the first 8 characters of the go-ahead's SHA immediately before
   its `merge`. Its `merge` passes the full SHA as `--expect-head "<sha>"`, so a head pushed after
-  that `status` refuses as `HEAD_NOT_EXPECTED` and merges nothing. On either mismatch, whoever
-  moved the head, it ends stopped on a maintainer-only
+  that `status` merges nothing. On a mismatch or a `HEAD_NOT_EXPECTED` refusal, whoever moved the
+  head, it ends stopped on a maintainer-only
   question, per "Raising a Blocked Question". The orchestrator continues a worker ready to merge once no other worker of the run holds a merge turn. The worker
   then runs `status` immediately before its `merge`, per that step. Where `status` prints
   `note: BASE_MOVED`, the worker merges as usual and names the range it prints in its report. The
   round's report names it beside that merge. The turn ends when the worker reports a result,
   merged or not, or when "Bounding the Wait on a Worker" confirms it gone. A result saying the
   merge may have landed is the exception. That turn ends only once the orchestrator reads that
-  pull request's state live, merged or open. No other worker gets a turn before then. A read that
+  pull request's state live. `MERGED` is then a merged result, `OPEN` a merge refused, and `CLOSED`
+  a stop for the maintainer. No other worker gets a turn before then. A read that
   cannot answer stops the run's merges into develop and goes to the maintainer. A worker whose `merge`
   is refused hands back as merge refused, which is not a final return. The orchestrator
   continues it into the `drive-pr` loop, and it hands back as ready to merge again once the gate

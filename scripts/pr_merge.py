@@ -157,8 +157,8 @@ def gated_merge(
 ) -> int:
     """Gate, merge, and confirm pull request `num`, then clean it up where asked.
 
-    Under `expect`, every head other than that SHA refuses as `HEAD_NOT_EXPECTED`, a moved one
-    included, so the merge can pin no other.
+    Under `expect`, the head this run gates and pins has to be that SHA, and a head compared against
+    it refuses as `HEAD_NOT_EXPECTED`. A head pushed while the gate reads can fail the gate instead.
 
     The gate's short `GATE_TIMEOUT` absorbs a merge state still settling where `wait` polls checks,
     on a head an attested local pass covers. A failed read inside
@@ -179,9 +179,9 @@ def gated_merge(
     if pr is None:
         return 1
     head = pr["headRefOid"]
-    moved = "HEAD_MOVED" if expect is None else "HEAD_NOT_EXPECTED"
+    moved = "status=HEAD_MOVED" if expect is None else "status=HEAD_NOT_EXPECTED"
     if expect is not None and head != expect:
-        print(f"status={moved} nothing was merged: #{num} on {target} is at {head}, not {expect}")
+        print(f"{moved} nothing was merged: #{num} on {target} is at {head}, not {expect}")
         return 1
     try:
         code = gate(owner, repo, num)
@@ -197,7 +197,7 @@ def gated_merge(
         return 1
     if (now := after["headRefOid"] if after["headRefOid"] != head else read_head) != head:
         print(
-            f"status={moved} nothing was merged: #{num} on {target} is at {now}, and the gate "
+            f"{moved} nothing was merged: #{num} on {target} is at {now}, and the gate "
             f"read began at {head}"
         )
         return 1
@@ -231,10 +231,10 @@ def gated_merge(
         print(f"status=MERGED pr={num} head={head} merge_commit={commit}, confirmed on read back")
         return pr_cleanup.cleanup(owner, repo, num, checkout) if cleanup else 0
     if state == "CLOSED" or (answered not in (None, 0) and state == "OPEN"):
-        status = "MERGE_REFUSED" if (now := landed.get("headRefOid")) == head else moved
-        status = "REFUSED" if state == "CLOSED" else status
+        status = "status=MERGE_REFUSED" if (now := landed.get("headRefOid")) == head else moved
+        status = "status=REFUSED" if state == "CLOSED" else status
         print(
-            f"status={status} #{num} on {target} reads {state} at {now} after gh pr merge "
+            f"{status} #{num} on {target} reads {state} at {now} after gh pr merge "
             f"answered {'nothing' if answered is None else answered}, so nothing was merged"
         )
         return 1
