@@ -1,4 +1,7 @@
-"""The secret and variable names each deployment environment holds, against the registry's declaration.
+"""The audit's secret-name checks: the repository stores and each deployment environment, each read against what it must hold.
+
+secrets.names reads the names the repository's actions and dependabot stores hold, against what spec/secrets.json's
+applicable mechanisms require and forbid. secrets.environments reads each deployment environment against the registry.
 
 A registry `environments[]` entry declares the names its environment's two stores hold, in `secrets` and
 `variables`, and an absent list declares an empty store. Every environment GitHub has is read, not only the
