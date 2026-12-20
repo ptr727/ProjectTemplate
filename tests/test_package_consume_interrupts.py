@@ -240,6 +240,70 @@ class StartWindowTests(unittest.TestCase):
         child.terminate.assert_called_once_with()
         self.assertEqual([], self.module.received)
 
+    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_the_tool(self) -> None:
+        """The tool outlasts the bound and ignores SIGTERM, and the first signal lands in that wait.
+
+        Raised there, the signal would skip the kill, and the tool would run on after the script.
+        """
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                self.module.on_signal(signal.SIGTERM, None)
+            return 1
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual([signal.SIGTERM], self.module.received)
+
+    def test_a_tool_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
+        """With no signal, the tool still running after the stop's wait is killed and reaped.
+
+        The wait's own timeout is suppressed, so the caller sees the error that started the stop.
+        """
+        child = mock.MagicMock(returncode=None)
+        original = subprocess.TimeoutExpired(["dotnet"], 900)
+        child.communicate.side_effect = original
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["dotnet"], timeout)
+            return 1
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired) as caught,
+        ):
+            self.module.run_child(["dotnet", "build"])
+        self.assertIs(original, caught.exception)
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+
+    def test_a_tool_ending_in_the_stop_wait_is_not_killed(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            child.returncode = -signal.SIGTERM
+            return child.returncode
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            self.module.run_child(["dotnet", "build"])
+        child.terminate.assert_called_once_with()
+        child.kill.assert_not_called()
+
 
 class InterruptExitBase(InterruptExitCases):
     """The interrupt line's writes and the exit after them, for one script driven in this process."""

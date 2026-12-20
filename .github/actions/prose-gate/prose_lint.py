@@ -205,13 +205,19 @@ def repo_key(path: Path, root: Path) -> str:
 
 
 def stop(child: subprocess.Popen[Any]) -> None:
-    """Stop `child`, killing it if it outlasts SIGTERM, since the handler passes over a second Ctrl-C."""
-    child.terminate()
+    """Stop `child`, killing and reaping it if it outlasts SIGTERM or a signal cuts the wait short.
+
+    The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
+    A first signal raised in the wait would skip the kill on its way out and leave that child running.
+    """
     try:
-        child.wait(timeout=STOP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        child.wait()
+        child.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=STOP_TIMEOUT)
+    finally:
+        if child.returncode is None:
+            child.kill()
+            child.wait()
 
 
 def run_child(
