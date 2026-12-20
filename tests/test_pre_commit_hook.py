@@ -568,8 +568,11 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         """The system may give the next child the reaped one's process ID, so the trap must stop it.
 
         The hook runs a child before its own step, so the step starts after one was reaped.
-        No test can make the system reuse an ID, so the case reads `reaped` as each child starts.
+        No test can make the system reuse an ID, so the case reads `reaped` either side of each start.
+        Before the second start it still holds the first child's ID, so a signal there signals nothing.
+        After each start it is empty, so the trap stops the child whatever ID it was given.
         """
+        start = '    "$@" &\n'
         probe = "    status=0\n"
         seen = self.outside / "seen"
         for shell in POSIX_SHELLS:
@@ -578,11 +581,13 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
                 status, stderr = self.run_edited_hook(
                     shell,
                     ("\nstaged=$(mktemp)", "\nrun_child true\nstaged=$(mktemp)"),
-                    (probe, f'    echo "reaped=$reaped" >>"{seen}"\n{probe}'),
+                    (start, f'    echo "before=$reaped" >>"{seen}"\n{start}'),
+                    (probe, f'    echo "after=$reaped" >>"{seen}"\n{probe}'),
                 )
                 self.assertEqual(0, status, stderr)
-                self.assertEqual(
-                    ["reaped=", "reaped="], seen.read_text(encoding="utf-8").splitlines()
+                self.assertRegex(
+                    seen.read_text(encoding="utf-8"),
+                    r"\Abefore=\nafter=\nbefore=\d+\nafter=\n\Z",
                 )
 
     def test_sigint_removes_the_list_file_and_dies_by_the_signal(self) -> None:
