@@ -172,13 +172,19 @@ def global_json_line(path: Path) -> str | None:
 
 
 def stop(child: subprocess.Popen[str]) -> None:
-    """Stop `child`, killing it if it outlasts SIGTERM, since the handler passes over a second Ctrl-C."""
+    """Stop `child`, killing and reaping it if it outlasts SIGTERM or a signal cuts the wait short.
+
+    The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
+    A first signal raised in the wait would skip the kill on its way out and leave that child running.
+    """
     child.terminate()
     try:
-        child.wait(timeout=STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        child.wait()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=STOP_TIMEOUT_SECONDS)
+    finally:
+        if child.returncode is None:
+            child.kill()
+            child.wait()
 
 
 def run_child(
