@@ -52,8 +52,6 @@ jobs:
           persist-credentials: false
 
       # The engine declares markdown-it-py inline, which uv resolves for it.
-      # It also imports datetime.UTC at module level.
-      # So the interpreter is pinned to the floor spec/host-tools.json declares, rather than left as whatever the runner image ships.
       - name: Setup uv step
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

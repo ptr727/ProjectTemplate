@@ -398,7 +398,7 @@ interaction_warn_days=30
 # So this runs it rather than just checking PATH (docs/host-setup.md).
 # The probe checks 3.10+, which is the oldest interpreter the policy render and resolve_description.py run on.
 # That is because pr_review_policy builds a `str | None` alias at import, not because 3.10 is this repo's supported floor.
-# The repository floor is 3.13 (spec/host-tools.json's python3 target, enforced on the host by scripts/host_gate.py).
+# The repository floor is 3.13 (spec/host-tools.json's python3 floor, enforced on the host by scripts/host_gate.py).
 # A too-old interpreter fails here with a clear message instead of a bare traceback from the script.
 # The py launcher is probed first.
 # It reaches a registered interpreter whatever is active, where a bare python3 goes through PATH and a virtual environment can answer there instead.
