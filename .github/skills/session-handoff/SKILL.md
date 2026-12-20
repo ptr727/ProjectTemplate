@@ -223,7 +223,10 @@ the whole procedure below. Run every step without being reminded of any of them.
    ```
 
    That clone is the hub checkout "Running the Chain" sets `$handoff` from, so every later step
-   runs the chain's script there. Bring it up to date with
+   runs the chain's script there. Every later command names the clone by its literal absolute
+   path, as `git -C` does, and never changes the shell's directory into it. On Claude Code a `cd`
+   under a working directory carries to the next call. The clone would then be the shell's
+   directory, and step 4's delete would be refused. Bring it up to date with
    `git -C ~/repos/worktrees/ProjectTemplate-hub-"<unique>" pull --ff-only` before
    step 6 writes, since a clone is whatever it last fetched. Wherever this skill was loaded from is
    never this session's hub checkout, whatever checkout or snapshot holds it. So no step reads that
@@ -305,6 +308,14 @@ it.
    message. Otherwise name each `!!` entry in that message, since the removal deletes them, and
    delete that exact directory. `--porcelain` alone never lists ignored entries. The explicit
    untracked mode keeps a `status.showUntrackedFiles=no` setting from hiding untracked ones too.
+   Read `pwd` before the delete. Where the shell's directory is the clone or inside it, leave it
+   first. Change to a directory outside it, such as the session's own checkout, in a call of its
+   own. Then run
+   `rm -rf -- "<path>"` as a command of its own, `<path>` being the clone's absolute path spelled
+   out rather than held in a variable. Claude Code's built-in removal check refuses to delete the
+   shell's current directory, or a target held in a variable. No permission or auto-mode rule
+   lifts that refusal, so leave the directory rather than reach the delete through another tool.
+   Hand the delete to the maintainer only where the check still refuses it after that.
 5. **Save memories last.** Where the host keeps a per-user memory, what goes there is the
    environment-specific nuance "Durable Knowledge and Self-Improvement" leaves to memory. A quirk of
    this machine or this account is one such nuance. What goes there is saved as the session's final
@@ -380,7 +391,9 @@ chain, since `new` then archives and rewrites whatever `default` holds, and `clo
 
 `<hub-checkout>` below is a hub checkout of the session's own, never the maintainer's. In an
 attended session it is the clone "The Attended Session" step 0 makes, in the hub itself as in any
-other repository.
+other repository. Write it as that clone's absolute path, never `.` or a path relative to a
+directory changed into. Set `handoff` in the same command that uses it, since a shell variable
+does not carry from one tool call to the next.
 
 ```sh
 handoff="<hub-checkout>/scripts/handoff.py"   # a hub checkout of the session's own
