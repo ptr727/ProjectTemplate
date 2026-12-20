@@ -486,15 +486,17 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
             end_group(hook)
         return hook.returncode, stderr
 
-    def run_edited_hook(self, shell: list[str], old: str, new: str) -> tuple[int, str]:
-        """Run the hook with one line of its copy edited, and return its status and stderr.
+    def run_edited_hook(self, shell: list[str], *edits: tuple[str, str]) -> tuple[int, str]:
+        """Run the hook with each `(old, new)` edit made to its copy, and return its status and stderr.
 
         The hook reaps the child its trap stops, so its process group is empty once it ends.
         Its stderr goes to a file, since a child left running would hold a pipe open.
         """
         text = self.hook.read_text(encoding="utf-8")
-        self.assertEqual(1, text.count(old), f"{self.hook} holds {old!r} other than once")
-        (self.root / ".husky" / "pre-commit").write_text(text.replace(old, new), encoding="utf-8")
+        for old, new in edits:
+            self.assertEqual(1, text.count(old), f"{self.hook} holds {old!r} other than once")
+            text = text.replace(old, new)
+        (self.root / ".husky" / "pre-commit").write_text(text, encoding="utf-8")
         log = self.outside / "stderr"
         with log.open("w", encoding="utf-8") as stderr:
             hook = subprocess.Popen(
@@ -526,9 +528,13 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
                     ready.unlink(missing_ok=True)
                     status, stderr = self.run_edited_hook(
                         shell,
-                        start,
-                        f'{start}    while [ ! -e "{ready}" ]; do sleep 0.05; done\n'
-                        f'    kill -s {sig.name[3:]} "$$"\n',
+                        (
+                            start,
+                            (
+                                f'{start}    while [ ! -e "{ready}" ]; do sleep 0.05; done\n'
+                                f'    kill -s {sig.name[3:]} "$$"\n'
+                            ),
+                        ),
                     )
                     self.assertEqual(-sig, status, stderr)
                     self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
@@ -545,14 +551,39 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
                     sent.unlink(missing_ok=True)
                     status, stderr = self.run_edited_hook(
                         shell,
-                        reaped,
-                        f'{reaped}    kill() {{ echo "$*" >>"{sent}"; command kill "$@"; }}\n'
-                        f'    command kill -s {name} "$$"\n',
+                        (
+                            reaped,
+                            (
+                                f'{reaped}    kill() {{ echo "$*" >>"{sent}"; command kill "$@"; }}\n'
+                                f'    command kill -s {name} "$$"\n'
+                            ),
+                        ),
                     )
                     self.assertEqual(-sig, status, stderr)
                     self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
                     self.assertRegex(sent.read_text(encoding="utf-8"), rf"\A-s {name} \d+\n\Z")
                     self.assertEqual([], list(self.tmp.iterdir()))
+
+    def test_a_child_started_after_a_reaped_one_is_not_taken_as_reaped(self) -> None:
+        """The system may give the next child the reaped one's process ID, so the trap must stop it.
+
+        The hook runs a child before its own step, so the step starts after one was reaped.
+        No test can make the system reuse an ID, so the case reads `reaped` as each child starts.
+        """
+        start = '    "$@" &\n'
+        seen = self.outside / "seen"
+        for shell in POSIX_SHELLS:
+            with self.subTest(shell=shell):
+                seen.unlink(missing_ok=True)
+                status, stderr = self.run_edited_hook(
+                    shell,
+                    ("\nstaged=$(mktemp)", "\nrun_child true\nstaged=$(mktemp)"),
+                    (start, f'{start}    echo "reaped=$reaped" >>"{seen}"\n'),
+                )
+                self.assertEqual(0, status, stderr)
+                self.assertEqual(
+                    ["reaped=", "reaped="], seen.read_text(encoding="utf-8").splitlines()
+                )
 
     def test_sigint_removes_the_list_file_and_dies_by_the_signal(self) -> None:
         status, stderr = self.interrupt(signal.SIGINT)

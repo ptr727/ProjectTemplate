@@ -51,6 +51,7 @@ trap "trap '' INT TERM; interrupted TERM; exit 143" TERM
 # A launcher such as uvx, uv run, or dotnet stays in the foreground, so a Ctrl-C reaches the tool it starts.
 # In the background that tool would ignore SIGINT, and the trap's SIGTERM would reach it only through a launcher that forwards it.
 run_child() {
+    reaped=""
     "$@" &
     status=0
     wait "$!" || status=$?
