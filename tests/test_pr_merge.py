@@ -165,6 +165,19 @@ class TestRefusals(MergeCase):
         self.gate.assert_not_called()
         self.assert_not_merged()
 
+    def test_a_head_other_than_the_expected_one_is_refused_before_the_gate(self) -> None:
+        """A head pushed after the go-ahead's read is one nobody approved, so nothing gates it."""
+        code = self.run_merge(target(headRefOid=MOVED), extra=("--expect-head", HEAD))
+        self.assertEqual(1, code)
+        self.assertIn(
+            f"status=HEAD_NOT_EXPECTED nothing was merged: #123 on example/repo is at {MOVED}, "
+            f"not {HEAD}",
+            self.out.getvalue(),
+        )
+        self.assertEqual("next=maintainer", self.out.getvalue().splitlines()[-1])
+        self.gate.assert_not_called()
+        self.assert_not_merged()
+
     def test_another_base_is_refused(self) -> None:
         self.assertEqual(1, self.run_merge(target(baseRefName="release")))
         self.assertIn("its base is 'release', not 'develop'", self.out.getvalue())
@@ -267,6 +280,19 @@ class TestGate(MergeCase):
         )
         self.assert_not_merged()
 
+    def test_a_head_moved_off_the_expected_one_while_the_gate_read_refuses_for_the_maintainer(
+        self,
+    ) -> None:
+        code = self.run_merge(target(), target(headRefOid=MOVED), extra=("--expect-head", HEAD))
+        self.assertEqual(1, code)
+        self.assertIn(
+            f"status=HEAD_NOT_EXPECTED nothing was merged: #123 on example/repo is at {MOVED}",
+            self.out.getvalue(),
+        )
+        self.assertNotIn("HEAD_MOVED", self.out.getvalue())
+        self.assertEqual("next=maintainer", self.out.getvalue().splitlines()[-1])
+        self.assert_not_merged()
+
     def test_a_pull_request_merged_while_the_gate_read_refuses(self) -> None:
         """`wait` exits as `status` does on a merged pull request, so a 0 there is no gate met."""
         self.assertEqual(1, self.run_merge(target(), MERGED))
@@ -330,6 +356,24 @@ class TestMerge(MergeCase):
         self.assertIn(
             f"status=MERGED pr=123 head={HEAD} merge_commit={SQUASH}", self.out.getvalue()
         )
+        self.cleanup.assert_not_called()
+
+    def test_the_expected_head_is_the_one_the_merge_pins(self) -> None:
+        code = self.run_merge(target(), target(), MERGED, extra=("--expect-head", HEAD))
+        self.assertEqual(0, code)
+        want = ["gh", "pr", "merge", "123", "--squash", "--match-head-commit", HEAD]
+        self.assertEqual([[*want, "--repo", "example/repo"]], self.calls)
+
+    def test_a_merge_gh_refused_on_a_head_moved_off_the_expected_one_is_the_maintainer_s(
+        self,
+    ) -> None:
+        self.merge_rc = 1
+        reads = (target(), target(), target(headRefOid=MOVED))
+        self.assertEqual(1, self.run_merge(*reads, extra=("--expect-head", HEAD)))
+        self.assertIn(
+            "status=HEAD_NOT_EXPECTED #123 on example/repo reads OPEN", self.out.getvalue()
+        )
+        self.assertEqual("next=maintainer", self.out.getvalue().splitlines()[-1])
         self.cleanup.assert_not_called()
 
     def test_the_merge_call_never_deletes_the_branch_or_overrides_rules(self) -> None:
@@ -888,6 +932,7 @@ ROUTED = {
             "ANSWERED_OUTSIDE_REVIEW",
             "REQUEST_NOT_RECORDED",
             "REVIEWER_LOGIN_DRIFT",
+            "HEAD_NOT_EXPECTED",
         ),
         "maintainer",
     ),
@@ -1058,6 +1103,20 @@ class TestArguments(MergeCase):
         err = self.error(["merge", "123", "--repo", "example/repo", "--timeout", "5"])
         self.assertIn("unrecognized arguments: --timeout", err)
         self.assert_not_merged()
+
+    def test_an_expected_head_that_is_no_full_sha_is_refused(self) -> None:
+        for sha in (HEAD[:8], HEAD.upper(), f"{HEAD}0", "g" * 40):
+            with self.subTest(sha=sha):
+                err = self.error(["merge", "123", "--repo", "example/repo", "--expect-head", sha])
+                self.assertIn("--expect-head takes a full 40-character lowercase SHA", err)
+        self.gate.assert_not_called()
+        self.assert_not_merged()
+
+    def test_an_expected_head_is_refused_off_merge(self) -> None:
+        err = self.error(["status", "123", "--repo", "example/repo", "--expect-head", HEAD])
+        self.assertTrue(
+            err.strip().endswith("error: --expect-head belongs to `merge`, not `status`")
+        )
 
     def test_cleanup_is_refused_off_merge(self) -> None:
         err = self.error(["status", "123", "--repo", "example/repo", "--cleanup"])
