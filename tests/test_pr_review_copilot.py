@@ -11,6 +11,8 @@ Run under `uv run --no-project --with-requirements tests/requirements.txt`, as
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import sys
@@ -19,7 +21,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import pr_review
+import pr_review_answers as answers
 import pr_review_copilot as adapter
+import test_pr_review as fixtures
 
 MARKER = "<!-- ccr-overview-v2 -->"
 BADGE = (
@@ -65,6 +70,13 @@ def what_changed(paths: tuple[str, ...] = ("a.py", "docs/b.md"), extra: str = ""
         "This pull request narrows one reader.\n\n**Changes:**\n- Narrow the reader.\n\n"
         f"{extra}| File | Description |\n|---|---|\n{rows}\n</details>"
     )
+
+
+def skipped_list(listed: int, files: int, closes: str = "\n") -> str:
+    """A section listing `listed` generated files Copilot skipped, of the `files` it states."""
+    entry = "<li><strong><code>web/lock.json</code></strong>: Generated file</li>\n"
+    summary = f"<summary><strong>{files} files not reviewed</strong></summary>"
+    return f"<details>\n{summary}\n\n<ul>\n{entry * listed}</ul>{closes}</details>"
 
 
 class TestVocabulary(unittest.TestCase):
@@ -1269,6 +1281,33 @@ class TestUnplaced(unittest.TestCase):
                 self.assertEqual(held, bool(found.unplaced))
                 self.assertEqual(("a.py", "docs/b.md"), found.table)
 
+    def test_a_cut_list_that_adds_up_is_placed_with_a_note_naming_the_files_it_leaves_unread(
+        self,
+    ) -> None:
+        unread = "a skipped-files list naming 20 of 56 files, the other 36 skipped for reasons"
+        for closes, held, noted in (
+            ("\n\n_And 36 more._\n", False, 1),
+            ("\n\n_And 35 more._\n", True, 0),
+            ("\n\n_And 0 more._\n", True, 0),
+            ("\n", True, 0),
+        ):
+            with self.subTest(closes=closes):
+                found = adapter.read(
+                    body(sections=f"{skipped_list(20, 56, closes)}\n\n{what_changed()}")
+                )
+                self.assertEqual(held, bool(found.unplaced))
+                self.assertEqual(noted, sum(n.startswith(unread) for n in found.notes))
+        whole = adapter.read(body(sections=f"{skipped_list(2, 2)}\n\n{what_changed()}"))
+        self.assertEqual(((), ()), (whole.unplaced, whole.notes))
+
+    def test_two_identical_cut_lists_each_keep_a_note(self) -> None:
+        cut = skipped_list(1, 3, "\n\n_And 2 more._\n")
+        found = adapter.read(body(sections=f"{cut}\n\n{cut}\n\n{what_changed()}"))
+        self.assertEqual((), found.unplaced)
+        notes = [n for n in found.notes if n.startswith("a skipped-files list naming 1 of 3")]
+        self.assertEqual(2, len(notes))
+        self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in notes), notes)
+
     def test_a_label_inside_a_list_item_is_a_note_and_not_a_part(self) -> None:
         nested = "**Changes:**\n\n- Test updates:\n\n  - Cover the empty case.\n"
         found = adapter.read(body(sections=nested))
@@ -1382,6 +1421,70 @@ class TestOtherReviewers(unittest.TestCase):
         found = adapter.read(text, "qodo")
         self.assertEqual(1, found.open)
         self.assertEqual(["1. Bad naming Bug"], [s.title.strip() for s in found.sections])
+
+
+class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
+    """A cut-short skipped-files list read by the gate: placed, noted, and answered per round."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        default = pr_review.review_policy.load_default()
+        self.enterContext(
+            mock.patch.object(pr_review.review_policy, "policy_for", return_value=default)
+        )
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    @staticmethod
+    def round_with(closes: str, oid: str = fixtures.HEAD, rid: str = "PRR_cut") -> dict:
+        """A clean round on `oid` carrying a list of 20 skipped files of the 56 it states."""
+        clean = fixtures.overview_v2(
+            open_count="0 open findings", entries=0, verdict="### Approval recommended"
+        )
+        cut = skipped_list(20, 56, closes)
+        return fixtures.review(
+            oid=oid, body=clean.replace("\n\n<sub>", f"\n\n{cut}\n\n<sub>"), rid=rid
+        )
+
+    def status(self, pr: dict) -> int:
+        self.answer(pr)
+        return pr_review.main(["status", "7", "--repo", "o/r"])
+
+    @staticmethod
+    def owed(pr: dict) -> list[str]:
+        """The noted count `merge` reads as `OUTPUT_NOTED`, every other count read as zero."""
+        fields = dict.fromkeys(answers.COUNTED, "0") | {answers.NOTED: "1"}
+        return answers.unanswered(pr, fields)[1]
+
+    @staticmethod
+    def acked(item: answers.Item) -> dict:
+        mark = answers.FINDING_ACK.format(item.key, "declined")
+        return fixtures.ack(
+            "0" * 12, "OWNER", text=f"Declined: the cut files are generated.\n\n{mark}"
+        )
+
+    def test_a_cut_list_that_adds_up_holds_only_the_merge_until_an_ack_answers_it(self) -> None:
+        pr = fixtures.payload([self.round_with("\n\n_And 36 more._\n")], files=["a.py"])
+        self.assertEqual(0, self.status(pr))
+        self.assertIn("shapes=NOTED ", self.out.getvalue())
+        (item,) = [i for i in answers.items(pr) if i.kind == answers.NOTED]
+        self.assertIn("naming 20 of 56 files, the other 36 skipped", item.text)
+        self.assertEqual([f"{answers.NOTED}=1"], self.owed(pr))
+        answered = fixtures.payload(
+            [self.round_with("\n\n_And 36 more._\n")], comments=[self.acked(item)], files=["a.py"]
+        )
+        self.assertEqual([], self.owed(answered))
+
+    def test_a_new_round_renews_the_note(self) -> None:
+        first = self.round_with("\n\n_And 36 more._\n", oid=fixtures.OLD, rid="PRR_one")
+        (item,) = [i for i in answers.items(fixtures.payload([first])) if i.kind == answers.NOTED]
+        rounds = [first, self.round_with("\n\n_And 36 more._\n", rid="PRR_two")]
+        pr = fixtures.payload(rounds, comments=[self.acked(item)], files=["a.py"])
+        self.assertEqual([f"{answers.NOTED}=1"], self.owed(pr))
+
+    def test_a_cut_list_that_does_not_add_up_still_holds(self) -> None:
+        pr = fixtures.payload([self.round_with("\n\n_And 35 more._\n")], files=["a.py"])
+        self.assertEqual(50, self.status(pr))
+        self.assertIn("shapes=HELD ", self.out.getvalue())
 
 
 if __name__ == "__main__":

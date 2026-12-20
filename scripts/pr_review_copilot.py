@@ -261,22 +261,24 @@ def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
 
 
-def skips_vetted(vocab: dict, block: str) -> bool:
-    """Whether a section, as raw source, lists only files the reviewer skipped for a vetted reason.
+def skips_vetted(vocab: dict, block: str) -> tuple[int, int] | None:
+    """How many files a section of skipped files lists, and how many its cut leaves out.
 
-    The spelling covers the whole section. A list cut short closes on a line such as
+    None is a section, as raw source, holding anything but files the reviewer skipped for a vetted
+    reason. The spelling covers the whole section. A list cut short closes on a line such as
     `_And 36 more._`. The count the section states has to be the entries it lists plus that line's
-    count. So a file skipped for another reason, or any other text, leaves the section unplaced. The
-    digest names no skipped file, listed or cut, so it says nothing of how many the cut leaves
-    unnamed.
+    count. So a file skipped for another reason, or any other text, leaves the section unplaced. A
+    file the cut leaves out names no reason, so the caller notes how many there are.
     """
     match = matched(vocab["skipped_files"], block.strip())
     if match is None:
-        return False
+        return None
     more = match.groupdict().get("more")
     unlisted = believed(more) if more else 0
     entries = len(vocab["skipped_entry"].findall(block))
-    return unlisted is not None and stated(match) == entries + unlisted
+    if unlisted is None or stated(match) != entries + unlisted:
+        return None
+    return entries, unlisted
 
 
 def unquoted(lines: list[str]) -> str:
@@ -538,8 +540,15 @@ def _read(
         summary = node.summary or ""
         name = label(summary)
         kind, match = spelled(vocab, name) or ("", None)
-        if match is None and skips_vetted(vocab, "\n".join(lines[node.start : end + 1])):
+        skipped = None if match else skips_vetted(vocab, "\n".join(lines[node.start : end + 1]))
+        if skipped is not None:
             claimed.append((node.start, end + 1))
+            if cut := skipped[1]:
+                noted(
+                    f"a skipped-files list naming {skipped[0]} of {skipped[0] + cut} files, the "
+                    f"other {cut} skipped for reasons this reader cannot read",
+                    node.start,
+                )
             continue
         if match is None:
             if vet and node.parent is None:
