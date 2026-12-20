@@ -282,6 +282,30 @@ def skips_vetted(vocab: dict, block: str) -> tuple[int, int] | None:
     return entries, unlisted
 
 
+def advice(notes: list[str], hub: str, ack: str) -> str:
+    """What the digest asks of its reader for `notes`, each read as `round <oid>: <note>`.
+
+    A note on a cut-short skipped-files list asks for the files the list leaves out. It also asks
+    for an acknowledgment through `ack`, since no spelling places a file the body never names.
+    Every other note asks for the body itself and a spelling on `hub`.
+    """
+    cut = sum(n.split(": ", 1)[-1].startswith(CUT_SHORT) for n in notes)
+    said = (
+        "the reader placed part of what the reviewer sent nowhere, so read the body itself "
+        "before closing the review loop. A spelling to add belongs in `scripts/reviewers/` "
+        f"on {hub}, which hosts this script"
+        if cut < len(notes)
+        else ""
+    )
+    if cut:
+        said += (". A" if said else "a") + (
+            " skipped-files list names only some of the files the reviewer skipped, and no "
+            "reason for the rest reaches this reader. Find them among the pull request's "
+            f"changed files the list does not name, and answer each such note with {ack}"
+        )
+    return said
+
+
 def unquoted(lines: list[str]) -> str:
     """Source lines as a person reads them, quote markers and blank lines dropped."""
     return "\n".join(ln.rstrip() for raw in lines if (ln := plain(QUOTED.sub("", raw))).strip())
