@@ -1191,6 +1191,138 @@ class RepoOwnedTreeGateCase(unittest.TestCase):
                 self.assertNotIn(f"repo-owned tree {owned['source']} ", output)
 
 
+class HostToolsGateCase(unittest.TestCase):
+    """Each refusal the gate makes of spec/host-tools.json, run as the real script against a scratch tree.
+
+    The block lives inside `main()`, so each case writes its declaration over the scratch tree's copy.
+    Each malformed entry is an accepted entry with one defect over it, so each draws its own refusal and nothing else.
+    The accepted entries sit in the same run as the refusals, which is what keeps their absence assertion from being vacuous.
+    """
+
+    PLATFORMS: ClassVar[dict[str, str]] = {"linux": "apt", "macos": "brew", "windows": "winget"}
+
+    def entry(self, name: str, drop: tuple[str, ...] = (), **fields: object) -> dict[str, object]:
+        """An entry the gate accepts, with `fields` over it and each key in `drop` removed."""
+        entry: dict[str, object] = {
+            "name": name,
+            "required": True,
+            "probes": [["tool", "--version"]],
+            "pattern": r"(\d+(?:\.\d+)*)",
+            "minimum": "1.0",
+            "why": "The floor is the first release carrying the flag the build passes.",
+            "source": dict(self.PLATFORMS),
+            "remedy": dict(self.PLATFORMS),
+            **fields,
+        }
+        for key in drop:
+            del entry[key]
+        return entry
+
+    @staticmethod
+    def refusals(declaration: object) -> list[str]:
+        """The host-tools.json lines the gate prints for `declaration`, without their list marker."""
+
+        def write(root: Path) -> None:
+            (root / "spec" / "host-tools.json").write_text(
+                json.dumps(declaration), encoding="utf-8"
+            )
+
+        output = run_gate_on_files({}, write)
+        return [
+            line.strip().removeprefix("- ")
+            for line in output.splitlines()
+            if line.strip().startswith("- host-tools.json: ")
+        ]
+
+    def test_each_malformed_entry_draws_its_own_refusal_alone(self) -> None:
+        source = dict(self.PLATFORMS)
+        cases: list[tuple[dict[str, object], str | None]] = [
+            (self.entry("accepted"), None),
+            (self.entry("null-floor-without-source", ("source", "remedy"), minimum=None), None),
+            (self.entry("no-why", why=""), "needs a non-empty why"),
+            (self.entry("string-required", required="false"), "required must be true or false"),
+            (self.entry("no-pattern", ("pattern",)), "needs a non-empty pattern"),
+            (self.entry("uncompilable-pattern", pattern=r"(\d+"), "pattern does not compile ("),
+            (
+                self.entry("captureless-pattern", pattern=r"\d+(?:\.\d+)*"),
+                "pattern has no capturing group to read the version from",
+            ),
+            (
+                self.entry("empty-probe-argument", probes=[["tool", ""]]),
+                "needs 'probes' as a non-empty array of non-empty string arrays",
+            ),
+            (self.entry("no-minimum", ("minimum",)), "must declare 'minimum'"),
+            (
+                self.entry("unparsable-minimum", minimum="1.x"),
+                "minimum '1.x' must be dot-separated integers or null",
+            ),
+            (self.entry("floor-without-source", ("source",)), "declares a floor and no 'source'"),
+            (
+                self.entry("misspelled-source-platform", source={**source, "macOS": "brew"}),
+                "source names macOS, which no platform reads",
+            ),
+            (
+                self.entry("empty-source-value", source={**source, "windows": ""}),
+                "source.windows must be a non-empty string",
+            ),
+            (self.entry("floor-without-remedy", ("remedy",)), "declares a floor and no 'remedy'"),
+            (
+                self.entry("misspelled-remedy-platform", remedy={**source, "win": "winget"}),
+                "remedy names win, which no platform reads",
+            ),
+            (
+                self.entry("empty-remedy-value", remedy={**source, "linux": ""}),
+                "remedy.linux must be a non-empty string",
+            ),
+            (self.entry("dup"), None),
+            (self.entry("DUP"), "duplicate tool name 'DUP'"),
+        ]
+        cases.sort(key=lambda case: str(case[0]["name"]).lower())
+        refusals = self.refusals({"tools": ["stray", {"name": ""}] + [e for e, _ in cases]})
+        self.assertIn("host-tools.json: entry 'stray' needs a non-empty name", refusals)
+        self.assertIn("host-tools.json: entry {'name': ''} needs a non-empty name", refusals)
+        for entry, expected in cases:
+            with self.subTest(name=entry["name"]):
+                named = [r for r in refusals if f"'{entry['name']}'" in r]
+                self.assertEqual(len(named), 0 if expected is None else 1, named)
+                if expected is not None:
+                    self.assertIn(expected, named[0])
+        self.assertEqual(len(refusals), 2 + sum(expected is not None for _, expected in cases))
+
+    def test_a_declaration_that_is_not_an_object_is_refused(self) -> None:
+        self.assertEqual(
+            self.refusals([self.entry("accepted")]),
+            ["host-tools.json: top level is not an object"],
+        )
+
+    def test_a_missing_or_empty_tools_array_is_refused(self) -> None:
+        declarations: list[dict[str, object]] = [
+            {},
+            {"tools": []},
+            {"tools": {"accepted": self.entry("accepted")}},
+        ]
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                self.assertEqual(
+                    self.refusals(declaration),
+                    ["host-tools.json: 'tools' must be a non-empty array"],
+                )
+
+    def test_the_tools_are_sorted_by_their_folded_name(self) -> None:
+        unsorted = (
+            "host-tools.json: 'tools' is not sorted by name, which is how a reader finds an entry"
+        )
+        for names, expected in (
+            (("b", "a"), [unsorted]),
+            (("B", "a"), [unsorted]),
+            (("a", "B"), []),
+        ):
+            with self.subTest(names=names):
+                self.assertEqual(
+                    self.refusals({"tools": [self.entry(name) for name in names]}), expected
+                )
+
+
 class RegistryNameUniquenessCase(unittest.TestCase):
     """A registry name is the key both configure.sh and audit.py resolve an entry by.
 
