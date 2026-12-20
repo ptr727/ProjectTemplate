@@ -570,7 +570,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         The hook runs a child before its own step, so the step starts after one was reaped.
         No test can make the system reuse an ID, so the case reads `reaped` as each child starts.
         """
-        start = '    "$@" &\n'
+        probe = "    status=0\n"
         seen = self.outside / "seen"
         for shell in POSIX_SHELLS:
             with self.subTest(shell=shell):
@@ -578,7 +578,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
                 status, stderr = self.run_edited_hook(
                     shell,
                     ("\nstaged=$(mktemp)", "\nrun_child true\nstaged=$(mktemp)"),
-                    (start, f'{start}    echo "reaped=$reaped" >>"{seen}"\n'),
+                    (probe, f'    echo "reaped=$reaped" >>"{seen}"\n{probe}'),
                 )
                 self.assertEqual(0, status, stderr)
                 self.assertEqual(
