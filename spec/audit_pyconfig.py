@@ -3,13 +3,13 @@
 ruff_findings holds the root ruff config to the carried hook helper's exclusion that
 catalog/snippets/pre-commit/README.md sets. Of the root configs, ruff reads the first of
 RUFF_CONFIGS present, and a pyproject.toml only where it has [tool.ruff]. A config that sets
-`extend` is reported for a hand check rather than followed. platform_findings holds each Python
-directory's `[tool.mypy]` and `[tool.pyright]` to the python-codestyle rule that a tree running on
-one OS names that platform. A section is skipped where a file its checker reads first sits in the
-same directory. Whether a tree runs on one OS is not in its config. So an
-unset platform is a decision the finding hands to the reader. A driftNote records the answer for a
-tree running on several. spec/audit.py passes in its own helpers, since importing it here would be
-circular.
+`extend` is judged on its own keys rather than followed. What only the file it extends can settle
+is reported for a hand check. platform_findings holds each Python directory's `[tool.mypy]` and
+`[tool.pyright]` to the python-codestyle rule that a tree running on one OS names that platform. A
+section is skipped where a file its checker reads first sits in the same directory. Whether a tree
+runs on one OS is not in its config. So an unset platform is a decision the finding hands to the
+reader. A driftNote records the answer for a tree running on several. spec/audit.py passes in its
+own helpers, since importing it here would be circular.
 """
 
 import posixpath
@@ -69,8 +69,18 @@ def _unanchored(entry: str) -> bool:
     return entry != ANCHORED and entry.removeprefix("**/") == HELPER
 
 
+def _listed(criteria: list[str]) -> str:
+    shown = [f"that {c}" for c in criteria]
+    return " and ".join(shown) if len(shown) < 3 else f"{', '.join(shown[:-1])}, and {shown[-1]}"
+
+
 def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
+    """The config's own gaps, and where it sets `extend`, one finding naming what only its resolved settings show.
+
+    ruff adds an extending config's extend-exclude to the one it extends, and its exclude and force-exclude replace them.
+    """
     findings: list[Finding] = []
+    unsettled = [] if "extend" not in table else [f"no inherited entry names {HELPER} unanchored"]
     lists: dict[str, list[str]] = {}
     for key in ("extend-exclude", "exclude"):
         value = table.get(key, [])
@@ -94,6 +104,8 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
                     f"ruff: {where} lists {ANCHORED!r} in exclude rather than extend-exclude; move it to extend-exclude, per {SNIPPET_README}",
                 )
             )
+        elif "extend" in table:
+            unsettled.insert(0, f"the resolved extend-exclude lists {ANCHORED!r}")
         elif not unanchored:
             findings.append(
                 (
@@ -102,12 +114,21 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
                 )
             )
     force = table.get("force-exclude")
-    if force is not True:
+    if force is None and "extend" in table:
+        unsettled.append("the resolved force-exclude is true")
+    elif force is not True:
         shown = "does not set force-exclude" if force is None else f"sets force-exclude = {force!r}"
         findings.append(
             (
                 "DRIFT",
                 f"ruff: {where} {shown}, so a run naming {HELPER} explicitly, as a hook passing staged file names does, still lints it. Set force-exclude = true, per {SNIPPET_README}",
+            )
+        )
+    if unsettled:
+        findings.append(
+            (
+                "DRIFT",
+                f"ruff: {where} extends {table['extend']!r}, so the audit cannot check {_listed(unsettled)}. Check each by hand, such as with ruff check --show-settings, per {SNIPPET_README}",
             )
         )
     return findings
@@ -133,13 +154,6 @@ def ruff_findings(run: Any) -> list[Finding]:
         if table is None:
             return []
         where = name if table is doc else f"{name} [tool.ruff]"
-        if "extend" in table:
-            return [
-                (
-                    "DRIFT",
-                    f"ruff: {where} extends {table['extend']!r}, so the audit cannot judge whether the resolved config excludes {HELPER}; check it by hand, such as with ruff check --show-settings",
-                )
-            ]
         return _exclusion_findings(where, table)
     return []
 
