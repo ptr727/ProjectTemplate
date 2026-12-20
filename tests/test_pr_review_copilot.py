@@ -1060,6 +1060,31 @@ class TestNotes(unittest.TestCase):
                 if note != "odd label:":
                     self.assertTrue(all(n.startswith(listing) for n in found.notes))
 
+    def test_two_identical_unbelievable_counts_each_keep_a_note(self) -> None:
+        coverage = "Copilot reviewed 5 out of 4 changed files."
+        for shape, sections, note in (
+            (
+                "finding count in a section",
+                f"{open_section('99999 open findings')}\n\n{open_section('99999 open findings')}",
+                "a finding count this reader cannot believe",
+            ),
+            (
+                "finding count in a paragraph",
+                "**99999 open findings**\n\n**99999 open findings**",
+                "a finding count this reader cannot believe",
+            ),
+            (
+                "coverage count",
+                f"{coverage}\n\n{coverage}",
+                "a coverage count this reader cannot believe",
+            ),
+        ):
+            with self.subTest(shape=shape):
+                found = adapter.read(body(sections=sections))
+                shared = [n for n in found.notes if n.startswith(note)]
+                self.assertEqual(2, len(shared), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in shared), shared)
+
     def test_direct_notes_sharing_nothing_stay_bare(self) -> None:
         for sections, notes in (
             ("- Odd label:\n\n  - One.", ("odd label:",)),
@@ -1465,7 +1490,11 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
     def test_a_cut_list_that_adds_up_holds_only_the_merge_until_an_ack_answers_it(self) -> None:
         pr = fixtures.payload([self.round_with("\n\n_And 36 more._\n")], files=["a.py"])
         self.assertEqual(0, self.status(pr))
-        self.assertIn("shapes=NOTED ", self.out.getvalue())
+        out = self.out.getvalue()
+        self.assertIn("shapes=NOTED ", out)
+        self.assertIn(f"{answers.NOTED} (1): a skipped-files list names only some", out)
+        self.assertIn("`comment 7 --repo o/r --ack <key>=<outcome> --body <outcomes>`", out)
+        self.assertNotIn("scripts/reviewers/", out)
         (item,) = [i for i in answers.items(pr) if i.kind == answers.NOTED]
         self.assertIn("naming 20 of 56 files, the other 36 skipped", item.text)
         self.assertEqual([f"{answers.NOTED}=1"], self.owed(pr))
@@ -1473,6 +1502,14 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
             [self.round_with("\n\n_And 36 more._\n")], comments=[self.acked(item)], files=["a.py"]
         )
         self.assertEqual([], self.owed(answered))
+
+    def test_an_unplaced_note_beside_a_cut_list_keeps_its_own_guidance(self) -> None:
+        earlier = fixtures.review(oid=fixtures.OLD, body=fixtures.unplaced("Earlier."), rid="PRR_o")
+        rounds = [earlier, self.round_with("\n\n_And 36 more._\n")]
+        self.assertEqual(0, self.status(fixtures.payload(rounds, files=["a.py"])))
+        out = self.out.getvalue()
+        self.assertIn(f"{answers.NOTED} (2): the reader placed part of what the reviewer", out)
+        self.assertIn("which hosts this script. A skipped-files list names only some", out)
 
     def test_a_new_round_renews_the_note(self) -> None:
         first = self.round_with("\n\n_And 36 more._\n", oid=fixtures.OLD, rid="PRR_one")

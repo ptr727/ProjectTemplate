@@ -95,6 +95,7 @@ NOTE_WIDTH = 80
 
 PARSER = MarkdownIt("commonmark").enable("table")
 BREAK = re.compile(r"\r\n?|\n")
+CUT_SHORT = "a skipped-files list naming "
 
 
 def html_at(state: StateInline, silent: bool) -> bool:
@@ -464,9 +465,9 @@ def _read(
         noted(note, start, len(unplaced))
         unplaced.append(Unplaced(note, "\n".join(lines[start:end]).strip()))
 
-    def count_of(match: re.Match[str], name: str) -> int | None:
+    def count_of(match: re.Match[str], name: str, line: int) -> int | None:
         if (count := stated(match)) is None:
-            notes.append(f"a finding count this reader cannot believe: `{name}`")
+            noted(f"a finding count this reader cannot believe: `{name}`", line)
         return count
 
     html = [t.content for t in tokens if t.type == "html_block"] + [
@@ -531,7 +532,7 @@ def _read(
         claimed.append((head.start, head.end))
         counted.append((head.start, head.end))
         content = unquoted(lines[head.start + 1 : head.end])
-        findings = count_of(head.match, label(head.title))
+        findings = count_of(head.match, label(head.title), head.start)
         sections.append(Section(head.kind, findings, head.title, content))
     for node in found:
         end = node.end if node.end is not None else len(lines)
@@ -545,8 +546,8 @@ def _read(
             claimed.append((node.start, end + 1))
             if cut := skipped[1]:
                 noted(
-                    f"a skipped-files list naming {skipped[0]} of {skipped[0] + cut} files, the "
-                    f"other {cut} skipped for reasons this reader cannot read",
+                    f"{CUT_SHORT}{skipped[0]} of {skipped[0] + cut} files, the other {cut} "
+                    "skipped for reasons this reader cannot read",
                     node.start,
                 )
             continue
@@ -566,7 +567,7 @@ def _read(
             counted.append((node.start, end + 1))
         if kind == "vetted" or any(p.search(summary) for p in vocab["closed_badges"]):
             continue
-        count = count_of(match, name)
+        count = count_of(match, name, node.start)
         content = unquoted(lines[node.body : end])
         sections.append(Section(kind, count, " ".join(plain(summary).split()), content))
         if kind == "open":
@@ -653,7 +654,7 @@ def _read(
                 effort_source = "default" if effort_match.group("default") else "explicit"
             elif not inside(token) and (found_kind := spelled(vocab, name)):
                 if found_kind[0] == "open":
-                    opens.append(count_of(found_kind[1], name))
+                    opens.append(count_of(found_kind[1], name, (token.map or [0])[0]))
             elif (listing := matched(vocab["finding_lists"], name)) and (
                 items := items_after(tokens, i + 3, lines)
             ):
@@ -745,7 +746,7 @@ def _read(
             continue
         state = count_state(m.group("got"), m.group("of"))
         if state == "unknown":
-            notes.append(f"a coverage count this reader cannot believe: `{said}`")
+            noted(f"a coverage count this reader cannot believe: `{said}`", line)
         if coverage == "none" or rank[state] > rank[coverage]:
             coverage, coverage_line = state, said
 

@@ -255,11 +255,22 @@ def render(
         if run_log:
             lines.append(run_log)
     if notes:
-        lines.append(
-            f"  {NOTED} ({len(notes)}): the reader placed part of what the reviewer "
-            "sent nowhere, so read the body itself before closing the review loop. A spelling "
-            f"to add belongs in `scripts/reviewers/` on {hub}, which hosts this script"
+        cut = sum(n.text.split(": ", 1)[-1].startswith(adapter.CUT_SHORT) for n in notes)
+        said = (
+            "the reader placed part of what the reviewer sent nowhere, so read the body itself "
+            "before closing the review loop. A spelling to add belongs in `scripts/reviewers/` "
+            f"on {hub}, which hosts this script"
+            if cut < len(notes)
+            else ""
         )
+        if cut:
+            said += (". A" if said else "a") + (
+                " skipped-files list names only some of the files the reviewer skipped, and no "
+                "reason for the rest reaches this reader. Find them among the pull request's "
+                "changed files the list does not name, and answer each such note with "
+                f"`comment {num} --repo {owner}/{repo} --ack <key>=<outcome> --body <outcomes>`"
+            )
+        lines.append(f"  {NOTED} ({len(notes)}): {said}")
         lines += [
             f"    {note.text}" + (f" ({m.strip()})" if (m := answers.mark(note, acks)) else "")
             for note in notes
