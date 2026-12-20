@@ -1317,7 +1317,7 @@ def check_interface(path, contract, text, hub, is_hub):
     for key in off_pr:
         off_run = f"interface: {path} job '{key}' is named '{name}' on a run other than pull_request, so a run the pull request did not start can post the required check on its head (WORKFLOW.md D1.5)"
         findings.append(("DRIFT", off_run))
-    helpers = (code_view, _mapping, _plain_list)
+    helpers = (code_view, _mapping, _plain_list, job_hub_tasks)
     return findings + audit_contract.workflow_findings(path, contract, root, helpers, hub, is_hub)
 
 

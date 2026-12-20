@@ -64,11 +64,8 @@ def hub_tasks(calls: Sequence[str], hub: str, is_hub: bool) -> set[str]:
     }
 
 
-def pending_adoption(
-    contract: Mapping[str, Any], calls: Sequence[str], hub: str, is_hub: bool
-) -> dict[str, str]:
-    """Each contract job mapped to its hub task, where no `uses:` value in `calls` reaches it, per hub_tasks."""
-    called = hub_tasks(calls, hub, is_hub)
+def pending_adoption(contract: Mapping[str, Any], called: set[str]) -> dict[str, str]:
+    """Each contract job mapped to its hub task, where `called`, the hub tasks any job reaches per hub_tasks, lacks it."""
     return {
         job: tok
         for job, toks in contract.get("requireTokensInJob", {}).items()
@@ -148,26 +145,29 @@ def workflow_findings(
     path: str,
     contract: Mapping[str, Any],
     root: Any,
-    helpers: tuple[Callable[..., str], Callable[[Any], dict[str, Any]], Callable[[Any], list[Any]]],
+    helpers: tuple[
+        Callable[..., str],
+        Callable[[Any], dict[str, Any]],
+        Callable[[Any], list[Any]],
+        Callable[[Any, str, bool], set[str]],
+    ],
     hub: str,
     is_hub: bool,
 ) -> list[tuple[str, str]]:
-    """token_findings over a composed workflow, read with spec/audit.py's code_view, _mapping, and _plain_list.
+    """token_findings over a composed workflow, read with spec/audit.py's code_view, _mapping, _plain_list, and job_hub_tasks.
 
-    `hub` and `is_hub` say which calls reach a hub task, per hub_tasks.
+    `hub` and `is_hub` say which calls reach a hub task, per job_hub_tasks.
     """
-    code_view, mapping, plain_list = helpers
+    code_view, mapping, plain_list, job_hub_tasks = helpers
     jobs = mapping(mapping(root).get("jobs"))
     job_views = {job: f"  {job}:\n{code_view(node, 2)}" for job, node in jobs.items()}
-    job_calls = {job: plain_list(mapping(node).get("uses")) for job, node in jobs.items()}
-    calls = [uses for uses_list in job_calls.values() for uses in uses_list]
-    job_tasks = {job: hub_tasks(uses_list, hub, is_hub) for job, uses_list in job_calls.items()}
+    job_tasks = {job: job_hub_tasks(node, hub, is_hub) for job, node in jobs.items()}
     event_types = [
         str(t)
         for event in mapping(mapping(root).get("on")).values()
         for t in plain_list(mapping(event).get("types"))
     ]
-    pending = pending_adoption(contract, calls, hub, is_hub)
+    pending = pending_adoption(contract, set().union(*job_tasks.values()))
     return token_findings(
         path, contract, code_view(root), job_views, pending, job_tasks, event_types
     )

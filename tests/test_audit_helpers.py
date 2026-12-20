@@ -5910,6 +5910,24 @@ class WorkflowModelCallerFindingsCase(unittest.TestCase):
                 )
                 self.assertEqual(len(got), expected)
 
+    def test_the_registered_check_passes_the_run_hub(self) -> None:
+        check = audit.check_function(audit.registered_check("interface.workflow-model"))
+        local = self.caller.format("").replace("o/h/", "./")
+        other = self.caller.format("").replace("o/h/", "other/h/")
+        cases = [
+            ("the hub's copy downstream", self.caller.format(""), False, 1),
+            ("a local copy downstream", local, False, 0),
+            ("another owner's copy downstream", other, False, 0),
+            ("the hub's own local call", local, True, 1),
+        ]
+        for label, text, is_hub, expected in cases:
+            with self.subTest(label):
+                run, path = caller_run(self.path, text, {"workflowModel": "operational"}, is_hub)
+                run.slug = "o/caller"
+                run.spec = {"registry": {}}
+                with mock.patch.object(audit, "hub_repo_name", lambda: "h"):
+                    self.assertEqual(len(check(run, path)), expected)
+
     def test_the_no_build_snippet_is_an_operational_caller(self) -> None:
         snippet = audit.ROOT / "catalog" / "snippets" / "workflows" / "test-pull-request.yml"
         text = snippet.read_text(encoding="utf-8")
