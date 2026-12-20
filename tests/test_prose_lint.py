@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import locale
@@ -2890,6 +2891,122 @@ class TestCommentAddedRule(BaitCase):
                                 "read", yaml_value(text, job, "permissions", "pull-requests")
                             )
         self.assertGreaterEqual(len(callers), 5, callers)
+
+
+class TestHubIdenticalCarriedCopy(unittest.TestCase):
+    """A carried copy holding its hub canonical's bytes leaves its added comments to the hub's gate.
+
+    Each case reads the canonicals the data file names from this checkout. So a case carries the
+    comment lines the hub actually ships rather than a stand-in for them.
+    """
+
+    APPENDED = b"# A line this repository wrote.\n"
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "README.md").write_text("Base.\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.email=gate@example.invalid",
+                "-c",
+                "user.name=gate test",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    def canonicals(self) -> dict[str, bytes]:
+        """Each carried key and its canonical's bytes, read from the data file rather than the code."""
+        entries = prose_lint.BASE["hub_canonical"]
+        return {key: (REPO / e["canonical"]).read_bytes() for key, e in entries.items()}
+
+    def carry(self, key: str, data: bytes) -> None:
+        target = self.root / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        self.git("add", "--", key)
+
+    def gate(self) -> subprocess.CompletedProcess[str]:
+        """The gate as a hook runs it, the environment stand-down cleared so the rule runs."""
+        return subprocess.run(
+            [
+                sys.executable,
+                str(PROSE_LINT_SCRIPT),
+                ".",
+                "--diff",
+                "HEAD",
+                "--check",
+                "comment-added",
+            ],
+            cwd=self.root,
+            env=os.environ | {prose_lint.COMMENT_ENV_NAME: "", "PYTHONIOENCODING": "utf-8"},
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+        )
+
+    def test_an_identical_copy_passes_and_the_run_names_it(self) -> None:
+        """A re-vendor the gate once refused, each carried copy adding its canonical's comments."""
+        carried = self.canonicals()
+        self.assertGreaterEqual(len(carried), 2, carried)
+        for key, data in carried.items():
+            self.carry(key, data)
+        result = self.gate()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                self.assertIn(f"comment-added skips {key}, ", result.stderr)
+                self.assertIn(entry["canonical"], result.stderr)
+
+    def test_a_copy_that_differs_is_still_checked(self) -> None:
+        """One byte away from the canonical, the comment this repository wrote is its own."""
+        for key, data in self.canonicals().items():
+            self.carry(key, data + self.APPENDED)
+        result = self.gate()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("comment-added skips", result.stderr)
+        for key, data in self.canonicals().items():
+            with self.subTest(key=key):
+                last = data.count(b"\n") + 1
+                self.assertIn(f"{key}:{last}: comment-added", result.stdout)
+
+    def test_the_canonical_bytes_at_another_path_are_still_checked(self) -> None:
+        """The skip is keyed to the carried path, so the same bytes anywhere else are this repository's."""
+        self.carry("tools/hub_fetch_run.py", self.canonicals()["hub_fetch_run.py"])
+        result = self.gate()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("tools/hub_fetch_run.py:", result.stdout)
+        self.assertNotIn("comment-added skips", result.stderr)
+
+    def test_each_digest_is_its_canonical_as_this_checkout_holds_it(self) -> None:
+        """A hook fetches the data file and never the canonical, so a stale digest skips nothing."""
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                digest = hashlib.sha256((REPO / entry["canonical"]).read_bytes()).hexdigest()
+                self.assertEqual(
+                    digest,
+                    entry["sha256"],
+                    f"set hub_canonical[{key!r}].sha256 in prose-gate.json to {digest}",
+                )
+
+    def test_no_canonical_is_its_own_carried_path(self) -> None:
+        """Otherwise the hub's own edit of that file would match itself and skip its own comments."""
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                self.assertNotEqual(key, entry["canonical"])
 
 
 class TestSentenceSplitRule(BaitCase):
