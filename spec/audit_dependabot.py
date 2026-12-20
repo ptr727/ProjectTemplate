@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
 from typing import Any
 
+from audit_markdown import nested
+
 Finding = tuple[str, str]
 SUPPRESSION_ID = "dependabot.ecosystems"
 
@@ -58,15 +60,8 @@ def manifest_ecosystem(path: str) -> str | None:
     return "pip" if name.startswith("requirements") and name.endswith(".txt") else None
 
 
-def _table(doc: dict[str, Any], *keys: str) -> dict[str, Any]:
-    """The nested TOML table `keys` name, or {} where any level is absent."""
-    for key in keys:
-        doc = doc.get(key, {})
-    return doc
-
-
 def _declares_dependencies(doc: dict[str, Any]) -> bool:
-    project = _table(doc, "project")
+    project = nested(doc, "project")
     optional = project.get("optional-dependencies", {})
     return bool(project.get("dependencies")) or any(optional.values())
 
@@ -114,9 +109,9 @@ def python_needs(
             projects[posixpath.dirname(path) or "."] = doc
     locked = {d for d, ecos in needs if ecos == ("uv",)}
     workspaces = {
-        root: _table(doc, "tool", "uv", "workspace")
+        root: nested(doc, "tool", "uv", "workspace")
         for root, doc in projects.items()
-        if root in locked and _table(doc, "tool", "uv", "workspace")
+        if root in locked and nested(doc, "tool", "uv", "workspace")
     }
     claimed = {d for d, _ in needs}
     for directory, doc in projects.items():

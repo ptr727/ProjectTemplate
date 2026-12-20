@@ -7012,6 +7012,17 @@ class DependabotPythonCase(unittest.TestCase):
                 self.assertEqual(len(got), 1)
                 self.assertIn("pyproject.toml could not be read as TOML", got[0][1])
 
+    def test_a_toml_value_that_is_not_a_table_reads_as_absent(self) -> None:
+        for text in (
+            'project = "x"\n',
+            "tool = 1\n",
+            '[tool]\nuv = "x"\n',
+            "[tool.uv]\nworkspace = 3\n",
+        ):
+            with self.subTest(text=text):
+                files = {"pyproject.toml": text}
+                self.assertEqual([], audit_dependabot.python_findings({}, files, files.get))
+
     def test_a_finding_names_the_driftnote_that_would_accept_it(self) -> None:
         got = self.findings({}, {"tests/requirements.txt": ""})
         self.assertEqual(len(got), 1)
