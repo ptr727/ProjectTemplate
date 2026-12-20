@@ -533,6 +533,7 @@ INTERFACE_CASES = [
 # GitHub documents secrets: inherit for same-org or enterprise callers, so the fleet does not use it across repositories.
 # No job-level environment: on the caller, unsupported on a job with uses:.
 DEPLOY_STUB = (
+    "permissions: {}\n"
     "jobs:\n"
     "  assert-ref:\n    runs-on: ubuntu-latest\n    steps: []\n"
     "  validate:\n    uses: acme/hub/.github/workflows/validate-task.yml@x\n"
@@ -1037,10 +1038,9 @@ class ValidateCallerGrantCase(unittest.TestCase):
 
     def test_the_deploy_site_fixture_meets_the_carried_contract(self) -> None:
         path = ".github/workflows/deploy-site.yml"
-        self.assertEqual(
-            carried_contract(path), DEPLOY_CONTRACT | {"requireTokens": ["\npermissions: {}"]}
-        )
-        self.assertEqual(audit.check_interface(path, DEPLOY_CONTRACT, DEPLOY_STUB, *HUB), [])
+        contract = carried_contract(path)
+        self.assertEqual(contract, DEPLOY_CONTRACT | {"requireTokens": ["\npermissions: {}"]})
+        self.assertEqual(audit.check_interface(path, contract, DEPLOY_STUB, *HUB), [])
 
 
 class ForbiddenTokenCase(unittest.TestCase):
