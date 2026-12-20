@@ -510,15 +510,20 @@ jobs:
           TAG: ${{ needs.get-version.outputs.SemVer2 }}
         run: |
           set -Eeuo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          error_file=$(mktemp)
+          if gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2> "$error_file"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
               echo "Release $TAG already exists; workflow_dispatch will refresh it."
             else
               echo "Release $TAG already exists; skipping release creation (no-op republish)."
             fi
-          else
+          elif grep -q 'HTTP 404' "$error_file"; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$error_file" >&2
+            echo "::error::Could not read whether release $TAG exists, so this run cannot tell whether to create it."
+            exit 1
           fi
 
       # See WORKFLOW.md D4.7.
