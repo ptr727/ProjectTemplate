@@ -286,9 +286,9 @@ def advice(notes: list[str], hub: str, ack: str) -> str:
     """What the digest asks of its reader for `notes`, each read as `round <oid>: <note>`.
 
     A note on a cut-short skipped-files list asks for the files the list leaves out. It also asks
-    for a `declined` acknowledgment through `ack`, since no spelling places a file the body never
-    names.
-    Every other note asks for the body itself and a spelling on `hub`.
+    for an acknowledgment through `ack`, since no spelling places a file the body never names.
+    That is `declined` only where none of those files needed a change. Every other note asks for
+    the body itself and a spelling on `hub`.
     """
     cut = sum(n.split(": ", 1)[-1].startswith(CUT_SHORT) for n in notes)
     said = (
@@ -302,8 +302,10 @@ def advice(notes: list[str], hub: str, ack: str) -> str:
         said += (". A" if said else "a") + (
             " skipped-files list names only some of the files the reviewer skipped, and no "
             "reason for the rest reaches this reader. Find them among the pull request's "
-            "changed files the list does not name, and read any that needed review. Then answer "
-            f"each such note's key as `declined`, naming those files, with {ack}"
+            "changed files the list does not name, and read any that needed review. Give "
+            "anything the read finds its outcome under `pr-review-conduct`, and answer the "
+            "note's key with that outcome. Answer it as `declined`, naming the files read, only "
+            f"where none needed a change. Post each answer with {ack}"
         )
     return said
 
