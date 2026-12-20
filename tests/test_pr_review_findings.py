@@ -23,6 +23,10 @@ import test_pr_review as fixtures
 
 LINKED = "- [ ] `a.py`: wording. Reads ambiguously. Recorded on #4486."
 UNLINKED = "- [ ] `b.py`: wrong output. Returns the head for the base."
+OPENING = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->"
+CLOSING = "<!-- end of auto-generated comment: release notes by coderabbit.ai -->"
+NOTES = [OPENING, "", "<!-- coderabbit-ai-generated:v1 -->", "", "## Summary by CodeRabbit", ""]
+NOTES += ["* **Tests**", "  * Added coverage.", "", CLOSING]
 
 
 def section(heading: str, *lines: str) -> str:
@@ -242,6 +246,20 @@ class TestUnrecorded(unittest.TestCase):
         self.assertEqual([], findings.unrecorded(body))
         crlf = section("Recorded findings", "None", "", findings.ATTRIBUTION).replace("\n", "\r\n")
         self.assertEqual([], findings.unrecorded(crlf))
+
+    def test_a_trailing_release_notes_block_is_not_counted_past_the_attribution_line(self) -> None:
+        """A reviewer appends its release notes after the line, as on a live body."""
+        body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", "", *NOTES)
+        self.assertEqual([], findings.unrecorded(body))
+        body = section("Recorded findings", UNLINKED, "", findings.ATTRIBUTION, "", *NOTES)
+        self.assertEqual([UNLINKED], findings.unrecorded(body))
+        excerpt = findings.ATTRIBUTION[: findings.EXCERPT]
+        for notes in (NOTES[:-1], [*NOTES, "", "Trailing prose."], [*NOTES[:-1], CLOSING + " "]):
+            with self.subTest(notes=notes[-1]):
+                body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", *notes)
+                self.assertEqual([excerpt], findings.unrecorded(body))
+        body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", *NOTES[1:])
+        self.assertEqual([excerpt], findings.unrecorded(body))
 
     def test_an_attribution_line_not_last_or_not_exact_is_still_an_entry(self) -> None:
         """Only the exact line, alone and last, is passed over, so the hold stays closed."""
