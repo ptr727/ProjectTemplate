@@ -2855,6 +2855,26 @@ def stand_downs(rules: set[str], a: argparse.Namespace, scan_root: Path, in_git:
         note("note-shallow")
 
 
+HUB_CANONICAL: dict[str, dict[str, str]] = BASE["hub_canonical"]
+
+
+def hub_identical(key: str, path: Path) -> str | None:
+    """The hub canonical that `path`, at repository key `key`, holds byte for byte, else None.
+
+    A carried copy of hub text adds whatever comments the hub added, and the hub's own gate reads
+    those at the canonical's path. The data file pins each canonical by digest rather than by path.
+    That is because a hook fetches the data file beside the gate and never the canonical.
+    """
+    entry = HUB_CANONICAL.get(key)
+    if entry is None:
+        return None
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return entry["canonical"] if digest == entry["sha256"] else None
+
+
 EXCLUDES_FILE = ".github/prose-gate-excludes"
 
 
@@ -2979,12 +2999,16 @@ def main(argv: list[str] | None = None) -> int:
     undecoded: list[Path] = []
     for f in files:
         allowed = scope.get(keys[f]) if scope is not None else None
-        findings = check_file(f, rules, scan_root, allowed, plain, undecoded)
+        checked = rules
+        if "comment-added" in rules and (canonical := hub_identical(keys[f], f)):
+            checked = rules - {"comment-added"}
+            note("note-hub-identical", path=keys[f], canonical=canonical)
+        findings = check_file(f, checked, scan_root, allowed, plain, undecoded)
         # A moved file reports what its new path finds beyond what each old one did, not the backlog.
         added = Counter(findings) if keys[f] in sources else Counter()
         for source, opener in sources.get(keys[f], []):
             added -= Counter(
-                check_file(f, rules, scan_root, allowed, at=(scan_root / source, opener))
+                check_file(f, checked, scan_root, allowed, at=(scan_root / source, opener))
             )
         for found in findings:
             ln, kind, msg = found

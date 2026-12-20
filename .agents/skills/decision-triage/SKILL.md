@@ -28,7 +28,7 @@ maintainer is present. The run that follows then has the answers and meets fewer
 
 - **The triage seat** is the session this skill runs in. It reads the issue list, dispatches the
   classifiers and researchers, writes the `decision` issues, and asks the maintainer. It reads no
-  issue body itself beyond what a subagent returns, save a maintainer's owed-action issue in step 8.
+  issue body itself beyond what a subagent returns, save a `HELD` owed-action issue in step 8.
 - **A classifier** is a subagent given a batch of issue numbers. It returns one line per issue.
 - **A researcher** is a subagent given a cluster of questions that share a topic, five or six by
   default. It returns each question with its options and its evidence.
@@ -174,7 +174,11 @@ of its own.
    questions still open, overtaken issues closed, and splits filed. Give the count of open
    `deferred` issues as well, after step 2's lifts, and how many it lifted. Also name each issue held back for any other reason "Needs the
    Maintainer" does not count, under that reason. List each `HELD` owed action that is the
-   maintainer's as a step to take. Read its issue body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
+   maintainer's as a step to take. Beside them, list each one whose step is an agent's as a
+   session to start. Name the skill or seat that takes it, such as a `resync-a-repo` session.
+   The maintainer dispatches that session once any promotion or release the step waits on has
+   landed. It takes the step unless it finds it already done, comments on the issue what it did or
+   found, and closes the issue. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
    can now work the rest.
 
 ## Return Lines
