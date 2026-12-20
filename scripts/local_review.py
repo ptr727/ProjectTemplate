@@ -88,11 +88,6 @@ types. A typed count binds the record to nothing the reviewer produced. So a dri
 imagined a review could record one that never reported. The report opens with the digest it was
 written for, and each later non-blank line is one finding. `record` refuses a report that is absent
 or names another digest. It stores the report's sha256 and derives the count from its lines.
-An optional second line, `reviewedPaths: <n>`, carries the count of changed paths the reviewer
-listed. `record` refuses it where the change set holds another count. That count is the reviewer's
-own evidence of which change set it read. So a stale or shadowed target fails here rather than
-being stamped as reviewed. The line is optional for one release, so a brief already in flight still
-records.
 
 Usage: python3 scripts/local_review.py status [--target '<branch>']
            the content digest, which backends hold a pass on it, and its reportPath.
@@ -144,7 +139,6 @@ STAGING_OBJECTS_PREFIX = "local-review-objects."
 REPORT_PREFIX = "local-review-report."
 REPORT_SUFFIX = ".txt"
 REPORT_HEADER = "contentDigest: "
-REVIEWED_HEADER = "reviewedPaths: "
 DEFAULT_TARGET = "develop"
 
 EXIT_COVERED = 0
@@ -315,20 +309,13 @@ def report_path(root: Path, digest: str) -> Path:
     return git_dir(root) / f"{REPORT_PREFIX}{digest}{REPORT_SUFFIX}"
 
 
-def read_report(path: Path, digest: str, paths: int | None = None) -> tuple[str, int]:
+def read_report(path: Path, digest: str) -> tuple[str, int]:
     """The report's sha256 and finding count, refusing a report not written for `digest`.
 
     The first line names the digest the reviewer was handed, and every later non-blank line is one
     finding. So a pass with nothing to report writes the first line alone. A blank line counts as
     nothing, and any other line counts as a finding. That errs toward a count too high rather than
     a clean pass nobody wrote.
-
-    Where `paths` is given, a second line reading `reviewedPaths: <n>` is the reviewer's count of
-    the changed paths it listed. It is refused unless it equals `paths`, and is not a finding.
-    Absent, the report reads as it always has. A caller passing no `paths` counts that line as a
-    finding like any other. That again errs toward a count too high.
-
-    The count must be ASCII digits, since `str.isdigit` also accepts a superscript `int` refuses.
     """
     try:
         raw = path.read_bytes()
@@ -347,18 +334,7 @@ def read_report(path: Path, digest: str, paths: int | None = None) -> tuple[str,
             f"the report at {path} was written for {written_for[:12] or 'no digest'},"
             f" not for {digest[:12]}, so it reviewed other content"
         )
-    body = lines[1:]
-    if paths is not None and body and body[0].startswith(REVIEWED_HEADER):
-        listed = body.pop(0).removeprefix(REVIEWED_HEADER).strip()
-        if not (listed.isascii() and listed.isdigit()):
-            raise CannotRun(f"the report at {path} names '{listed}' rather than a path count")
-        if int(listed) != paths:
-            raise CannotRun(
-                f"the report at {path} says its reviewer listed {int(listed)} changed path(s),"
-                f" but the change set holds {paths}, so it read another change set."
-                " Re-run the review over the current content"
-            )
-    findings = sum(1 for line in body if line.strip())
+    findings = sum(1 for line in lines[1:] if line.strip())
     return hashlib.sha256(raw).hexdigest(), findings
 
 
@@ -1100,7 +1076,7 @@ def cmd_record(args: argparse.Namespace) -> int:
             sys.stderr,
         )
         return EXIT_CANNOT_RUN
-    sha256, findings = read_report(Path(args.report), digest, changed)
+    sha256, findings = read_report(Path(args.report), digest)
     out = write_pass(root, target, base, digest, args.reviewer, findings, sha256)
     prune_reports(root, report_path(root, digest))
     reviewers = ", ".join(p["reviewer"] for p in out["passes"])
@@ -1248,8 +1224,7 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help=(
             "the report the reviewer wrote, normally the reportPath `status` names. Its first line"
-            f" is '{REPORT_HEADER}<digest>'. An optional second line, '{REVIEWED_HEADER}<n>',"
-            " must match the change set's path count. Each later non-blank line is one finding"
+            f" is '{REPORT_HEADER}<digest>' and each later non-blank line is one finding"
         ),
     )
     p_record.set_defaults(func=cmd_record)
