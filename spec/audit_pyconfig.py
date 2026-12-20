@@ -79,11 +79,12 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
 
     ruff adds an extending config's extend-exclude to the one it extends, and its exclude and force-exclude replace them.
     ruff anchors an entry to the directory of the file holding it, so an anchored entry counts only in a root config.
-    --show-settings prints each entry as written, so it shows an unanchored entry but not where an anchored one points.
-    That is settled by its effect, ruff check run on the root helper from the root.
+    --show-settings prints each entry as written under the key holding it, so it shows an unanchored entry and the key.
+    It does not show where an anchored entry points, so ruff check run on the root helper settles whether it is excluded.
     """
     findings: list[Finding] = []
     inherited = f"no inherited entry names {HELPER} unanchored"
+    rooted = f"a config in the repository root lists {ANCHORED!r} in extend-exclude"
     unsettled = [] if "extend" not in table else [inherited]
     lists: dict[str, list[str]] = {}
     for key in ("extend-exclude", "exclude"):
@@ -109,9 +110,7 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
                 )
             )
         elif "extend" in table:
-            unsettled.insert(
-                0, f"a config in the repository root lists {ANCHORED!r} in extend-exclude"
-            )
+            unsettled.insert(0, rooted)
         elif not unanchored:
             findings.append(
                 (
@@ -131,12 +130,13 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
             )
         )
     if unsettled:
+        placed = f"{ANCHORED!r} must sit under file_resolver.extend_exclude, not file_resolver.exclude, and "
         hows = [
-            f"ruff check --show-settings prints each entry as written, so read it for an unanchored {HELPER} entry"
+            f"ruff check --show-settings, run from the repository root with no path, prints each entry as written. There {placed if rooted in unsettled else ''}no {HELPER} entry may be unanchored"
         ]
         if unsettled != [inherited]:
             hows.append(
-                f"ruff check {HELPER} run from the repository root reports no Python files found only where the exclusion and force-exclude both take effect, since ruff anchors an entry to its own file's directory"
+                f"ruff check {HELPER}, run from the repository root, reports no Python files found only where the root helper is excluded and force-exclude takes effect"
             )
         findings.append(
             (
