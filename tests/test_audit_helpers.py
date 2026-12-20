@@ -533,9 +533,11 @@ INTERFACE_CASES = [
 # GitHub documents secrets: inherit for same-org or enterprise callers, so the fleet does not use it across repositories.
 # No job-level environment: on the caller, unsupported on a job with uses:.
 DEPLOY_STUB = (
+    "permissions: {}\n"
     "jobs:\n"
     "  assert-ref:\n    runs-on: ubuntu-latest\n    steps: []\n"
     "  validate:\n    uses: acme/hub/.github/workflows/validate-task.yml@x\n"
+    "    permissions:\n      contents: read\n      pull-requests: read\n"
     "  deploy:\n"
     "    name: Deploy job\n"
     "    permissions:\n      contents: read\n"
@@ -546,6 +548,7 @@ DEPLOY_STUB = (
 DEPLOY_CONTRACT = {
     "requiredJobKeys": ["assert-ref", "validate", "deploy"],
     "requireTokensInJob": {
+        "validate": ["validate-task.yml", "pull-requests: read"],
         "deploy": [
             "deploy-site-task.yml",
             # Anchored to the with: block specifically, not just 6-space indent.
@@ -554,7 +557,7 @@ DEPLOY_CONTRACT = {
             "with:\n      environment:",
             "contents: read",
             "DEPLOY_SSH_PRIVATE_KEY",
-        ]
+        ],
     },
     "forbidTokensInJob": {
         # Indent-anchored to the job's own top level, the shape GitHub rejects on a job with uses:.
@@ -605,9 +608,23 @@ INTERFACE_CASES += [
     ),
     (
         "deploy-site.yml caller stub missing the contents: read grant the task's jobs declare",
-        DEPLOY_STUB.replace("    permissions:\n      contents: read\n", ""),
+        DEPLOY_STUB.replace("    permissions:\n      contents: read\n    uses:", "    uses:"),
         DEPLOY_CONTRACT,
         1,
+    ),
+    (
+        "deploy-site.yml caller stub whose validate job lacks the pull-requests: read grant",
+        DEPLOY_STUB.replace("      pull-requests: read\n", ""),
+        DEPLOY_CONTRACT,
+        1,
+    ),
+    (
+        "deploy-site.yml caller stub whose validate job calls a local validator is pending",
+        DEPLOY_STUB.replace(
+            "acme/hub/.github/workflows/validate-task.yml@x", "./.github/workflows/validate.yml"
+        ),
+        DEPLOY_CONTRACT,
+        ["PENDING"],
     ),
     (
         # A block scalar crafted to contain the required token as string content must still report it missing.
@@ -897,6 +914,29 @@ class PendingAdoptionCase(unittest.TestCase):
                 got = audit.check_interface("wf", PUBLISH_CONTRACT, text, "acme/hub", is_hub)
                 self.assertEqual(got, [pending("publish", "build-release-task.yml")] * want)
 
+    def test_a_copy_in_the_job_beside_a_hub_call_elsewhere_is_drift(self) -> None:
+        """The job's own call must reach the hub's copy, so the task's name in its text does not."""
+        hub_call = "acme/hub/.github/workflows/validate-task.yml@x"
+        lint = "  lint:\n    uses: " + hub_call + "\n"
+        drift = (
+            "DRIFT",
+            "interface: wf job 'validate' does not call the hub's copy of 'validate-task.yml'",
+        )
+        for label, call, is_hub, want in (
+            ("a local copy downstream", "./.github/workflows/validate-task.yml", False, [drift]),
+            (
+                "another owner's copy",
+                "other/hub/.github/workflows/validate-task.yml@x",
+                False,
+                [drift],
+            ),
+            ("the hub's own local call", "./.github/workflows/validate-task.yml", True, []),
+        ):
+            with self.subTest(label):
+                text = PUBLISH_STUB.replace(hub_call, call) + lint
+                got = audit.check_interface("wf", PUBLISH_CONTRACT, text, "acme/hub", is_hub)
+                self.assertEqual(got, want)
+
     def test_the_contract_check_reads_the_hub_from_the_run(self) -> None:
         """check_interface_contract passes the hub under the audited repo's owner, and whether the repo is the hub."""
         path = ".github/workflows/publish-release.yml"
@@ -969,6 +1009,38 @@ class ShippedPullRequestStubCase(unittest.TestCase):
                 shipped = (SHIPPED_HUB, not stub.startswith("catalog/"))
                 self.assertEqual(audit.check_interface(stub, contract, text, *shipped), [])
                 self.assertIn(PR_ONLY_EXPRESSION, text)
+
+
+class ValidateCallerGrantCase(unittest.TestCase):
+    """A carried caller's validate job grants the `pull-requests: read` the task's lint job declares."""
+
+    def test_a_validate_job_without_the_grant_is_drift(self) -> None:
+        for path in (
+            ".github/workflows/test-pull-request.yml",
+            ".github/workflows/publish-release.yml",
+        ):
+            with self.subTest(path):
+                text = (REPO_ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(text.count("      pull-requests: read\n"), 1)
+                ungranted = text.replace("      pull-requests: read\n", "")
+                got = audit.check_interface(
+                    path, carried_contract(path), ungranted, SHIPPED_HUB, True
+                )
+                self.assertEqual(
+                    got,
+                    [
+                        (
+                            "DRIFT",
+                            f"interface: {path} job 'validate' missing required 'pull-requests: read'",
+                        )
+                    ],
+                )
+
+    def test_the_deploy_site_fixture_meets_the_carried_contract(self) -> None:
+        path = ".github/workflows/deploy-site.yml"
+        contract = carried_contract(path)
+        self.assertEqual(contract, DEPLOY_CONTRACT | {"requireTokens": ["\npermissions: {}"]})
+        self.assertEqual(audit.check_interface(path, contract, DEPLOY_STUB, *HUB), [])
 
 
 class ForbiddenTokenCase(unittest.TestCase):
