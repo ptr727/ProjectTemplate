@@ -11,6 +11,7 @@ CEILINGS = {
     "audit.py": 3000,
     "audit_markdown.py": 1000,
     "audit_pins.py": 500,
+    "audit_pyconfig.py": 500,
     "audit_contract.py": 200,
     "audit_dependabot.py": 200,
     "audit_environments.py": 200,
