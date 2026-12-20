@@ -106,8 +106,6 @@ fi
 py_name="${py[*]}"
 run_py() { "${py[@]}" "$@"; }
 
-# The engine imports datetime.UTC at module level.
-# So an interpreter below the floor fails at import and exits 1, which reads as a refusal rather than as the gate never running.
 # The interpreter answers about its own version, which needs no text comparison and so no sort -V.
 # That is a GNU spelling this repository uses only in Linux-only scripts.
 # The floor is read out of the spec rather than repeated here, since a copy drifts the way the probe order above already did.

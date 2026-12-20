@@ -9,6 +9,7 @@ neither was visible from reading the code.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -16,7 +17,9 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -1370,7 +1373,7 @@ class TestShippedDeclaration(unittest.TestCase):
         """A floor is justified or it is not there, so this asserts the set rather than a count.
 
         Two kinds qualify. A measured floor sits above a version known to break a documented
-        procedure. A target floor names the version the repo's toolchain is configured for.
+        procedure. A target floor names a version chosen rather than measured.
         The set is asserted so that adding a floor is a deliberate edit here rather than a silent
         one in the data.
         Asserting the set is what caught the python3 floor being added without this line.
@@ -1443,22 +1446,25 @@ class TestShippedDeclaration(unittest.TestCase):
 
         A reader who takes a target floor for a measured one goes looking for a defect report that
         does not exist. That is the failure the two-kinds wording was written to prevent.
-        The set is asserted rather than one entry, so a target floor added without the wording
-        fails here instead of reading as measured. Each one is named individually, since a check
-        that only counted them would pass on a wrong substitution.
+        The spec carries no field naming a floor's kind, so the set of target floors is listed here
+        by hand. Each one is named individually, since a check that only counted them would pass on
+        a wrong substitution. python3 alone does not call a run below its floor unverified, since
+        code using its named features is known to fail there.
         """
         targets = {
             "docker": "29.6.2",
             "jq": "1.7",
             "python3": "3.13",
             "ripgrep": "13.0.0",
+            "uv": "0.12.2",
         }
         by_name = {t["name"]: t for t in self.data["tools"]}
         for name, floor in targets.items():
             entry = by_name[name]
             self.assertEqual(entry["minimum"], floor)
-            self.assertIn("target", entry["why"])
-            self.assertIn("unverified rather than known broken", entry["why"])
+            self.assertIn("target rather than a measured breakage", entry["why"])
+            if name != "python3":
+                self.assertIn("unverified rather than known broken", entry["why"])
 
     def test_the_docker_floor_is_read_from_the_engine_before_the_client_banner(self):
         """The docker floor is an engine number, so the engine is what has to be asked for it.
@@ -1544,6 +1550,98 @@ class TestShippedDeclaration(unittest.TestCase):
         self.assertEqual(
             read("GNU bash, version 5.2.37(1)-release (aarch64-apple-darwin24.0.0)\n"), "5.2.37"
         )
+
+
+def uses_full_match(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "full_match"
+
+
+def passes_read_text_newline(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "read_text"
+        and any(k.arg == "newline" for k in node.keywords)
+    )
+
+
+def declares_type_parameters(node: ast.AST) -> bool:
+    if isinstance(node, ast.TypeAlias):
+        return True
+    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and bool(
+        node.type_params
+    )
+
+
+def imports_tomllib(node: ast.AST) -> bool:
+    if isinstance(node, ast.Import):
+        return any(a.name == "tomllib" for a in node.names)
+    return isinstance(node, ast.ImportFrom) and node.module == "tomllib"
+
+
+PYTHON_FLOOR_REQUIREMENTS: tuple[
+    tuple[tuple[int, int], str, str, Callable[[ast.AST], bool]], ...
+] = (
+    ((3, 13), "PurePath.full_match", "spec/audit_dependabot.py", uses_full_match),
+    (
+        (3, 13),
+        "newline argument of Path.read_text",
+        "scripts/agent_policy.py",
+        passes_read_text_newline,
+    ),
+    ((3, 12), "PEP 695 type parameter syntax", "scripts/pr_review.py", declares_type_parameters),
+    ((3, 11), "tomllib", "scripts/central_config.py", imports_tomllib),
+)
+
+
+class TestPythonFloor(unittest.TestCase):
+    """The python3 floor sits at the highest standard-library requirement its why names.
+
+    Those requirements were measured by compiling the tree on each older interpreter and by running
+    mypy at each older version. Nothing here repeats that measurement, which needs the older
+    interpreters. These tests hold the record of it to the tree instead. A named requirement the
+    tree drops fails here, so the why cannot keep a reason the code no longer has. A floor moved
+    off the highest named requirement fails here too. A standard-library API newer than the floor
+    is caught by the type check CI runs, which the last test holds to the floor.
+    """
+
+    def setUp(self):
+        self.root = host_gate.SPEC.parent.parent
+        self.entry = next(
+            t
+            for t in json.loads(host_gate.SPEC.read_text(encoding="utf-8"))["tools"]
+            if t["name"] == "python3"
+        )
+
+    def test_the_floor_is_the_highest_requirement_its_why_names(self):
+        highest = max(version for version, _, _, _ in PYTHON_FLOOR_REQUIREMENTS)
+        self.assertEqual(self.entry["minimum"], ".".join(str(n) for n in highest))
+        for _, name, path, _ in PYTHON_FLOOR_REQUIREMENTS:
+            self.assertIn(name, self.entry["why"])
+            self.assertIn(path, self.entry["why"])
+
+    def test_each_named_requirement_is_still_used_where_the_why_says(self):
+        for version, name, path, uses in PYTHON_FLOOR_REQUIREMENTS:
+            with self.subTest(requirement=name):
+                tree = ast.parse((self.root / path).read_text(encoding="utf-8"), path)
+                self.assertTrue(
+                    any(uses(node) for node in ast.walk(tree)),
+                    f"{path} no longer uses {name}, so the python3 floor's why names a "
+                    f"{version[0]}.{version[1]} requirement the tree no longer has",
+                )
+
+    def test_the_type_checkers_target_the_floor(self):
+        """ruff, mypy and pyright each judge the code against the floor's own interpreter.
+
+        mypy reads a standard-library API newer than its python_version as absent. Holding that
+        setting to the floor therefore makes CI's type check fail on a newer API the why does not
+        name, rather than pass it.
+        """
+        config = tomllib.loads((self.root / "pyproject.toml").read_text(encoding="utf-8"))
+        floor = self.entry["minimum"]
+        self.assertEqual(config["tool"]["ruff"]["target-version"], "py" + floor.replace(".", ""))
+        self.assertEqual(config["tool"]["mypy"]["python_version"], floor)
+        self.assertEqual(config["tool"]["pyright"]["pythonVersion"], floor)
 
 
 if __name__ == "__main__":
