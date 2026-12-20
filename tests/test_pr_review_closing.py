@@ -22,12 +22,13 @@ import test_pr_review as fixtures
 HEAD = fixtures.HEAD
 
 
-def merged(oid: str, number: int, body: str, base: str = "develop") -> dict:
-    """One commit in the range, landed by pull request `number` whose body is `body`."""
+def merged(oid: str, number: int, body: str, base: str = "develop", *parents: str) -> dict:
+    """One commit in the range, child of `parents`, landed by pull request `number` with `body`."""
     return {
         "commit": {
             "oid": oid,
             "message": "Squashed subject\n\nCloses on promotion: #999",
+            "parents": {"nodes": [{"oid": p} for p in parents]},
             "associatedPullRequests": {
                 "nodes": [
                     {
@@ -42,9 +43,11 @@ def merged(oid: str, number: int, body: str, base: str = "develop") -> dict:
     }
 
 
-def pushed(oid: str, message: str) -> dict:
-    """One commit in the range that no pull request landed, a direct push."""
-    return {"commit": {"oid": oid, "message": message, "associatedPullRequests": {"nodes": []}}}
+def pushed(oid: str, message: str, *parents: str) -> dict:
+    """One commit in the range that no pull request landed, a direct push, child of `parents`."""
+    nodes = [{"oid": p} for p in parents]
+    commit = {"oid": oid, "message": message, "parents": {"nodes": nodes}}
+    return {"commit": {**commit, "associatedPullRequests": {"nodes": []}}}
 
 
 def refs(*numbers: int, where: str = "o/r", total: int | None = None) -> dict:
@@ -206,7 +209,7 @@ class TestRead(unittest.TestCase):
         got = self.read(
             page(
                 merged("1" * 40, 45, "Closes on promotion: #25"),
-                merged("2" * 40, 46, "Closes on promotion: #19"),
+                merged("2" * 40, 46, "Closes on promotion: #19", "develop", "1" * 40),
                 closes=refs(34),
             )
         )
@@ -230,17 +233,47 @@ class TestRead(unittest.TestCase):
 
     def test_a_range_paged_over_two_reads_is_read_whole(self) -> None:
         first = page(merged("1" * 40, 45, "Closes on promotion: #25"), total=2)
-        second = page(merged("2" * 40, 46, "Closes on promotion: #26"), total=2)
+        second = page(
+            merged("2" * 40, 46, "Closes on promotion: #26", "develop", "1" * 40), total=2
+        )
         self.assertEqual(((25, "#45"), (26, "#46")), self.read(first, second).missing)
+
+    def test_a_range_out_of_history_order_is_read_in_it(self) -> None:
+        """A later close listed before an earlier reopen would otherwise owe nothing."""
+        reopen = merged("1" * 40, 45, "Reopens on promotion: #9")
+        close = merged("2" * 40, 46, "Closes on promotion: #9", "develop", "1" * 40)
+        for pages in ((page(close, reopen),), (page(close, total=2), page(reopen, total=2))):
+            with self.subTest(pages=len(pages)):
+                self.assertEqual(closing.Closing(((9, "#46"),)), self.read(*pages))
+
+    def test_a_cut_listed_by_date_reads_whole(self) -> None:
+        """GitHub lists such a cut by date, so a commit can follow a merge it is no child of."""
+        first = merged("1" * 40, 45, "Closes on promotion: #25")
+        merge = pushed("2" * 40, "Merge develop into the cut", "a" * 40, "1" * 40)
+        second = merged("3" * 40, 46, "Closes on promotion: #26", "develop", "1" * 40)
+        again = pushed("4" * 40, "Merge develop into the cut", "2" * 40, "3" * 40)
+        got = self.read(page(first, merge, second, again))
+        self.assertEqual(closing.Closing(((25, "#45"), (26, "#46"))), got)
+
+    def test_a_merge_listed_before_its_second_parent_reads_after_it(self) -> None:
+        """The merge's reopen is the newer line, so a walk by first parents alone would owe #9."""
+        close = merged("1" * 40, 45, "Closes on promotion: #9")
+        merge = pushed("2" * 40, "Merge develop\n\nReopens on promotion: #9", "a" * 40, "1" * 40)
+        self.assertEqual(closing.Closing(), self.read(page(merge, close)))
 
     def test_each_partial_read_is_unread_rather_than_clear(self) -> None:
         line = merged("1" * 40, 45, "Closes on promotion: #25")
+        octopus = pushed("2" * 40, "Merge three", "a" * 40, "b" * 40)
+        octopus["commit"]["parents"]["totalCount"] = 3
         for pages, why in (
             ((page(line, head="f" * 40),), "the head moved"),
             ((page(line, total=251),), "cut short at 1 of 251"),
             ((page(line, closes=refs(25, total=101)),), "run past one page"),
             ((), "no page of its commits carried"),
             (({**page(line), "closingIssuesReferences": None},), "no page of its commits carried"),
+            ((page({"commit": {"oid": "2" * 40}}),), "no whole parent list"),
+            ((page(octopus),), "no whole parent list"),
+            ((page(merged("1" * 40, 45, "", "develop", "1" * 40)),), "admit no order"),
         ):
             with self.subTest(why=why):
                 got = self.read(*pages)
@@ -365,6 +398,14 @@ class TestGate(fixtures.GqlCase):
         self.assertEqual(40, code, out)
         self.assertIn("status=CHECKS_BEFORE_REVIEW ", out)
         self.assertIn(f"status={closing.MISSING} ", out)
+
+    def test_a_close_listed_before_an_older_reopen_still_holds(self) -> None:
+        reopen = merged("1" * 40, 45, "Reopens on promotion: #9")
+        close = merged("2" * 40, 46, "Closes on promotion: #9", "develop", "1" * 40)
+        code, out = self.run_main(promotion(), page(close, reopen))
+        self.assertEqual(50, code)
+        self.assertIn(f"status={closing.MISSING} ", out)
+        self.assertIn("#9 (from #46)", out)
 
     def test_a_feature_pull_request_is_never_read(self) -> None:
         code, out = self.run_main(fixtures.payload([fixtures.review()]))

@@ -7,6 +7,7 @@ Merge Gate item 2 to the maintainer. So each case pins one decision of the Depen
 
 from __future__ import annotations
 
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -62,15 +63,23 @@ def landed(
     }
 
 
-def page(*nodes: dict, head: str = HEAD, total: int | None = None) -> dict:
-    """One page of the promotion's commits, which both walks read, its body closing nothing."""
+def chain(*nodes: dict, parent: str = "") -> list[dict]:
+    """`nodes` oldest first, the first a child of `parent` and each other of the one before it."""
+    for before, node in itertools.pairwise([{"commit": {"oid": parent}}, *nodes]):
+        oid = before["commit"]["oid"]
+        node["commit"]["parents"] = {"nodes": [{"oid": oid}] if oid else []}
+    return list(nodes)
+
+
+def page(*nodes: dict, head: str = HEAD, total: int | None = None, parent: str = "") -> dict:
+    """One page of the promotion's commits, chained oldest first, its body closing nothing."""
     return {
         "headRefOid": head,
         "closingIssuesReferences": {"totalCount": 0, "nodes": []},
         "commits": {
             "totalCount": len(nodes) if total is None else total,
             "pageInfo": {"hasNextPage": False},
-            "nodes": list(nodes),
+            "nodes": chain(*nodes, parent=parent),
         },
     }
 
@@ -160,10 +169,19 @@ class TestReadBumps(unittest.TestCase):
 
     def test_a_file_list_past_its_page_withdraws_the_reading(self) -> None:
         got = promotion.read_bumps(
-            [landed(BUMP, ["uv.lock"]), landed(FEATURE, ["a.py"], more=True, login="m", number=12)]
+            [
+                landed(BUMP, ["uv.lock"]),
+                landed(FEATURE, ["a.py"], more=True, login="m", number=12),
+            ]
         )
         self.assertEqual(frozenset(), got.paths)
         self.assertIn("#12's file list runs past a page", got.why)
+
+    def test_the_newest_commit_to_change_a_path_is_its_last_changer(self) -> None:
+        got = promotion.read_bumps(
+            [landed(BUMP, ["a.py", "b.py"], login="m"), landed(FEATURE, ["b.py"], number=12)]
+        )
+        self.assertEqual({"a.py": 11, "b.py": 12}, dict(got.last))
 
 
 def pager(*pages: dict) -> mock.MagicMock:
@@ -256,6 +274,13 @@ class TestAttach(unittest.TestCase):
         bumps = pr[promotion.BUMPS_KEY]
         self.assertEqual(frozenset(), bumps.paths)
         self.assertIn("its commits could not be read", bumps.why)
+
+    def test_commits_paged_out_of_history_order_are_read_in_it(self) -> None:
+        pr = promotion_pr(["uv.lock"])
+        newer = page(landed(FEATURE, ["uv.lock"], number=12), total=2, parent=BUMP)
+        older = page(landed(BUMP, ["uv.lock"]), total=2)
+        promotion.attach(pr, "o", "r", 7, self.follow(newer, older))
+        self.assertEqual((("uv.lock", 12),), pr[promotion.BUMPS_KEY].last)
 
     def test_a_commit_list_github_cut_short_counts_nothing(self) -> None:
         pr = promotion_pr(["uv.lock"])
@@ -491,6 +516,18 @@ class TestOmittedReads(fixtures.GqlCase):
         out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
         self.assertIn("coverage=none ", out)
         self.assertIn("#12, which last changed b.py", out)
+
+    def test_commits_listed_out_of_history_order_are_read_in_it(self) -> None:
+        commits = page(
+            landed(FEATURE, ["a.py", "b.py"], login="m"),
+            landed(OTHER, ["b.py"], login="m", number=12),
+        )
+        commits["commits"]["nodes"].reverse()
+        pulls: dict[int, dict | BaseException] = {11: develop(comments=(attesting(),))}
+        pulls[12] = develop()
+        out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#12, which last changed b.py, shows no read of it", out)
 
     def test_a_failed_read_reads_none_and_does_not_end_the_run(self) -> None:
         pr, follow = self.two({12: SystemExit("GraphQL request failed")})
