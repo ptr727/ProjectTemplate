@@ -7,14 +7,16 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import audit_python_lines
 
 PUBLISHER = ".github/workflows/publish-release.yml"
-HUB = "o/h/.github/workflows"
-HELPERS = (audit.job_nodes, audit.code_view, audit._mapping, audit._plain, audit._scalar_text)
+HUB_SLUG = "o/h"
+HUB = f"{HUB_SLUG}/.github/workflows"
+HELPERS = (audit.job_nodes, audit.job_hub_tasks, audit._mapping, audit._plain, audit._scalar_text)
 
 
 def stub(
@@ -35,8 +37,8 @@ def stub(
     )
 
 
-def drift(text: str, root: str | None = "3.13") -> list:
-    return audit_python_lines.findings(PUBLISHER, text, root, HELPERS)
+def drift(text: str, root: str | None = "3.13", is_hub: bool = False) -> list:
+    return audit_python_lines.findings(PUBLISHER, text, root, HELPERS, HUB_SLUG, is_hub)
 
 
 class FindingsCase(unittest.TestCase):
@@ -88,7 +90,10 @@ class FindingsCase(unittest.TestCase):
     def test_other_paths_and_unparsed_text_report_nothing(self) -> None:
         text = stub('["3.13", "3.14"]', None)
         self.assertEqual(
-            audit_python_lines.findings(".github/workflows/x.yml", text, "3.13", HELPERS), []
+            audit_python_lines.findings(
+                ".github/workflows/x.yml", text, "3.13", HELPERS, HUB_SLUG, False
+            ),
+            [],
         )
         self.assertEqual(drift("jobs: [unclosed\n"), [])
         self.assertEqual(drift("jobs: {}\n"), [])
@@ -97,6 +102,35 @@ class FindingsCase(unittest.TestCase):
         legs = '      test-matrix: \'[{"label": "a", "python-version": "3.14"}]\'\n'
         self.assertEqual(drift(stub('["3.13"]', '["3.13"]', matrix=legs)), [])
         self.assertEqual(len(drift(stub('["3.13", "3.14"]', None, matrix=legs))), 1)
+
+    def test_only_a_call_reaching_the_hub_task_is_read(self) -> None:
+        text = stub('["3.13", "3.14"]', None)
+        local, other = "./.github/workflows", "other/h/.github/workflows"
+        self.assertEqual(len(drift(text)), 1, "the hub's own copy is read downstream")
+        cases = [
+            (
+                "a local validate copy downstream",
+                text.replace(f"{HUB}/validate-task", f"{local}/validate-task"),
+            ),
+            (
+                "a local build copy downstream",
+                text.replace(f"{HUB}/build-release", f"{local}/build-release"),
+            ),
+            (
+                "another owner's validate copy",
+                text.replace(f"{HUB}/validate-task", f"{other}/validate-task"),
+            ),
+            (
+                "another owner's build copy",
+                text.replace(f"{HUB}/build-release", f"{other}/build-release"),
+            ),
+        ]
+        for label, case in cases:
+            with self.subTest(label):
+                self.assertEqual(drift(case), [])
+        self.assertEqual(
+            len(drift(text.replace(HUB, local), is_hub=True)), 1, "the hub's own local call"
+        )
 
     def test_root_line_skips_comments_and_blanks(self) -> None:
         self.assertEqual(audit_python_lines.root_line("# pin\n\n 3.14 \n3.13\n"), "3.14")
@@ -114,6 +148,8 @@ class CheckCase(unittest.TestCase):
             return "3.13\n"
 
         return SimpleNamespace(
+            slug="o/caller",
+            hub=False,
             baseline={PUBLISHER: ({"fidelity": fidelity}, set(), set())},
             content={PUBLISHER: stub('["3.13", "3.14"]', None)},
             tree=tree,
@@ -122,8 +158,10 @@ class CheckCase(unittest.TestCase):
         )
 
     def check(self, run: SimpleNamespace, path: str) -> list[tuple[str, str]]:
-        """The registered check, its YAML helpers bound from spec/audit.py as audit_repo binds them."""
-        return audit.check_function(audit.registered_check("interface.python-versions"))(run, path)
+        """The registered check, its helpers bound from spec/audit.py as audit_repo binds them, under the hub `HUB_SLUG`."""
+        check = audit.check_function(audit.registered_check("interface.python-versions"))
+        with mock.patch.object(audit, "hub_repo_name", lambda: HUB_SLUG.split("/")[1]):
+            return check(run, path)
 
     def test_default_leaf_caller_is_checked_against_its_root_line(self) -> None:
         run = self.run_for({PUBLISHER, ".python-version"})
