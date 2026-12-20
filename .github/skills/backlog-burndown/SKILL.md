@@ -508,8 +508,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   ```
 
   Git refuses a non-force removal while an
-  untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
-  extra comparison clone is deleted.
+  untracked file remains. The baseline then goes through a non-force `git worktree remove` run from the checkout it was
+  added over, per `repo-worktree` "Listing and Cleanup". An extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
   own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
   removes. The brief names the run's one `UV_CACHE_DIR`, which the worker's own uv commands use. Its
