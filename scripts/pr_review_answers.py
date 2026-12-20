@@ -304,10 +304,15 @@ def mark(item: Item, acks: dict[str, str]) -> str:
     return f" key={item.key}" + (said or (f", acknowledged as {outcome}" if outcome else ""))
 
 
+def ack_hint(owner: str, repo: str, num: int) -> str:
+    """The `comment --ack` command the digest names for answering a key."""
+    return f"`comment {num} --repo {owner}/{repo} --ack <key>=<outcome> --body <outcomes>`"
+
+
 def unthreaded_lines(pr: dict, owner: str, repo: str, num: int) -> list[str]:
     """The digest's block for each finding no thread carries, printed whole until it is answered."""
     acks, lines = acknowledged(pr), []
-    hint = f"`comment {num} --repo {owner}/{repo} --ack <key>=<outcome> --body <outcomes>`"
+    hint = ack_hint(owner, repo, num)
     for item in items(pr):
         if item.kind in SOURCES:
             label = f"{SOURCES[item.kind][2]} ({item.where}){mark(item, acks)}"

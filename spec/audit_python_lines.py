@@ -1,6 +1,8 @@
 """The Python lines a default-leaf PyPI caller tests under against those it consumes its package under, per WORKFLOW.md D1.8.
 
 Each caller is read on its own, its validate job against each of its build-release-task.yml calls with PyPI on.
+A call counts only where the job's own `uses:` reaches the hub task.
+A carried local copy elsewhere, or another owner's copy, is not read.
 An empty or absent input selects the root .python-version line, so it equals a one-line list naming that line.
 """
 
@@ -39,12 +41,12 @@ def lines_of(value, root):
     return frozenset(v.strip() for v in parsed)
 
 
-def _calls(text, task, helpers):
-    """`{job key: {input: text}}` for each job calling `task`, read through spec/audit.py's own YAML helpers."""
-    job_nodes, code_view, mapping, plain, scalar_text = helpers
+def _calls(text, task, helpers, hub, is_hub):
+    """`{job key: {input: text}}` for each job calling the hub's `task`, read through spec/audit.py's own YAML helpers."""
+    job_nodes, job_hub_tasks, mapping, plain, scalar_text = helpers
     out = {}
     for key, job in job_nodes(text).items():
-        if task in code_view(job):
+        if task in job_hub_tasks(job, hub, is_hub):
             node = mapping(job).get("with")
             inputs = None if node is None else plain(node)
             inputs = inputs if isinstance(inputs, dict) else {}
@@ -62,12 +64,15 @@ def _shown(lines):
     return sorted(lines) if isinstance(lines, frozenset) else repr(lines)
 
 
-def findings(path, text, root, helpers):
-    """DRIFT for each PyPI build call in `text` whose python-versions lines differ from its validate job's."""
+def findings(path, text, root, helpers, hub, is_hub):
+    """DRIFT for each PyPI build call in `text` whose python-versions lines differ from its validate job's.
+
+    `hub` and `is_hub` say which calls reach a hub task, per spec/audit.py's job_hub_tasks.
+    """
     if path not in CALLERS:
         return []
-    validate = _calls(text, VALIDATE, helpers).get("validate")
-    builds = {k: v for k, v in _calls(text, BUILD, helpers).items() if _pypi_on(v)}
+    validate = _calls(text, VALIDATE, helpers, hub, is_hub).get("validate")
+    builds = {k: v for k, v in _calls(text, BUILD, helpers, hub, is_hub).items() if _pypi_on(v)}
     if validate is None or not builds:
         return []
     tested = lines_of(validate.get("python-versions"), root)
@@ -87,10 +92,10 @@ def findings(path, text, root, helpers):
     return out
 
 
-def check(run, path, _fidelity, job_nodes, code_view, _mapping, _plain, _scalar_text):
+def check(run, path, _fidelity, hub_slug, job_nodes, job_hub_tasks, _mapping, _plain, _scalar_text):
     """The registered check, on a caller read at interface fidelity in a repo with no build-pypi hook of its own.
 
-    spec/audit.py passes in its fidelity reader and its YAML helpers. Imported here, it would be a second copy when it runs
+    spec/audit.py passes in its fidelity reader, its hub slug, and its YAML helpers. Imported here, it would be a second copy when it runs
     as a script, holding none of that run's state or patches.
     """
     text = run.content.get(path)
@@ -98,6 +103,6 @@ def check(run, path, _fidelity, job_nodes, code_view, _mapping, _plain, _scalar_
         return []
     if _fidelity(run, path)[1] != "interface":
         return []
-    helpers = (job_nodes, code_view, _mapping, _plain, _scalar_text)
+    helpers = (job_nodes, job_hub_tasks, _mapping, _plain, _scalar_text)
     root = run.read_text(".python-version") if ".python-version" in run.tree else None
-    return findings(path, text, root_line(root), helpers)
+    return findings(path, text, root_line(root), helpers, hub_slug(run), run.hub)

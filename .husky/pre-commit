@@ -6,7 +6,7 @@
 # That file is gitignored and arrives with an npm install this repository does not have.
 # Sourcing it would therefore break the hook in a fresh clone.
 #
-# The language-formatting half the fleet convention names runs via uvx, matching CI's own invocation for a repo with no `uv.lock` (the Scripts profile, CODESTYLE.md "Two profiles").
+# The language-formatting half the fleet convention names runs via uvx, matching CI's invocation for a repo with no `uv.lock` (the Scripts profile, python-codestyle Skill "Two profiles").
 #
 # `repo_gate.py --check sha-pin` is absent for a different reason.
 # It resolves same-owner pins against the GitHub API, and a hook needing a network fails offline.

@@ -51,3 +51,5 @@ A repo that keeps a
 block declares that tool required, so a missing one fails the commit loudly rather than
 skipping the check silently. Drop the `dotnet husky run` block in a repo with no .NET project,
 and the Python block in a repo with no Python. Do not leave either in place to no-op.
+A tree whose type checker config names no target platform runs that check once per platform it runs on, per `python-codestyle`.
+For example, pyright runs once per `--pythonplatform` value.

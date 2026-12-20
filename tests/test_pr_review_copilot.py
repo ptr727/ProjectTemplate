@@ -11,6 +11,8 @@ Run under `uv run --no-project --with-requirements tests/requirements.txt`, as
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import sys
@@ -19,7 +21,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import pr_review
+import pr_review_answers as answers
 import pr_review_copilot as adapter
+import test_pr_review as fixtures
 
 MARKER = "<!-- ccr-overview-v2 -->"
 BADGE = (
@@ -65,6 +70,13 @@ def what_changed(paths: tuple[str, ...] = ("a.py", "docs/b.md"), extra: str = ""
         "This pull request narrows one reader.\n\n**Changes:**\n- Narrow the reader.\n\n"
         f"{extra}| File | Description |\n|---|---|\n{rows}\n</details>"
     )
+
+
+def skipped_list(listed: int, files: int, closes: str = "\n") -> str:
+    """A section listing `listed` generated files Copilot skipped, of the `files` it states."""
+    entry = "<li><strong><code>web/lock.json</code></strong>: Generated file</li>\n"
+    summary = f"<summary><strong>{files} files not reviewed</strong></summary>"
+    return f"<details>\n{summary}\n\n<ul>\n{entry * listed}</ul>{closes}</details>"
 
 
 class TestVocabulary(unittest.TestCase):
@@ -544,6 +556,33 @@ class TestOpenFindings(unittest.TestCase):
             1, adapter.listed_lines(found.listed_items, threads, [{"path": "a.py"}], False)[0]
         )
 
+    def test_a_marker_quoted_in_a_code_span_counts_nothing(self) -> None:
+        def notes(cell: str) -> str:
+            return f"| File | Review notes |\n|---|---|\n| `a.py` | {cell} |\n"
+
+        for sections, items in (
+            (
+                notes("[P1] Guard the input, as `[P2]` says."),
+                ("[P1] Guard the input, as [P2] says.",),
+            ),
+            (notes("[P1] One `x [P9] y`. [P2] Two."), ("[P1] One x [P9] y.", "[P2] Two.")),
+            (notes("`[P1]` is quoted only."), ()),
+            (
+                notes("[P1] One. Same root as the [P2] note."),
+                ("[P1] One. Same root as the", "[P2] note."),
+            ),
+        ):
+            with self.subTest(sections=sections):
+                found = adapter.read(body(sections=sections))
+                self.assertEqual(len(items), found.listed)
+                self.assertEqual(
+                    tuple(f"`a.py`: {i}" for i in items), tuple(i.text for i in found.listed_items)
+                )
+        found = adapter.read(
+            body(sections=narrative(listed=(), cells=("`[P1]` and `[P2]` quoted.",)))
+        )
+        self.assertEqual(1, found.listed)
+
     def test_a_notes_table_matches_its_thread_by_path_and_text(self) -> None:
         carrier = (("scripts/example.py", "Guard the empty input before indexing it here."),)
         found = adapter.read(body(sections=self.NOTES), thread_texts=carrier)
@@ -989,8 +1028,77 @@ class TestNotes(unittest.TestCase):
         found = adapter.read(body(sections=sections))
         (part,) = found.unplaced
         self.assertRegex(part.note, r"`odd label:` \(line \d+\)$")
-        self.assertEqual(2, len(found.notes))
-        self.assertIn("a label this reader has no spelling for: `odd label:`", found.notes)
+        self.assertEqual(2, len(set(found.notes)))
+        self.assertTrue(all(re.search(r"`odd label:` \(line \d+\)$", n) for n in found.notes))
+
+    def test_direct_notes_sharing_a_note_each_name_their_line(self) -> None:
+        listing = "a findings list label with no list this reader reads: `outstanding findings:`"
+        for shape, sections, note in (
+            ("nested", "- Odd label:\n\n  - One.\n- Odd label:\n\n  - Two.", "odd label:"),
+            (
+                "in a placed section",
+                what_changed(extra="Odd label:\n\nOne.\n\nOdd label:\n\nTwo.\n\n"),
+                "odd label:",
+            ),
+            (
+                "findings list label",
+                what_changed(
+                    extra="Outstanding findings:\n\nOne.\n\nOutstanding findings:\n\nTwo.\n\n"
+                ),
+                "outstanding findings:",
+            ),
+        ):
+            with self.subTest(shape=shape):
+                text = body(sections=sections)
+                found = adapter.read(text)
+                self.assertEqual((), found.unplaced)
+                self.assertEqual(2, len(set(found.notes)))
+                for n in found.notes:
+                    line = re.search(rf"`{note}` \(line (\d+)\)$", n)
+                    assert line is not None, n
+                    self.assertIn(note, text.split("\n")[int(line.group(1)) - 1].lower())
+                if note != "odd label:":
+                    self.assertTrue(all(n.startswith(listing) for n in found.notes))
+
+    def test_two_identical_unbelievable_counts_each_keep_a_note(self) -> None:
+        coverage = "Copilot reviewed 5 out of 4 changed files."
+        for shape, sections, note in (
+            (
+                "finding count in a section",
+                f"{open_section('99999 open findings')}\n\n{open_section('99999 open findings')}",
+                "a finding count this reader cannot believe",
+            ),
+            (
+                "finding count in a paragraph",
+                "**99999 open findings**\n\n**99999 open findings**",
+                "a finding count this reader cannot believe",
+            ),
+            (
+                "coverage count",
+                f"{coverage}\n\n{coverage}",
+                "a coverage count this reader cannot believe",
+            ),
+        ):
+            with self.subTest(shape=shape):
+                found = adapter.read(body(sections=sections))
+                shared = [n for n in found.notes if n.startswith(note)]
+                self.assertEqual(2, len(shared), found.notes)
+                self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in shared), shared)
+
+    def test_direct_notes_sharing_nothing_stay_bare(self) -> None:
+        for sections, notes in (
+            ("- Odd label:\n\n  - One.", ("odd label:",)),
+            (
+                "- Odd label:\n\n  - One.\n- Other label:\n\n  - Two.",
+                ("odd label:", "other label:"),
+            ),
+        ):
+            with self.subTest(sections=sections):
+                found = adapter.read(body(sections=sections))
+                self.assertEqual(
+                    tuple(f"a label this reader has no spelling for: `{n}`" for n in notes),
+                    found.notes,
+                )
 
     ODD = "<details><summary>Odd</summary>Text.</details>"
     UNSPELLED = "a collapsed section this reader has no spelling for: `odd`"
@@ -1064,6 +1172,46 @@ class TestNotes(unittest.TestCase):
                 adapter.read(text)
 
 
+class TestDetailsLines(unittest.TestCase):
+    """A collapsed section inside a paragraph is placed on its own source line."""
+
+    ODD = "<details><summary>Odd</summary>x</details>"
+
+    def test_each_line_break_before_a_tag_moves_it_one_line(self) -> None:
+        odd = self.ODD
+        for before, line in (
+            ("x ", 2),
+            ("x\ny ", 3),
+            ("x  \ny ", 3),
+            ("x\\\ny ", 3),
+            ("x `a\nb` ", 3),
+            ('x <span\nclass="y"> ', 3),
+            ("x <!-- a\nb\nc --> ", 4),
+            ("x `a\nb`\nc ", 4),
+            (f"x `{odd}` ", 2),
+            ("x \\<details> ", 2),
+            ("> x `a\n> b` ", 3),
+            ("- x `a\n  b` ", 3),
+        ):
+            with self.subTest(before=before):
+                found = adapter.details(adapter.PARSER.parse(f"first\n\n{before}{odd}\n"))
+                self.assertEqual([line], [d.start for d in found])
+                self.assertEqual([line], [d.end for d in found])
+
+    def test_a_wrapped_code_span_or_tag_leaves_each_note_on_its_own_line(self) -> None:
+        for wrap in ("`a\nb`", '<span\nclass="y">'):
+            with self.subTest(wrap=wrap):
+                text = f"{MARKER}\n\nx {wrap} {self.ODD}\nmore {self.ODD}\n"
+                notes = adapter.read(text).notes
+                self.assertEqual(
+                    tuple(
+                        f"a collapsed section this reader has no spelling for: `odd` (line {n})"
+                        for n in (4, 5)
+                    ),
+                    notes,
+                )
+
+
 class TestUnplaced(unittest.TestCase):
     def test_each_unplaced_part_carries_its_own_text(self) -> None:
         odd = (
@@ -1115,6 +1263,7 @@ class TestUnplaced(unittest.TestCase):
             return f"<details>\n{summary}{opens}{content}{closes}</details>"
 
         one, large = entry(), entry("File too large")
+        twenty, loop = "<ul>\n" + f"{one}\n" * 20 + "</ul>", "The loop may not end."
         for text, held in (
             (skipped("1 file", f"<ul>\n{one}\n</ul>"), False),
             (skipped("2 files", f"<ul>\n{one}\n{one}\n</ul>"), False),
@@ -1130,11 +1279,59 @@ class TestUnplaced(unittest.TestCase):
             ),
             (skipped("2 files", "- `a.py`: File too large\n- `b.json`: Generated file"), True),
             (skipped("1 file", ""), True),
+            (skipped("56 files", twenty, closes="\n\n_And 36 more._\n"), False),
+            (skipped("56 files", twenty, closes="\n\n_And 35 more._\n"), True),
+            (skipped("56 files", twenty, closes="\n\n_And 37 more._\n"), True),
+            (skipped("3 files", f"<ul>\n{one}\n</ul>", closes="\n_And 2 more._\n"), False),
+            (skipped("3 files", f"<ul>\n{large}\n</ul>", closes="\n\n_And 2 more._\n"), True),
+            (
+                skipped("3 files", f"<ul>\n{one}\n</ul>", closes=f"\n\n_And 2 more._\n\n{loop}\n"),
+                True,
+            ),
+            (
+                skipped("3 files", f"<ul>\n{one}\n</ul>\n\n{loop}", closes="\n\n_And 2 more._\n"),
+                True,
+            ),
+            (
+                skipped(
+                    "3 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And 1 more._\n_And 1 more._\n"
+                ),
+                True,
+            ),
+            (skipped("99999 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And 99998 more._\n"), True),
+            (skipped("3 files", f"<ul>\n{one}\n</ul>", closes="\n\n_And some more._\n"), True),
         ):
             with self.subTest(text=text):
                 found = adapter.read(body(sections=f"{text}\n\n{what_changed()}"))
                 self.assertEqual(held, bool(found.unplaced))
                 self.assertEqual(("a.py", "docs/b.md"), found.table)
+
+    def test_a_cut_list_that_adds_up_is_placed_with_a_note_naming_the_files_it_leaves_unread(
+        self,
+    ) -> None:
+        unread = "a skipped-files list naming 20 of 56 files, the other 36 skipped for reasons"
+        for closes, held, noted in (
+            ("\n\n_And 36 more._\n", False, 1),
+            ("\n\n_And 35 more._\n", True, 0),
+            ("\n\n_And 0 more._\n", True, 0),
+            ("\n", True, 0),
+        ):
+            with self.subTest(closes=closes):
+                found = adapter.read(
+                    body(sections=f"{skipped_list(20, 56, closes)}\n\n{what_changed()}")
+                )
+                self.assertEqual(held, bool(found.unplaced))
+                self.assertEqual(noted, sum(n.startswith(unread) for n in found.notes))
+        whole = adapter.read(body(sections=f"{skipped_list(2, 2)}\n\n{what_changed()}"))
+        self.assertEqual(((), ()), (whole.unplaced, whole.notes))
+
+    def test_two_identical_cut_lists_each_keep_a_note(self) -> None:
+        cut = skipped_list(1, 3, "\n\n_And 2 more._\n")
+        found = adapter.read(body(sections=f"{cut}\n\n{cut}\n\n{what_changed()}"))
+        self.assertEqual((), found.unplaced)
+        notes = [n for n in found.notes if n.startswith("a skipped-files list naming 1 of 3")]
+        self.assertEqual(2, len(notes))
+        self.assertTrue(all(re.search(r"\(line \d+\)$", n) for n in notes), notes)
 
     def test_a_label_inside_a_list_item_is_a_note_and_not_a_part(self) -> None:
         nested = "**Changes:**\n\n- Test updates:\n\n  - Cover the empty case.\n"
@@ -1249,6 +1446,87 @@ class TestOtherReviewers(unittest.TestCase):
         found = adapter.read(text, "qodo")
         self.assertEqual(1, found.open)
         self.assertEqual(["1. Bad naming Bug"], [s.title.strip() for s in found.sections])
+
+
+class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
+    """A cut-short skipped-files list read by the gate: placed, noted, and answered per round."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        default = pr_review.review_policy.load_default()
+        self.enterContext(
+            mock.patch.object(pr_review.review_policy, "policy_for", return_value=default)
+        )
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    @staticmethod
+    def round_with(closes: str, oid: str = fixtures.HEAD, rid: str = "PRR_cut") -> dict:
+        """A clean round on `oid` carrying a list of 20 skipped files of the 56 it states."""
+        clean = fixtures.overview_v2(
+            open_count="0 open findings", entries=0, verdict="### Approval recommended"
+        )
+        cut = skipped_list(20, 56, closes)
+        return fixtures.review(
+            oid=oid, body=clean.replace("\n\n<sub>", f"\n\n{cut}\n\n<sub>"), rid=rid
+        )
+
+    def status(self, pr: dict) -> int:
+        self.answer(pr)
+        return pr_review.main(["status", "7", "--repo", "o/r"])
+
+    @staticmethod
+    def owed(pr: dict) -> list[str]:
+        """The noted count `merge` reads as `OUTPUT_NOTED`, every other count read as zero."""
+        fields = dict.fromkeys(answers.COUNTED, "0") | {answers.NOTED: "1"}
+        return answers.unanswered(pr, fields)[1]
+
+    @staticmethod
+    def acked(item: answers.Item) -> dict:
+        mark = answers.FINDING_ACK.format(item.key, "declined")
+        return fixtures.ack(
+            "0" * 12, "OWNER", text=f"Declined: the cut files are generated.\n\n{mark}"
+        )
+
+    def test_a_cut_list_that_adds_up_holds_only_the_merge_until_an_ack_answers_it(self) -> None:
+        pr = fixtures.payload([self.round_with("\n\n_And 36 more._\n")], files=["a.py"])
+        self.assertEqual(0, self.status(pr))
+        out = self.out.getvalue()
+        self.assertIn("shapes=NOTED ", out)
+        self.assertIn(f"{answers.NOTED} (1): a skipped-files list names only some", out)
+        self.assertIn("anything the read finds its outcome under `pr-review-conduct`", out)
+        self.assertIn("answer the note's key with that outcome", out)
+        self.assertIn(
+            "Where the read finds nothing, answer it as `declined`, naming the files read", out
+        )
+        self.assertIn("`comment 7 --repo o/r --ack <key>=<outcome> --body <outcomes>`", out)
+        self.assertNotIn("scripts/reviewers/", out)
+        (item,) = [i for i in answers.items(pr) if i.kind == answers.NOTED]
+        self.assertIn("naming 20 of 56 files, the other 36 skipped", item.text)
+        self.assertEqual([f"{answers.NOTED}=1"], self.owed(pr))
+        answered = fixtures.payload(
+            [self.round_with("\n\n_And 36 more._\n")], comments=[self.acked(item)], files=["a.py"]
+        )
+        self.assertEqual([], self.owed(answered))
+
+    def test_an_unplaced_note_beside_a_cut_list_keeps_its_own_guidance(self) -> None:
+        earlier = fixtures.review(oid=fixtures.OLD, body=fixtures.unplaced("Earlier."), rid="PRR_o")
+        rounds = [earlier, self.round_with("\n\n_And 36 more._\n")]
+        self.assertEqual(0, self.status(fixtures.payload(rounds, files=["a.py"])))
+        out = self.out.getvalue()
+        self.assertIn(f"{answers.NOTED} (2): the reader placed part of what the reviewer", out)
+        self.assertIn("which hosts this script. A skipped-files list names only some", out)
+
+    def test_a_new_round_renews_the_note(self) -> None:
+        first = self.round_with("\n\n_And 36 more._\n", oid=fixtures.OLD, rid="PRR_one")
+        (item,) = [i for i in answers.items(fixtures.payload([first])) if i.kind == answers.NOTED]
+        rounds = [first, self.round_with("\n\n_And 36 more._\n", rid="PRR_two")]
+        pr = fixtures.payload(rounds, comments=[self.acked(item)], files=["a.py"])
+        self.assertEqual([f"{answers.NOTED}=1"], self.owed(pr))
+
+    def test_a_cut_list_that_does_not_add_up_still_holds(self) -> None:
+        pr = fixtures.payload([self.round_with("\n\n_And 35 more._\n")], files=["a.py"])
+        self.assertEqual(50, self.status(pr))
+        self.assertIn("shapes=HELD ", self.out.getvalue())
 
 
 if __name__ == "__main__":
