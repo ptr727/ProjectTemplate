@@ -193,7 +193,7 @@ comment worth writing. A trailing comment is out of scope. That is because which
 opens a comment differs by language in ways a gate cannot settle from the marker alone. A line
 holding code after a block comment's closer is out of scope too, since deleting it deletes that
 code. A docstring is not a comment line, an instruction to a tool is not a comment the rule reads,
-and Markdown is out of scope. So is a carried hook file the gate's `hub_canonical` data names,
+and Markdown is out of scope. So is a carried file the gate's `hub_canonical` data names,
 such as a root `hub_fetch_run.py`, while it holds the hub's canonical byte for byte. The hub's own
 gate reads those comments where the hub writes them, and a copy differing by one byte is checked.
 

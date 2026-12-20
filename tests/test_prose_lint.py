@@ -3008,6 +3008,33 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotEqual(key, entry["canonical"])
 
+    def test_every_other_rule_still_reads_an_identical_copy(self) -> None:
+        """The skip is the hub's comments, so a rule other than `comment-added` still reports."""
+        text = b"value=1\n# the value is read once.\n"
+        canonical = {"canonical": "catalog/tool.sh", "sha256": hashlib.sha256(text).hexdigest()}
+        self.carry("tool.sh", text)
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
+            mock.patch.dict(prose_lint.HUB_CANONICAL, {"tool.sh": canonical}),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = prose_lint.main(
+                [
+                    "--check",
+                    "comment-added",
+                    "--check",
+                    "comment-case",
+                    "--diff",
+                    "HEAD",
+                    str(self.root),
+                ]
+            )
+        self.assertEqual(1, code, out.getvalue())
+        self.assertIn("tool.sh:2: comment-case", out.getvalue())
+        self.assertNotIn("comment-added", out.getvalue())
+
 
 class TestSentenceSplitRule(BaitCase):
     """The opt-in `sentence-split` rule on Markdown prose units."""

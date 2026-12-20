@@ -154,6 +154,10 @@
     ".pre-commit-config.yaml": {
       "canonical": "catalog/snippets/pre-commit/.pre-commit-config.yaml",
       "sha256": "3c0029b413f6b46a5bfd27b74f9476b7d99b9962bb4f1aae77dcaca295696715"
+    },
+    "lib/fleet/sh/secrets.sh": {
+      "canonical": "lib/sh/secrets.sh",
+      "sha256": "6835ab5291e992ec7409177e892fcbd0bea2849a90e80c863be88fc02eb95b94"
     }
   },
   "instruction_docs": [
