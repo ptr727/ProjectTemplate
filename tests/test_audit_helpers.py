@@ -57,10 +57,11 @@ def run_of(**fields: Any) -> Any:
     )
 
 
-def caller_run(path: str, text: str, entry: Any = None) -> tuple[Any, str]:
-    """`(run, path)` for a caller check, `path` read at interface fidelity as `text`."""
+def caller_run(path: str, text: str, entry: Any = None, hub: bool = True) -> tuple[Any, str]:
+    """`(run, path)` for a caller check, `path` read at interface fidelity as `text`, in the hub unless `hub` is False."""
     baseline = {path: ({"fidelity": "interface"}, (), ())}
-    return run_of(entry=entry or {}, content={path: text}, baseline=baseline), path
+    fields = {"content": {path: text}, "baseline": baseline, "slug": "acme/repo", "hub": hub}
+    return run_of(entry=entry or {}, **fields), path
 
 
 def tree_run(entry: Any, tree: Any) -> Any:
@@ -5823,6 +5824,25 @@ class PythonDirectoriesCase(unittest.TestCase):
         )
         self.assertEqual(escaped_got, [], "an escaped double-quoted value is decoded")
 
+    def test_python_directories_caller_reads_only_the_hub_task(self) -> None:
+        body = "    with:\n      python-directories: Tools\n"
+        disagreeing = {"pythonDirectories": ["Other"]}
+        path = ".github/workflows/test-pull-request.yml"
+        cases = [
+            ("a local copy downstream", "./.github/workflows/validate-task.yml", 0),
+            ("another owner's copy", "other/hub/.github/workflows/validate-task.yml@x", 0),
+            ("the hub's copy downstream", "acme/hub/.github/workflows/validate-task.yml@x", 1),
+        ]
+        with mock.patch.object(audit, "hub_repo_name", lambda: "hub"):
+            for label, uses, expected in cases:
+                for key in ("validate", "lint"):
+                    text = f"jobs:\n  {key}:\n    uses: {uses}\n{body}"
+                    with self.subTest(label, job=key):
+                        got = audit.python_directories_caller_findings(
+                            *caller_run(path, text, disagreeing, hub=False)
+                        )
+                        self.assertEqual(len(got), expected)
+
 
 class WorkflowModelCallerFindingsCase(unittest.TestCase):
     """Holds the pull request caller's workflow-model input against the registry's model."""
@@ -5835,7 +5855,7 @@ class WorkflowModelCallerFindingsCase(unittest.TestCase):
 
     def findings(self, with_block, model, path=None):
         text = self.caller.format(with_block)
-        return audit.workflow_model_caller_findings(path or self.path, text, model)
+        return audit.workflow_model_caller_findings(path or self.path, text, model, "o/h", False)
 
     def test_operational_caller_passing_operational_is_clean(self) -> None:
         got = self.findings("    with:\n      workflow-model: operational\n", "operational")
@@ -5870,13 +5890,60 @@ class WorkflowModelCallerFindingsCase(unittest.TestCase):
         self.assertEqual(self.findings("", "operational", publisher), [])
         no_task = "jobs:\n  validate:\n    runs-on: ubuntu-latest\n"
         self.assertEqual(
-            audit.workflow_model_caller_findings(self.path, no_task, "operational"), []
+            audit.workflow_model_caller_findings(self.path, no_task, "operational", "o/h", False),
+            [],
         )
+
+    def test_only_a_call_reaching_the_hub_task_is_read(self) -> None:
+        local = self.caller.format("").replace("o/h/", "./")
+        other = self.caller.format("").replace("o/h/", "other/h/")
+        cases = [
+            ("a local copy downstream", local, False, 0),
+            ("another owner's copy", other, False, 0),
+            ("the hub's own local call", local, True, 1),
+            ("the hub's copy downstream", self.caller.format(""), False, 1),
+        ]
+        for label, text, is_hub, expected in cases:
+            with self.subTest(label):
+                got = audit.workflow_model_caller_findings(
+                    self.path, text, "operational", "o/h", is_hub
+                )
+                self.assertEqual(len(got), expected)
+
+    def test_the_registered_check_passes_the_run_hub(self) -> None:
+        check = audit.check_function(audit.registered_check("interface.workflow-model"))
+        local = self.caller.format("").replace("o/h/", "./")
+        other = self.caller.format("").replace("o/h/", "other/h/")
+        cases = [
+            ("the hub's copy downstream", self.caller.format(""), False, 1),
+            ("a local copy downstream", local, False, 0),
+            ("another owner's copy downstream", other, False, 0),
+            ("the hub's own local call", local, True, 1),
+        ]
+        for label, text, is_hub, expected in cases:
+            with self.subTest(label):
+                run, path = caller_run(self.path, text, {"workflowModel": "operational"}, is_hub)
+                run.slug = "o/caller"
+                run.spec = {"registry": {}}
+                with mock.patch.object(audit, "hub_repo_name", lambda: "h"):
+                    self.assertEqual(len(check(run, path)), expected)
 
     def test_the_no_build_snippet_is_an_operational_caller(self) -> None:
         snippet = audit.ROOT / "catalog" / "snippets" / "workflows" / "test-pull-request.yml"
         text = snippet.read_text(encoding="utf-8")
-        self.assertEqual(audit.workflow_model_caller_findings(self.path, text, "operational"), [])
+        self.assertEqual(
+            audit.workflow_model_caller_findings(
+                self.path, text, "operational", SHIPPED_HUB, False
+            ),
+            [],
+        )
+        self.assertEqual(
+            len(
+                audit.workflow_model_caller_findings(self.path, text, "release", SHIPPED_HUB, False)
+            ),
+            1,
+            "the snippet's call reaches the shipped hub's task",
+        )
 
     def test_the_model_falls_back_to_defaults_then_release(self) -> None:
         self.assertEqual(
