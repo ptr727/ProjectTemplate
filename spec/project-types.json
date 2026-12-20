@@ -29,7 +29,8 @@
             "forbiddenSecrets": ["PYPI_API_TOKEN", "TWINE_PASSWORD"],
             "checks": [
                 { "id": "pypi.publish.oidc", "verdict": "intent", "assert": "PyPI publish uses OIDC Trusted Publishing (no stored token), from a job in the publishing repository's own publisher rather than a reusable workflow a different repository hosts.", "workflowRef": "WORKFLOW.md#output-seam-by-destination" },
-                { "id": "pypi.publish.environment", "verdict": "letter", "assert": "The publish job declares environment: pypi and id-token: write, with skip-existing: true.", "workflowRef": "WORKFLOW.md#d7---concurrency-permissions-safety" }
+                { "id": "pypi.publish.environment", "verdict": "letter", "assert": "The publish job declares environment: pypi and id-token: write, with skip-existing: true.", "workflowRef": "WORKFLOW.md#d7---concurrency-permissions-safety" },
+                { "id": "pypi.release.assets", "verdict": "letter", "assert": "A caller whose PyPI target builds on the hub default leaf keeps expect_release_assets at its default true. That leaf uploads a release-asset-* carrying the package files, and false skips their download into the release.", "workflowRef": "WORKFLOW.md#d4---release--publish" }
             ]
         },
         "python": {
@@ -107,7 +108,7 @@
         "source-only": {
             "detect": ["This repo is source-only"],
             "checks": [
-                { "id": "sourceonly.release.tagonly", "verdict": "letter", "assert": "The publish job reaches build-release-task.yml with github: true, every enable_* input false, and expect_release_assets: false, producing a release of tag + source zip + README + LICENSE.", "workflowRef": "WORKFLOW.md#6-per-project-type-test-walkthroughs" },
+                { "id": "sourceonly.release.tagonly", "verdict": "letter", "assert": "In a repo declaring no build-target type beside source-only, the publish job reaches build-release-task.yml with github: true, every enable_* input false, and expect_release_assets: false. That produces a release of tag + source zip + README + LICENSE. A repo declaring a build-target type as well enables that target instead, so this check does not apply there.", "workflowRef": "WORKFLOW.md#6-per-project-type-test-walkthroughs" },
                 { "id": "sourceonly.nbgv.retained", "verdict": "letter", "assert": "version.json is retained and the reusable release task runs NBGV to compute the tag.", "workflowRef": "WORKFLOW.md#d3---versioning-and-classification" }
             ]
         },
