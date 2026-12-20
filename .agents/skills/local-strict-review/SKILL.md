@@ -67,8 +67,10 @@ Return: one finding per line, file:line, the concrete failure scenario, or for a
   So nothing else goes in the file, a tool's summary line included. A narrative, a summary, or a
   "no findings" remark goes in the return text instead. A pass with no findings writes that first
   line alone, which records a count of zero.
-Bounds: read-only apart from that one report file. No edit, no stage, no commit, no push, no
-  PR-hosted write of any kind.
+Bounds: your one write is the report at <report-path>, which this brief assigns you as the pass's
+  output. If that write is refused, do not retry it another way, and do not ask anyone else to
+  write it. Return your findings and state that the write was refused. Otherwise read-only. No
+  edit, no stage, no commit, no push, no PR-hosted write of any kind.
   Beyond what "Review the Change" allows, run only the exact commands, with their arguments,
   that Task above names.
 <AGENTS.md's own unresolved-rule closing line, quoted verbatim from "Context and Delegation Discipline", not restated here>
@@ -78,7 +80,14 @@ Before dispatching, grep the tree for other statements of each rule the diff add
 
 `<digest>` and `<report-path>` are the `contentDigest` and `reportPath` that `status` under "Recording the Pass" reports. The report sits in the git directory rather than the working tree, since an untracked file there would move the digest it names.
 
-**Record only once the dispatched reviewer has completed.** A background dispatch has completed when the harness delivers its completion notification, and a foreground one when it returns its result. Text the driver writes itself is neither, however closely it reads like one. A worker that is itself a subagent dispatches its reviewer in the foreground, so the result returns inside its own turn. Where its harness offers no foreground dispatch, it hands the pass to whoever dispatched it, by the route below. `record` reads the count from the report file, so a pass whose report is not on disk cannot be recorded. A reviewer that finishes without writing its report owes a fresh pass. The driver never writes that report for it, since a report the driver writes binds the record to nothing the reviewer produced.
+**Record only once the dispatched reviewer has completed.** A background dispatch has completed when the harness delivers its completion notification, and a foreground one when it returns its result. Text the driver writes itself is neither, however closely it reads like one. A worker that is itself a subagent dispatches its reviewer in the foreground, so the result returns inside its own turn. Where its harness offers no foreground dispatch, it hands the pass to whoever dispatched it, by the route below. `record` reads the count from the report file, so a pass whose report is not on disk cannot be recorded. A reviewer that finishes without writing its report owes a fresh pass. The exception is a write the harness refused, which the second bullet below covers. The driver never writes that report for it, since a report the driver writes binds the record to nothing the reviewer produced.
+
+Agents have broken that last rule at two moments, so each is named here:
+
+- **The delta looks small enough to read yourself.** A one-commit fix after a clean pass still goes to a dispatched reviewer. Reading the diff yourself is diligence, not the pass. A seven-line follow-up that a coordinator judged clean has already carried a real finding its reviewer then caught.
+- **The reviewer's own write was refused.** That is never a cue for another seat to write the report. The reviewer returns its findings and says the write was refused. The driver does not write the file, relay the findings into it, or split the write across another tool or a script. Nor does it dispatch another reviewer or hand the pass back to make the same write again, until the maintainer has opened a route below. Per `GOVERNANCE.md` "Repository Boundaries and Write Safety", a refused write is reported, never re-shaped.
+
+A harness refusing a report the driver wrote is this rule working, not an obstacle to route around. Where it refuses the reviewer's own write, the driver stops, does not push, and raises a blocked decision. That decision names the routes left, which are the maintainer's. The maintainer approves that one write when the harness offers it, or adds a permission rule themselves. Or they write the report from the reviewer's returned findings. The agent never writes itself a permission rule for the report path. That is self-authorization, and the rule would admit a driver's report as readily as a reviewer's.
 
 **Model tier:** `frontier`, the tier "Model Tiers" below names for adversarial review, which this pass is. Where `frontier` is not reachable, run the pass on the strongest tier below it that is, even the one that authored the change. A second, adversarially-prompted look still catches what the authoring pass's own "looks ready" judgment did not.
 
@@ -136,8 +145,10 @@ Return: one finding per line, the sentence quoted, and what is wrong with it. No
   So nothing else goes in the file. A narrative, a summary, or a "no findings" remark goes in the
   return text instead. A pass with no findings writes that first line alone, which records a
   count of zero.
-Bounds: read-only apart from that one report file. Report a rule that looks incomplete rather
-  than guessing at what it meant.
+Bounds: your one write is the report at <report-path>, which this brief assigns you as the pass's
+  output. If that write is refused, do not retry it another way, and do not ask anyone else to
+  write it. Return your findings and state that the write was refused. Otherwise read-only.
+  Report a rule that looks incomplete rather than guessing at what it meant.
 <AGENTS.md's own unresolved-rule closing line, quoted verbatim from "Context and Delegation Discipline", not restated here>
 ```
 

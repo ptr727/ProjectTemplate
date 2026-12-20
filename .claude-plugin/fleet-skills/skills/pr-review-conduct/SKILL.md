@@ -182,8 +182,12 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    (which have no resolve action) are triaged and replied to. **And** the low-confidence findings
    collapsed in the review body are investigated and answered. Those appear in no thread, so
    polling threads alone reports a clean pass while they stand. The same holds for CodeRabbit's
-   own "outside diff range" comments (`cr_outside_diff` in `pr_review.py`'s digest) and for
-   Qodo's comment-only findings (`qodo_open`). These open no `reviewThreads` entry either, so
+   own findings outside any thread, `cr_outside_diff` in `pr_review.py`'s digest. Those are
+   CodeRabbit's "outside diff range" comments and the entries under its `Architecture Findings`,
+   `Outside the diff`, and `Additional findings` headings. They also include CodeRabbit's group
+   badged `Additional comments` under its `Inline Comments` heading. The same holds for Qodo's
+   comment-only findings (`qodo_open`). None of these CodeRabbit or Qodo findings opens a
+   `reviewThreads` entry either, so
    give each one the same triage the low-confidence findings above already get. Copilot's own
    section for findings against code the pull request did not change is a fourth such class and
    takes that same triage. It is `Previously missed` in the review body and `previously_missed`

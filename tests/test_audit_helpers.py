@@ -7012,6 +7012,50 @@ class DependabotPythonCase(unittest.TestCase):
                 self.assertEqual(len(got), 1)
                 self.assertIn("pyproject.toml could not be read as TOML", got[0][1])
 
+    def test_a_toml_value_that_is_not_the_expected_shape_reads_as_absent(self) -> None:
+        member = '[project]\nname = "m"\ndependencies = ["requests>=2"]\n'
+        roots = (
+            'project = "x"\n',
+            "tool = 1\n",
+            '[tool]\nuv = "x"\n',
+            "[tool.uv]\nworkspace = 3\n",
+            '[project]\nname = "x"\noptional-dependencies = ["x"]\n',
+            "[tool.uv.workspace]\nmembers = 3\n",
+            '[tool.uv.workspace]\nmembers = "a"\n',
+            "[tool.uv.workspace]\nmembers = [1]\n",
+        )
+        for text in roots:
+            with self.subTest(text=text):
+                files = {
+                    "uv.lock": "",
+                    "pyproject.toml": text,
+                    "a/pyproject.toml": member,
+                    "b/pyproject.toml": text,
+                }
+                got = audit_dependabot.python_findings({}, files, files.get)
+                self.assertTrue(any("a/pyproject.toml" in t for _, t in got))
+
+    def test_a_workspace_uv_would_refuse_covers_no_member(self) -> None:
+        member = '[project]\nname = "m"\ndependencies = ["requests>=2"]\n'
+        for body in (
+            'members = ["a"]\nexclude = "a"',
+            'members = ["a"]\nexclude = 3',
+            'members = ["a"]\nexclude = [1]',
+            'members = ["a", 1]',
+        ):
+            with self.subTest(body=body):
+                root = f"[tool.uv.workspace]\n{body}\n"
+                files = {"uv.lock": "", "pyproject.toml": root, "a/pyproject.toml": member}
+                got = audit_dependabot.python_findings({}, files, files.get)
+                self.assertTrue(any("a/pyproject.toml" in t for _, t in got))
+
+    def test_a_valid_workspace_still_covers_its_member(self) -> None:
+        member = '[project]\nname = "m"\ndependencies = ["requests>=2"]\n'
+        root = '[tool.uv.workspace]\nmembers = ["a"]\n'
+        files = {"uv.lock": "", "pyproject.toml": root, "a/pyproject.toml": member}
+        got = audit_dependabot.python_findings({}, files, files.get)
+        self.assertFalse([t for _, t in got if "a/pyproject.toml" in t])
+
     def test_a_finding_names_the_driftnote_that_would_accept_it(self) -> None:
         got = self.findings({}, {"tests/requirements.txt": ""})
         self.assertEqual(len(got), 1)

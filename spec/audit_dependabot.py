@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
 from typing import Any
 
+from audit_markdown import nested
+
 Finding = tuple[str, str]
 SUPPRESSION_ID = "dependabot.ecosystems"
 
@@ -58,26 +60,31 @@ def manifest_ecosystem(path: str) -> str | None:
     return "pip" if name.startswith("requirements") and name.endswith(".txt") else None
 
 
-def _table(doc: dict[str, Any], *keys: str) -> dict[str, Any]:
-    """The nested TOML table `keys` name, or {} where any level is absent."""
-    for key in keys:
-        doc = doc.get(key, {})
-    return doc
-
-
 def _declares_dependencies(doc: dict[str, Any]) -> bool:
-    project = _table(doc, "project")
-    optional = project.get("optional-dependencies", {})
+    project = nested(doc, "project")
+    optional = nested(project, "optional-dependencies")
     return bool(project.get("dependencies")) or any(optional.values())
 
 
+def _globs(workspace: dict[str, Any], key: str) -> list[str] | None:
+    """The globs of the workspace's `key` array, empty where absent, None where it is not an array of strings."""
+    value = workspace.get(key, [])
+    return value if isinstance(value, list) and all(isinstance(g, str) for g in value) else None
+
+
 def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> bool:
-    """Whether `directory` matches a `members` glob of the workspace at `root` and no `exclude` glob."""
+    """Whether `directory` matches a `members` glob of the workspace at `root` and no `exclude` glob.
+
+    A workspace whose `members` or `exclude` is not an array of strings is one uv refuses, so it covers no member.
+    """
     if root == directory or not (root == "." or directory.startswith(root + "/")):
         return False
+    members, exclude = _globs(workspace, "members"), _globs(workspace, "exclude")
+    if members is None or exclude is None:
+        return False
     relative = PurePosixPath(posixpath.relpath(directory, root))
-    return any(relative.full_match(g) for g in workspace.get("members", [])) and not any(
-        relative.full_match(g) for g in workspace.get("exclude", [])
+    return any(relative.full_match(g) for g in members) and not any(
+        relative.full_match(g) for g in exclude
     )
 
 
@@ -114,9 +121,9 @@ def python_needs(
             projects[posixpath.dirname(path) or "."] = doc
     locked = {d for d, ecos in needs if ecos == ("uv",)}
     workspaces = {
-        root: _table(doc, "tool", "uv", "workspace")
+        root: nested(doc, "tool", "uv", "workspace")
         for root, doc in projects.items()
-        if root in locked and _table(doc, "tool", "uv", "workspace")
+        if root in locked and nested(doc, "tool", "uv", "workspace")
     }
     claimed = {d for d, _ in needs}
     for directory, doc in projects.items():

@@ -777,6 +777,67 @@ class ReleaseGuardCase(unittest.TestCase):
                     self.assertEqual(0, code, stdout + stderr)
                     self.assertEqual(f"make_latest={want}\n", written)
 
+    def test_only_a_missing_release_reads_as_no_release(self) -> None:
+        """Only gh's not-found answer sets exists=false, and any other failed read fails the step.
+
+        A failed read taken as no release would send a scheduled re-run down the create path. The
+        stand-in logs its call and answers it, or fails with FAILURE on stderr the way gh api does.
+        The call is pinned as well, since a stand-in ignoring its call would accept `gh release view`.
+        That command reports a failed published lookup beside an empty draft lookup as not found.
+        """
+        workflow = (REPO / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
+        script = step_script_text(workflow, "Check for existing release step")
+        gh = (
+            "#!/usr/bin/env bash\n"
+            'printf \'%s\\n\' "$*" >> "$GH_LOG"\n'
+            'if [ -n "${FAILURE:-}" ]; then echo "$FAILURE" >&2; exit 1; fi\n'
+        )
+        cases = [
+            ("an existing release", "schedule", {}, "true"),
+            ("an existing release on a dispatch", "workflow_dispatch", {}, "true"),
+            ("no release", "schedule", {"FAILURE": "gh: Not Found (HTTP 404)"}, "false"),
+            ("a server error", "schedule", {"FAILURE": "gh: Bad Gateway (HTTP 502)"}, None),
+            (
+                "a rate limit",
+                "schedule",
+                {"FAILURE": "gh: API rate limit exceeded (HTTP 403)"},
+                None,
+            ),
+            ("an auth error", "schedule", {"FAILURE": "gh: Bad credentials (HTTP 401)"}, None),
+        ]
+        for label, event, answer, want in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
+                bin_dir = Path(scratch) / "bin"
+                bin_dir.mkdir()
+                (bin_dir / "gh").write_text(gh, encoding="utf-8")
+                (bin_dir / "gh").chmod(0o755)
+                code, stdout, stderr, written = run_step_script(
+                    script,
+                    Path(scratch),
+                    {
+                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                        "TAG": "1.2.3",
+                        "GITHUB_REPOSITORY": "acme/widget",
+                        "GITHUB_EVENT_NAME": event,
+                        "GH_LOG": str(Path(scratch) / "gh.log"),
+                        **answer,
+                    },
+                )
+                self.assertEqual(
+                    "api --silent repos/acme/widget/releases/tags/1.2.3\n",
+                    (Path(scratch) / "gh.log").read_text(encoding="utf-8"),
+                )
+                if want is None:
+                    self.assertEqual(1, code)
+                    self.assertIn("::error::", stdout)
+                    self.assertIn(answer["FAILURE"], stderr)
+                    self.assertEqual("", written)
+                else:
+                    self.assertEqual(0, code, stdout + stderr)
+                    self.assertEqual(f"exists={want}\n", written)
+                    if event == "workflow_dispatch":
+                        self.assertIn("workflow_dispatch will refresh it", stdout)
+
     def test_pull_request_stubs_filter_no_base_branch(self) -> None:
         """A retarget fires edited, which no stub listens for, so a base filter would strand a retargeted pull request."""
         stubs = (
