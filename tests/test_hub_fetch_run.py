@@ -830,11 +830,11 @@ RUFF_PINS = ROOT / ".github" / "actions" / "python-tool-pins" / "requirements.tx
 
 @unittest.skipUnless(shutil.which("uvx"), "the check runs ruff through uvx")
 class CarriedFormatTests(unittest.TestCase):
-    """The carried helper is a fixed point of ruff's default format and import sort.
+    """The carried helper is clean under ruff's default rules, import sort, and format.
 
-    A carrier's editor formats it on save with no `--extend-exclude`, and a carrier with no root
-    ruff config formats it with ruff's defaults. Any change there drifts it from this byte-locked
-    copy. The hub's own `ruff format --check` holds it at this repository's line length too.
+    `--isolated` reads no config, so these runs pin ruff's built-in defaults and nothing more. A
+    carrier keeps its own ruff runs off the helper with its root ruff config or the hook flags. The
+    hub's own `ruff format --check` holds it at this repository's line length too.
     """
 
     def ruff(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -854,6 +854,10 @@ class CarriedFormatTests(unittest.TestCase):
 
     def test_default_import_sort_leaves_the_helper_unchanged(self) -> None:
         result = self.ruff("check", "--select", "I")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_default_lint_rules_pass_the_helper(self) -> None:
+        result = self.ruff("check")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
