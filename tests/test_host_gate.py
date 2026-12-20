@@ -1453,14 +1453,14 @@ class TestShippedDeclaration(unittest.TestCase):
         targets = {
             "docker": "29.6.2",
             "jq": "1.7",
+            "python3": "3.13",
             "ripgrep": "13.0.0",
         }
         by_name = {t["name"]: t for t in self.data["tools"]}
         for name, floor in targets.items():
             entry = by_name[name]
             self.assertEqual(entry["minimum"], floor)
-            self.assertIn("target", entry["why"])
-            self.assertIn("unverified rather than known broken", entry["why"])
+            self.assertIn("target rather than a measured breakage", entry["why"])
 
     def test_the_docker_floor_is_read_from_the_engine_before_the_client_banner(self):
         """The docker floor is an engine number, so the engine is what has to be asked for it.
@@ -1612,7 +1612,6 @@ class TestPythonFloor(unittest.TestCase):
     def test_the_floor_is_the_highest_requirement_its_why_names(self):
         highest = max(version for version, _, _, _ in PYTHON_FLOOR_REQUIREMENTS)
         self.assertEqual(self.entry["minimum"], ".".join(str(n) for n in highest))
-        self.assertIn("measured breakage", self.entry["why"])
         for _, name, path, _ in PYTHON_FLOOR_REQUIREMENTS:
             self.assertIn(name, self.entry["why"])
             self.assertIn(path, self.entry["why"])

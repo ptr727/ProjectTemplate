@@ -9,7 +9,7 @@ description: >-
 
 inputs:
   require:
-    description: Whether a missing root .python-version fails the step. The lint job passes true, since the validate workflow fails a caller whose Python directories carry no selector. The default build-pypi leaf passes true, since a PyPI build needs the line it builds under. The test-matrix job passes false. It is the entry job the lint and unit-test jobs need, and it asserts the first python-versions entry matches the selected line. It takes the fallback silently where no selector exists, since the lint job fails that caller.
+    description: Whether a missing root .python-version fails the step. The lint job passes true, since the validate workflow fails a caller whose Python directories carry no selector. The default build-pypi leaf passes true, since a PyPI build needs the line it builds under. The test-matrix job passes false. It is the entry job the lint and unit-test jobs need, and it asserts the first python-versions entry matches the selected line. The lint job fails a caller with Python and no selector, so test-matrix takes the fallback silently.
     required: false
     default: 'false'
 
