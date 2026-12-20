@@ -257,7 +257,6 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
 
 import gh_graphql as shared
 import interrupt
@@ -1522,20 +1521,6 @@ def utf8_console() -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
-
-
-class Tee(io.TextIOBase):
-    """Standard output passed through as written, with its text kept for the caller."""
-
-    def __init__(self, out: TextIO) -> None:
-        self.out, self.text = out, io.StringIO()
-
-    def write(self, s: str) -> int:
-        self.text.write(s)
-        return self.out.write(s)
-
-    def flush(self) -> None:
-        self.out.flush()
 
 
 def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = None) -> int:

@@ -4,19 +4,14 @@ Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA] [--cleanu
 
 `pr_review.py merge` forwards here, since the installer's allow rule names `pr_review.py` and
 approves any arguments, so every check lives here. Whether the merge is authorized stays with the
-skill that runs it. `scripts/README.md` "`pr_merge.py`" states each refusal. In short, it merges
-only an open, non-draft pull request into `develop`, headed in its own repository on a branch that
-is not permanent. It does so once `wait`'s gate exits 0 and a fresh read meets each readable item
-that 0 leaves undecided. The merge is pinned with `--match-head-commit` and confirmed by reading
-the pull request back. `--expect-head` refuses any head but the one SHA it names. The items no code
-here reads stay the driver's per `pr-review-conduct`.
+skill that runs it. `scripts/README.md` "`pr_merge.py`" states each refusal, `--expect-head`'s
+included. The items no code here reads stay the driver's per `pr-review-conduct`.
 
-After a `status=MERGED` line the exit is `cleanup`'s own under `--cleanup`. Otherwise:
-exit 0 = merged and confirmed. Exit 1 = this run merged nothing. That is a refusal, a merge `gh`
-refused that reads back open, or a pull request another hand already merged, which still owes
-cleanup. Exit 2 = a read did not
-answer, or a usage error. It is also a merge call that timed out, never ran, or reads back
-unsettled, which may have happened on the server. Exit 64 = the owner check. Any other code is
+After a `status=MERGED` line the exit is `cleanup`'s own under `--cleanup`. Otherwise: exit 0 =
+merged and confirmed. Exit 1 = this run merged nothing. That is a refusal, a merge `gh` refused that
+reads back open, or a pull request another hand already merged, which still owes cleanup. Exit 2 =
+a read did not answer, or a usage error. It is also a merge call that timed out, never ran, or reads
+back unsettled, which may have happened on the server. Exit 64 = the owner check. Any other code is
 the gate's, nothing merged.
 """
 
@@ -24,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import sys
 from datetime import UTC, datetime
+from typing import TextIO
 
 import pr_cleanup
 import pr_review as core
@@ -36,6 +33,20 @@ from pr_review_digest import one_line
 GATE_TIMEOUT = 60
 MERGE_TIMEOUT = 120
 UNRUN = "gh could not be run or did not finish"
+
+
+class Tee(io.TextIOBase):
+    """Standard output passed through as written, with its text kept for the route."""
+
+    def __init__(self, out: TextIO) -> None:
+        self.out, self.text = out, io.StringIO()
+
+    def write(self, s: str) -> int:
+        self.text.write(s)
+        return self.out.write(s)
+
+    def flush(self) -> None:
+        self.out.flush()
 
 
 def ready(owner: str, repo: str, num: int) -> dict | None:
@@ -112,42 +123,36 @@ def pending(owner: str, repo: str, num: int) -> str:
     return one_line(f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}")
 
 
-def merge(
-    owner: str, repo: str, num: int, cleanup: bool, checkout: str | None, expect: str | None = None
-) -> int:
+def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
     """`gated_merge` inside the write scope, then one `next=<route>` line, and its exit.
 
     A refusal routed to `redrive` or the maintainer prints `pending=` first, naming what still runs.
     """
-    tee = core.Tee(sys.stdout)
+    tee = Tee(sys.stdout)
     with contextlib.redirect_stdout(tee):
         refused = pr_cleanup.cleanup_scope(owner, repo, "merged")
-        code = (
-            gated_merge(owner, repo, num, cleanup, checkout, expect) if refused is None else refused
-        )
+        code = gated_merge(owner, repo, a) if refused is None else refused
     text = tee.text.getvalue()
-    route = answers.route(code, cleanup, text)
+    route = answers.route(code, a.cleanup, text)
     merged = any(ln.startswith("status=MERGED ") for ln in text.splitlines())
     if refused is None and route in ("redrive", "maintainer") and not merged:
-        print(pending(owner, repo, num))
+        print(pending(owner, repo, a.number))
     print(f"next={route}")
     return code
 
 
-def gated_merge(
-    owner: str, repo: str, num: int, cleanup: bool, checkout: str | None, expect: str | None = None
-) -> int:
-    """Gate, merge, and confirm pull request `num`, then clean it up where asked.
+def gated_merge(owner: str, repo: str, a: argparse.Namespace) -> int:
+    """Gate, merge, and confirm pull request `a.number`, then clean it up where `a.cleanup` asks.
 
     The gate's short `GATE_TIMEOUT` absorbs a merge state still settling where `wait` polls checks,
     on a head an attested local pass covers. A failed read inside
     the gate ends `wait` with a message, which reads as unread here rather than refused. A merge
     that landed can read OPEN for a moment, so the read back is retried on `cleanup`'s delays.
     """
-    target = f"{owner}/{repo}"
+    target, num, expect = f"{owner}/{repo}", a.number, a.expect_head
     try:
-        if cleanup and checkout is not None:
-            pr_cleanup.cleanup_primary(checkout, target)
+        if a.cleanup and a.checkout is not None:
+            pr_cleanup.cleanup_primary(a.checkout, target)
         pr = ready(owner, repo, num)
     except pr_cleanup.CleanupRefused as exc:
         print(f"status={exc.status} nothing was merged: {exc}")
@@ -208,7 +213,7 @@ def gated_merge(
             )
             return 1
         print(f"status=MERGED pr={num} head={head} merge_commit={commit}, confirmed on read back")
-        return pr_cleanup.cleanup(owner, repo, num, checkout) if cleanup else 0
+        return pr_cleanup.cleanup(owner, repo, num, a.checkout) if a.cleanup else 0
     if state == "CLOSED" or (answered not in (None, 0) and state == "OPEN"):
         status = "status=MERGE_REFUSED" if (now := landed.get("headRefOid")) == head else moved
         status = "status=REFUSED" if state == "CLOSED" else status
@@ -241,4 +246,4 @@ def main(argv: list[str] | None = None) -> int:
     owner, _, repo = a.repo.partition("/")
     if not owner or not repo or "/" in repo:
         ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
-    return merge(owner, repo, a.number, a.cleanup, a.checkout, a.expect_head)
+    return merge(owner, repo, a)
