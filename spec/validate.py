@@ -348,11 +348,12 @@ def check_callable_errors(check, where, functions=spec_functions):
             return [
                 f"{where} helper '{helper}' is positional-only in {name}, so no keyword reaches it"
             ]
-    arity = CHECK_ARITY.get(check.get("scope"))
+    scope = check.get("scope")
+    arity = CHECK_ARITY.get(scope) if isinstance(scope, str) else None
     positional = [a for a, kind in defined[name] if kind != "kwonly"]
     rest = [a for a in kinds if a not in helpers]
     if arity is not None and (len(rest) != arity or positional[:arity] != rest):
-        scope, called = check["scope"], "the run" if arity == 1 else "the run, then the path"
+        called = "the run" if arity == 1 else "the run, then the path"
         return [
             f"{where} {name} must take {called} as its first positional parameter(s) and nothing else besides its helpers, since a {scope} check is called that way"
         ]
