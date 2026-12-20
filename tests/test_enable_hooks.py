@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "enable_hooks.py"
 sys.path.insert(0, str(ROOT / "spec"))
 import git_env
+from fake_child import FakeChild, deliver
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 
@@ -432,13 +433,10 @@ class TestInterruptExit(InterruptExitCases, unittest.TestCase):
         The stand-in `Popen` takes the signal through the installed handler once it has a child to return.
         Raised there, the signal would unwind with no `child` to stop, and the step it started would run on.
         """
-        child = mock.Mock()
-        child.poll.return_value = None
+        child = FakeChild(ends_on_sigterm=True)
 
-        def start(command: list[str], cwd: Path) -> mock.Mock:
-            handler = signal.getsignal(signal.SIGTERM)
-            assert callable(handler)
-            handler(signal.SIGTERM, None)
+        def start(command: list[str], cwd: Path) -> FakeChild:
+            deliver(signal.SIGTERM)
             return child
 
         def step(_argv: list[str]) -> int:
@@ -452,9 +450,8 @@ class TestInterruptExit(InterruptExitCases, unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()),
         ):
             self.assertEqual(signal.SIGTERM, self.module.run([]))
-        child.terminate.assert_called_once_with()
-        self.assertNotIn(
-            mock.call(), child.wait.call_args_list, "run_step waited on a stopped step"
+        self.assertEqual(
+            ["terminate", "timed-wait"], child.calls, "run_step waited on a stopped step"
         )
         self.assertEqual([], self.module.held)
 

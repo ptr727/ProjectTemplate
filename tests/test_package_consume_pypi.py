@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from fake_child import FakeChild, deliver
 from test_hub_fetch_run import InterruptExitCases
 from test_package_consume_interrupts import entry_as_run
 
@@ -412,14 +413,28 @@ class InterruptTests(unittest.TestCase):
             self.assertEqual(pcp.entry([]), 15)
         self.assertIn("interrupted by SIGTERM", err.getvalue())
 
+    def run_child(self, child: FakeChild) -> None:
+        """Run one command through `pcp.run`, with `child` as what `Popen` returns."""
+        with (
+            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pcp.run(["uv", "venv"], Path.cwd(), {})
+
+    def handle_signals(self) -> None:
+        """Install the script's handler for both signals, so a stop's hold takes it over."""
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            signal.signal(sig, pcp.on_signal)
+
     def test_a_signal_as_the_child_starts_still_stops_it(self) -> None:
         """A signal landing inside `Popen` is held until `child` is set, so the stop reaches it."""
-        child = mock.MagicMock(returncode=None)
-        child.poll.return_value = None
+        self.handle_signals()
+        child = FakeChild()
         self.addCleanup(pcp.held.clear)
 
-        def start(*_args: object, **_kwargs: object) -> mock.Mock:
-            pcp.on_signal(signal.SIGTERM, None)
+        def start(*_args: object, **_kwargs: object) -> FakeChild:
+            deliver(signal.SIGTERM)
             return child
 
         with (
@@ -428,35 +443,26 @@ class InterruptTests(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             pcp.run(["uv", "venv"], Path.cwd(), {})
-        child.terminate.assert_called_once_with()
-        child.communicate.assert_not_called()
+        self.assertEqual(["terminate", "timed-wait", "kill", "reap", "close"], child.calls)
         self.assertEqual([signal.SIGTERM], pcp.received)
         self.assertEqual([], pcp.held)
 
-    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_the_child(self) -> None:
-        """The child outlasts the bound and ignores SIGTERM, and the first signal lands in that wait.
+    def test_a_first_signal_as_the_stop_wait_expires_still_kills_and_reaps_the_child(self) -> None:
+        """The child outlasts the bound and ignores SIGTERM, and the first signal lands at the kill.
 
         Raised there, the signal would skip the kill, and the child would run on after the script.
         """
-        child = mock.MagicMock(returncode=None)
-        child.poll.return_value = None
-        child.communicate.side_effect = subprocess.TimeoutExpired(["uv"], 900)
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                pcp.on_signal(signal.SIGTERM, None)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            pcp.run(["uv", "venv"], Path.cwd(), {})
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
-        child.__exit__.assert_called_once()
+        self.handle_signals()
+        child = FakeChild(
+            signal_at="kill-check",
+            signum=signal.SIGTERM,
+            communicate=subprocess.TimeoutExpired(["uv"], 900),
+        )
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_child(child)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
         self.assertEqual([signal.SIGTERM], pcp.received)
 
     def test_a_child_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
@@ -464,45 +470,20 @@ class InterruptTests(unittest.TestCase):
 
         The wait's own timeout is suppressed, so the caller sees the error that started the stop.
         """
-        child = mock.MagicMock(returncode=None)
-        child.poll.return_value = None
         original = subprocess.TimeoutExpired(["uv"], 900)
-        child.communicate.side_effect = original
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                raise subprocess.TimeoutExpired(["uv"], timeout)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(subprocess.TimeoutExpired) as caught,
-        ):
-            pcp.run(["uv", "venv"], Path.cwd(), {})
+        child = FakeChild(communicate=original)
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.run_child(child)
         self.assertIs(original, caught.exception)
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
 
     def test_a_child_ending_in_the_stop_wait_is_not_killed(self) -> None:
-        child = mock.MagicMock(returncode=None)
-        child.poll.return_value = None
-        child.communicate.side_effect = subprocess.TimeoutExpired(["uv"], 900)
-
-        def wait(timeout: float | None = None) -> int:
-            child.returncode = -signal.SIGTERM
-            return child.returncode
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
-            contextlib.redirect_stdout(io.StringIO()),
-            self.assertRaises(subprocess.TimeoutExpired),
-        ):
-            pcp.run(["uv", "venv"], Path.cwd(), {})
-        child.terminate.assert_called_once_with()
-        child.kill.assert_not_called()
+        child = FakeChild(communicate=subprocess.TimeoutExpired(["uv"], 900), ends_on_sigterm=True)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_child(child)
+        self.assertEqual(["communicate", "terminate", "timed-wait", "close"], child.calls)
 
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):

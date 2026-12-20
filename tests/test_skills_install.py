@@ -552,8 +552,9 @@ class RunWithDeadlineCase(unittest.TestCase):
         self.assertEqual(result.stdout, "\ufffd")
 
     def test_a_timeout_reaps_the_child_though_its_pipes_stay_open(self) -> None:
-        process = mock.Mock(pid=1)
+        process = mock.Mock(pid=1, returncode=None)
         process.communicate.side_effect = subprocess.TimeoutExpired("child", 1)
+        process.wait.side_effect = lambda: setattr(process, "returncode", -9)
         with (
             mock.patch("run_deadline.subprocess.Popen", return_value=process),
             mock.patch("run_deadline.kill_process_tree") as kill,
@@ -564,8 +565,9 @@ class RunWithDeadlineCase(unittest.TestCase):
         process.wait.assert_called_once_with()
 
     def test_an_interrupt_kills_and_reaps_the_tree_and_propagates(self) -> None:
-        process = mock.Mock(pid=1)
+        process = mock.Mock(pid=1, returncode=None)
         process.communicate.side_effect = KeyboardInterrupt
+        process.wait.side_effect = lambda: setattr(process, "returncode", -9)
         with (
             mock.patch("run_deadline.subprocess.Popen", return_value=process),
             mock.patch("run_deadline.kill_process_tree") as kill,

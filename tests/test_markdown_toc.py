@@ -28,6 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "toc_lint.py"
 sys.path.insert(0, str(REPO / ".github" / "actions" / "prose-gate"))
 import markdown_toc as toc
+from fake_child import FakeChild, deliver
 from host_capability import requires_symlink
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
@@ -1068,21 +1069,25 @@ class TestASignalAsAChildStartsStillStopsIt(unittest.TestCase):
     """A signal landing while `Popen` starts a child is held until it is bound, so the stop reaches it.
 
     The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
-    would unwind with no child bound, and the git or `uv run` it started would run on.
+    would unwind with no child bound, and the git or `uv run` it started would run on. Each
+    signal goes through the handler installed at that moment, so the stop's hold takes it there.
     """
 
     def setUp(self) -> None:
         self.module = load_toc_lint()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            signal.signal(sig, self.module.on_signal)
         self.module.received.clear()
         self.addCleanup(self.module.received.clear)
 
-    def interrupted(self, call: Callable[[], object]) -> unittest.mock.MagicMock:
+    def interrupted(self, call: Callable[[], object]) -> FakeChild:
         """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
         self.module.received.clear()
-        child = unittest.mock.MagicMock(returncode=None)
+        child = FakeChild()
 
-        def start(*_args: object, **_kwargs: object) -> unittest.mock.MagicMock:
-            self.module.on_signal(signal.SIGTERM, None)
+        def start(*_args: object, **_kwargs: object) -> FakeChild:
+            deliver(signal.SIGTERM)
             return child
 
         with (
@@ -1102,14 +1107,31 @@ class TestASignalAsAChildStartsStillStopsIt(unittest.TestCase):
         for name, call in calls.items():
             with self.subTest(site=name):
                 child = self.interrupted(call)
-                child.terminate.assert_called_once_with()
-                child.communicate.assert_not_called()
+                self.assertEqual(["terminate", "timed-wait", "kill", "reap", "close"], child.calls)
                 self.assertEqual([signal.SIGTERM], self.module.received)
                 self.assertEqual([], self.module.held)
 
+    def test_a_first_signal_as_the_stop_wait_expires_still_kills_and_reaps_the_child(self) -> None:
+        """The run failed with the child still running, and the first signal lands at the kill.
+
+        Raised there, the signal would skip the kill, and the child would run on after the script.
+        Held, it replaces the failure once the child is reaped.
+        """
+        child = FakeChild(signal_at="kill-check", communicate=OSError("read failed"))
+        with (
+            unittest.mock.patch.object(self.module.subprocess, "Popen", return_value=child),
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            self.module.toplevel()
+        self.assertIsInstance(caught.exception.__context__, OSError)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
+        self.assertEqual([signal.SIGINT], self.module.received)
+
     def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
         def start(*_args: object, **_kwargs: object) -> None:
-            self.module.on_signal(signal.SIGTERM, None)
+            deliver(signal.SIGTERM)
             raise FileNotFoundError("git")
 
         with (

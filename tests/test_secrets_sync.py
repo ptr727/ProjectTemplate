@@ -32,6 +32,7 @@ import unittest.mock
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from fake_child import FakeChild, deliver
 from host_capability import RUNNING_AS_ROOT
 from test_interrupt import InterruptCase
 
@@ -2641,18 +2642,15 @@ class TestInterruptExit(InterruptCase):
         Raised there, the signal would unwind with no `child` to stop, and the `op` it started would run on.
         The signout made as the interrupt unwinds raises no second one, so it runs to its end.
         """
-        started = unittest.mock.Mock()
-        started.poll.return_value = None
+        started = FakeChild(ends_on_sigterm=True)
         signout = unittest.mock.Mock(returncode=0)
         signout.communicate.return_value = (b"", b"")
         signout.poll.return_value = 0
 
-        def start(argv: Sequence[str], **_kwargs: object) -> unittest.mock.Mock:
+        def start(argv: Sequence[str], **_kwargs: object) -> object:
             if list(argv[1:]) == ["signout"]:
                 return signout
-            handler = signal.getsignal(signal.SIGTERM)
-            assert callable(handler)
-            handler(signal.SIGTERM, None)
+            deliver(signal.SIGTERM)
             return started
 
         def interrupted(_argv: Sequence[str]) -> int:
@@ -2668,8 +2666,7 @@ class TestInterruptExit(InterruptCase):
             contextlib.redirect_stderr(io.StringIO()),
         ):
             self.assertEqual(signal.SIGTERM, interrupt.run("secrets_sync", lambda: ss.main([])))
-        started.terminate.assert_called_once_with()
-        started.communicate.assert_not_called()
+        self.assertEqual(["terminate", "timed-wait"], started.calls)
         signout.communicate.assert_called_once_with()
 
 

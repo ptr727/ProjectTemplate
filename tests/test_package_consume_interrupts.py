@@ -24,6 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+from fake_child import FakeChild, deliver
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import (
     WAIT_SECONDS,
@@ -179,20 +180,30 @@ class StartWindowTests(unittest.TestCase):
     """A signal landing while `Popen` starts a tool is held until it is bound, so the stop reaches it.
 
     The stand-in `Popen` takes the signal once it has a child to return. Raised there, the signal
-    would unwind with no child bound, and the msbuild or dotnet it started would run on.
+    would unwind with no child bound, and the msbuild or dotnet it started would run on. Each
+    signal goes through the handler installed at that moment, so the stop's hold takes it there.
+    Every window of the stop itself is driven in tests/test_run_deadline.py.
     """
 
     def setUp(self) -> None:
         self.module = load(ACTION)
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            signal.signal(sig, self.module.on_signal)
         self.module.received.clear()
+        self.addCleanup(self.module.received.clear)
 
-    def interrupted(self, call: Callable[[], object]) -> mock.MagicMock:
+    def run_child(self, child: FakeChild) -> None:
+        with mock.patch.object(self.module.subprocess, "Popen", return_value=child):
+            self.module.run_child(["dotnet", "build"])
+
+    def interrupted(self, call: Callable[[], object]) -> FakeChild:
         """Run `call` with a SIGTERM landing inside `Popen`, returning the child it was handed."""
         self.module.received.clear()
-        child = mock.MagicMock(returncode=None)
+        child = FakeChild()
 
-        def start(*_args: object, **_kwargs: object) -> mock.MagicMock:
-            self.module.on_signal(signal.SIGTERM, None)
+        def start(*_args: object, **_kwargs: object) -> FakeChild:
+            deliver(signal.SIGTERM)
             return child
 
         with (
@@ -211,14 +222,13 @@ class StartWindowTests(unittest.TestCase):
         for name, call in calls.items():
             with self.subTest(site=name):
                 child = self.interrupted(call)
-                child.terminate.assert_called_once_with()
-                child.communicate.assert_not_called()
+                self.assertEqual(["terminate", "timed-wait", "kill", "reap", "close"], child.calls)
                 self.assertEqual([signal.SIGTERM], self.module.received)
                 self.assertEqual([], self.module.held)
 
     def test_a_signal_held_by_a_failed_start_is_still_raised(self) -> None:
         def start(*_args: object, **_kwargs: object) -> None:
-            self.module.on_signal(signal.SIGTERM, None)
+            deliver(signal.SIGTERM)
             raise FileNotFoundError("dotnet")
 
         with (
@@ -230,37 +240,31 @@ class StartWindowTests(unittest.TestCase):
         self.assertEqual([], self.module.held)
 
     def test_a_timed_out_tool_is_stopped_before_the_timeout_is_raised(self) -> None:
-        child = mock.MagicMock(returncode=None)
-        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
-        with (
-            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
-            self.assertRaises(subprocess.TimeoutExpired),
-        ):
-            self.module.run_child(["dotnet", "build"])
-        child.terminate.assert_called_once_with()
+        child = FakeChild(
+            communicate=subprocess.TimeoutExpired(["dotnet"], 900), ends_on_sigterm=True
+        )
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.run_child(child)
+        self.assertEqual(["communicate", "terminate", "timed-wait", "close"], child.calls)
         self.assertEqual([], self.module.received)
 
-    def test_a_first_signal_in_the_stop_wait_still_kills_and_reaps_the_tool(self) -> None:
-        """The tool outlasts the bound and ignores SIGTERM, and the first signal lands in that wait.
+    def test_a_first_signal_as_the_stop_wait_expires_still_kills_and_reaps_the_tool(self) -> None:
+        """The tool outlasts the bound and ignores SIGTERM, and the first signal lands at the kill.
 
         Raised there, the signal would skip the kill, and the tool would run on after the script.
+        Held, it replaces the timeout once the tool is reaped.
         """
-        child = mock.MagicMock(returncode=None)
-        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                self.module.on_signal(signal.SIGTERM, None)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            self.module.run_child(["dotnet", "build"])
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
+        child = FakeChild(
+            signal_at="kill-check",
+            signum=signal.SIGTERM,
+            communicate=subprocess.TimeoutExpired(["dotnet"], 900),
+        )
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            self.run_child(child)
+        self.assertIsInstance(caught.exception.__context__, subprocess.TimeoutExpired)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
         self.assertEqual([signal.SIGTERM], self.module.received)
 
     def test_a_tool_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
@@ -268,41 +272,19 @@ class StartWindowTests(unittest.TestCase):
 
         The wait's own timeout is suppressed, so the caller sees the error that started the stop.
         """
-        child = mock.MagicMock(returncode=None)
         original = subprocess.TimeoutExpired(["dotnet"], 900)
-        child.communicate.side_effect = original
-
-        def wait(timeout: float | None = None) -> int:
-            if timeout is not None:
-                raise subprocess.TimeoutExpired(["dotnet"], timeout)
-            return 1
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
-            self.assertRaises(subprocess.TimeoutExpired) as caught,
-        ):
-            self.module.run_child(["dotnet", "build"])
+        child = FakeChild(communicate=original)
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            self.run_child(child)
         self.assertIs(original, caught.exception)
-        child.kill.assert_called_once_with()
-        self.assertEqual(mock.call(), child.wait.call_args)
+        self.assertEqual(
+            ["communicate", "terminate", "timed-wait", "kill", "reap", "close"], child.calls
+        )
 
-    def test_a_tool_ending_in_the_stop_wait_is_not_killed(self) -> None:
-        child = mock.MagicMock(returncode=None)
-        child.communicate.side_effect = subprocess.TimeoutExpired(["dotnet"], 900)
-
-        def wait(timeout: float | None = None) -> int:
-            child.returncode = -signal.SIGTERM
-            return child.returncode
-
-        child.wait.side_effect = wait
-        with (
-            mock.patch.object(self.module.subprocess, "Popen", return_value=child),
-            self.assertRaises(subprocess.TimeoutExpired),
-        ):
-            self.module.run_child(["dotnet", "build"])
-        child.terminate.assert_called_once_with()
-        child.kill.assert_not_called()
+    def test_a_finished_tool_is_not_stopped(self) -> None:
+        child = FakeChild()
+        self.run_child(child)
+        self.assertEqual(["communicate", "close"], child.calls)
 
 
 class InterruptExitBase(InterruptExitCases):
