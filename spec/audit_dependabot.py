@@ -62,8 +62,14 @@ def manifest_ecosystem(path: str) -> str | None:
 
 def _declares_dependencies(doc: dict[str, Any]) -> bool:
     project = nested(doc, "project")
-    optional = project.get("optional-dependencies", {})
+    optional = nested(project, "optional-dependencies")
     return bool(project.get("dependencies")) or any(optional.values())
+
+
+def _globs(workspace: dict[str, Any], key: str) -> list[str]:
+    """The string globs of the workspace's `key` array, empty where it is absent or not an array."""
+    value = workspace.get(key)
+    return [g for g in value if isinstance(g, str)] if isinstance(value, list) else []
 
 
 def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> bool:
@@ -71,8 +77,8 @@ def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> b
     if root == directory or not (root == "." or directory.startswith(root + "/")):
         return False
     relative = PurePosixPath(posixpath.relpath(directory, root))
-    return any(relative.full_match(g) for g in workspace.get("members", [])) and not any(
-        relative.full_match(g) for g in workspace.get("exclude", [])
+    return any(relative.full_match(g) for g in _globs(workspace, "members")) and not any(
+        relative.full_match(g) for g in _globs(workspace, "exclude")
     )
 
 
