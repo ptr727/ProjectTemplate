@@ -1,4 +1,4 @@
-"""A captured child run whose deadline holds on Windows, for the scripts beside this one.
+"""A captured child run whose deadline holds on Windows, and the child stop the hub's scripts share.
 
 This is a library module and has no command line. `subprocess.run` on Windows kills only the direct
 child at its deadline, then waits with no bound for the pipes to close. A child of a launcher holds
@@ -9,7 +9,10 @@ Output decodes here, in the caller's thread, because text mode decodes on a read
 Windows. A decode failure there prints a traceback and never reaches the caller.
 
 The signal handler belongs to the calling script, per CODESTYLE.md "Interrupts in Python". This
-module only holds a signal while the child starts, so that handler's raise reaches a bound child.
+module holds a signal while a child starts and while it is stopped. So that handler's raise
+neither loses a child nor skips its kill. `stop` is the one child stop the scripts beside this one
+and the package-consume actions share. A script a carrying repository fetches alone cannot import
+this module. So it keeps a copy of `hold_signals` and `stop`, which a test holds identical to these.
 """
 
 from __future__ import annotations
@@ -41,25 +44,27 @@ def kill_process_tree(process: subprocess.Popen) -> None:
 
 
 @contextlib.contextmanager
-def start_window() -> Iterator[None]:
-    """Hold SIGINT and SIGTERM while a child starts, then hand a held one to the caller's handler.
+def hold_signals() -> Iterator[None]:
+    """Hold SIGINT and SIGTERM for the block, then hand a held one to the caller's handler.
 
-    A handler that raises inside `Popen` unwinds past a child already started, so nothing kills it.
+    A handler raising inside `Popen` unwinds past a child already started, so nothing kills it.
+    One raising inside a stop skips the kill. So each runs inside this hold.
     Only a Python handler raises, so a signal ignored or left to its default action is not held.
     Only the main thread runs a Python handler, and only it may install one. So a call from any
     other thread holds nothing, and needs no hold. Each handler is put back even when a signal
     lands between two of the swaps. A held signal reaches its handler only once all are back.
+    That handler's raise then replaces any exception already leaving the block.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    held: list[int] = []
+    recorded: list[int] = []
 
     def hold(signum: int, frame: FrameType | None) -> None:
         """Record the first signal, returning at once from a later one, which can start in here."""
-        if held or (frame is not None and frame.f_code is hold.__code__):
+        if recorded or (frame is not None and frame.f_code is hold.__code__):
             return
-        held.append(signum)
+        recorded.append(signum)
 
     handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
     try:
@@ -72,8 +77,46 @@ def start_window() -> Iterator[None]:
                     signal.signal(signum, hold)
             yield
     finally:
-        if held:
-            handlers[held[0]](held[0], None)
+        if recorded:
+            handlers[recorded[0]](recorded[0], None)
+
+
+def stop(child: subprocess.Popen, timeout: float) -> None:
+    """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
+
+    The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor
+    the last wait. That signal reaches the caller's handler once the child is reaped. Its
+    `KeyboardInterrupt` then replaces any exception the stop ran under. A child already reaped is
+    left as it is. So a caller's `finally` calls this from a `try` whose own `finally` calls it
+    again. A first signal raised as the first call starts, before its hold, leaves the second call
+    to stop the child whole. That relies on the caller's record-first handler passing over every
+    later signal.
+    """
+    with hold_signals():
+        try:
+            if child.returncode is None:
+                child.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=timeout)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                child.wait()
+
+
+def kill_and_reap(process: subprocess.Popen, error: BaseException) -> None:
+    """Kill `process` and what it started, then reap it, inside `hold_signals`.
+
+    After a timeout the pipes are first collected for a bounded grace, as `subprocess.run` does.
+    A process already reaped is left as it is, so the caller calls this twice, as it does `stop`.
+    """
+    with hold_signals():
+        if process.returncode is None:
+            kill_process_tree(process)
+            if isinstance(error, subprocess.TimeoutExpired):
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.communicate(timeout=KILL_GRACE_SECONDS)
+            process.wait()
 
 
 def run_with_deadline(
@@ -91,21 +134,21 @@ def run_with_deadline(
     included, and with none of them the output stays bytes. Stderr is captured unless `popen` names
     another `stderr`. Every other keyword goes to `subprocess.Popen` as it is. A timeout or an
     interrupt kills and reaps the child, as `subprocess.run` does. An interrupt landing while the
-    child starts is held until `process` is bound, so the kill still reaches it.
+    child starts is held until `process` is bound, so the kill still reaches it. One landing while
+    the child is killed is held until it is reaped, and then replaces the timeout.
     """
     popen.setdefault("stderr", subprocess.PIPE)
     process: subprocess.Popen | None = None
     try:
-        with start_window():
+        with hold_signals():
             process = subprocess.Popen(argv, stdout=subprocess.PIPE, **popen)
         stdout, stderr = process.communicate(timeout=timeout)
     except BaseException as error:
         if process is not None:
-            kill_process_tree(process)
-            if isinstance(error, subprocess.TimeoutExpired):
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.communicate(timeout=KILL_GRACE_SECONDS)
-            process.wait()
+            try:
+                kill_and_reap(process, error)
+            finally:
+                kill_and_reap(process, error)
         raise
     if text or encoding is not None or errors is not None:
         stdout, stderr = (_decoded(s, encoding, errors) for s in (stdout, stderr))

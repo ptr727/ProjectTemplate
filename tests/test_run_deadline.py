@@ -1,25 +1,40 @@
 #!/usr/bin/env python3
-"""Drive scripts/run_deadline.py's hold on a signal landing while the child starts.
+"""Drive scripts/run_deadline.py's signal hold, as a child starts and as one is stopped or killed.
 
-A stand-in `Popen` takes the signal once it has a child to return, through whatever handler is
-installed at that moment. The handler below stands in for a calling script's own, per CODESTYLE.md
-"Interrupts in Python". The deadline and decoding cases live in tests/test_skills_install.py.
+A stand-in child takes the signal from inside one of its own calls. It goes through whatever
+handler is installed at that moment, so it lands at a known point with no timing involved. The
+handlers below stand in for a calling script's own, per CODESTYLE.md "Interrupts in Python".
+The deadline and decoding cases live in tests/test_skills_install.py.
 
 Run as `python3 tests/test_run_deadline.py`, or under `python3 -m unittest discover -s tests`.
 """
 
 from __future__ import annotations
 
+import ast
 import signal
+import subprocess
 import sys
 import threading
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import interrupt
 import run_deadline
+from fake_child import KILLED, TERMINATED, WINDOWS, FakeChild, deliver, signal_as_called
+
+COPIES = (
+    ".github/actions/prose-gate/prose_lint.py",
+    "scripts/toc_lint.py",
+    "scripts/enable_hooks.py",
+)
+COPIED = ("HELD_SIGNALS", "hold_signals", "stop")
+STOP_SECONDS = 0.01
 
 received: list[int] = []
 
@@ -32,19 +47,71 @@ def on_signal(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-class StartWindowTests(unittest.TestCase):
-    """A signal landing inside `Popen` is held until `process` is bound, so the kill reaches it."""
+def stop_as_a_caller_does(child: FakeChild) -> None:
+    """The stop each caller's `finally` makes, called again from a `finally` of its own."""
+    try:
+        run_deadline.stop(child, STOP_SECONDS)  # type: ignore[arg-type]  # a stand-in child
+    finally:
+        run_deadline.stop(child, STOP_SECONDS)  # type: ignore[arg-type]  # a stand-in child
+
+
+def definitions(relative: str) -> dict[str, str]:
+    """The exact source of each copied definition in `relative`, its decorators included."""
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    found: dict[str, str] = {}
+    for node in ast.parse(text).body:
+        names: list[str] = []
+        if isinstance(node, ast.FunctionDef):
+            names = [node.name]
+        elif isinstance(node, ast.Assign):
+            names = [target.id for target in node.targets if isinstance(target, ast.Name)]
+        for name in names:
+            if name in COPIED:
+                decorators = getattr(node, "decorator_list", [])
+                start = min([node.lineno, *(d.lineno for d in decorators)])
+                found[name] = "".join(lines[start - 1 : node.end_lineno])
+    return found
+
+
+class HandlerCase(unittest.TestCase):
+    """Install `on_signal` for both signals, restoring what was there and clearing what it recorded."""
 
     def setUp(self) -> None:
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
-        signal.signal(signal.SIGTERM, on_signal)
-        signal.signal(signal.SIGINT, on_signal)
-        received.clear()
-        self.addCleanup(received.clear)
-        self.process = mock.Mock(pid=1)
-        self.process.communicate.return_value = (b"", b"")
-        self.process.returncode = 0
+        self.use(on_signal)
+        for recorded in (received, interrupt.received):
+            recorded.clear()
+            self.addCleanup(recorded.clear)
+
+    def use(self, handler: Callable[[int, FrameType | None], None]) -> None:
+        self.handler = handler
+        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGINT, handler)
+
+    def assert_handlers_restored(self, sigint: object | None = None) -> None:
+        self.assertIs(self.handler, signal.getsignal(signal.SIGTERM))
+        self.assertIs(sigint or self.handler, signal.getsignal(signal.SIGINT))
+
+
+class StartWindowTests(HandlerCase):
+    """A signal landing inside `Popen` is held until `process` is bound, so the kill reaches it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.process = mock.Mock(pid=1, returncode=None)
+
+        def communicate(timeout: float | None = None) -> tuple[bytes, bytes]:
+            self.process.returncode = 0
+            return b"", b""
+
+        def wait(timeout: float | None = None) -> int:
+            self.process.returncode = KILLED
+            return KILLED
+
+        self.process.communicate.side_effect = communicate
+        self.process.wait.side_effect = wait
 
     def run_starting(self, start: mock.Mock) -> mock.Mock:
         """Run the helper with `start` as `Popen`, expecting the interrupt, and return the kill mock."""
@@ -55,10 +122,6 @@ class StartWindowTests(unittest.TestCase):
         ):
             run_deadline.run_with_deadline(["child"], 60)
         return kill
-
-    def assert_handlers_restored(self, sigint: object) -> None:
-        self.assertIs(on_signal, signal.getsignal(signal.SIGTERM))
-        self.assertIs(sigint, signal.getsignal(signal.SIGINT))
 
     def test_a_signal_as_the_child_starts_still_kills_it(self) -> None:
         """Raised inside `Popen`, the signal would unwind with no `process` to kill.
@@ -104,7 +167,7 @@ class StartWindowTests(unittest.TestCase):
         kill = self.run_starting(mock.Mock(side_effect=start))
         kill.assert_called_once_with(self.process)
         self.assertEqual([signal.SIGTERM], received)
-        self.assert_handlers_restored(on_signal)
+        self.assert_handlers_restored()
 
     def test_a_call_from_another_thread_holds_nothing_and_runs(self) -> None:
         """Only the main thread may install a handler, so a hold there would refuse the call."""
@@ -128,7 +191,223 @@ class StartWindowTests(unittest.TestCase):
         self.assertFalse(worker.is_alive(), "the call did not return")
         self.assertEqual([0], outcome)
         self.assertEqual([on_signal], seen)
-        self.assert_handlers_restored(on_signal)
+        self.assert_handlers_restored()
+
+
+class KillWindowTests(HandlerCase):
+    """A first signal landing while a timed-out child is killed is held until the child is reaped."""
+
+    def test_a_first_signal_as_the_first_kill_starts_leaves_the_second_call_to_kill(self) -> None:
+        """Raised before the first call's hold, the signal leaves `run_with_deadline`'s second call.
+
+        That call kills and reaps the timed-out child, and the signal still ends the run.
+        """
+        process = mock.Mock(pid=1, returncode=None)
+        process.communicate.side_effect = subprocess.TimeoutExpired(["child"], 60)
+
+        def wait(timeout: float | None = None) -> int:
+            process.returncode = KILLED
+            return KILLED
+
+        process.wait.side_effect = wait
+        with (
+            mock.patch.object(run_deadline.subprocess, "Popen", return_value=process),
+            mock.patch.object(run_deadline, "kill_process_tree") as kill,
+            signal_as_called(run_deadline.kill_and_reap.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_deadline.run_with_deadline(["child"], 60)
+        kill.assert_called_once_with(process)
+        process.wait.assert_called_once_with()
+        self.assertEqual([signal.SIGTERM], received)
+        self.assert_handlers_restored()
+
+    def test_a_first_signal_in_the_kill_is_raised_once_the_child_is_reaped(self) -> None:
+        """Raised in the kill, the signal would leave the timed-out child unkilled and unreaped.
+
+        Held, it reaches the caller once the child is reaped and replaces the timeout.
+        """
+        process = mock.Mock(pid=1, returncode=None)
+        process.communicate.side_effect = subprocess.TimeoutExpired(["child"], 60)
+
+        def wait(timeout: float | None = None) -> int:
+            process.returncode = KILLED
+            return KILLED
+
+        process.wait.side_effect = wait
+        for handler in (on_signal, interrupt.on_signal):
+            with self.subTest(handler=handler.__module__):
+                self.use(handler)
+                received.clear()
+                interrupt.received.clear()
+                process.reset_mock(return_value=False, side_effect=False)
+                process.returncode = None
+                with (
+                    mock.patch.object(run_deadline.subprocess, "Popen", return_value=process),
+                    mock.patch.object(
+                        run_deadline,
+                        "kill_process_tree",
+                        side_effect=lambda _process: deliver(signal.SIGINT),
+                    ) as kill,
+                    self.assertRaises(KeyboardInterrupt) as caught,
+                ):
+                    run_deadline.run_with_deadline(["child"], 60)
+                kill.assert_called_once_with(process)
+                process.wait.assert_called_once_with()
+                self.assertIsInstance(caught.exception.__context__, subprocess.TimeoutExpired)
+                recorded = received if handler is on_signal else interrupt.received
+                self.assertEqual([signal.SIGINT], recorded)
+                self.assert_handlers_restored()
+
+
+class StopTests(HandlerCase):
+    """A first signal landing anywhere in a stop still leaves the child killed and reaped.
+
+    Each case runs under this file's handler and under `interrupt.on_signal`, the library route's.
+    """
+
+    def handlers(self) -> list[tuple[Callable[[int, FrameType | None], None], list[int]]]:
+        return [(on_signal, received), (interrupt.on_signal, interrupt.received)]
+
+    def test_a_first_signal_in_each_window_is_raised_once_the_child_is_reaped(self) -> None:
+        """A raise in the kill check, after the timed wait expired, would skip the kill outright."""
+        for handler, recorded in self.handlers():
+            for window in WINDOWS:
+                with self.subTest(handler=handler.__module__, window=window):
+                    self.use(handler)
+                    recorded.clear()
+                    child = FakeChild(signal_at=window)
+                    with self.assertRaises(KeyboardInterrupt):
+                        stop_as_a_caller_does(child)
+                    self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
+                    self.assertEqual(KILLED, child.code)
+                    self.assertEqual([signal.SIGINT], recorded)
+                    self.assert_handlers_restored()
+
+    def test_a_first_signal_as_the_hold_is_installed_leaves_the_second_call_to_stop(self) -> None:
+        """The SIGTERM lands after SIGINT is swapped and before SIGTERM is, so the caller raises."""
+        real = run_deadline.signal.signal
+        swaps: list[int] = []
+
+        def swap(signum: int, handler: object) -> object:
+            previous = real(signum, handler)  # type: ignore[arg-type]  # passed through as given
+            swaps.append(signum)
+            if len(swaps) == 1:
+                deliver(signal.SIGTERM)
+            return previous
+
+        child = FakeChild()
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            stop_as_a_caller_does(child)
+        self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
+        self.assertEqual([signal.SIGTERM], received)
+        self.assert_handlers_restored()
+
+    def test_a_first_signal_as_the_first_call_starts_leaves_the_second_call_to_stop(self) -> None:
+        """Python runs a pending signal's handler at a call's first instruction, before any `try`."""
+        child = FakeChild()
+        with (
+            signal_as_called(run_deadline.stop.__code__),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            stop_as_a_caller_does(child)
+        self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
+        self.assertEqual([signal.SIGTERM], received)
+        self.assert_handlers_restored()
+
+    def test_a_signal_held_by_a_stop_under_another_error_replaces_that_error(self) -> None:
+        """The signal decides how the script ends, and the error it replaced stays its context."""
+        child = FakeChild(signal_at="kill-check")
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            try:
+                raise RuntimeError("the run failed")
+            finally:
+                stop_as_a_caller_does(child)
+        self.assertIsInstance(caught.exception.__context__, RuntimeError)
+        self.assertEqual(KILLED, child.code)
+        self.assert_handlers_restored()
+
+    def test_a_later_signal_in_a_stop_on_the_interrupt_unwind_is_passed_over(self) -> None:
+        """A stop the first signal started finishes whole, and that signal's exception goes on."""
+        first = KeyboardInterrupt()
+        child = FakeChild(signal_at="timed-wait", signum=signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            try:
+                received.append(signal.SIGINT)
+                raise first
+            finally:
+                stop_as_a_caller_does(child)
+        self.assertIs(first, caught.exception)
+        self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
+        self.assertEqual([signal.SIGINT], received)
+        self.assert_handlers_restored()
+
+    def test_with_no_signal_a_child_ending_on_sigterm_is_not_killed(self) -> None:
+        child = FakeChild(ends_on_sigterm=True)
+        stop_as_a_caller_does(child)
+        self.assertEqual(["terminate", "timed-wait"], child.calls)
+        self.assertEqual(TERMINATED, child.code)
+        self.assertEqual([], received)
+        self.assert_handlers_restored()
+
+    def test_with_no_signal_a_child_outlasting_sigterm_is_killed_and_nothing_raised(self) -> None:
+        child = FakeChild()
+        stop_as_a_caller_does(child)
+        self.assertEqual(["terminate", "timed-wait", "kill", "reap"], child.calls)
+        self.assertEqual([], received)
+        self.assert_handlers_restored()
+
+    def test_a_reaped_child_is_left_as_it_is(self) -> None:
+        child = FakeChild()
+        child.code = 0
+        stop_as_a_caller_does(child)
+        self.assertEqual([], child.calls)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows cannot ignore SIGTERM in a child")
+    def test_a_real_child_ignoring_sigterm_is_killed_when_the_signal_follows_the_wait(self) -> None:
+        """The child says it is ready only once it ignores SIGTERM, so the timed wait must expire."""
+        ignore = (
+            "import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "sys.stdout.write('ready\\n'); sys.stdout.flush(); time.sleep(600)"
+        )
+        child = subprocess.Popen([sys.executable, "-c", ignore], stdout=subprocess.PIPE)
+        self.addCleanup(child.kill)
+        with child:
+            assert child.stdout is not None
+            self.assertEqual(b"ready\n", child.stdout.readline())
+            real_wait = child.wait
+
+            def wait(timeout: float | None = None) -> int:
+                try:
+                    return real_wait(timeout)
+                except subprocess.TimeoutExpired:
+                    signal.raise_signal(signal.SIGINT)
+                    raise
+
+            with (
+                mock.patch.object(child, "wait", side_effect=wait),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                try:
+                    run_deadline.stop(child, 0.2)
+                finally:
+                    run_deadline.stop(child, 0.2)
+        self.assertEqual(-signal.SIGKILL, child.returncode)
+        self.assertEqual([signal.SIGINT], received)
+        self.assert_handlers_restored()
+
+
+class CopyTests(unittest.TestCase):
+    def test_each_copy_of_the_hold_and_the_stop_matches_this_module_exactly(self) -> None:
+        """A script a carrying repository fetches alone cannot import this module, so it keeps a copy."""
+        canonical = definitions("scripts/run_deadline.py")
+        self.assertEqual(set(COPIED), set(canonical))
+        for relative in COPIES:
+            with self.subTest(copy=relative):
+                self.assertEqual(canonical, definitions(relative))
 
 
 if __name__ == "__main__":

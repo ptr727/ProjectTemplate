@@ -6,8 +6,8 @@ runs **language formatting/lint and the fleet's shared doc gates**. For .NET it 
 `ruff check` / the repo's type checker (native tooling, no Docker, the same checks the
 `../pre-commit/.pre-commit-config.yaml` snippet runs). It also runs the diff-scoped
 prose/comment-style gate over the paths the commit stages, and the whole-tree line-ending check. Copy `../hub_fetch_run.py`
-into the repo root for the doc gates to run. Its ruff calls skip that copy with `--extend-exclude ./hub_fetch_run.py --force-exclude`, which
-`../pre-commit/README.md` explains. The root is where every downstream repo keeps it, whichever hook it wires. The script fetches those two checks fresh from
+into the repo root for the doc gates to run. A repo with a root ruff config excludes that copy in the config, and the hook's ruff calls skip it with `--extend-exclude ./hub_fetch_run.py --force-exclude`.
+`../pre-commit/README.md` explains both. The root is where every downstream repo keeps the helper, whichever hook it wires. The script fetches those two checks fresh from
 `ptr727/ProjectTemplate`'s `main` branch and runs them, rather than vendoring or pinning a copy.
 A pin that nothing keeps current goes stale by construction. CI (this repo's own, and the hub's) is
 the backstop for a change that lands broken on `main` before it does real damage locally. The prose gate adds one
@@ -51,3 +51,5 @@ A repo that keeps a
 block declares that tool required, so a missing one fails the commit loudly rather than
 skipping the check silently. Drop the `dotnet husky run` block in a repo with no .NET project,
 and the Python block in a repo with no Python. Do not leave either in place to no-op.
+A tree whose type checker config names no target platform runs that check once per platform it runs on, per `python-codestyle`.
+For example, pyright runs once per `--pythonplatform` value.

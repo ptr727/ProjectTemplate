@@ -278,7 +278,11 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    A part on an earlier round prints under `REVIEWER OUTPUT NOTED` and decides no exit code. So
    does a label nested in a list, a quote, or a placed part. Read that block rather than the
    `shapes=` field, which names a head hold first. Read each such part by hand, and give any
-   finding in it item 3's outcome. Post it with `--ack` by the key beside it. A reviewer login
+   finding in it item 3's outcome. Post it with `--ack` by the key beside it. A note on a
+   skipped-files list cut short holds no part. Find the files it leaves out among the pull
+   request's changed files, and read any that needed review. Give anything the read finds item
+   3's outcome, and answer the note's key with that outcome. Where the read finds nothing, answer
+   it as `declined`, naming the files read. A reviewer login
    drift prints no key, and `merge` refuses it as `REVIEWER_LOGIN_DRIFT` for the maintainer. Only a
    login change in the hub's `scripts/reviewers/copilot.json` clears it. A part from a round
    whose own head hold was acknowledged reads as answered already. A push is what turned that
@@ -563,7 +567,9 @@ bullet calls identifying data.
    ledger line links its own comment by URL. A findings heading is any heading whose text holds `findings`
    or opens with `Out of scope` or `Held for the maintainer`. One opening with `Fixed`, `Declined`,
    `Resolved`, or `Disproven` is not, since those end states need no record. Such a subheading
-   inside a findings section ends that part of it. A paragraph reading `None` is not an entry. A ledger line's own
+   inside a findings section ends that part of it. A paragraph reading `None` is not an entry. Nor is the line
+   `🤖 Generated with [Claude Code](https://claude.com/claude-code)` alone as the body's last non-blank
+   line, not counting a CodeRabbit release-notes block that ends the body. A ledger line's own
    `From #<PR>` naming this pull request is not its link. Every entry under one links an
    issue, and "Merge Gate" item 3 holds one that does not. A thread raising a recorded finding is
    answered with that link and resolved. A reviewer's suppressed finding has no thread, so its

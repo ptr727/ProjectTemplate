@@ -1188,6 +1188,11 @@ def job_nodes(text):
     return _mapping(_mapping(_compose(text)).get("jobs"))
 
 
+def job_hub_tasks(job, hub, is_hub):
+    """The hub tasks a job node's own `uses:` reaches, per audit_contract.hub_tasks, so a carried local copy elsewhere, or another owner's copy, is none."""
+    return audit_contract.hub_tasks(_plain_list(_mapping(job).get("uses")), hub, is_hub)
+
+
 def code_view(node, depth=0):
     """A node's keys and scalar values as lines indented per level, the shape a contract token is read in."""
     out = []
@@ -1312,7 +1317,7 @@ def check_interface(path, contract, text, hub, is_hub):
     for key in off_pr:
         off_run = f"interface: {path} job '{key}' is named '{name}' on a run other than pull_request, so a run the pull request did not start can post the required check on its head (WORKFLOW.md D1.5)"
         findings.append(("DRIFT", off_run))
-    helpers = (code_view, _mapping, _plain_list)
+    helpers = (code_view, _mapping, _plain_list, job_hub_tasks)
     return findings + audit_contract.workflow_findings(path, contract, root, helpers, hub, is_hub)
 
 
@@ -1337,26 +1342,26 @@ def python_directories_caller_findings(run, path):
         or _fidelity(run, path)[1] != "interface"
     ):
         return []
-    jobs = job_nodes(text)
-    others = sorted(
-        k for k, job in jobs.items() if k != "validate" and "validate-task.yml" in code_view(job)
-    )
+    jobs, hub = job_nodes(text), hub_slug(run)
+    callers = {
+        k for k, job in jobs.items() if "validate-task.yml" in job_hub_tasks(job, hub, run.hub)
+    }
+    others = sorted(callers - {"validate"})
     unread = []
     if others:
         unread = [
             (
                 "DRIFT",
                 (
-                    f"python-directories: {path} calls validate-task.yml from "
+                    f"python-directories: {path} calls the hub's validate-task.yml from "
                     f"{'job' if len(others) == 1 else 'jobs'} {', '.join(others)}, and only the job "
                     "keyed 'validate' has its python-directories input compared against the registry."
                 ),
             )
         ]
-    validate_job = jobs.get("validate")
-    if validate_job is None or "validate-task.yml" not in code_view(validate_job):
+    if "validate" not in callers:
         return unread
-    node = _mapping(_mapping(validate_job).get("with")).get("python-directories")
+    node = _mapping(_mapping(jobs["validate"]).get("with")).get("python-directories")
     declared_text = "" if node is None else _scalar_text(_plain(node)) or ""
     declared = sorted(
         {d for d in map(normalize_declared_python_directory, declared_text.splitlines()) if d}
@@ -1378,15 +1383,16 @@ def python_directories_caller_findings(run, path):
 WORKFLOW_MODEL_CALLER = ".github/workflows/test-pull-request.yml"
 
 
-def workflow_model_caller_findings(path, text, model):
-    """DRIFT where a caller's `workflow-model` input disagrees with the registry's workflow model.
+def workflow_model_caller_findings(path, text, model, hub, is_hub):
+    """DRIFT where a caller's `workflow-model` input to the hub's validate-task.yml disagrees with the registry's workflow model.
 
     The input defaults to release, so a release caller may omit it, while an operational one must name itself.
+    `hub` and `is_hub` say which calls reach the hub task, per job_hub_tasks.
     """
     if path != WORKFLOW_MODEL_CALLER:
         return []
     validate_job = job_nodes(text).get("validate")
-    if validate_job is None or "validate-task.yml" not in code_view(validate_job):
+    if "validate-task.yml" not in job_hub_tasks(validate_job, hub, is_hub):
         return []
     node = _mapping(_mapping(validate_job).get("with")).get("workflow-model")
     declared = None if node is None else _scalar_text(_plain(node))
@@ -2327,7 +2333,7 @@ def check_interface_workflow_model(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
     model = workflow_model_of(run.entry, run.spec["registry"].get("defaults", {}))
-    return workflow_model_caller_findings(path, run.content[path], model)
+    return workflow_model_caller_findings(path, run.content[path], model, hub_slug(run), run.hub)
 
 
 def check_verbatim_jobs(run, path):
@@ -2647,7 +2653,7 @@ def _selftest_cases():
     hub = ("o/h", False)
     publisher = (
         "on:\n  push:\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-        "  cancel-in-progress: false\njobs:\n  validate:\n    uses: o/h/.github/workflows/validate-task.yml@x\n"
+        f"  cancel-in-progress: false\njobs:\n  validate:\n    uses: o/{hub_repo_name()}/.github/workflows/validate-task.yml@x\n"
         "    with:\n      python-directories: |\n        scripts\n"
     )
     doc = "# T\n\nTagline [link](https://example.invalid).\n\n## A\n\n```\n## B\n```\n\n## C\n"

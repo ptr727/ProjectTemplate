@@ -34,6 +34,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType, ModuleType
 
@@ -41,6 +43,7 @@ CORE = (
     Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "markdown_toc.py"
 )
 STOP_TIMEOUT = 10
+HELD_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 def load_core() -> ModuleType:
@@ -54,14 +57,65 @@ def load_core() -> ModuleType:
     return module
 
 
-def stop(child: subprocess.Popen[bytes]) -> None:
-    """Stop `child`, killing it if it outlasts SIGTERM, since the handler passes over a second Ctrl-C."""
-    child.terminate()
+@contextlib.contextmanager
+def hold_signals() -> Iterator[None]:
+    """Hold SIGINT and SIGTERM for the block, then hand a held one to the caller's handler.
+
+    A handler raising inside `Popen` unwinds past a child already started, so nothing kills it.
+    One raising inside a stop skips the kill. So each runs inside this hold.
+    Only a Python handler raises, so a signal ignored or left to its default action is not held.
+    Only the main thread runs a Python handler, and only it may install one. So a call from any
+    other thread holds nothing, and needs no hold. Each handler is put back even when a signal
+    lands between two of the swaps. A held signal reaches its handler only once all are back.
+    That handler's raise then replaces any exception already leaving the block.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    recorded: list[int] = []
+
+    def hold(signum: int, frame: FrameType | None) -> None:
+        """Record the first signal, returning at once from a later one, which can start in here."""
+        if recorded or (frame is not None and frame.f_code is hold.__code__):
+            return
+        recorded.append(signum)
+
+    handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
     try:
-        child.wait(timeout=STOP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        child.kill()
-        child.wait()
+        with contextlib.ExitStack() as restore:
+            for signum in HELD_SIGNALS:
+                handler = signal.getsignal(signum)
+                if callable(handler):
+                    handlers[signum] = handler
+                    restore.callback(signal.signal, signum, handler)
+                    signal.signal(signum, hold)
+            yield
+    finally:
+        if recorded:
+            handlers[recorded[0]](recorded[0], None)
+
+
+def stop(child: subprocess.Popen, timeout: float) -> None:
+    """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
+
+    The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor
+    the last wait. That signal reaches the caller's handler once the child is reaped. Its
+    `KeyboardInterrupt` then replaces any exception the stop ran under. A child already reaped is
+    left as it is. So a caller's `finally` calls this from a `try` whose own `finally` calls it
+    again. A first signal raised as the first call starts, before its hold, leaves the second call
+    to stop the child whole. That relies on the caller's record-first handler passing over every
+    later signal.
+    """
+    with hold_signals():
+        try:
+            if child.returncode is None:
+                child.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=timeout)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                child.wait()
 
 
 def run_child(cmd: list[str], capture: bool = True) -> subprocess.CompletedProcess[bytes]:
@@ -81,13 +135,16 @@ def run_child(cmd: list[str], capture: bool = True) -> subprocess.CompletedProce
             raise KeyboardInterrupt
         stdout, stderr = child.communicate()
     finally:
-        held.clear()
-        if child is not None:
-            with child:
-                if child.returncode is None:
-                    stop(child)
-        elif received:
-            raise KeyboardInterrupt
+        if child is None:
+            held.clear()
+            if received:
+                raise KeyboardInterrupt
+        else:
+            try:
+                stop(child, STOP_TIMEOUT)
+            finally:
+                with child:
+                    stop(child, STOP_TIMEOUT)
     return subprocess.CompletedProcess(cmd, child.returncode, stdout, stderr)
 
 

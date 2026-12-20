@@ -255,11 +255,8 @@ def render(
         if run_log:
             lines.append(run_log)
     if notes:
-        lines.append(
-            f"  {NOTED} ({len(notes)}): the reader placed part of what the reviewer "
-            "sent nowhere, so read the body itself before closing the review loop. A spelling "
-            f"to add belongs in `scripts/reviewers/` on {hub}, which hosts this script"
-        )
+        said = adapter.advice([n.text for n in notes], hub, answers.ack_hint(owner, repo, num))
+        lines.append(f"  {NOTED} ({len(notes)}): {said}")
         lines += [
             f"    {note.text}" + (f" ({m.strip()})" if (m := answers.mark(note, acks)) else "")
             for note in notes

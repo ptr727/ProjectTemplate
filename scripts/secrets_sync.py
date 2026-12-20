@@ -116,7 +116,7 @@ def run_op(
     Output stays bytes, since a document body is a secret that must round-trip byte-exact.
     An attached call inherits the terminal's stdin and stderr, which is how `op signin` prompts.
     One that does not capture inherits stdout too, for a command whose prompts are its output.
-    The child is stopped in `finally`, so an interrupt never leaves it running.
+    `run_deadline.stop` stops the child in `finally`, so an interrupt never leaves it running.
     It is killed if it outlasts SIGTERM, since the handler passes over any later signal.
     A signal held while the child started outranks a failure to start it.
     A call made while an interrupt already unwinds, such as the signout, raises no second one.
@@ -124,7 +124,7 @@ def run_op(
     child: subprocess.Popen[bytes] | None = None
     try:
         try:
-            with run_deadline.start_window():
+            with run_deadline.hold_signals():
                 child = subprocess.Popen(
                     ["op", *argv],
                     stdin=None if attached else subprocess.DEVNULL,
@@ -136,13 +136,11 @@ def run_op(
             raise Execution(f"could not run op: {exc.strerror or type(exc).__name__}") from exc
         out, err = child.communicate()
     finally:
-        if child is not None and child.poll() is None:
-            child.terminate()
+        if child is not None:
             try:
-                child.wait(timeout=STOP_SECONDS)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+                run_deadline.stop(child, STOP_SECONDS)
+            finally:
+                run_deadline.stop(child, STOP_SECONDS)
     return Outcome(child.returncode, out or b"", err or b"")
 
 
