@@ -90,6 +90,28 @@ class RuffHelperExclusionCase(unittest.TestCase):
                 text = f'extend-exclude = ["{entry}"]\nforce-exclude = true\n'
                 self.assert_one(ruff({"ruff.toml": text}), f"lists '{entry}'", "unanchored")
 
+    def test_an_unanchored_entry_beside_the_anchored_one_is_still_reported(self) -> None:
+        for key in ("extend-exclude", "exclude"):
+            with self.subTest(key):
+                text = CONFORMANT + f'{key} = ["hub_fetch_run.py"]\n'
+                if key == "extend-exclude":
+                    text = 'extend-exclude = ["./hub_fetch_run.py", "hub_fetch_run.py"]\n'
+                    text += "force-exclude = true\n"
+                self.assert_one(ruff({"ruff.toml": text}), f"{key} lists 'hub_fetch_run.py'")
+
+    def test_a_config_that_extends_another_is_handed_to_the_reader(self) -> None:
+        cases = [
+            ("ruff.toml", 'extend = "./pyproject.toml"\n', "ruff: ruff.toml extends"),
+            (
+                "pyproject.toml",
+                f'[tool.ruff]\nextend = "base.toml"\n{CONFORMANT}',
+                "ruff: pyproject.toml [tool.ruff] extends 'base.toml'",
+            ),
+        ]
+        for name, text, part in cases:
+            with self.subTest(name):
+                self.assert_one(ruff({name: text}), part, "check it by hand")
+
     def test_an_unanchored_entry_in_exclude_names_that_key(self) -> None:
         text = 'exclude = ["hub_fetch_run.py"]\nforce-exclude = true\n'
         self.assert_one(ruff({"ruff.toml": text}), "ruff.toml exclude lists", "unanchored")
@@ -196,6 +218,35 @@ class TypeCheckerPlatformCase(unittest.TestCase):
             "tools/a/pyproject.toml [tool.mypy]",
             "`tools/a` as a code span",
         )
+
+    def test_a_section_its_checker_reads_elsewhere_is_skipped(self) -> None:
+        unset = "[tool.mypy]\n\n[tool.pyright]\n"
+        cases = [
+            ({"mypy.ini": ""}, ["[tool.pyright] sets no pythonPlatform"]),
+            ({".mypy.ini": ""}, ["[tool.pyright] sets no pythonPlatform"]),
+            ({"pyrightconfig.json": "{}"}, ["[tool.mypy] sets no platform"]),
+            ({"mypy.ini": "", "pyrightconfig.json": "{}"}, []),
+        ]
+        for beside, wants in cases:
+            with self.subTest(beside=sorted(beside)):
+                findings = platform({"pyproject.toml": unset, **beside})
+                self.assertEqual(len(findings), len(wants), findings)
+                for want, finding in zip(wants, findings, strict=True):
+                    self.assertIn(want, finding)
+                    self.assertNotIn(" and ", finding.split(",")[0])
+
+    def test_a_checker_file_in_another_directory_skips_nothing(self) -> None:
+        files: dict[str, str | None] = {
+            "mypy.ini": "",
+            "tools/a/pyproject.toml": "[tool.mypy]\n",
+            "pyrightconfig.json": "{}",
+            "tools/a/b/.mypy.ini": "",
+            "tools/b/pyproject.toml": "[tool.pyright]\n",
+        }
+        findings = platform(files, pythonDirectories=["tools/a", "tools/b"])
+        self.assertEqual(len(findings), 2, findings)
+        self.assertIn("tools/a/pyproject.toml [tool.mypy] sets no platform", findings[0])
+        self.assertIn("tools/b/pyproject.toml [tool.pyright] sets no pythonPlatform", findings[1])
 
     def test_the_undeclared_root_is_read_only_where_it_tracks_a_pyproject(self) -> None:
         self.assertEqual(platform({"tools/pyproject.toml": "[tool.mypy]\n"}), [])

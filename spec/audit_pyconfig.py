@@ -2,14 +2,17 @@
 
 ruff_findings holds the root ruff config to the carried hook helper's exclusion that
 catalog/snippets/pre-commit/README.md sets. Of the root configs, ruff reads the first of
-RUFF_CONFIGS present, and a pyproject.toml only where it has [tool.ruff]. platform_findings holds
-each Python directory's `[tool.mypy]` and `[tool.pyright]` to the python-codestyle rule that a tree
-running on one OS names that platform. Whether a tree runs on one OS is not in its config. So an
+RUFF_CONFIGS present, and a pyproject.toml only where it has [tool.ruff]. A config that sets
+`extend` is reported for a hand check rather than followed. platform_findings holds each Python
+directory's `[tool.mypy]` and `[tool.pyright]` to the python-codestyle rule that a tree running on
+one OS names that platform. A section is skipped where a file its checker reads first sits in the
+same directory. Whether a tree runs on one OS is not in its config. So an
 unset platform is a decision the finding hands to the reader. A driftNote records the answer for a
 tree running on several. spec/audit.py passes in its own helpers, since importing it here would be
 circular.
 """
 
+import posixpath
 import re
 import tomllib
 from collections.abc import Callable, Iterable
@@ -22,7 +25,10 @@ ANCHORED = f"./{HELPER}"
 SNIPPET_README = "catalog/snippets/pre-commit/README.md"
 RUFF_CONFIGS = (".ruff.toml", "ruff.toml", "pyproject.toml")
 PLATFORM_ID = "python.typecheck-platform"
-PLATFORM_KEYS = (("mypy", "platform"), ("pyright", "pythonPlatform"))
+PLATFORM_KEYS = (
+    ("mypy", "platform", ("mypy.ini", ".mypy.ini")),
+    ("pyright", "pythonPlatform", ("pyrightconfig.json",)),
+)
 CODE_SPAN = re.compile(r"`([^`]+)`")
 
 
@@ -72,15 +78,15 @@ def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
             lists[key] = value
         else:
             findings.append(("DRIFT", f"ruff: {where} {key} is not an array of strings; fix it"))
-    if "extend-exclude" in lists and ANCHORED not in lists["extend-exclude"]:
-        unanchored = [(k, v) for k, values in lists.items() for v in values if _unanchored(v)]
-        for key, entry in unanchored:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"ruff: {where} {key} lists {entry!r}, which is unanchored and so also skips a nested file of that name. Replace it with {ANCHORED!r} in extend-exclude, per {SNIPPET_README}",
-                )
+    unanchored = [(k, v) for k, values in lists.items() for v in values if _unanchored(v)]
+    for key, entry in unanchored:
+        findings.append(
+            (
+                "DRIFT",
+                f"ruff: {where} {key} lists {entry!r}, which is unanchored and so also skips a nested file of that name. Remove it, and list {ANCHORED!r} in extend-exclude, per {SNIPPET_README}",
             )
+        )
+    if "extend-exclude" in lists and ANCHORED not in lists["extend-exclude"]:
         if ANCHORED in lists.get("exclude", []):
             findings.append(
                 (
@@ -121,12 +127,20 @@ def ruff_findings(run: Any) -> list[Finding]:
         doc = _parse(text)
         if doc is None:
             return [_unparsed("ruff", name, f"whether it excludes {HELPER}")]
-        if name != "pyproject.toml":
-            return _exclusion_findings(name, doc)
-        table, bad = _table(doc, "tool", "ruff")
+        table, bad = (doc, None) if name != "pyproject.toml" else _table(doc, "tool", "ruff")
         if bad:
             return [_not_table("ruff", name, bad)]
-        return [] if table is None else _exclusion_findings(f"{name} [tool.ruff]", table)
+        if table is None:
+            return []
+        where = name if table is doc else f"{name} [tool.ruff]"
+        if "extend" in table:
+            return [
+                (
+                    "DRIFT",
+                    f"ruff: {where} extends {table['extend']!r}, so the audit cannot judge whether the resolved config excludes {HELPER}; check it by hand, such as with ruff check --show-settings",
+                )
+            ]
+        return _exclusion_findings(where, table)
     return []
 
 
@@ -134,7 +148,7 @@ def _flat(spans: Iterable[list[str]]) -> list[str]:
     return [s for each in spans for s in each]
 
 
-def _platform_gaps(run: Any, path: str) -> tuple[list[Finding], list[str] | None]:
+def _platform_gaps(run: Any, path: str, directory: str) -> tuple[list[Finding], list[str] | None]:
     """`(findings, unset)` for one pyproject.toml, `unset` naming each checker section with no platform key, None where unread."""
     text = run.read_text(path)
     if text is None:
@@ -146,7 +160,9 @@ def _platform_gaps(run: Any, path: str) -> tuple[list[Finding], list[str] | None
         return [_not_table("python-platform", path, "tool")], None
     findings: list[Finding] = []
     unset: list[str] = []
-    for checker, key in PLATFORM_KEYS:
+    for checker, key, overrides in PLATFORM_KEYS:
+        if any(posixpath.join(directory, o).removeprefix("./") in run.tree for o in overrides):
+            continue
         table, bad = _table(doc, "tool", checker)
         if bad:
             findings.append(_not_table("python-platform", path, bad))
@@ -188,7 +204,7 @@ def platform_findings(
         path = "pyproject.toml" if directory == "." else f"{directory}/pyproject.toml"
         if path not in run.tree:
             continue
-        found, unset = _platform_gaps(run, path)
+        found, unset = _platform_gaps(run, path, directory)
         findings += found
         if found or unset:
             live.add(directory)
