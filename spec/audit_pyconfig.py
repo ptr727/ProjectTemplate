@@ -1,0 +1,210 @@
+"""A repository's Python tool configs, judged for spec/audit.py.
+
+ruff_findings holds the root ruff config to the carried hook helper's exclusion that
+catalog/snippets/pre-commit/README.md sets. Of the root configs, ruff reads the first of
+RUFF_CONFIGS present, and a pyproject.toml only where it has [tool.ruff]. platform_findings holds
+each Python directory's `[tool.mypy]` and `[tool.pyright]` to the python-codestyle rule that a tree
+running on one OS names that platform. Whether a tree runs on one OS is not in its config. So an
+unset platform is a decision the finding hands to the reader. A driftNote records the answer for a
+tree running on several. spec/audit.py passes in its own helpers, since importing it here would be
+circular.
+"""
+
+import re
+import tomllib
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from audit_hooks import HELPER
+
+Finding = tuple[str, str]
+ANCHORED = f"./{HELPER}"
+SNIPPET_README = "catalog/snippets/pre-commit/README.md"
+RUFF_CONFIGS = (".ruff.toml", "ruff.toml", "pyproject.toml")
+PLATFORM_ID = "python.typecheck-platform"
+PLATFORM_KEYS = (("mypy", "platform"), ("pyright", "pythonPlatform"))
+CODE_SPAN = re.compile(r"`([^`]+)`")
+
+
+def _parse(text: str) -> dict[str, Any] | None:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def _table(doc: dict[str, Any], *keys: str) -> tuple[dict[str, Any] | None, str | None]:
+    """`(table, None)` at the key path, `(None, None)` where a step is absent, `(None, its dotted path)` where one is no table."""
+    for i, key in enumerate(keys):
+        if key not in doc:
+            return None, None
+        doc = doc[key]
+        if not isinstance(doc, dict):
+            return None, ".".join(keys[: i + 1])
+    return doc, None
+
+
+def _unparsed(family: str, path: str, why: str) -> Finding:
+    return (
+        "DRIFT",
+        f"{family}: {path} could not be read as TOML, so {why} is unread; verify by hand",
+    )
+
+
+def _not_table(family: str, path: str, dotted: str) -> Finding:
+    return (
+        "DRIFT",
+        f"{family}: {path} holds [{dotted}] as a value rather than a table; fix the TOML",
+    )
+
+
+def _unanchored(entry: str) -> bool:
+    """Whether `entry` names the helper by its file name alone, so ruff matches it in any directory."""
+    return entry != ANCHORED and entry.removeprefix("**/") == HELPER
+
+
+def _exclusion_findings(where: str, table: dict[str, Any]) -> list[Finding]:
+    findings: list[Finding] = []
+    lists: dict[str, list[str]] = {}
+    for key in ("extend-exclude", "exclude"):
+        value = table.get(key, [])
+        if isinstance(value, list) and all(isinstance(v, str) for v in value):
+            lists[key] = value
+        else:
+            findings.append(("DRIFT", f"ruff: {where} {key} is not an array of strings; fix it"))
+    if "extend-exclude" in lists and ANCHORED not in lists["extend-exclude"]:
+        unanchored = [(k, v) for k, values in lists.items() for v in values if _unanchored(v)]
+        for key, entry in unanchored:
+            findings.append(
+                (
+                    "DRIFT",
+                    f"ruff: {where} {key} lists {entry!r}, which is unanchored and so also skips a nested file of that name. Replace it with {ANCHORED!r} in extend-exclude, per {SNIPPET_README}",
+                )
+            )
+        if ANCHORED in lists.get("exclude", []):
+            findings.append(
+                (
+                    "DRIFT",
+                    f"ruff: {where} lists {ANCHORED!r} in exclude rather than extend-exclude; move it to extend-exclude, per {SNIPPET_README}",
+                )
+            )
+        elif not unanchored:
+            findings.append(
+                (
+                    "DRIFT",
+                    f"ruff: {where} does not exclude the root {HELPER}; add {ANCHORED!r} to extend-exclude, per {SNIPPET_README}",
+                )
+            )
+    force = table.get("force-exclude")
+    if force is not True:
+        shown = "does not set force-exclude" if force is None else f"sets force-exclude = {force!r}"
+        findings.append(
+            (
+                "DRIFT",
+                f"ruff: {where} {shown}, so a run naming {HELPER} explicitly, as a hook passing staged file names does, still lints it. Set force-exclude = true, per {SNIPPET_README}",
+            )
+        )
+    return findings
+
+
+def ruff_findings(run: Any) -> list[Finding]:
+    """DRIFT where a repo carrying the root helper has a root ruff config that does not exclude it as the snippet sets.
+
+    Only the config ruff reads is judged. A repo with none passes, since the hook's own flags cover it.
+    """
+    if run.tree is None or HELPER not in run.tree:
+        return []
+    for name in (n for n in RUFF_CONFIGS if n in run.tree):
+        text = run.read_text(name)
+        if text is None:
+            return [run.unread("ruff", name, f"check that it excludes {HELPER}")]
+        doc = _parse(text)
+        if doc is None:
+            return [_unparsed("ruff", name, f"whether it excludes {HELPER}")]
+        if name != "pyproject.toml":
+            return _exclusion_findings(name, doc)
+        table, bad = _table(doc, "tool", "ruff")
+        if bad:
+            return [_not_table("ruff", name, bad)]
+        return [] if table is None else _exclusion_findings(f"{name} [tool.ruff]", table)
+    return []
+
+
+def _flat(spans: Iterable[list[str]]) -> list[str]:
+    return [s for each in spans for s in each]
+
+
+def _platform_gaps(run: Any, path: str) -> tuple[list[Finding], list[str] | None]:
+    """`(findings, unset)` for one pyproject.toml, `unset` naming each checker section with no platform key, None where unread."""
+    text = run.read_text(path)
+    if text is None:
+        return [run.unread("python-platform", path, "read its type checkers' platform")], None
+    doc = _parse(text)
+    if doc is None:
+        return [_unparsed("python-platform", path, "its type checkers' platform")], None
+    if "tool" in doc and not isinstance(doc["tool"], dict):
+        return [_not_table("python-platform", path, "tool")], None
+    findings: list[Finding] = []
+    unset: list[str] = []
+    for checker, key in PLATFORM_KEYS:
+        table, bad = _table(doc, "tool", checker)
+        if bad:
+            findings.append(_not_table("python-platform", path, bad))
+        elif table is None:
+            continue
+        elif key not in table:
+            unset.append(f"[tool.{checker}] sets no {key}")
+        elif not isinstance(table[key], str):
+            findings.append(
+                (
+                    "DRIFT",
+                    f"python-platform: {path} [tool.{checker}] {key} is not a string; fix the TOML",
+                )
+            )
+    return findings, unset
+
+
+def platform_findings(
+    run: Any,
+    expected_python_directories: Callable[[dict[str, Any], set[str]], list[str]],
+    normalize_declared_python_directory: Callable[[str], str | None],
+    spanned_notes: Callable[..., tuple[list[Finding], list[list[str]]]],
+) -> list[Finding]:
+    """DRIFT for each Python directory whose pyproject.toml has a type checker section with no platform key.
+
+    The directories are those the audit expects the validator to check. Any value set counts as
+    a decision made. A driftNote naming (python.typecheck-platform) names a directory as a code
+    span. It records that the tree runs on several OSes and leaves the platform unset by design. A
+    named directory with no finding here is a stale exemption.
+    """
+    if run.tree is None:
+        return []
+    declared = expected_python_directories(run.entry, run.tree)
+    directories = sorted({d for d in map(normalize_declared_python_directory, declared) if d})
+    findings, spans = spanned_notes(run.entry, PLATFORM_ID, CODE_SPAN, "directory")
+    exempt = {s: normalize_declared_python_directory(s.strip("/") or ".") for s in _flat(spans)}
+    live: set[str] = set()
+    for directory in directories:
+        path = "pyproject.toml" if directory == "." else f"{directory}/pyproject.toml"
+        if path not in run.tree:
+            continue
+        found, unset = _platform_gaps(run, path)
+        findings += found
+        if found or unset:
+            live.add(directory)
+        if unset and directory not in exempt.values():
+            findings.append(
+                (
+                    "DRIFT",
+                    f'python-platform: {path} {" and ".join(unset)}, so its type check follows the host it runs on. The audit cannot tell whether this tree runs on one OS. If it does, name that platform per CODESTYLE.md "Python". If it runs on several, record a driftNote naming ({PLATFORM_ID}) with `{directory}` as a code span and the reason',
+                )
+            )
+    stale = sorted(s for s, d in exempt.items() if d not in live)
+    if stale:
+        findings.append(
+            (
+                "DRIFT",
+                f"registry: a driftNote naming ({PLATFORM_ID}) exempts {len(stale)} directory(ies) this check does not report. Drop each from the note, and the note once it exempts none: {', '.join(stale)}",
+            )
+        )
+    return findings
