@@ -459,6 +459,51 @@ class InterruptTests(unittest.TestCase):
         child.__exit__.assert_called_once()
         self.assertEqual([signal.SIGTERM], pcp.received)
 
+    def test_a_child_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
+        """With no signal, the child still running after the stop's wait is killed and reaped.
+
+        The wait's own timeout is suppressed, so the caller sees the error that started the stop.
+        """
+        child = mock.MagicMock(returncode=None)
+        child.poll.return_value = None
+        original = subprocess.TimeoutExpired(["uv"], 900)
+        child.communicate.side_effect = original
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["uv"], timeout)
+            return -signal.SIGKILL
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(subprocess.TimeoutExpired) as caught,
+        ):
+            pcp.run(["uv", "venv"], Path.cwd(), {})
+        self.assertIs(original, caught.exception)
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+
+    def test_a_child_ending_in_the_stop_wait_is_not_killed(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.poll.return_value = None
+        child.communicate.side_effect = subprocess.TimeoutExpired(["uv"], 900)
+
+        def wait(timeout: float | None = None) -> int:
+            child.returncode = -signal.SIGTERM
+            return child.returncode
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            pcp.run(["uv", "venv"], Path.cwd(), {})
+        child.terminate.assert_called_once_with()
+        child.kill.assert_not_called()
+
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""

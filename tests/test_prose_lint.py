@@ -9563,6 +9563,47 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         self.assertEqual(mock.call(), child.wait.call_args)
         self.assertEqual([signal.SIGTERM], prose_lint.received)
 
+    def test_a_git_outlasting_sigterm_is_killed_and_the_first_error_kept(self) -> None:
+        """With no signal, the git still running after the stop's wait is killed and reaped.
+
+        The wait's own timeout is suppressed, so the caller sees the error that started the stop.
+        """
+        child = mock.MagicMock(returncode=None)
+        original = OSError("read failed")
+        child.communicate.side_effect = original
+
+        def wait(timeout: float | None = None) -> int:
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["git"], timeout)
+            return -signal.SIGKILL
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
+            self.assertRaises(OSError) as caught,
+        ):
+            prose_lint.run_child(["git", "status"], None)
+        self.assertIs(original, caught.exception)
+        child.kill.assert_called_once_with()
+        self.assertEqual(mock.call(), child.wait.call_args)
+
+    def test_a_git_ending_in_the_stop_wait_is_not_killed(self) -> None:
+        child = mock.MagicMock(returncode=None)
+        child.communicate.side_effect = OSError("read failed")
+
+        def wait(timeout: float | None = None) -> int:
+            child.returncode = -signal.SIGTERM
+            return child.returncode
+
+        child.wait.side_effect = wait
+        with (
+            mock.patch.object(prose_lint.subprocess, "Popen", return_value=child),
+            self.assertRaises(OSError),
+        ):
+            prose_lint.run_child(["git", "status"], None)
+        child.terminate.assert_called_once_with()
+        child.kill.assert_not_called()
+
 
 class InterruptExitTests(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""

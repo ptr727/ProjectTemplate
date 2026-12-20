@@ -177,8 +177,8 @@ def stop(child: subprocess.Popen[str]) -> None:
     The handler passes over a second Ctrl-C, so a child that ignores SIGTERM would hold the script.
     A first signal raised in the wait would skip the kill on its way out and leave that child running.
     """
-    child.terminate()
     try:
+        child.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=STOP_TIMEOUT_SECONDS)
     finally:
