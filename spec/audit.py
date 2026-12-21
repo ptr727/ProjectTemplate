@@ -2127,12 +2127,7 @@ def check_branch_drift(run):
         "develop": run.develop["commit"]["commit"]["tree"]["sha"],
         "main": run.main["commit"]["commit"]["tree"]["sha"],
     }
-    trees = {
-        k: {"tree": []}
-        if sha == EMPTY_TREE_SHA
-        else gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1")
-        for k, sha in shas.items()
-    }
+    trees = {k: gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1") for k, sha in shas.items()}
     if not all(isinstance(t, dict) for t in trees.values()) or any(
         t.get("truncated") for t in trees.values()
     ):

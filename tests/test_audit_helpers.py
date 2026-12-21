@@ -2136,23 +2136,6 @@ class BranchCase(unittest.TestCase):
             f"branch-drift classify -> behind={bd_behind} diverged={bd_diverged}",
         )
 
-    def test_an_empty_merge_base_tree_is_compared_without_a_read(self) -> None:
-        def commit(sha: str) -> dict[str, Any]:
-            return {"commit": {"commit": {"tree": {"sha": sha}}}}
-
-        def gh(path: str, ok404: bool = False) -> Any:
-            if path.endswith("/compare/develop...main"):
-                base = commit(audit.EMPTY_TREE_SHA)["commit"]
-                return {"files": [{}], "merge_base_commit": base}
-            sha = path.split("/trees/")[1].split("?")[0]
-            self.assertNotEqual(sha, audit.EMPTY_TREE_SHA)
-            return {"tree": [{"path": "a", "type": "blob", "sha": sha}]}
-
-        run = types_module.SimpleNamespace(slug="o/r", main=commit("m"), develop=commit("d"))
-        with mock.patch.object(audit, "gh", gh):
-            [(_, text)] = audit.check_branch_drift(run)
-        self.assertIn("changed on both main and develop", text)
-
     def test_ground_branch_of(self) -> None:
         cases = [
             ({}, None, None, "main"),
