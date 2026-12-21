@@ -20,6 +20,7 @@ import validate
 from audit_markdown import nested
 
 Finding = tuple[str, str]
+Norm = Callable[[str], str]
 SUPPRESSION_ID = "dependabot.ecosystems"
 
 
@@ -39,14 +40,18 @@ def capped_paths(paths: list[str], shown: int = 5) -> str:
 
 
 def stale_exemptions(
-    spans: Sequence[list[str]], reported: set[str], id_: str, what: str, norm: Callable[[str], str]
+    spans: Sequence[list[str]], reported: set[str], id_: str, what: str, norm: Norm, ack: str = ""
 ) -> tuple[list[Finding], set[str]]:
-    """`(findings, exempted)` over each driftNote's spans, a finding for those `reported` lacks after `norm`."""
+    """`(findings, exempted)` over each driftNote's spans, a finding for those `reported` lacks after `norm`.
+
+    `ack` is the remedy text for notes that acknowledge, whose finding then says so rather than "exempts".
+    """
+    remedy = ack or "does not report. Drop each from the note, and the note once it exempts none"
     findings: list[Finding] = []
     for names in spans:
         stale = [s for s in names if norm(s) not in reported]
         if stale:
-            msg = f"registry: a driftNote naming ({id_}) exempts {len(stale)} {what} does not report. Drop each from the note, and the note once it exempts none: {capped_paths(stale)}"
+            msg = f"registry: a driftNote naming ({id_}) {'acknowledges' if ack else 'exempts'} {len(stale)} {what} {remedy}: {capped_paths(stale)}"
             findings.append(("DRIFT", msg))
     return findings, {norm(s) for names in spans for s in names}
 
@@ -90,11 +95,6 @@ def _declares_dependencies(doc: dict[str, Any]) -> bool:
     return bool(project.get("dependencies")) or any(optional.values())
 
 
-def _globs(workspace: dict[str, Any], key: str) -> list[str] | None:
-    """The globs of the workspace's `key` array, empty where absent, None where it is not an array of strings."""
-    return _strings(workspace.get(key, []))
-
-
 def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> bool:
     """Whether `directory` matches a `members` glob of the workspace at `root` and no `exclude` glob.
 
@@ -102,7 +102,7 @@ def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> b
     """
     if root == directory or not (root == "." or directory.startswith(root + "/")):
         return False
-    members, exclude = _globs(workspace, "members"), _globs(workspace, "exclude")
+    members, exclude = (_strings(workspace.get(k, [])) for k in ("members", "exclude"))
     if members is None or exclude is None:
         return False
     relative = PurePosixPath(posixpath.relpath(directory, root))

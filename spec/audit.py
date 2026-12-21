@@ -1836,17 +1836,23 @@ def intent_findings(entry, ground, trails):
     advisory cites, as `` `<path>@<sha>` ``. It clears that copy until the canonical changes again.
     """
     out, spanned = spanned_notes(entry, INTENT_ID, INTENT_ACK, "`<path>@<sha>` acknowledgement")
-    acks = {}
-    for pairs in spanned:
-        for path, sha in pairs:
-            acks.setdefault(path, set()).add(sha)
-    used = set()
+
+    def cited(ack):
+        path, _, sha = ack.rpartition("@")
+        return f"{path}@{sha[:7]}"
+
+    stale, acked = audit_dependabot.stale_exemptions(
+        [[f"{path}@{sha}" for path, sha in pairs] for pairs in spanned],
+        {f"{path}@{change[2]}" for path, (_, change, _) in trails.items()},
+        INTENT_ID,
+        "copy(ies) the advisory",
+        cited,
+        ack="does not report at that sha. Re-verify each against the change it now cites, or drop it",
+    )
     for path, (canonical_rel, (repo_date, hub_date, hub_sha), differences) in sorted(
         trails.items()
     ):
-        hit = next((sha for sha in acks.get(path, ()) if sha[:7] == hub_sha), None)
-        if hit:
-            used.add((path, hit))
+        if f"{path}@{hub_sha}" in acked:
             continue
         if differences:
             text = (
@@ -1861,19 +1867,7 @@ def intent_findings(entry, ground, trails):
                 f"verify intent per AUDIT.md section 7"
             )
         out.append(("DRIFT", text))
-    stale = sorted(f"{p}@{sha}" for p, shas in acks.items() for sha in shas if (p, sha) not in used)
-    if stale:
-        out.append(
-            (
-                "DRIFT",
-                (
-                    f"registry: a driftNote naming ({INTENT_ID}) acknowledges {len(stale)} copy(ies) "
-                    "the advisory does not report at that sha. Re-verify each against the change it "
-                    f"now cites, or drop it: {audit_dependabot.capped_paths(stale)}"
-                ),
-            )
-        )
-    return out
+    return out + stale
 
 
 def _develop_matches(canonical_rel, text, extract=None):
@@ -2133,7 +2127,12 @@ def check_branch_drift(run):
         "develop": run.develop["commit"]["commit"]["tree"]["sha"],
         "main": run.main["commit"]["commit"]["tree"]["sha"],
     }
-    trees = {k: gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1") for k, sha in shas.items()}
+    trees = {
+        k: {"tree": []}
+        if sha == EMPTY_TREE_SHA
+        else gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1")
+        for k, sha in shas.items()
+    }
     if not all(isinstance(t, dict) for t in trees.values()) or any(
         t.get("truncated") for t in trees.values()
     ):
