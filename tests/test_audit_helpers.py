@@ -7051,7 +7051,13 @@ class DependabotPythonCase(unittest.TestCase):
 
     def test_a_wrong_shaped_directory_value_declares_nothing(self) -> None:
         files = {"requirements.txt": ""}
-        for body in ("directories: 3", "directories: /", "directory: 3", "directories: [3, null]"):
+        for body in (
+            "directories: 3",
+            "directories: /",
+            "directory: 3",
+            "directories: [3, null]",
+            'directories: ["/", 3]',
+        ):
             with self.subTest(body=body):
                 doc = audit.yaml.safe_load(f"updates:\n  - package-ecosystem: pip\n    {body}\n")
                 self.assertEqual(audit_dependabot.declared_directories(doc), {"pip": []})

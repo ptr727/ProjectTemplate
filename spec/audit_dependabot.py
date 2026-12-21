@@ -55,7 +55,7 @@ def _directory(value: str) -> str:
 
 
 def _strings(value: Any) -> list[str]:
-    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else []
 
 
 def declared_directories(doc: Any) -> dict[str, list[str]]:
