@@ -31,8 +31,10 @@ INSTALL = HERE / "install.py"
 
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent.parent.parent / "spec"))
+sys.path.insert(0, str(HERE.parent.parent.parent / "tests"))
 import git_env
 import install
+from test_hub_fetch_run import InterruptExitCases
 
 # Held before any case patches `shutil.which`, which is the same object `install` reads.
 REAL_WHICH = shutil.which
@@ -1460,90 +1462,34 @@ class TestWholeFileOwnership(StampCase):
         self.assertEqual(stamp["instructionsDigest"], "rendereddigest00")
 
 
-class Exited(Exception):
-    """Stands in for `os._exit`, which would end the test process."""
+def main_as_run(module):
+    """`module` as the shared cases call it, since its entry point is `main` and the work that wraps is `run`."""
+    shim = types.ModuleType(f"{module.__name__}_main")
+
+    def run(argv):
+        with (
+            mock.patch.object(module, "run", shim.main),
+            mock.patch.object(sys, "argv", [str(INSTALL), *argv]),
+        ):
+            return module.main()
+
+    vars(shim).update(main=module.run, run=run, reraise=module.reraise)
+    return shim
 
 
-class Stream:
-    """A stream logging each write and flush to a shared log, failing those named in `broken`."""
-
-    def __init__(self, name, log, broken=()):
-        self.name, self.log, self.broken = name, log, broken
-
-    def act(self, action):
-        self.log.append(f"{self.name}.{action}")
-        if action in self.broken:
-            raise BrokenPipeError(32, "Broken pipe")
-
-    def write(self, text):
-        self.act("write")
-        return len(text)
-
-    def flush(self):
-        self.act("flush")
-
-
-class TestInterruptExit(unittest.TestCase):
+class TestInterruptExit(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""
 
     def setUp(self):
+        """Put back this suite's own handlers, since `main` installs its handler for both signals."""
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
         install.received.clear()
         self.addCleanup(install.received.clear)
+        self.module = main_as_run(install)
 
-    def test_each_interrupt_write_runs_whichever_others_fail(self):
-        """Standard output is flushed first, so a merged log shows the line after the last output."""
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            log = []
-            with (
-                self.subTest(name),
-                mock.patch.object(install, "run", side_effect=KeyboardInterrupt),
-                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-            ):
-                self.assertEqual(install.main(), signal.SIGINT)
-                self.assertEqual(list(dict.fromkeys(log)), order)
-
-    def leave(self, platform, signum):
-        """Call reraise where the signal does not end this process, returning what it called.
-
-        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
-        """
-        with (
-            mock.patch.object(sys, "platform", platform),
-            mock.patch.object(signal, "signal") as handler,
-            mock.patch.object(os, "kill") as kill,
-            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
-            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
-            contextlib.suppress(Exited),
-        ):
-            install.reraise(signum)
-        leave.assert_called_once()
-        return kill, handler, leave.call_args.args[0]
-
-    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self):
-        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum.name):
-                kill, handler, status = self.leave("linux", signum)
-                handler.assert_called_once_with(signum, signal.SIG_DFL)
-                kill.assert_called_once_with(os.getpid(), signum)
-                self.assertEqual(status, 128 + signum)
-
-    def test_windows_leaves_through_os_exit_with_130(self):
-        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
-        kill, handler, status = self.leave("win32", signal.SIGINT)
-        kill.assert_not_called()
-        handler.assert_not_called()
-        self.assertEqual(status, 130)
+    def windows(self, on):
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class TestLocalInstructionsPath(unittest.TestCase):
@@ -3844,13 +3790,10 @@ class TestLauncher(StampCase):
         self.assertIsNone(install.shim_problem(str(plain)))
 
     def _link(self, link, target):
-        """Make `link` a symlink to `target`, as written, skipping the case where this host cannot."""
+        """Make `link` a symlink to `target`, as written, creating its directory."""
         link = pathlib.Path(link)
         link.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            link.symlink_to(target)
-        except OSError:
-            self.skipTest("this host cannot create a symlink")
+        link.symlink_to(target)
         return link
 
     def _chain(self, hops, target):

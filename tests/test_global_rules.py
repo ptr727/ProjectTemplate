@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +29,7 @@ CLAUDE_INSTALL = AGENT_SAFETY / "claude" / "install.py"
 
 sys.path.insert(0, str(AGENT_SAFETY))
 import global_rules
+from test_hub_fetch_run import InterruptExitCases
 
 
 class Case(unittest.TestCase):
@@ -823,91 +825,34 @@ class TestInterrupt(Case):
         self.assert_dead_stderr_still_ends_by_the_signal(signal.SIGTERM)
 
 
-class Exited(Exception):
-    """Stands in for `os._exit`, which would end the test process."""
+def main_as_run(module: ModuleType) -> ModuleType:
+    """`module` as the shared cases call it, since its entry point is `main` and the work that wraps is `run`."""
+    shim = ModuleType(f"{module.__name__}_main")
+
+    def run(argv: list[str]) -> int | signal.Signals:
+        with (
+            mock.patch.object(module, "run", shim.main),
+            mock.patch.object(sys, "argv", [str(SCRIPT), *argv]),
+        ):
+            return module.main()
+
+    vars(shim).update(main=module.run, run=run, reraise=module.reraise)
+    return shim
 
 
-class Stream:
-    """A stream logging each write and flush to a shared log, failing those named in `broken`."""
-
-    def __init__(self, name: str, log: list[str], broken: tuple[str, ...] = ()) -> None:
-        self.name, self.log, self.broken = name, log, broken
-
-    def act(self, action: str) -> None:
-        self.log.append(f"{self.name}.{action}")
-        if action in self.broken:
-            raise BrokenPipeError(32, "Broken pipe")
-
-    def write(self, text: str) -> int:
-        self.act("write")
-        return len(text)
-
-    def flush(self) -> None:
-        self.act("flush")
-
-
-class TestInterruptExit(unittest.TestCase):
+class TestInterruptExit(InterruptExitCases, unittest.TestCase):
     """The interrupt line's writes and the exit after them, driven in this process."""
 
     def setUp(self) -> None:
+        """Put back this suite's own handlers, since `main` installs its handler for both signals."""
         for signum in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
         global_rules.received.clear()
         self.addCleanup(global_rules.received.clear)
+        self.module = main_as_run(global_rules)
 
-    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
-        """Standard output is flushed first, so a merged log shows the line after the last output."""
-        order = ["stdout.flush", "stderr.write", "stderr.flush"]
-        cases = {
-            "nothing fails": ((), ()),
-            "stderr is a dead pipe": ((), ("write", "flush")),
-            "stdout is a dead pipe": (("flush",), ()),
-            "both are dead pipes": (("flush",), ("write", "flush")),
-        }
-        for name, (stdout, stderr) in cases.items():
-            log: list[str] = []
-            with (
-                self.subTest(name),
-                mock.patch.object(sys, "argv", [str(SCRIPT)]),
-                mock.patch.object(global_rules, "run", side_effect=KeyboardInterrupt),
-                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
-                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
-            ):
-                self.assertEqual(global_rules.main(), signal.SIGINT)
-                self.assertEqual(list(dict.fromkeys(log)), order)
-
-    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
-        """Call reraise where the signal does not end this process, returning what it called.
-
-        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
-        """
-        with (
-            mock.patch.object(sys, "platform", platform),
-            mock.patch.object(signal, "signal") as handler,
-            mock.patch.object(os, "kill") as kill,
-            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
-            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
-            contextlib.suppress(Exited),
-        ):
-            global_rules.reraise(signum)
-        leave.assert_called_once()
-        return kill, handler, leave.call_args.args[0]
-
-    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
-        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(signal=signum.name):
-                kill, handler, status = self.leave("linux", signum)
-                handler.assert_called_once_with(signum, signal.SIG_DFL)
-                kill.assert_called_once_with(os.getpid(), signum)
-                self.assertEqual(status, 128 + signum)
-
-    def test_windows_leaves_through_os_exit_with_130(self) -> None:
-        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
-        kill, handler, status = self.leave("win32", signal.SIGINT)
-        kill.assert_not_called()
-        handler.assert_not_called()
-        self.assertEqual(status, 130)
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class TestKitIsReusedNotCopied(unittest.TestCase):
