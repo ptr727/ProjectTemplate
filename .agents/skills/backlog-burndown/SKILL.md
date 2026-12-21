@@ -109,7 +109,8 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    it from `decision-triage` step 8's list. That session takes the step unless it finds it
    already done, and comments what it did or found. It closes the issue only once the step is
    complete or found already done. Where work remains, such as a pull request waiting on the
-   maintainer's merge, the comment names it and the issue stays open.
+   maintainer's merge, the issue stays open. Its comment names
+   the step left and whose it is.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
@@ -817,7 +818,8 @@ rather than a decision.
 - **The question travels worker to orchestrator to maintainer, and is asked when the group
   stops.** A worker escalates to whoever dispatched it, per `pr-review-conduct`, since a
   dispatched subagent is not the seat that can prompt anyone. The orchestrator is that seat, and
-  it asks then and there, per `GOVERNANCE.md` "Communicating with the User". Holding the question
+  it asks then and there, per `GOVERNANCE.md` "Communicating with the User". Its options are first
+  checked against the rule text, per "Needs the Maintainer" under "Away Mode". Holding the question
   for a round boundary is what that section forbids. A boundary can be a long way off or, for a
   group blocking the promotion pull request, never arrive at all. Where several groups stop
   close together, their questions go in one prompt, which is batching without deferral.
@@ -1055,10 +1057,9 @@ An issue where only part needs the maintainer is a split rather than a whole. Th
 no one is worked, and the undecided part is filed as its own `decision` issue. Skipping the whole
 issue for one undecided item is the failure this rule exists to prevent.
 
-An option offered on a question is first checked against the rule text. Search the committed rule
-text for each dimension, check, or file the option touches. That text is the instruction files the
-repository carries, such as `GOVERNANCE.md`, and in the hub also `AUDIT.md` and the `spec/`
-manifests. Drop an option a committed rule already rules out, or offer it naming that rule as one
+An option offered on a question is first checked against the rule text. Search the repository's
+committed rule text, its skills included, for each dimension, check, or file the option touches.
+Drop an option a committed rule already rules out, or offer it naming that rule as one
 it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
 can reverse a rule nobody read.
 

@@ -77,10 +77,9 @@ An issue where only part needs the maintainer is a split rather than a whole. Th
 no one is worked, and the undecided part is filed as its own `decision` issue. Skipping the whole
 issue for one undecided item is the failure this rule exists to prevent.
 
-An option offered on a question is first checked against the rule text. Search the committed rule
-text for each dimension, check, or file the option touches. That text is the instruction files the
-repository carries, such as `GOVERNANCE.md`, and in the hub also `AUDIT.md` and the `spec/`
-manifests. Drop an option a committed rule already rules out, or offer it naming that rule as one
+An option offered on a question is first checked against the rule text. Search the repository's
+committed rule text, its skills included, for each dimension, check, or file the option touches.
+Drop an option a committed rule already rules out, or offer it naming that rule as one
 it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
 can reverse a rule nobody read.
 
@@ -116,6 +115,7 @@ of its own.
    `git log` reads, since git records no step taken.
    A later comment from an account with write access recording the step done still makes it `OVERTAKEN`. Otherwise it
    is `HELD` on the step it names, whoever's step it is, unless it waits on the maintainer already.
+   Where a later such comment names a step left, that is the step it names.
    The queued `decision` issues get the same check and no classification beyond it.
    The classifier returns one line per issue in the form "Return Lines" below.
    Each batch also carries the `deferred` issues to re-check, which get no classification. The
@@ -187,8 +187,8 @@ of its own.
    The maintainer dispatches that session once any promotion or release the step waits on has
    landed. It takes the step unless it finds it already done, and comments on the issue what it did
    or found. It closes the issue only once the step is complete or found already done. Where work
-   remains, such as a pull request waiting on the maintainer's merge, the comment names it and the
-   issue stays open. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
+   remains, such as a pull request waiting on the maintainer's merge, the issue stays open. Its comment names
+   the step left and whose it is. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
    can now work the rest.
 
 ## Return Lines
