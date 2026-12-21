@@ -192,7 +192,7 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    give each one the same triage the low-confidence findings above already get. Copilot's own
    section for findings against code the pull request did not change is a fourth such class and
    takes that same triage. It is `Previously missed` in the review body and `previously_missed`
-   in the digest. It raises no thread for the same reason the others do not. A finding it holds
+   in the digest. Like the CodeRabbit findings above, it raises no thread. A finding it holds
    is raised outright rather than withheld. So "the branch did not touch that code" is a reason
    to decline one with evidence rather than a reason to leave it unanswered. Qodo's own
    `Resolved`/`Dismissed` self-tracked badge is a fast pre-triage signal, not a substitute for
