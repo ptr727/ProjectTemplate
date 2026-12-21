@@ -75,6 +75,7 @@ def page(*nodes: dict, head: str = HEAD, total: int | None = None, parent: str =
     """One page of the promotion's commits, chained oldest first, its body closing nothing."""
     return {
         "headRefOid": head,
+        "body": "",
         "closingIssuesReferences": {"totalCount": 0, "nodes": []},
         "commits": {
             "totalCount": len(nodes) if total is None else total,

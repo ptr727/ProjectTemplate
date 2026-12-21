@@ -124,7 +124,7 @@ class TestSettle(unittest.TestCase):
         for later, why in (
             (SystemExit("GraphQL failed"), "its commits could not be read: GraphQL failed"),
             (read(25, head="f" * 40), "the head moved"),
-            (read(25, 26, into="release"), "the base moved"),
+            (read(25, 26, into="release"), "retargeted"),
         ):
             with self.subTest(why=why):
                 pr, follow, slept = self.settle(read(25), later)
@@ -240,7 +240,7 @@ class TestGate(base.fixtures.GqlCase):
                 )
                 self.assertEqual(50, code, out)
                 self.assertIn(f"status={closing.UNREAD} ", out)
-                self.assertIn("the base moved", out)
+                self.assertIn("retargeted", out)
                 self.assertEqual([30], clock.slept)
 
     def test_an_acknowledgment_read_never_waits_on_a_held_set(self) -> None:

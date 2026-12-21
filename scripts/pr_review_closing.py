@@ -146,10 +146,9 @@ def walk(
     """Every commit node `query` pages for `pr`, its first page, and why the list is not whole.
 
     `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
-    and its message is kept as the reason. A head moved while the list was paged, and a list
-    GitHub cut short, read as no list at all rather than a partial answer. So does a base that
-    moved, where `query` selects one, since the range is the one into the base `pr` was read
-    for. `Q_RANGE` selects it, and GitHub's schema never leaves it null. So does a commit read
+    and its message is kept as the reason. A head moved since `pr` was read, and a list GitHub
+    cut short, read as no list at all rather than a partial answer. So does a retarget, a changed
+    `baseRefName`, on a page that carries one, as every `Q_RANGE` page does. So does a commit read
     with no parent list, or a cut one. GitHub states no order for a pull request's commits, and
     each caller reads a later commit as the newer change. So the list is put in order from its
     parent links, each commit after its parents in the list, keeping GitHub's order where it can.
@@ -160,9 +159,9 @@ def walk(
     try:
         for page in follow(query, owner, repo, num, "commits"):
             if page.get("headRefOid") != pr.get("headRefOid"):
-                return [], {}, "the head moved while its commits were paged"
+                return [], {}, "the head moved since the gate's read of the pull request"
             if page.get("baseRefName", pr.get("baseRefName")) != pr.get("baseRefName"):
-                return [], {}, "the base moved while its commits were paged"
+                return [], {}, "the pull request was retargeted since the gate's read of it"
             first = first or page
             commits.extend(page["commits"]["nodes"])
             total = page["commits"].get("totalCount") or 0
@@ -203,18 +202,16 @@ def attach(
 ) -> dict:
     """Attach an open promotion's closing set under `CLOSING_KEY`, and return `pr`.
 
-    A whole read also puts the body its first page carries in place of `pr`'s. That page carries
-    the closing references the set is read from. So every hold the verdict reads off the body
-    reads the body that set was read against, however long ago `pr` was read.
+    A set read whole also puts the body its first page carries in place of `pr`'s. That page
+    carries the closing references the set is read from. So every hold the verdict reads off the
+    body reads the body that set was read against, however long ago `pr` was read.
     """
     if not eligible(pr):
         return pr
     commits, first, why = walk(pr, follow, Q_RANGE, owner, repo, num)
-    if why:
-        pr[CLOSING_KEY] = Closing(why=why)
-        return pr
-    pr["body"] = first.get("body", pr.get("body"))
-    pr[CLOSING_KEY] = read(commits, first, owner, repo)
+    pr[CLOSING_KEY] = Closing(why=why) if why else read(commits, first, owner, repo)
+    if not pr[CLOSING_KEY].why:
+        pr["body"] = first["body"]
     return pr
 
 

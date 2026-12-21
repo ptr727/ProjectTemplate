@@ -51,8 +51,8 @@ def settle(
     `poll` takes `backoff`'s value, read, and keep-going test, with `DELAYS` as its schedule.
     `left` is the seconds a wait's bound leaves. A re-read runs only where a full delay fits, so
     no pair of reads closer than `DELAYS[0]` counts as agreeing. Each re-read walks the range
-    again through `pr_review_closing.attach`. So a head or a base that moved, or a read that
-    failed, meanwhile is kept as its reason, and the set reads unread. So does a set the bound or
+    again through `pr_review_closing.attach`. So a moved head, a retarget, or a failed read
+    meanwhile is kept as its reason, and the set reads unread. So does a set the bound or
     the schedule ends before two reads agree, with that cause as its reason. A whole re-read also
     puts its own body in `pr`, so the verdict reads the body the set it keeps was read against.
     """
