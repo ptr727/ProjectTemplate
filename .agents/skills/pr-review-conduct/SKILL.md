@@ -185,8 +185,8 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    own findings outside any thread, `cr_outside_diff` in `pr_review.py`'s digest. Those are
    CodeRabbit's "outside diff range" comments and the entries under its `Architecture Findings`,
    `Outside the diff`, and `Additional findings` headings. They also include CodeRabbit's group
-   badged `Additional comments` under its `Inline Comments` heading. The same holds for Qodo's
-   comment-only findings (`qodo_open`). None of these CodeRabbit or Qodo findings opens a
+   badged `Additional comments` under its `Inline Comments` heading. Qodo's comment-only
+   findings (`qodo_open`) appear in no thread either. None of these CodeRabbit or Qodo findings opens a
    `reviewThreads` entry either, so
    give each one the same triage the low-confidence findings above already get. Copilot's own
    section for findings against code the pull request did not change is a fourth such class and
