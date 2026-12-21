@@ -8,6 +8,7 @@ No case therefore reads or writes the invoking user's own files.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -18,6 +19,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +29,7 @@ CLAUDE_INSTALL = AGENT_SAFETY / "claude" / "install.py"
 
 sys.path.insert(0, str(AGENT_SAFETY))
 import global_rules
+from test_hub_fetch_run import InterruptExitCases
 
 
 class Case(unittest.TestCase):
@@ -680,12 +683,18 @@ class TestInterrupt(Case):
     )
 
     def interrupted(
-        self, signum: int, *, second: bool = False, mid_write: bool = False
+        self,
+        signum: int,
+        *,
+        second: bool = False,
+        mid_write: bool = False,
+        dead_stderr: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Starts the real entry point with the run replaced by a sleep, then signals it mid-run.
 
         With `second`, the run's cleanup signals the script again with SIGTERM, then prints a line once it completes.
         With `mid_write`, the run is real and the sleep sits inside the write of a prior Codex file.
+        With `dead_stderr`, its stderr is a pipe whose reader is already gone, so every write there fails.
         """
         self.install_both()
         if mid_write:
@@ -708,14 +717,22 @@ class TestInterrupt(Case):
             "    module.reraise(status)\n"
             "sys.exit(status)\n"
         )
-        process = subprocess.Popen(
-            [sys.executable, "-c", driver],
-            env=self.env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+        stderr_target: int = subprocess.PIPE
+        if dead_stderr:
+            reader, stderr_target = os.pipe()
+            os.close(reader)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", driver],
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=stderr_target,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            if dead_stderr:
+                os.close(stderr_target)
         # A child that stalls before it is ready is killed at the deadline, which ends the read below.
         deadline = threading.Timer(30, process.kill)
         deadline.start()
@@ -736,7 +753,7 @@ class TestInterrupt(Case):
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err or "")
 
     def test_sigint_dies_by_sigint_with_one_line_and_no_traceback(self) -> None:
         result = self.interrupted(signal.SIGINT)
@@ -792,6 +809,50 @@ class TestInterrupt(Case):
 
     def test_a_sigterm_mid_write_leaves_the_prior_file_and_no_temporary_file(self) -> None:
         self.assert_mid_write_signal_leaves_the_prior_file(signal.SIGTERM)
+
+    def assert_dead_stderr_still_ends_by_the_signal(self, signum: int) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler, and the script exits with a status rather than by the signal.
+        """
+        result = self.interrupted(signum, dead_stderr=True)
+        self.assertEqual(result.returncode, -signum, result.stdout)
+
+    def test_a_sigint_with_a_dead_stderr_pipe_still_dies_by_sigint(self) -> None:
+        self.assert_dead_stderr_still_ends_by_the_signal(signal.SIGINT)
+
+    def test_a_sigterm_with_a_dead_stderr_pipe_still_dies_by_sigterm(self) -> None:
+        self.assert_dead_stderr_still_ends_by_the_signal(signal.SIGTERM)
+
+
+def main_as_run(module: ModuleType) -> ModuleType:
+    """`module` as the shared cases call it, since its entry point is `main` and the work that wraps is `run`."""
+    shim = ModuleType(f"{module.__name__}_main")
+
+    def run(argv: list[str]) -> int | signal.Signals:
+        with (
+            mock.patch.object(module, "run", shim.main),
+            mock.patch.object(sys, "argv", [str(SCRIPT), *argv]),
+        ):
+            return module.main()
+
+    vars(shim).update(main=module.run, run=run, reraise=module.reraise)
+    return shim
+
+
+class TestInterruptExit(InterruptExitCases, unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        """Put back this suite's own handlers, since `main` installs its handler for both signals."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        global_rules.received.clear()
+        self.addCleanup(global_rules.received.clear)
+        self.module = main_as_run(global_rules)
+
+    def windows(self, on: bool) -> contextlib.AbstractContextManager[object]:
+        return mock.patch.object(sys, "platform", "win32" if on else "linux")
 
 
 class TestKitIsReusedNotCopied(unittest.TestCase):
