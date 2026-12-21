@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
+import validate
 from audit_markdown import nested
 
 Finding = tuple[str, str]
@@ -54,8 +55,8 @@ def _directory(value: str) -> str:
     return value.strip("/") or "."
 
 
-def _strings(value: Any) -> list[str]:
-    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+def _strings(value: Any) -> list[str] | None:
+    return value if validate.is_str_list(value) else None
 
 
 def declared_directories(doc: Any) -> dict[str, list[str]]:
@@ -69,9 +70,9 @@ def declared_directories(doc: Any) -> dict[str, list[str]]:
             continue
         patterns = out.setdefault(str(update["package-ecosystem"]), [])
         patterns.extend(
-            glob.escape(_directory(v)) for v in _strings([update.get("directory")]) if v
+            glob.escape(_directory(v)) for v in (_strings([update.get("directory")]) or []) if v
         )
-        patterns.extend(_directory(v) for v in _strings(update.get("directories")))
+        patterns.extend(_directory(v) for v in _strings(update.get("directories")) or [])
     return out
 
 
@@ -91,8 +92,7 @@ def _declares_dependencies(doc: dict[str, Any]) -> bool:
 
 def _globs(workspace: dict[str, Any], key: str) -> list[str] | None:
     """The globs of the workspace's `key` array, empty where absent, None where it is not an array of strings."""
-    value = workspace.get(key, [])
-    return value if isinstance(value, list) and all(isinstance(g, str) for g in value) else None
+    return _strings(workspace.get(key, []))
 
 
 def _workspace_member(directory: str, root: str, workspace: dict[str, Any]) -> bool:
