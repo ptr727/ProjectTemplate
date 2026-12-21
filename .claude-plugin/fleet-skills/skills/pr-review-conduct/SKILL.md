@@ -185,13 +185,14 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    own findings outside any thread, `cr_outside_diff` in `pr_review.py`'s digest. Those are
    CodeRabbit's "outside diff range" comments and the entries under its `Architecture Findings`,
    `Outside the diff`, and `Additional findings` headings. They also include CodeRabbit's group
-   badged `Additional comments` under its `Inline Comments` heading. The same holds for Qodo's
-   comment-only findings (`qodo_open`). None of these CodeRabbit or Qodo findings opens a
-   `reviewThreads` entry either, so
+   badged `Additional comments` under its `Inline Comments` heading. Qodo's findings
+   (`qodo_open`) are counted from its findings comment, whether or not a thread exists for one.
+   None of these CodeRabbit findings opens a `reviewThreads` entry, and a Qodo one counts until
+   Qodo badges it. So
    give each one the same triage the low-confidence findings above already get. Copilot's own
    section for findings against code the pull request did not change is a fourth such class and
    takes that same triage. It is `Previously missed` in the review body and `previously_missed`
-   in the digest. It raises no thread for the same reason the others do not. A finding it holds
+   in the digest. Like the CodeRabbit findings above, it raises no thread. A finding it holds
    is raised outright rather than withheld. So "the branch did not touch that code" is a reason
    to decline one with evidence rather than a reason to leave it unanswered. Qodo's own
    `Resolved`/`Dismissed` self-tracked badge is a fast pre-triage signal, not a substitute for

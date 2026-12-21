@@ -408,7 +408,7 @@ class TestNotes(TreeCase):
         self.assertNotIn("left over", out.getvalue())
 
     def test_this_repo_reports_what_its_resolvability_pass_covered(self) -> None:
-        """Today it covers nothing here, and a silent zero is what this refuses to ship."""
+        """Today it covers the snippet pins here. A silent zero is what this refuses to ship."""
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(0, repo_gate.main(["--root", str(REPO), "--check", "sha-pin"]))
         self.assertRegex(out.getvalue(), r"note: resolved \d+ pin\(s\) against GitHub")
