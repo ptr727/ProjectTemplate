@@ -61,6 +61,7 @@ def page(
 ) -> dict:
     return {
         "headRefOid": head,
+        "body": "",
         "closingIssuesReferences": refs() if closes is None else closes,
         "commits": {
             "totalCount": len(nodes) if total is None else total,

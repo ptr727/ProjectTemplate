@@ -1,9 +1,9 @@
 """A pull request's body read for the review findings it names and no issue records.
 
 This is a library module and has no command line, and it makes no call of its own. It reads the
-`body` the gate's full read fetched. `pr_review_promotion.verdict` prints `report`'s line and adds
-its hold to the exit `status` and `wait` return. So `merge`, which reads the gate through `wait`,
-refuses it too.
+`body` the last whole closing-set read fetched on a promotion, and the full read's otherwise.
+`pr_review_promotion.verdict` prints `report`'s line and adds its hold to the exit `status` and
+`wait` return. So `merge`, which reads the gate through `wait`, refuses it too.
 
 `pr-review-conduct` outcome 4 records every finding a review leaves unfixed. The record is an issue
 of its own or a line on the findings ledger, and the body links it. A line linking nothing is the leak this

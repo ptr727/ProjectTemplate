@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import sys
 import unittest
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_closing as closing
+import pr_review_findings as findings
 import pr_review_settle as settle
 import test_pr_review_closing as base
 
@@ -28,9 +30,15 @@ LINES = (
 )
 
 
-def read(*numbers: int, head: str = base.HEAD) -> dict:
-    """The range's one page, its body closing `numbers`."""
-    return base.page(*LINES, closes=base.refs(*numbers), head=head)
+UNRECORDED = (
+    "Closes #25 and #26.\n\n## Recorded findings\n\n- scripts/x.py: a crash. Not yet filed.\n"
+)
+
+
+def read(*numbers: int, head: str = base.HEAD, into: str = "main", body: str = "") -> dict:
+    """The range's one page into `into`, its body `body`, its closing references `numbers`."""
+    page = base.page(*LINES, closes=base.refs(*numbers), head=head)
+    return {**page, "baseRefName": into, "body": body}
 
 
 def reads(*pages: dict | BaseException) -> mock.MagicMock:
@@ -112,15 +120,36 @@ class TestSettle(unittest.TestCase):
                 self.assertEqual(calls, follow.call_count)
 
     def test_a_failed_or_moved_re_read_is_unread_and_ends_it(self) -> None:
+        """A retarget with the head unchanged is bound too, though its range would close both."""
         for later, why in (
             (SystemExit("GraphQL failed"), "its commits could not be read: GraphQL failed"),
             (read(25, head="f" * 40), "the head moved"),
+            (read(25, 26, into="release"), "retargeted"),
         ):
             with self.subTest(why=why):
                 pr, follow, slept = self.settle(read(25), later)
                 self.assertIn(why, pr[closing.CLOSING_KEY].why)
                 self.assertEqual([30], slept)
                 self.assertEqual(2, follow.call_count)
+
+    def test_the_body_kept_is_the_one_the_kept_set_was_read_against(self) -> None:
+        """A body edit adding a closing keyword can add a findings entry in the same edit."""
+        pr, _, _ = self.settle(read(25, body="Closes #25."), read(25, 26, body=UNRECORDED))
+        self.assertEqual(closing.Closing(), pr[closing.CLOSING_KEY])
+        self.assertEqual(UNRECORDED, pr["body"])
+
+    def test_a_failed_re_read_keeps_the_body_it_last_read_whole(self) -> None:
+        pr, _, _ = self.settle(read(25, body="Closes #25."), SystemExit("GraphQL failed"))
+        self.assertTrue(pr[closing.CLOSING_KEY].why)
+        self.assertEqual("Closes #25.", pr["body"])
+
+    def test_the_range_query_reads_the_base_and_the_body_beside_the_closing_set(self) -> None:
+        """The pull request's own fields, not the ones each landing pull request carries."""
+        own = re.search(
+            r"pullRequest\(number:\$n\)\{([^{]*)closingIssuesReferences", closing.Q_RANGE
+        )
+        fields = set(own[1].split()) if own else set()
+        self.assertLessEqual({"headRefOid", "baseRefName", "body"}, fields)
 
     def test_nothing_missing_or_already_unread_is_never_read_again(self) -> None:
         for first in (read(25, 26), base.page(*LINES, total=3)):
@@ -191,6 +220,28 @@ class TestGate(base.fixtures.GqlCase):
                 self.assertIn(settle.CUT, out)
                 self.assertNotIn(f"status={closing.MISSING} ", out)
                 self.assertEqual(slept, clock.slept)
+
+    def test_status_and_wait_read_the_body_the_settled_set_was_read_against(self) -> None:
+        """The first read's body records nothing to hold, the settled one does."""
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                follow = reads(read(25, body="Closes #25."), read(25, 26, body=UNRECORDED))
+                code, out, clock = self.run_main(follow, command)
+                self.assertEqual(50, code, out)
+                self.assertIn(f"status={findings.STATUS} ", out)
+                self.assertNotIn("CLOSING_", out)
+                self.assertEqual([30], clock.slept)
+
+    def test_status_and_wait_hold_a_set_re_read_after_a_retarget(self) -> None:
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                code, out, clock = self.run_main(
+                    reads(read(25), read(25, 26, into="release")), command
+                )
+                self.assertEqual(50, code, out)
+                self.assertIn(f"status={closing.UNREAD} ", out)
+                self.assertIn("retargeted", out)
+                self.assertEqual([30], clock.slept)
 
     def test_an_acknowledgment_read_never_waits_on_a_held_set(self) -> None:
         argv = ("comment", "--ack", "0" * 12 + "=declined", "--body", "Declined, as stated.")
