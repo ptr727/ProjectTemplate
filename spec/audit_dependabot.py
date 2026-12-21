@@ -12,7 +12,7 @@ directory it names as a code span.
 import glob
 import posixpath
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -38,7 +38,7 @@ def capped_paths(paths: list[str], shown: int = 5) -> str:
 
 
 def stale_exemptions(
-    spans: Iterable[list[str]], reported: set[str], id_: str, what: str, norm: Callable[[str], str]
+    spans: Sequence[list[str]], reported: set[str], id_: str, what: str, norm: Callable[[str], str]
 ) -> tuple[list[Finding], set[str]]:
     """`(findings, exempted)` over each driftNote's spans, a finding for those `reported` lacks after `norm`."""
     findings: list[Finding] = []
@@ -68,7 +68,9 @@ def declared_directories(doc: Any) -> dict[str, list[str]]:
         if not update.get("package-ecosystem"):
             continue
         patterns = out.setdefault(str(update["package-ecosystem"]), [])
-        patterns.extend(glob.escape(_directory(v)) for v in _strings([update.get("directory")]))
+        patterns.extend(
+            glob.escape(_directory(v)) for v in _strings([update.get("directory")]) if v
+        )
         patterns.extend(_directory(v) for v in _strings(update.get("directories")))
     return out
 
@@ -163,7 +165,7 @@ def python_findings(
     doc: Any,
     tree: Iterable[str],
     read: Callable[[str], str | None],
-    exempt: Iterable[list[str]] = (),
+    exempt: Sequence[list[str]] = (),
 ) -> list[Finding]:
     """DRIFT for each Python directory no entry of an ecosystem it implies names, given `doc`'s dependabot.yml.
 
