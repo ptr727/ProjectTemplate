@@ -402,8 +402,7 @@ other repository. Write it as that clone's absolute path from the filesystem roo
 handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" current --repo OWNER/NAME --track "<slug>"
 handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" resume  --repo OWNER/NAME --track "<slug>" --history 5
 handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" chain   --repo OWNER/NAME --track "<slug>" --grep "an escaped regex"
-handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" new     --repo OWNER/NAME --track "<slug>" --title "<subject>" \
-  --body-file "<path>" --dry-run
+handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" new     --repo OWNER/NAME --track "<slug>" --title "<subject>" --body-file "<path>" --dry-run
 handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" close   --repo OWNER/NAME --track "<slug>" --body-file "<path>" --dry-run
 handoff="<hub-checkout>/scripts/handoff.py" && python3 "$handoff" tracks  --repo OWNER/NAME  # add --json for JSON output
 ```
