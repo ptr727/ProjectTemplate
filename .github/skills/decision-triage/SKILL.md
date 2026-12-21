@@ -77,6 +77,13 @@ An issue where only part needs the maintainer is a split rather than a whole. Th
 no one is worked, and the undecided part is filed as its own `decision` issue. Skipping the whole
 issue for one undecided item is the failure this rule exists to prevent.
 
+An option offered on a question is first checked against the rule text. Search the committed rule
+text for each dimension, check, or file the option touches. That text is the instruction files the
+repository carries, such as `GOVERNANCE.md`, and in the hub also `AUDIT.md` and the `spec/`
+manifests. Drop an option a committed rule already rules out, or offer it naming that rule as one
+it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
+can reverse a rule nobody read.
+
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
 issue that is `blocked` on another issue waits on that issue. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
@@ -126,7 +133,8 @@ of its own.
    `HELD`. Before dispatching, state how many researchers the run sends and an estimate of the
    tokens they spend. The cost is then visible before it is paid.
    A researcher reads each issue with all of its comments, the rule text it touches, and the
-   code. It returns in the form "Return Lines" below, and writes only to the scratch directory
+   code. It checks each option against the rule text before offering it, per "Needs the
+   Maintainer". It returns in the form "Return Lines" below. It writes only to the scratch directory
    its brief names. A queued question a later change has already answered or overtaken comes
    back as `OVERTAKEN` rather than as options. A fix counts as that change only once it is on
    `refs/remotes/origin/main`. The triaging session repeats step 2's fetch before dispatching,
@@ -177,8 +185,10 @@ of its own.
    maintainer's as a step to take. Beside them, list each one whose step is an agent's as a
    session to start. Name the skill or seat that takes it, such as a `resync-a-repo` session.
    The maintainer dispatches that session once any promotion or release the step waits on has
-   landed. It takes the step unless it finds it already done, comments on the issue what it did or
-   found, and closes the issue. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
+   landed. It takes the step unless it finds it already done, and comments on the issue what it did
+   or found. It closes the issue only once the step is complete or found already done. Where work
+   remains, such as a pull request waiting on the maintainer's merge, the comment names it and the
+   issue stays open. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
    can now work the rest.
 
 ## Return Lines
@@ -203,7 +213,8 @@ reported as unclassified where it fails twice.
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
 quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
-it touches. It also states how to weigh what the issue holds:
+it touches. It quotes the rule-text check in "Needs the Maintainer". It also states how to weigh
+what the issue holds:
 
 - Read every comment, newest last, rather than the body alone.
 - A later comment from the maintainer, or one recording evidence, outranks the design the body

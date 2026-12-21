@@ -107,7 +107,9 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    believes done, and a declined or unfinished walk-through. Where the step is the maintainer's,
    the maintainer confirms it there. Where it is an agent's, the maintainer starts a session for
    it from `decision-triage` step 8's list. That session takes the step unless it finds it
-   already done, comments what it did or found, and closes the issue.
+   already done, and comments what it did or found. It closes the issue only once the step is
+   complete or found already done. Where work remains, such as a pull request waiting on the
+   maintainer's merge, the comment names it and the issue stays open.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
@@ -205,7 +207,8 @@ maintainer already as "Needs the Maintainer" states.
 An issue that asks a question rather than states a defect is not ranked and is never guessed at.
 It has no group, no worker, and no claim, so nothing in "Raising a Blocked Question" applies to it
 except how the question travels. It goes to the maintainer at the end of the first ranking that meets it, per
-`GOVERNANCE.md` "Communicating with the User". It does not wait for a stop that may not come. It is
+`GOVERNANCE.md` "Communicating with the User". Its options are first checked against the rule
+text, per "Needs the Maintainer" under "Away Mode". It does not wait for a stop that may not come. It is
 batched with any other question the run is sending at that moment, and goes in a prompt of its own
 otherwise. It stays unranked until answered. An issue carrying `decision` is such a question already
 filed, and is held back the same way. An away-mode run asks neither, per "Away Mode".
@@ -1052,6 +1055,13 @@ An issue where only part needs the maintainer is a split rather than a whole. Th
 no one is worked, and the undecided part is filed as its own `decision` issue. Skipping the whole
 issue for one undecided item is the failure this rule exists to prevent.
 
+An option offered on a question is first checked against the rule text. Search the committed rule
+text for each dimension, check, or file the option touches. That text is the instruction files the
+repository carries, such as `GOVERNANCE.md`, and in the hub also `AUDIT.md` and the `spec/`
+manifests. Drop an option a committed rule already rules out, or offer it naming that rule as one
+it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
+can reverse a rule nobody read.
+
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
 issue that is `blocked` on another issue waits on that issue. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
@@ -1088,7 +1098,8 @@ subagents and holds only what they return.
    It ranks per "Ranking", groups and verifies claims per "Grouping and File Claims", and records
    each claim comment. It holds back each issue "Needs the Maintainer" names. Where one turns on an
    undetermined outcome, a settled decision, or an unrequested rule, the planner files it as
-   `decision`. It comments the question there, unless the issue already carries the label. It
+   `decision`. It comments the question there, unless the issue already carries the label. Any
+   option it offers first passes the rule-text check "Needs the Maintainer" states. It
    returns the round plan: each group's issues, branch, claimed files, and tier, then each held-back
    issue with its reason. It also names each `deferred` issue it lifted. A planner stopping short of
    a plan still returns each claim comment it wrote. A promotion fix comes first, and a group resuming parked work names the
@@ -1164,7 +1175,8 @@ leaves the work findable.
    worker's tree exactly as it stands, per "Bounding the Wait on a Worker".
 2. **File the question** as an issue carrying `decision`. It states the question, then its
    options, the recommended one first with its reason, per `GOVERNANCE.md` "Communicating with the
-   User". It states what each option does to the parked work. It names the group's issue and every
+   User". Each option first passes the rule-text check "Needs the Maintainer" states. It states
+   what each option does to the parked work. It names the group's issue and every
    pull request the decision blocks, the open promotion included where it blocks that. Where an
    open `decision` issue already asks the same question, comment all of that on it instead.
 3. **Comment the decision issue on each pull request it blocks.** The comment on the promotion is
