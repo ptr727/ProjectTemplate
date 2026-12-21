@@ -7038,7 +7038,7 @@ class DependabotPythonCase(unittest.TestCase):
     def test_a_workspace_uv_would_refuse_covers_no_member(self) -> None:
         member = '[project]\nname = "m"\ndependencies = ["requests>=2"]\n'
         for body in (
-            'members = ["a"]\nexclude = "a"',
+            'members = ["a"]\nexclude = "b"',
             'members = ["a"]\nexclude = 3',
             'members = ["a"]\nexclude = [1]',
             'members = ["a", 1]',
@@ -7048,6 +7048,24 @@ class DependabotPythonCase(unittest.TestCase):
                 files = {"uv.lock": "", "pyproject.toml": root, "a/pyproject.toml": member}
                 got = audit_dependabot.python_findings({}, files, files.get)
                 self.assertTrue(any("a/pyproject.toml" in t for _, t in got))
+
+    def test_a_wrong_shaped_directory_value_declares_nothing(self) -> None:
+        files = {"requirements.txt": ""}
+        for body in (
+            "directories: 3",
+            "directories: /",
+            "directory: 3",
+            "directories: [3, null]",
+            'directories: ["/", 3]',
+        ):
+            with self.subTest(body=body):
+                doc = audit.yaml.safe_load(f"updates:\n  - package-ecosystem: pip\n    {body}\n")
+                self.assertEqual(audit_dependabot.declared_directories(doc), {"pip": []})
+                self.assertTrue(self.findings(doc, files))
+
+    def test_a_string_directories_value_does_not_declare_by_character(self) -> None:
+        doc = audit.yaml.safe_load("updates:\n  - package-ecosystem: pip\n    directories: /lib\n")
+        self.assertTrue(self.findings(doc, {"requirements.txt": ""}))
 
     def test_a_valid_workspace_still_covers_its_member(self) -> None:
         member = '[project]\nname = "m"\ndependencies = ["requests>=2"]\n'

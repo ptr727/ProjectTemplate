@@ -18,6 +18,7 @@ import tomllib
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from audit_dependabot import stale_exemptions
 from audit_hooks import HELPER
 
 Finding = tuple[str, str]
@@ -225,7 +226,11 @@ def platform_findings(
     declared = expected_python_directories(run.entry, run.tree)
     directories = sorted({d for d in map(normalize_declared_python_directory, declared) if d})
     findings, spans = spanned_notes(run.entry, PLATFORM_ID, CODE_SPAN, "directory")
-    exempt = {s: normalize_declared_python_directory(s.strip("/") or ".") for s in _flat(spans)}
+
+    def norm(name: str) -> str:
+        return normalize_declared_python_directory(name.strip("/") or ".") or ""
+
+    exempt = {norm(s) for s in _flat(spans)}
     live: set[str] = set()
     for directory in directories:
         path = "pyproject.toml" if directory == "." else f"{directory}/pyproject.toml"
@@ -235,19 +240,13 @@ def platform_findings(
         findings += found
         if found or unset:
             live.add(directory)
-        if unset and directory not in exempt.values():
+        if unset and directory not in exempt:
             findings.append(
                 (
                     "DRIFT",
                     f'python-platform: {path} {" and ".join(unset)}, so its type check follows the host it runs on. The audit cannot tell whether this tree runs on one OS. If it does, name that platform per CODESTYLE.md "Python". If it runs on several, record a driftNote naming ({PLATFORM_ID}) with `{directory}` as a code span and the reason',
                 )
             )
-    stale = sorted(s for s, d in exempt.items() if d not in live)
-    if stale:
-        findings.append(
-            (
-                "DRIFT",
-                f"registry: a driftNote naming ({PLATFORM_ID}) exempts {len(stale)} directory(ies) this check does not report. Drop each from the note, and the note once it exempts none: {', '.join(stale)}",
-            )
-        )
+    stale, _ = stale_exemptions(spans, live, PLATFORM_ID, "directory(ies) this check", norm)
+    findings += stale
     return findings

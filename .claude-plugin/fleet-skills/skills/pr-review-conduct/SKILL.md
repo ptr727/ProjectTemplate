@@ -185,13 +185,14 @@ visible comments, routinely still carries a finding nobody has answered. Treatin
    own findings outside any thread, `cr_outside_diff` in `pr_review.py`'s digest. Those are
    CodeRabbit's "outside diff range" comments and the entries under its `Architecture Findings`,
    `Outside the diff`, and `Additional findings` headings. They also include CodeRabbit's group
-   badged `Additional comments` under its `Inline Comments` heading. The same holds for Qodo's
-   comment-only findings (`qodo_open`). None of these CodeRabbit or Qodo findings opens a
-   `reviewThreads` entry either, so
+   badged `Additional comments` under its `Inline Comments` heading. Qodo's findings
+   (`qodo_open`) are counted from its findings comment, whether or not a thread exists for one.
+   None of these CodeRabbit findings opens a `reviewThreads` entry, and a Qodo one counts until
+   Qodo badges it. So
    give each one the same triage the low-confidence findings above already get. Copilot's own
    section for findings against code the pull request did not change is a fourth such class and
    takes that same triage. It is `Previously missed` in the review body and `previously_missed`
-   in the digest. It raises no thread for the same reason the others do not. A finding it holds
+   in the digest. Like the CodeRabbit findings above, it raises no thread. A finding it holds
    is raised outright rather than withheld. So "the branch did not touch that code" is a reason
    to decline one with evidence rather than a reason to leave it unanswered. Qodo's own
    `Resolved`/`Dismissed` self-tracked badge is a fast pre-triage signal, not a substitute for
@@ -488,7 +489,10 @@ bullet calls identifying data.
      that one too. The pull request holding the record takes the `history-data` label, and so
      does the one whose review raised it. Where the repository lacks that label, the maintainer is
      told. A thread raising a recorded finding is answered with a pointer to its body line and
-     resolved. Every observed secret also goes to the maintainer for revocation, whatever else its
+     resolved. Where a live read shows a carrying repository private, data escalated from its copy
+     of hub-authored text is recorded the same way. Its line names the kind of data and that it sits
+     in hub-authored text in place of a location. Its thread stays open, since it is escalated.
+     Every observed secret also goes to the maintainer for revocation, whatever else its
      case requires, naming only the repository and the kind of data. A seat that cannot reach the
      maintainer hands that notice to whoever dispatched it. The notice is not an escalation, so it
      stops nothing, and its case's own route continues. A seat with no dispatcher lists it in its

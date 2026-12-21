@@ -400,6 +400,132 @@ class StopTests(HandlerCase):
         self.assert_handlers_restored()
 
 
+class HoldTests(HandlerCase):
+    """The first signal the hold records is the one the caller's handler is given.
+
+    Most cases deliver a signal as one of the caller's handlers is put back, through a stand-in swap.
+    """
+
+    def hold_with_signal_as_put_back(
+        self, signum: int, held: int | None, *, once: bool = False
+    ) -> None:
+        """A swap delivering `signum` as a handler is put back, after `held` lands in the block.
+
+        With `once`, it is delivered as the first handler is put back and not again.
+        """
+        real = run_deadline.signal.signal
+        delivered: list[int] = []
+
+        def swap(swapped: int, handler: object) -> object:
+            previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+            if handler is self.handler and not (once and delivered):
+                delivered.append(signum)
+                deliver(signum)
+            return previous
+
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            if held is not None:
+                deliver(held)
+
+    def test_a_later_signal_as_the_handlers_are_put_back_leaves_the_first_reported(self) -> None:
+        """The held SIGINT reaches the caller's handler before any is put back.
+
+        A SIGTERM then finds either the hold or a handler that has already recorded the SIGINT. One
+        is the SIGTERM that `uv run` forwards to a process group a Ctrl-C already reached.
+        """
+        for handler, recorded in [(on_signal, received), (interrupt.on_signal, interrupt.received)]:
+            with self.subTest(handler=handler.__module__):
+                self.use(handler)
+                recorded.clear()
+                with self.assertRaises(KeyboardInterrupt):
+                    self.hold_with_signal_as_put_back(signal.SIGTERM, signal.SIGINT)
+                self.assertEqual([signal.SIGINT], recorded)
+                self.assert_handlers_restored()
+
+    def test_a_signal_recorded_as_the_handlers_are_put_back_reaches_them_once_all_are_back(
+        self,
+    ) -> None:
+        """With nothing held in the block, a SIGINT landing as SIGTERM's handler is put back is held.
+
+        It reaches the caller's handler once SIGINT's is back too, rather than being lost.
+        """
+        seen: list[tuple[object, object]] = []
+
+        def record_state(signum: int, frame: FrameType | None) -> None:
+            """`on_signal`, also noting which handlers stand as it is given the signal."""
+            if received or (frame is not None and frame.f_code is record_state.__code__):
+                return
+            received.append(signum)
+            seen.append((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)))
+            raise KeyboardInterrupt
+
+        self.use(record_state)
+        with self.assertRaises(KeyboardInterrupt):
+            self.hold_with_signal_as_put_back(signal.SIGINT, None, once=True)
+        self.assertEqual([signal.SIGINT], received)
+        self.assertEqual([(record_state, record_state)], seen)
+        self.assert_handlers_restored()
+
+    def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
+        """`signal.signal` runs a pending signal's handler before its swap, and that one can raise.
+
+        A stand-in swap raises as SIGINT's handler is first put back, before swapping it.
+        """
+        real = run_deadline.signal.signal
+        raised: list[int] = []
+
+        def swap(swapped: int, handler: object) -> object:
+            if handler is self.handler and swapped == signal.SIGINT and not raised:
+                raised.append(swapped)
+                raise KeyboardInterrupt
+            return real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+        self.assertEqual([signal.SIGINT], raised)
+        self.assert_handlers_restored()
+
+    def test_a_disposition_the_handler_changes_on_the_held_signal_stands(self) -> None:
+        """A handler that has a later Ctrl-C ignored keeps that change, though it ran in the hold."""
+
+        def ignore_later(signum: int, frame: FrameType | None) -> None:
+            received.append(signum)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        self.use(ignore_later)
+        with self.assertRaises(KeyboardInterrupt), run_deadline.hold_signals():
+            deliver(signal.SIGINT)
+        self.assertEqual([signal.SIGINT], received)
+        self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
+        self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
+
+    def test_a_handler_that_returns_is_given_the_first_signal_and_the_block_ends_normally(
+        self,
+    ) -> None:
+        """A saved handler need not raise, and every handler is still put back."""
+        given: list[int] = []
+        calls: list[int] = []
+
+        def record(signum: int, frame: FrameType | None) -> None:
+            calls.append(signum)
+            if not given:
+                given.append(signum)
+
+        self.use(record)
+        self.hold_with_signal_as_put_back(signal.SIGTERM, signal.SIGINT)
+        self.assertEqual([signal.SIGINT], given)
+        self.assertEqual(1, calls.count(signal.SIGINT))
+        self.assert_handlers_restored()
+
+
 class CopyTests(unittest.TestCase):
     def test_each_copy_of_the_hold_and_the_stop_matches_this_module_exactly(self) -> None:
         """A script a carrying repository fetches alone cannot import this module, so it keeps a copy."""

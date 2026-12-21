@@ -402,7 +402,9 @@ procedure the reader runs from a hub checkout.
   by, for, from, with, as, via, into, over, per. A hyphenated
   compound capitalizes both parts unless the second is a short preposition (*Built-in*,
   *EPA-Corrected*, *24-Hour*). An identifier, a package name, a target framework, or a repository
-  slug keeps its own casing, as the examples below show.
+  slug keeps its own casing, as the examples below show. A name written with a capitalized bind
+  word, such as `The Things Network`, goes in a code span. No pattern tells it from a word
+  needing lower case.
 
 ```text
 Add Structured Logging Extensions to Library

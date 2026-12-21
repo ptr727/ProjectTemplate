@@ -28,6 +28,11 @@ interrupted() {
         kill "$child" 2>/dev/null || :
         polls=0
         while kill -0 "$child" 2>/dev/null && [ "$polls" -lt 100 ]; do
+            # Dash drops a SIGTERM that the child takes before it resets the traps it inherited from this shell.
+            # The trap can run that early, right after `&`, so it sends SIGTERM once more a poll later.
+            if [ "$polls" -eq 1 ]; then
+                kill "$child" 2>/dev/null || :
+            fi
             sleep 0.1 || :
             polls=$((polls + 1))
         done

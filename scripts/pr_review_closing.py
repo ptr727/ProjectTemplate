@@ -220,7 +220,7 @@ def report(pr: dict, code: int) -> int:
         print(
             f"status={UNREAD} the issues this promotion's range names on its `Closes on "
             f"promotion:` lines could not be checked against its body, because "
-            f"{' '.join(closing.why.split())}, and a failed read is not a range that closes "
+            f"{' '.join(closing.why.split())}, and a range left unread is not a range that closes "
             "nothing. Run `status` again. Where this persists, it is the maintainer's call"
         )
     else:

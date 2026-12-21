@@ -95,6 +95,7 @@ GATE_SOURCES = (
     "pr_review_payload.py",
     "pr_review_promotion.py",
     "pr_review_closing.py",
+    "pr_review_settle.py",
     "pr_review_hold.py",
     "pr_review_summary.py",
     "pr_review_title.py",
@@ -123,6 +124,7 @@ READER_IMPORTS = frozenset(
         "pr_review_promotion",
         "pr_review_references",
         "pr_review_rounds",
+        "pr_review_settle",
         "pr_review_summary",
         "pr_review_title",
     }
@@ -137,6 +139,7 @@ READER_FLOORS = {
     "pr_review_payload": "typing",
     "pr_review_promotion": "pr_review_rounds",
     "pr_review_closing": "pr_review_rounds",
+    "pr_review_settle": "pr_review_closing",
     "pr_review_hold": "pr_review_checks",
     "pr_review_summary": "pr_review_rounds",
     "pr_review_title": "pr_review_rounds",
@@ -1079,9 +1082,7 @@ RUNNING = "<!-- This is an auto-generated comment: summarize by coderabbit.ai --
 
 class TestOtherReviewers(GqlCase):
     """Thread resolution, head-presence, and the rate-limit marker's own structural pattern,
-    generalized past Copilot to the other review bots this repository has trialed. Free-text
-    prose parsing for CodeRabbit's outside-diff findings and Qodo's comment-only findings lives
-    in `TestCodeRabbitOutsideDiff` and `TestQodoOpenFindings` below, not here.
+    generalized past Copilot to the other review bots this repository has trialed.
 
     `status`'s `unresolved=0` used to hide a CodeRabbit/qodo thread that still blocked a
     ruleset-gated merge. That held first since only Copilot's own threads counted and then since
@@ -6452,15 +6453,20 @@ class TestCli(GqlCase):
         return {**pr, "title": "Fix the thing."}
 
     def assert_holds_printed(self, code: int, status: str, argv: list[str]) -> None:
-        """`wait` keeps `code` and prints its own `status` line, then each hold's line once, in order."""
+        """`wait` keeps `code` and prints its own `status` line, then each hold's line once, in order.
+
+        A `--timeout 0` leaves the held set no re-read before the bound, so it prints as unread.
+        """
         with mock.patch.object(pr_review.time, "sleep"):
             self.assertEqual(code, self.cli(argv))
         out = self.out.getvalue()
         named = [ln.split()[0] for ln in out.splitlines() if ln.startswith("status=")]
-        held = [f"status={pr_review_title.STATUS}", f"status={pr_review_closing.MISSING}"]
+        cut = "--timeout" in argv and argv[argv.index("--timeout") + 1] == "0"
+        closing = pr_review_closing.UNREAD if cut else pr_review_closing.MISSING
+        held = [f"status={pr_review_title.STATUS}", f"status={closing}"]
         self.assertEqual([f"status={status}", *held], named, out)
         self.assertIn("Drop the trailing period", out)
-        self.assertIn("#25 (from #45)", out)
+        self.assertIn("left no time for a full re-read" if cut else "#25 (from #45)", out)
 
     def test_a_pending_timeout_prints_the_holds(self) -> None:
         self.answer(self.hold_title_and_closing(payload([], pending=True)))
