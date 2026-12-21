@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE.parent.parent.parent / "spec"))
 sys.path.insert(0, str(HERE.parent.parent.parent / "tests"))
 import git_env
 import install
+from test_global_rules import main_as_run
 from test_hub_fetch_run import InterruptExitCases
 
 # Held before any case patches `shutil.which`, which is the same object `install` reads.
@@ -1460,21 +1461,6 @@ class TestWholeFileOwnership(StampCase):
         self.md.write_text("written by something else after the install\n", encoding="utf-8")
         stamp = install.build_stamp(self.home, "2026-01-01T00:00:00Z", "rendereddigest00")
         self.assertEqual(stamp["instructionsDigest"], "rendereddigest00")
-
-
-def main_as_run(module):
-    """`module` as the shared cases call it, since its entry point is `main` and the work that wraps is `run`."""
-    shim = types.ModuleType(f"{module.__name__}_main")
-
-    def run(argv):
-        with (
-            mock.patch.object(module, "run", shim.main),
-            mock.patch.object(sys, "argv", [str(INSTALL), *argv]),
-        ):
-            return module.main()
-
-    vars(shim).update(main=module.run, run=run, reraise=module.reraise)
-    return shim
 
 
 class TestInterruptExit(InterruptExitCases, unittest.TestCase):
@@ -3834,14 +3820,17 @@ class TestLauncher(StampCase):
                 self.assertIsNone(install.shim_target(str(naming)))
 
     def test_a_relative_link_and_a_two_hop_chain_to_an_interpreter_are_not_shims(self):
-        real = pathlib.Path(sys.executable)
+        """The relative target is counted from the physical directory, as the kernel resolves `..`."""
+        bin_dir = pathlib.Path(self.tmp) / "bin"
+        bin_dir.mkdir()
         relative = self._link(
-            pathlib.Path(self.tmp) / "bin" / "python3",
-            os.path.relpath(real, pathlib.Path(self.tmp) / "bin"),
+            bin_dir / "python3",
+            os.path.relpath(os.path.realpath(sys.executable), os.path.realpath(bin_dir)),
         )
         two_hop = self._link(pathlib.Path(self.tmp) / "other" / "python3", relative)
         for label, alias in (("relative", relative), ("two hops", two_hop)):
             with self.subTest(label):
+                self.assertEqual(os.path.realpath(alias), os.path.realpath(sys.executable))
                 self.assertIsNone(install.shim_problem(str(alias)))
 
     def test_a_directory_aliasing_a_shims_directory_hides_no_shim(self):
