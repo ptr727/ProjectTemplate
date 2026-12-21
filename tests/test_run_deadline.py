@@ -406,13 +406,20 @@ class HoldTests(HandlerCase):
     Each signal lands as one of the caller's handlers is put back, through a stand-in swap.
     """
 
-    def hold_with_signal_as_put_back(self, signum: int, held: int | None) -> None:
-        """A swap delivering `signum` as a handler is put back, after `held` lands in the block."""
+    def hold_with_signal_as_put_back(
+        self, signum: int, held: int | None, *, once: bool = False
+    ) -> None:
+        """A swap delivering `signum` as a handler is put back, after `held` lands in the block.
+
+        With `once`, it is delivered as the first handler is put back and not again.
+        """
         real = run_deadline.signal.signal
+        delivered: list[int] = []
 
         def swap(swapped: int, handler: object) -> object:
             previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
-            if handler is self.handler:
+            if handler is self.handler and not (once and delivered):
+                delivered.append(signum)
                 deliver(signum)
             return previous
 
@@ -446,9 +453,47 @@ class HoldTests(HandlerCase):
         It reaches the caller's handler once SIGINT's is back too, rather than being lost.
         """
         with self.assertRaises(KeyboardInterrupt):
-            self.hold_with_signal_as_put_back(signal.SIGINT, None)
+            self.hold_with_signal_as_put_back(signal.SIGINT, None, once=True)
         self.assertEqual([signal.SIGINT], received)
         self.assert_handlers_restored()
+
+    def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
+        """`signal.signal` runs a pending signal's handler before its swap, and that one can raise.
+
+        A stand-in swap raises as SIGINT's handler is first put back, before swapping it.
+        """
+        real = run_deadline.signal.signal
+        raised: list[int] = []
+
+        def swap(swapped: int, handler: object) -> object:
+            if handler is self.handler and swapped == signal.SIGINT and not raised:
+                raised.append(swapped)
+                raise KeyboardInterrupt
+            return real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+        self.assertEqual([signal.SIGINT], raised)
+        self.assert_handlers_restored()
+
+    def test_a_disposition_the_handler_changes_on_the_held_signal_stands(self) -> None:
+        """A handler that has a later Ctrl-C ignored keeps that change, though it ran in the hold."""
+
+        def ignore_later(signum: int, frame: FrameType | None) -> None:
+            received.append(signum)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        self.use(ignore_later)
+        with self.assertRaises(KeyboardInterrupt), run_deadline.hold_signals():
+            deliver(signal.SIGINT)
+        self.assertEqual([signal.SIGINT], received)
+        self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
+        self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
 
     def test_a_handler_that_returns_is_given_the_first_signal_and_the_block_ends_normally(
         self,

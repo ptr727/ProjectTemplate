@@ -215,9 +215,12 @@ def hold_signals() -> Iterator[None]:
     Only a Python handler raises, so a signal ignored or left to its default action is not held.
     Only the main thread runs a Python handler, and only it may install one. So a call from any
     other thread holds nothing, and needs no hold. Each handler is put back even when a signal
-    lands between two of the swaps. A signal held in the block reaches its handler before any is
-    put back. So a later signal finds the hold, or a handler that has already recorded the first.
-    One the hold records while they are put back reaches its handler once all are back.
+    lands between two of the swaps. `signal.signal` runs a pending signal's handler before its
+    swap, so a put-back that a raise there interrupts is made again. A put-back is skipped where
+    the hold no longer stands, so a change the caller's handler made stands. A signal held in the
+    block reaches its handler before any is put back. So a later signal finds the hold, or a
+    handler that has already recorded the first. One the hold records while they are put back
+    reaches its handler once all are back.
     That handler's raise then replaces any exception already leaving the block.
     """
     if threading.current_thread() is not threading.main_thread():
@@ -231,6 +234,15 @@ def hold_signals() -> Iterator[None]:
             return
         recorded.append(signum)
 
+    def put_back(signum: int, handler: Callable[[int, FrameType | None], object]) -> None:
+        """Put `handler` back where the hold still stands, again where a pending signal raised."""
+        try:
+            if signal.getsignal(signum) is hold:
+                signal.signal(signum, handler)
+        finally:
+            if signal.getsignal(signum) is hold:
+                signal.signal(signum, handler)
+
     handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
     handed_off = False
     try:
@@ -239,7 +251,7 @@ def hold_signals() -> Iterator[None]:
                 handler = signal.getsignal(signum)
                 if callable(handler):
                     handlers[signum] = handler
-                    restore.callback(signal.signal, signum, handler)
+                    restore.callback(put_back, signum, handler)
                     signal.signal(signum, hold)
             try:
                 yield
