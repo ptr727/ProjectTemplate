@@ -1080,7 +1080,7 @@ RUNNING = "<!-- This is an auto-generated comment: summarize by coderabbit.ai --
 class TestOtherReviewers(GqlCase):
     """Thread resolution, head-presence, and the rate-limit marker's own structural pattern,
     generalized past Copilot to the other review bots this repository has trialed. Free-text
-    prose parsing for CodeRabbit's outside-diff findings and Qodo's comment-only findings lives
+    prose parsing for CodeRabbit's outside-diff findings and Qodo's findings comment lives
     in `TestCodeRabbitOutsideDiff` and `TestQodoOpenFindings` below, not here.
 
     `status`'s `unresolved=0` used to hide a CodeRabbit/qodo thread that still blocked a
