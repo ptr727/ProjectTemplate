@@ -489,7 +489,10 @@ bullet calls identifying data.
      that one too. The pull request holding the record takes the `history-data` label, and so
      does the one whose review raised it. Where the repository lacks that label, the maintainer is
      told. A thread raising a recorded finding is answered with a pointer to its body line and
-     resolved. Every observed secret also goes to the maintainer for revocation, whatever else its
+     resolved. Where a live read shows a carrying repository private, data escalated from its copy
+     of hub-authored text is recorded the same way. Its line names the kind of data and that it sits
+     in hub-authored text in place of a location. Its thread stays open, since it is escalated.
+     Every observed secret also goes to the maintainer for revocation, whatever else its
      case requires, naming only the repository and the kind of data. A seat that cannot reach the
      maintainer hands that notice to whoever dispatched it. The notice is not an escalation, so it
      stops nothing, and its case's own route continues. A seat with no dispatcher lists it in its
