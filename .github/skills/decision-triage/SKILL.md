@@ -79,8 +79,8 @@ issue for one undecided item is the failure this rule exists to prevent.
 
 An option offered on a question is first checked against the rule text, per `GOVERNANCE.md`
 "Communicating with the User". Search the repository's committed rule text for each dimension,
-check, or file the option touches. That is its instruction files, and also its skills, its
-`AUDIT.md`, and its `spec/` manifests wherever it holds them. Read it from a fresh fetch of the
+check, or file the option touches. That is its instruction files, and also its skills and its
+`spec/` manifests wherever it holds them. Read it from a fresh fetch of the
 branch the work targets, `origin/develop` in the hub. A working tree can sit on an older branch.
 Outside the hub, also search the hub's rule text, read per `AGENTS.md`
 "Fleet Bootstrap". Drop an option a committed rule already rules out, or offer it naming that rule as one
