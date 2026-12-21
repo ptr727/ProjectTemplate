@@ -21,9 +21,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
-from pr_review_closing import CLOSING_KEY, Closing, attach
+import pr_review_closing as closing
+from pr_review_closing import CLOSING_KEY, Closing
 
 DELAYS = (30,) * 5
+CUT = f"the wait's bound left no time for a full re-read {DELAYS[0]} seconds after the last read"
+APART = f"{len(DELAYS)} re-reads {DELAYS[0]} seconds apart each differed from the read before it"
 
 type Pair = tuple[Closing | None, Closing]
 
@@ -41,14 +44,16 @@ def settle(
     num: int,
     follow: Callable[..., Iterator[dict]],
     poll: Callable[..., Pair],
+    left: Callable[[], float] = lambda: float("inf"),
 ) -> dict:
     """Re-read a closing set with an issue missing until two reads agree, and return `pr`.
 
     `poll` takes `backoff`'s value, read, and keep-going test, with `DELAYS` as its schedule.
-    Each re-read walks the range again, as `pr_review_closing.attach` does. So a head that moved
-    or a read that failed meanwhile is kept as its reason, and the set reads unread. Reads that
-    never agree before the schedule or the poll's bound ends leave it unread too. Neither read is
-    then the set GitHub settled on.
+    `left` is the seconds a wait's bound leaves. A re-read runs only where a full delay fits, so
+    no pair of reads closer than `DELAYS[0]` counts as agreeing. Each re-read walks the range
+    again through `pr_review_closing.attach`. So a head that moved or a read that failed
+    meanwhile is kept as its reason, and the set reads unread. So does a set the bound or the
+    schedule ends before two reads agree, with that cause as its reason.
     """
     held = pr.get(CLOSING_KEY)
     if held is None or not held.missing:
@@ -56,12 +61,14 @@ def settle(
     last = [held]
 
     def read() -> Pair:
-        last.append(attach(pr, owner, repo, num, follow)[CLOSING_KEY])
+        last.append(closing.attach(pr, owner, repo, num, follow)[CLOSING_KEY])
         return last[-2], last[-1]
 
-    if unsettled(poll((None, held), read, unsettled, delays=DELAYS)):
-        pr[CLOSING_KEY] = Closing(
-            why="no two reads in a row of its closing references agreed before the re-reads "
-            f"ended, at most {len(DELAYS)} {DELAYS[0]} seconds apart and none past a wait's bound"
-        )
+    def keep(pair: Pair) -> bool:
+        return unsettled(pair) and left() >= DELAYS[0]
+
+    if unsettled(poll((None, held), read, keep, delays=DELAYS)):
+        pr[CLOSING_KEY] = Closing(why=APART if len(last) > len(DELAYS) else CUT)
+    else:
+        pr[CLOSING_KEY] = last[-1]
     return pr

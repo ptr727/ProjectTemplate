@@ -67,14 +67,14 @@ def schedule(slept: list[float]) -> Callable[..., settle.Pair]:
 
 class TestSettle(unittest.TestCase):
     def settle(
-        self, first: dict, *later: dict | BaseException
+        self, first: dict, *later: dict | BaseException, left: float = float("inf")
     ) -> tuple[dict, mock.MagicMock, list]:
-        """The promotion after its first read, `first`, and the re-reads `later`."""
+        """The promotion after its first read, `first`, the re-reads `later`, and `left` seconds."""
         pr = base.promotion()
         follow = reads(first, *later)
         closing.attach(pr, "o", "r", 7, follow)
         slept: list[float] = []
-        settle.settle(pr, "o", "r", 7, follow, schedule(slept))
+        settle.settle(pr, "o", "r", 7, follow, schedule(slept), lambda: left - sum(slept))
         return pr, follow, slept
 
     def test_a_set_filling_in_after_a_short_read_holds_nothing(self) -> None:
@@ -98,10 +98,18 @@ class TestSettle(unittest.TestCase):
     def test_reads_still_disagreeing_after_five_more_are_unread_rather_than_cleared(self) -> None:
         pr, follow, slept = self.settle(read(), read(25), read(26), read(25), read(26), read(25))
         held = pr[closing.CLOSING_KEY]
-        self.assertEqual((), held.missing)
-        self.assertIn("no two reads in a row", held.why)
+        self.assertEqual(closing.Closing(why=settle.APART), held)
         self.assertEqual([30] * 5, slept)
         self.assertEqual(6, follow.call_count)
+
+    def test_a_bound_with_no_room_for_a_full_delay_reads_unread_and_says_so(self) -> None:
+        """A pair of reads closer than a full delay never counts as agreeing, however it reads."""
+        for left, slept_then, calls in ((2, [], 1), (59, [30], 2)):
+            with self.subTest(left=left):
+                pr, follow, slept = self.settle(read(), read(25), read(25), left=left)
+                self.assertEqual(closing.Closing(why=settle.CUT), pr[closing.CLOSING_KEY])
+                self.assertEqual(slept_then, slept)
+                self.assertEqual(calls, follow.call_count)
 
     def test_a_failed_or_moved_re_read_is_unread_and_ends_it(self) -> None:
         for later, why in (
@@ -170,14 +178,19 @@ class TestGate(base.fixtures.GqlCase):
                 self.assertEqual([30], clock.slept)
 
     def test_a_wait_deadline_cuts_the_re_reads_and_the_set_reads_unread(self) -> None:
-        """No sleep runs past `--timeout`, and a set the bound cut before it settled is unread."""
-        disagreeing = reads(read(), read(25), read(26), read(25), read(26), read(25))
-        code, out, clock = self.run_main(disagreeing, "wait", "--timeout", "45")
-        self.assertEqual(50, code, out)
-        self.assertIn(f"status={closing.UNREAD} ", out)
-        self.assertNotIn(f"status={closing.MISSING} ", out)
-        self.assertLessEqual(sum(clock.slept), 45)
-        self.assertEqual([30, 15], clock.slept)
+        """No sleep runs past `--timeout` or short of a full delay, and a cut set is unread.
+
+        With 2 seconds left, the second read would agree with the first, and still holds nothing.
+        """
+        for timeout, slept in (("45", [30]), ("2", [])):
+            with self.subTest(timeout=timeout):
+                follow = reads(read(), read(25), read(25), read(25))
+                code, out, clock = self.run_main(follow, "wait", "--timeout", timeout)
+                self.assertEqual(50, code, out)
+                self.assertIn(f"status={closing.UNREAD} ", out)
+                self.assertIn(settle.CUT, out)
+                self.assertNotIn(f"status={closing.MISSING} ", out)
+                self.assertEqual(slept, clock.slept)
 
     def test_an_acknowledgment_read_never_waits_on_a_held_set(self) -> None:
         argv = ("comment", "--ack", "0" * 12 + "=declined", "--body", "Declined, as stated.")

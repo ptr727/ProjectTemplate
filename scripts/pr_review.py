@@ -1725,8 +1725,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         final = polled if polled is last_full[0] else None
     # One payload decides the digest and the exit code together, and the digest also prints at the timeout.
     final = full_read(owner, repo, a.number, None if polls else final)
-    bounded = functools.partial(backoff, start=start, timeout=a.timeout)
-    final = settle(final, owner, repo, a.number, follow, bounded)
+    poll, deadline = functools.partial(backoff, start=start, timeout=a.timeout), start + a.timeout
+    final = settle(final, owner, repo, a.number, follow, poll, lambda: deadline - time.monotonic())
     if not is_open(final):
         return run_status(owner, repo, a, final)
     now = datetime.now(UTC)

@@ -6466,7 +6466,7 @@ class TestCli(GqlCase):
         held = [f"status={pr_review_title.STATUS}", f"status={closing}"]
         self.assertEqual([f"status={status}", *held], named, out)
         self.assertIn("Drop the trailing period", out)
-        self.assertIn("no two reads in a row" if cut else "#25 (from #45)", out)
+        self.assertIn("left no time for a full re-read" if cut else "#25 (from #45)", out)
 
     def test_a_pending_timeout_prints_the_holds(self) -> None:
         self.answer(self.hold_title_and_closing(payload([], pending=True)))
