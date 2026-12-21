@@ -21,6 +21,7 @@ CEILINGS = {
     "pr_cleanup_reach.py": 200,
     "pr_cleanup_clear.py": 100,
     "pr_merge.py": 250,
+    "pr_merge_send.py": 100,
     "pr_review_answers.py": 450,
     "pr_review_side.py": 350,
     "pr_review_policy.py": 350,
