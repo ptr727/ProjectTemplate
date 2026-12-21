@@ -216,7 +216,7 @@ def hold_signals() -> Iterator[None]:
     Only the main thread runs a Python handler, and only it may install one. So a call from any
     other thread holds nothing, and needs no hold. The hold records the first signal it takes. One
     taken in the block reaches its handler once the block ends, before any handler is put back.
-    One taken while the hold is installed, or while the handlers are put back, reaches it at once,
+    One taken while the hold is swapped in, or while the handlers are put back, reaches it at once,
     with the frame it interrupted. The handler's raise replaces any exception already leaving the
     block. Its raise can land in a put-back, or between two. So the put-backs run a second time
     once the first run ends, by a raise or not. A record-first handler raises once, so the second
