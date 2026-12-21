@@ -152,7 +152,9 @@ def hold_signals() -> Iterator[None]:
     Only a Python handler raises, so a signal ignored or left to its default action is not held.
     Only the main thread runs a Python handler, and only it may install one. So a call from any
     other thread holds nothing, and needs no hold. Each handler is put back even when a signal
-    lands between two of the swaps. A held signal reaches its handler only once all are back.
+    lands between two of the swaps. A signal held in the block reaches its handler before any is
+    put back. So a later signal finds the hold, or a handler that has already recorded the first.
+    One the hold records while they are put back reaches its handler once all are back.
     That handler's raise then replaces any exception already leaving the block.
     """
     if threading.current_thread() is not threading.main_thread():
@@ -167,6 +169,7 @@ def hold_signals() -> Iterator[None]:
         recorded.append(signum)
 
     handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
+    handed_off = False
     try:
         with contextlib.ExitStack() as restore:
             for signum in HELD_SIGNALS:
@@ -175,9 +178,14 @@ def hold_signals() -> Iterator[None]:
                     handlers[signum] = handler
                     restore.callback(signal.signal, signum, handler)
                     signal.signal(signum, hold)
-            yield
+            try:
+                yield
+            finally:
+                if recorded:
+                    handed_off = True
+                    handlers[recorded[0]](recorded[0], None)
     finally:
-        if recorded:
+        if recorded and not handed_off:
             handlers[recorded[0]](recorded[0], None)
 
 
