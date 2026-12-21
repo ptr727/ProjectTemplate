@@ -335,6 +335,17 @@ class TypeCheckerPlatformCase(unittest.TestCase):
             ": ., tools/gone",
         )
 
+    def test_each_driftnote_with_a_stale_exemption_gets_its_own_finding(self) -> None:
+        files: dict[str, str | None] = {"pyproject.toml": PINNED}
+        notes = [
+            "Cross-platform (python.typecheck-platform): `tools/x`",
+            "Also cross-platform (python.typecheck-platform): `tools/y`",
+        ]
+        got = platform(files, driftNotes=notes)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn(": tools/x", got[0])
+        self.assertIn(": tools/y", got[1])
+
     def test_an_exemption_on_an_unread_config_is_not_called_stale(self) -> None:
         note = "Cross-platform (python.typecheck-platform): `.`"
         self.assert_one(
