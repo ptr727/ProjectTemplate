@@ -457,7 +457,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         shell this case signals.
         With `second`, the step ignores the trap's SIGTERM and marks it.
         The hook then takes `second` past half its bound, while the trap is still waiting.
-        Otherwise `prelude` runs before the step marks itself started.
+        With neither `second` nor `ignore_term`, `prelude` runs before the step marks itself started.
         """
         ready = self.outside / "step-started"
         ready.unlink(missing_ok=True)
