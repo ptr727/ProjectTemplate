@@ -23,6 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_merge
+import pr_merge_send
 import pr_review
 import pr_review_answers as answers
 import test_pr_review as fixtures
@@ -144,7 +145,7 @@ class TestMergeCallHost(unittest.TestCase):
             mock.patch.object(pr_review, "run_with_deadline", run),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(pr_merge.merge_call("example/repo", 123, HEAD), 0)
+            self.assertEqual(pr_merge_send.merge_call("example/repo", 123, HEAD), 0)
         self.assertEqual(hosts, ["github.com"])
 
 
@@ -293,6 +294,50 @@ class TestGate(MergeCase):
         self.assertEqual("next=maintainer", self.out.getvalue().splitlines()[-1])
         self.assert_not_merged()
 
+    def refuse_awaiting_a_pass(self, *_: object) -> int:
+        """A gate refusal whose own line routes to `redrive`, as `wait` prints on a pushed head."""
+        print(f"status=AWAITING_LOCAL_PASS no local pass attests the head {MOVED}")
+        return 46
+
+    def test_a_head_pushed_while_an_expected_head_s_gate_refuses_is_the_maintainer_s(self) -> None:
+        """The gate fails on a head no go-ahead named, so its redrive would review that head."""
+        self.gate.side_effect = self.refuse_awaiting_a_pass
+        code = self.run_merge(target(), target(headRefOid=MOVED), extra=("--expect-head", HEAD))
+        self.assertEqual(1, code)
+        out = self.out.getvalue()
+        self.assertIn("status=AWAITING_LOCAL_PASS", out)
+        self.assertIn(
+            f"status=HEAD_NOT_EXPECTED nothing was merged: #123 on example/repo is at {MOVED}, "
+            f"not {HEAD}, after the gate refused",
+            out,
+        )
+        self.assertEqual("next=maintainer", out.splitlines()[-1])
+        self.assert_not_merged()
+
+    def test_an_expected_head_still_in_place_keeps_the_gate_s_code_and_route(self) -> None:
+        self.gate.side_effect = self.refuse_awaiting_a_pass
+        self.assertEqual(46, self.run_merge(target(), extra=("--expect-head", HEAD)))
+        self.assertNotIn("HEAD_NOT_EXPECTED", self.out.getvalue())
+        self.assertEqual("next=redrive", self.out.getvalue().splitlines()[-1])
+        self.assertEqual(2, self.request.call_count)
+        self.assert_not_merged()
+
+    def test_an_unanswered_head_read_after_the_gate_refused_is_unread_not_unmoved(self) -> None:
+        self.gate.side_effect = self.refuse_awaiting_a_pass
+        unread = pr_merge.pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        self.assertEqual(2, self.run_merge(target(), unread, extra=("--expect-head", HEAD)))
+        out = self.out.getvalue()
+        self.assertIn("status=UNREAD nothing was merged: reading the head after the gate", out)
+        self.assertEqual("next=retry", out.splitlines()[-1])
+        self.assert_not_merged()
+
+    def test_a_gate_refusal_with_no_expected_head_reads_no_head_again(self) -> None:
+        self.gate.side_effect = self.refuse_awaiting_a_pass
+        self.assertEqual(46, self.run_merge(target(), target(headRefOid=MOVED)))
+        self.assertEqual("next=redrive", self.out.getvalue().splitlines()[-1])
+        self.assertEqual(1, self.request.call_count)
+        self.assert_not_merged()
+
     def test_a_pull_request_merged_while_the_gate_read_refuses(self) -> None:
         """`wait` exits as `status` does on a merged pull request, so a 0 there is no gate met."""
         self.assertEqual(1, self.run_merge(target(), MERGED))
@@ -408,13 +453,13 @@ class TestMerge(MergeCase):
         self.cleanup.assert_not_called()
 
     def test_a_merge_call_that_never_finished_is_unconfirmed_rather_than_refused(self) -> None:
-        self.merge_rc, self.merge_err = 1, pr_merge.UNRUN
+        self.merge_rc, self.merge_err = 1, pr_merge_send.UNRUN
         self.assertEqual(2, self.run_merge(target(), target(), target()))
         self.assertIn("status=MERGE_NOT_CONFIRMED", self.out.getvalue())
         self.cleanup.assert_not_called()
 
     def test_a_read_back_closed_is_a_refusal_rather_than_unconfirmed(self) -> None:
-        for rc, err, said in ((0, "", "0"), (1, "", "1"), (1, pr_merge.UNRUN, "nothing")):
+        for rc, err, said in ((0, "", "0"), (1, "", "1"), (1, pr_merge_send.UNRUN, "nothing")):
             with self.subTest(rc=rc, err=err):
                 self.calls.clear()
                 self.out.seek(0)
@@ -950,7 +995,10 @@ class TestRoutes(MergeCase):
 
     def test_every_status_line_is_pinned_to_its_route(self) -> None:
         names = set().union(
-            *(self.printed(n) for n in ("pr_merge.py", "pr_review.py", "pr_review_answers.py"))
+            *(
+                self.printed(n)
+                for n in ("pr_merge.py", "pr_merge_send.py", "pr_review.py", "pr_review_answers.py")
+            )
         )
         unmet = {status for status, _ in answers.unmet(fixtures.payload([]), {}, [{}])}
         names |= unmet | {"BAD_CHECKOUT", "OUT_OF_SCOPE"}

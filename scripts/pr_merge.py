@@ -25,14 +25,13 @@ from datetime import UTC, datetime
 from typing import TextIO
 
 import pr_cleanup
+import pr_merge_send
 import pr_review as core
 import pr_review_answers as answers
 from pr_review_checks import UNFINISHED, check_nodes, checks_settling
 from pr_review_digest import one_line
 
 GATE_TIMEOUT = 60
-MERGE_TIMEOUT = 120
-UNRUN = "gh could not be run or did not finish"
 
 
 class Tee(io.TextIOBase):
@@ -95,23 +94,6 @@ def unmet_items(owner: str, repo: str, num: int) -> tuple[str, list[tuple[str, s
     return pr["headRefOid"], answers.unmet(pr, dict(built), core.open_on_head(owner, repo, num, pr))
 
 
-def merge_call(target: str, num: int, head: str) -> int | None:
-    """Send the squash merge pinned to `head`, print what `gh` answered, and return its exit.
-
-    None is a call that timed out or never ran, since only a `gh` that answered can refuse.
-    """
-    argv = ["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head]
-    argv += ["--repo", target]
-    print(f"merging: #{num} into develop on {target} at {head}")
-    proc = core._run(argv, MERGE_TIMEOUT, UNRUN, text=True, encoding="utf-8")
-    unrun = proc.stderr == UNRUN
-    print("  gh pr merge did not finish" if unrun else f"  gh pr merge exited {proc.returncode}")
-    for stream in (proc.stdout, proc.stderr):
-        for line in (stream or "").splitlines():
-            print(f"  {line}")
-    return None if unrun else proc.returncode
-
-
 def pending(owner: str, repo: str, num: int) -> str:
     """`pending=` and each check on the head that has neither passed nor failed, from a fresh read."""
     try:
@@ -127,13 +109,14 @@ def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
     """`gated_merge` inside the write scope, then one `next=<route>` line, and its exit.
 
     A refusal routed to `redrive` or the maintainer prints `pending=` first, naming what still runs.
+    A line `gated_merge` hands back in `decided` is the route's alone, whatever the gate printed.
     """
-    tee = Tee(sys.stdout)
+    tee, decided = Tee(sys.stdout), list[str]()
     with contextlib.redirect_stdout(tee):
         refused = pr_cleanup.cleanup_scope(owner, repo, "merged")
-        code = gated_merge(owner, repo, a) if refused is None else refused
+        code = gated_merge(owner, repo, a, decided) if refused is None else refused
     text = tee.text.getvalue()
-    route = answers.route(code, a.cleanup, text)
+    route = answers.route(code, a.cleanup, decided[0] if decided else text)
     merged = any(ln.startswith("status=MERGED ") for ln in text.splitlines())
     if refused is None and route in ("redrive", "maintainer") and not merged:
         print(pending(owner, repo, a.number))
@@ -141,13 +124,35 @@ def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
     return code
 
 
-def gated_merge(owner: str, repo: str, a: argparse.Namespace) -> int:
+def expected_still(
+    owner: str, repo: str, num: int, expect: str, code: int, decided: list[str]
+) -> int:
+    """`code` where the head still reads `expect` after the gate refused, else the deciding line's.
+
+    A head pushed while the gate read fails the gate on a head no go-ahead named. So a moved head is
+    the maintainer's, whatever the gate printed. A read that does not answer shows no head, so it is
+    unread rather than unmoved. The line deciding the route goes into `decided`.
+    """
+    try:
+        now = pr_cleanup.pr_target(owner, repo, num)["headRefOid"]
+    except (SystemExit, pr_cleanup.CleanupUnread) as exc:
+        code, why = 2, f"reading the head after the gate refused did not answer: {exc}"
+    else:
+        if now == expect:
+            return code
+        code, why = 1, f"#{num} on {owner}/{repo} is at {now}, not {expect}, after the gate refused"
+    line = f"status={'UNREAD' if code == 2 else 'HEAD_NOT_EXPECTED'} nothing was merged: {why}"
+    decided.append(one_line(line))
+    print(decided[-1])
+    return code
+
+
+def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]) -> int:
     """Gate, merge, and confirm pull request `a.number`, then clean it up where `a.cleanup` asks.
 
     The gate's short `GATE_TIMEOUT` absorbs a merge state still settling where `wait` polls checks,
     on a head an attested local pass covers. A failed read inside
-    the gate ends `wait` with a message, which reads as unread here rather than refused. A merge
-    that landed can read OPEN for a moment, so the read back is retried on `cleanup`'s delays.
+    the gate ends `wait` with a message, which reads as unread here rather than refused.
     """
     target, num, expect = f"{owner}/{repo}", a.number, a.expect_head
     try:
@@ -176,7 +181,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace) -> int:
         return 2
     if code != 0:
         print(f"note: nothing was merged, since the Merge Gate read above exited {code}")
-        return code
+        return code if expect is None else expected_still(owner, repo, num, expect, code, decided)
     if after is None:
         return 1
     if (now := after["headRefOid"] if after["headRefOid"] != head else read_head) != head:
@@ -189,44 +194,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace) -> int:
         print(one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
     if unmet:
         return 1
-    answered = merge_call(target, num, head)
-    try:
-        landed = core.backoff(
-            pr_cleanup.pr_target(owner, repo, num),
-            lambda: pr_cleanup.pr_target(owner, repo, num),
-            lambda polled: polled.get("state") != "MERGED",
-            delays=pr_cleanup.DELETE_SETTLE_DELAYS,
-        )
-    except pr_cleanup.CleanupUnread as exc:
-        print(
-            f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and reading "
-            f"it back did not answer, so the merge may have happened on the server: {exc}"
-        )
-        return 2
-    state = landed.get("state")
-    if state == "MERGED":
-        commit = (landed.get("mergeCommit") or {}).get("oid") or "unknown"
-        if (merged := landed["headRefOid"]) != head:
-            print(
-                f"status=PEER_MERGED this run merged nothing: #{num} merged at {merged}, a "
-                f"head this gate never read, since it read {head}"
-            )
-            return 1
-        print(f"status=MERGED pr={num} head={head} merge_commit={commit}, confirmed on read back")
-        return pr_cleanup.cleanup(owner, repo, num, a.checkout) if a.cleanup else 0
-    if state == "CLOSED" or (answered not in (None, 0) and state == "OPEN"):
-        status = "status=MERGE_REFUSED" if (now := landed.get("headRefOid")) == head else moved
-        status = "status=REFUSED" if state == "CLOSED" else status
-        print(
-            f"{status} #{num} on {target} reads {state} at {now} after gh pr merge "
-            f"answered {'nothing' if answered is None else answered}, so nothing was merged"
-        )
-        return 1
-    print(
-        f"status=MERGE_NOT_CONFIRMED #{num} on {target} reads {state} after the merge call, so "
-        "this read cannot confirm a merge that may still land on the server"
-    )
-    return 2
+    return pr_merge_send.send(owner, repo, a, head, moved)
 
 
 def main(argv: list[str] | None = None) -> int:
