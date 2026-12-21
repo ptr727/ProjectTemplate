@@ -4033,6 +4033,19 @@ class IntentAdvisoryCase(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("acknowledges 1 copy(ies) the advisory does not report", findings[0][1])
 
+    def test_each_note_reports_its_own_stale_acknowledgements_capped(self) -> None:
+        spans = " ".join(f"`{n}.json@abc1234`" for n in range(7))
+        notes = [f"{spans} (files.intent)", "`x.json@def5678` (files.intent)"]
+        got = [t for _, t in audit.intent_findings({"driftNotes": notes}, "main", {})]
+        self.assertEqual(len(got), 2, got)
+        self.assertTrue(got[0].endswith("4.json@abc1234 and 2 more"), got[0])
+        self.assertTrue(got[1].endswith("x.json@def5678"), got[1])
+
+    def test_a_short_and_a_full_sha_of_one_change_are_both_used(self) -> None:
+        trails = {"w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None)}
+        note = f"`w.json@abc1234` `w.json@abc1234{'0' * 33}` (files.intent)"
+        self.assertEqual(audit.intent_findings({"driftNotes": [note]}, "main", trails), [])
+
     def test_check_files_intent_reads_only_intent_units_it_read(self) -> None:
         intent = {"path": "w.json", "fidelity": "intent", "intentRef": "DOC.md"}
         run = intent_run(

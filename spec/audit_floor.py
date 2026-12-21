@@ -9,9 +9,10 @@ A root commit and a merge commit are not read, and a commit creating the file mo
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
+from audit_dependabot import stale_exemptions
 from audit_pins import _listed
 from secret_names import contents_text
 
@@ -68,12 +69,23 @@ def moves(commits: Iterable[dict[str, Any]], read: Reader) -> list[Move]:
     return out
 
 
-def findings(moved: list[Move], ground: str, acks: set[str]) -> list[Finding]:
-    """DRIFT for each move no acknowledgement in `acks` covers, and for each acknowledgement covering none."""
-    used = {ack for ack in acks if any(sha.startswith(ack) for sha, *_ in moved)}
+def findings(moved: list[Move], ground: str, spans: Sequence[list[str]]) -> list[Finding]:
+    """DRIFT for each move no acknowledgement covers, and for each driftNote's acknowledgements covering none.
+
+    `spans` holds each driftNote's acknowledged SHAs.
+    """
+    shas = [sha for sha, *_ in moved]
+    stale, acked = stale_exemptions(
+        spans,
+        set(shas),
+        CHECK_ID,
+        "commit(s) the check",
+        lambda ack: next((sha for sha in shas if sha.startswith(ack)), ack),
+        ack=f"does not detect on {ground}. Correct each SHA, or drop it, unless its commit has yet to reach {ground}",
+    )
     out: list[Finding] = []
     for sha, date, before, after in moved:
-        if any(sha.startswith(ack) for ack in acks):
+        if sha in acked:
             continue
         text = (
             f"version-floor: {PATH} on {ground} moved its floor {before} -> {after} in {sha[:7]} ({date}), "
@@ -81,19 +93,7 @@ def findings(moved: list[Move], ground: str, acks: set[str]) -> list[Finding]:
             f"Once he confirms it, acknowledge `{sha[:7]}` in a driftNote naming ({CHECK_ID})"
         )
         out.append(("DRIFT", text))
-    stale = sorted(set(acks) - used)
-    if stale:
-        out.append(
-            (
-                "DRIFT",
-                (
-                    f"registry: a driftNote naming ({CHECK_ID}) acknowledges {len(stale)} commit(s) "
-                    f"the check does not detect on {ground}. Correct each SHA, or drop it, "
-                    f"unless its commit has yet to reach {ground}: {', '.join(stale)}"
-                ),
-            )
-        )
-    return out
+    return out + stale
 
 
 def history(slug: str, ref: str, gh: Callable[[str], Any]) -> list[dict[str, Any]]:
@@ -122,9 +122,8 @@ def check(
     if run.tree is None:
         return []
     out, spanned = spanned_notes(run.entry, CHECK_ID, ACK, "commit SHA")
-    acks = {ack for matches in spanned for ack in matches}
     if PATH not in run.tree:
-        return out + findings([], run.ground, acks)
+        return out + findings([], run.ground, spanned)
     texts: dict[str, str | None] = {}
 
     def read(sha: str) -> str | None:
@@ -132,4 +131,4 @@ def check(
             texts[sha] = contents_text(read_baseline_file(run.slug, sha, PATH))
         return texts[sha]
 
-    return out + findings(moves(history(run.slug, run.ref, gh), read), run.ground, acks)
+    return out + findings(moves(history(run.slug, run.ref, gh), read), run.ground, spanned)
