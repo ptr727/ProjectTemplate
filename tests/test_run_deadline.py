@@ -500,6 +500,63 @@ class HoldTests(HandlerCase):
                 self.assertEqual(fired, recorded)
                 self.assert_handlers_restored()
 
+    def signal_inside_the_caller_as_swapped(self, fired: list[int], *, installing: bool) -> None:
+        """Run an empty block, landing the hold's signal inside the caller's at the first such swap.
+
+        Right after that swap, one signal has the caller's handler and the other has the hold. The
+        caller's is delivered first, and `fired` notes it. The hold's lands as the caller's handler
+        starts, before it records anything, given that handler's frame as Python gives it.
+        """
+        real = run_deadline.signal.signal
+        later: list[int] = []
+
+        def enter(frame: FrameType, event: str, _arg: object) -> None:
+            if event == "call" and frame.f_code is getattr(self.handler, "__code__", None):
+                sys.setprofile(None)
+                hold = signal.getsignal(later[0])
+                assert callable(hold)
+                hold(later[0], frame)
+
+        def swap(swapped: int, handler: object) -> object:
+            previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+            if (handler is not self.handler) is installing and not fired:
+                other = signal.SIGTERM if swapped == signal.SIGINT else signal.SIGINT
+                first, on_hold = (other, swapped) if installing else (swapped, other)
+                fired.append(first)
+                later.append(on_hold)
+                sys.setprofile(enter)
+                try:
+                    deliver(first)
+                finally:
+                    sys.setprofile(None)
+            return previous
+
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+
+    def test_a_signal_the_hold_takes_inside_the_caller_s_handler_is_passed_over(self) -> None:
+        """The hold hands its signal on with the frame it interrupted, so the caller's check holds.
+
+        A signal reaching the caller's handler first is the one reported, in both windows. Given no
+        frame, the handler would record the hold's later signal before its own.
+        """
+        for installing in (True, False):
+            for handler, recorded in [
+                (on_signal, received),
+                (interrupt.on_signal, interrupt.received),
+            ]:
+                with self.subTest(installing=installing, handler=handler.__module__):
+                    self.use(handler)
+                    recorded.clear()
+                    fired: list[int] = []
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.signal_inside_the_caller_as_swapped(fired, installing=installing)
+                    self.assertEqual(fired, recorded)
+                    self.assert_handlers_restored()
+
     def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
         """`signal.signal` runs a pending signal's handler before its swap, and that one can raise.
 

@@ -53,7 +53,8 @@ def hold_signals() -> Iterator[None]:
     Only the main thread runs a Python handler, and only it may install one. So a call from any
     other thread holds nothing, and needs no hold. The hold records the first signal it takes. One
     taken in the block reaches its handler once the block ends, before any handler is put back.
-    One taken while the hold is installed, or while the handlers are put back, reaches it at once.
+    One taken while the hold is installed, or while the handlers are put back, reaches it at once,
+    with the frame it interrupted. So a handler that returns when that frame is its own still does.
     Where the caller's handlers share one record-first state, a later signal then finds the hold or
     a handler that has already recorded the first. That handler's raise replaces any exception
     already leaving the block. Its raise can land in a put-back, or between two. So the put-backs
@@ -69,13 +70,13 @@ def hold_signals() -> Iterator[None]:
     handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
     passing = True
 
-    def hand_off() -> None:
+    def hand_off(frame: FrameType | None) -> None:
         """Give the recorded signal to its handler, once, from whichever call pops it first."""
         try:
             signum = owed.pop()
         except IndexError:
             return
-        handlers[signum](signum, None)
+        handlers[signum](signum, frame)
 
     def hold(signum: int, frame: FrameType | None) -> None:
         """Record the first signal, handing it on outside the block, and return from a later one."""
@@ -85,7 +86,7 @@ def hold_signals() -> Iterator[None]:
             recorded.append(signum)
             owed.append(signum)
         if passing:
-            hand_off()
+            hand_off(frame)
 
     def put_back() -> None:
         """Put each handler back where the hold still stands."""
@@ -104,7 +105,7 @@ def hold_signals() -> Iterator[None]:
             yield
         finally:
             passing = True
-            hand_off()
+            hand_off(None)
     finally:
         try:
             put_back()
