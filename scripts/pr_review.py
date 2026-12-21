@@ -317,6 +317,7 @@ from pr_review_rounds import (
     thread_author,
     threads_truncated,
 )
+from pr_review_settle import settle
 from run_deadline import run_with_deadline
 
 mutated = shared.mutated
@@ -1526,6 +1527,7 @@ def utf8_console() -> None:
 def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = None) -> int:
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
+    pr = settle(pr, owner, repo, a.number, follow, backoff)
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
     return report_moved(pr, promotion.verdict(pr, report_verdict(pr)))
 
@@ -1723,6 +1725,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         final = polled if polled is last_full[0] else None
     # One payload decides the digest and the exit code together, and the digest also prints at the timeout.
     final = full_read(owner, repo, a.number, None if polls else final)
+    poll, deadline = functools.partial(backoff, start=start, timeout=a.timeout), start + a.timeout
+    final = settle(final, owner, repo, a.number, follow, poll, lambda: deadline - time.monotonic())
     if not is_open(final):
         return run_status(owner, repo, a, final)
     now = datetime.now(UTC)
