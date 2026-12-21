@@ -8,6 +8,7 @@ No case therefore reads or writes the invoking user's own files.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -680,12 +681,18 @@ class TestInterrupt(Case):
     )
 
     def interrupted(
-        self, signum: int, *, second: bool = False, mid_write: bool = False
+        self,
+        signum: int,
+        *,
+        second: bool = False,
+        mid_write: bool = False,
+        dead_stderr: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Starts the real entry point with the run replaced by a sleep, then signals it mid-run.
 
         With `second`, the run's cleanup signals the script again with SIGTERM, then prints a line once it completes.
         With `mid_write`, the run is real and the sleep sits inside the write of a prior Codex file.
+        With `dead_stderr`, its stderr is a pipe whose reader is already gone, so every write there fails.
         """
         self.install_both()
         if mid_write:
@@ -708,14 +715,22 @@ class TestInterrupt(Case):
             "    module.reraise(status)\n"
             "sys.exit(status)\n"
         )
-        process = subprocess.Popen(
-            [sys.executable, "-c", driver],
-            env=self.env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+        stderr_target: int = subprocess.PIPE
+        if dead_stderr:
+            reader, stderr_target = os.pipe()
+            os.close(reader)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", driver],
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=stderr_target,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            if dead_stderr:
+                os.close(stderr_target)
         # A child that stalls before it is ready is killed at the deadline, which ends the read below.
         deadline = threading.Timer(30, process.kill)
         deadline.start()
@@ -736,7 +751,7 @@ class TestInterrupt(Case):
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err or "")
 
     def test_sigint_dies_by_sigint_with_one_line_and_no_traceback(self) -> None:
         result = self.interrupted(signal.SIGINT)
@@ -792,6 +807,107 @@ class TestInterrupt(Case):
 
     def test_a_sigterm_mid_write_leaves_the_prior_file_and_no_temporary_file(self) -> None:
         self.assert_mid_write_signal_leaves_the_prior_file(signal.SIGTERM)
+
+    def assert_dead_stderr_still_ends_by_the_signal(self, signum: int) -> None:
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler, and the script exits with a status rather than by the signal.
+        """
+        result = self.interrupted(signum, dead_stderr=True)
+        self.assertEqual(result.returncode, -signum, result.stdout)
+
+    def test_a_sigint_with_a_dead_stderr_pipe_still_dies_by_sigint(self) -> None:
+        self.assert_dead_stderr_still_ends_by_the_signal(signal.SIGINT)
+
+    def test_a_sigterm_with_a_dead_stderr_pipe_still_dies_by_sigterm(self) -> None:
+        self.assert_dead_stderr_still_ends_by_the_signal(signal.SIGTERM)
+
+
+class Exited(Exception):
+    """Stands in for `os._exit`, which would end the test process."""
+
+
+class Stream:
+    """A stream logging each write and flush to a shared log, failing those named in `broken`."""
+
+    def __init__(self, name: str, log: list[str], broken: tuple[str, ...] = ()) -> None:
+        self.name, self.log, self.broken = name, log, broken
+
+    def act(self, action: str) -> None:
+        self.log.append(f"{self.name}.{action}")
+        if action in self.broken:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    def write(self, text: str) -> int:
+        self.act("write")
+        return len(text)
+
+    def flush(self) -> None:
+        self.act("flush")
+
+
+class TestInterruptExit(unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self) -> None:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        global_rules.received.clear()
+        self.addCleanup(global_rules.received.clear)
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self) -> None:
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for name, (stdout, stderr) in cases.items():
+            log: list[str] = []
+            with (
+                self.subTest(name),
+                mock.patch.object(sys, "argv", [str(SCRIPT)]),
+                mock.patch.object(global_rules, "run", side_effect=KeyboardInterrupt),
+                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+            ):
+                self.assertEqual(global_rules.main(), signal.SIGINT)
+                self.assertEqual(list(dict.fromkeys(log)), order)
+
+    def leave(self, platform: str, signum: signal.Signals) -> tuple[mock.Mock, mock.Mock, int]:
+        """Call reraise where the signal does not end this process, returning what it called.
+
+        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
+        """
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(signal, "signal") as handler,
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
+            contextlib.suppress(Exited),
+        ):
+            global_rules.reraise(signum)
+        leave.assert_called_once()
+        return kill, handler, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self) -> None:
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                kill, handler, status = self.leave("linux", signum)
+                handler.assert_called_once_with(signum, signal.SIG_DFL)
+                kill.assert_called_once_with(os.getpid(), signum)
+                self.assertEqual(status, 128 + signum)
+
+    def test_windows_leaves_through_os_exit_with_130(self) -> None:
+        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
+        kill, handler, status = self.leave("win32", signal.SIGINT)
+        kill.assert_not_called()
+        handler.assert_not_called()
+        self.assertEqual(status, 130)
 
 
 class TestKitIsReusedNotCopied(unittest.TestCase):

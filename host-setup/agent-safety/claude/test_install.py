@@ -855,8 +855,11 @@ class TestWholeFileOwnership(StampCase):
         self.assertEqual(self.backups(), [])
         self.assertEqual(self.temps(), [])
 
-    def signalled_mid_write(self, signum):
-        """Start the installer with its interpreter, signal it inside the CLAUDE.md write, and return the result."""
+    def signalled_mid_write(self, signum, dead_stderr=False):
+        """Start the installer with its interpreter, signal it inside the CLAUDE.md write, and return the result.
+
+        With `dead_stderr`, its stderr is a pipe whose reader is already gone, so every write there fails.
+        """
         driver = (
             "import importlib.util, os, signal, sys, time\n"
             f"sys.argv = [{str(INSTALL)!r}]\n"
@@ -883,14 +886,22 @@ class TestWholeFileOwnership(StampCase):
             AGENT_SAFETY_DIRTY_OVERRIDE="0",
             AGENT_SAFETY_CONTAINMENT_OVERRIDE="1",
         )
-        process = subprocess.Popen(
-            [sys.executable, "-c", driver],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+        stderr_target = subprocess.PIPE
+        if dead_stderr:
+            reader, stderr_target = os.pipe()
+            os.close(reader)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", driver],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=stderr_target,
+                text=True,
+                encoding="utf-8",
+            )
+        finally:
+            if dead_stderr:
+                os.close(stderr_target)
         # A child that stalls before it is ready is killed at the deadline, which ends the read below.
         deadline = threading.Timer(30, process.kill)
         deadline.start()
@@ -913,7 +924,7 @@ class TestWholeFileOwnership(StampCase):
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err or "")
 
     def assert_signal_mid_write_leaves_the_hand_edit(self, signum):
         if sys.platform == "win32":
@@ -977,6 +988,21 @@ class TestWholeFileOwnership(StampCase):
 
     def test_a_sigterm_mid_write_leaves_the_hand_edit_and_no_temporary_file(self):
         self.assert_signal_mid_write_leaves_the_hand_edit(signal.SIGTERM)
+
+    def test_a_dead_stderr_pipe_still_ends_the_installer_by_the_signal(self):
+        """A Ctrl-C that also ended the reader of `2>&1 | tee log` fails the interrupt line's write.
+
+        Unsuppressed, that write raises out of the handler, and the installer exits with a status rather than by the signal.
+        """
+        if sys.platform == "win32":
+            self.skipTest("Windows cannot deliver SIGINT or SIGTERM to a script")
+        edited = self.hand_edited()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                r = self.signalled_mid_write(signum, dead_stderr=True)
+                self.assertEqual(r.returncode, -signum, r.stdout)
+                self.assertEqual(self.md.read_text(encoding="utf-8"), edited)
+                self.assertEqual(self.temps(), [])
 
     def test_an_interrupted_write_leaves_the_prior_file_intact_and_no_temporary_file(self):
         self.home.mkdir(parents=True)
@@ -1432,6 +1458,92 @@ class TestWholeFileOwnership(StampCase):
         self.md.write_text("written by something else after the install\n", encoding="utf-8")
         stamp = install.build_stamp(self.home, "2026-01-01T00:00:00Z", "rendereddigest00")
         self.assertEqual(stamp["instructionsDigest"], "rendereddigest00")
+
+
+class Exited(Exception):
+    """Stands in for `os._exit`, which would end the test process."""
+
+
+class Stream:
+    """A stream logging each write and flush to a shared log, failing those named in `broken`."""
+
+    def __init__(self, name, log, broken=()):
+        self.name, self.log, self.broken = name, log, broken
+
+    def act(self, action):
+        self.log.append(f"{self.name}.{action}")
+        if action in self.broken:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    def write(self, text):
+        self.act("write")
+        return len(text)
+
+    def flush(self):
+        self.act("flush")
+
+
+class TestInterruptExit(unittest.TestCase):
+    """The interrupt line's writes and the exit after them, driven in this process."""
+
+    def setUp(self):
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        install.received.clear()
+        self.addCleanup(install.received.clear)
+
+    def test_each_interrupt_write_runs_whichever_others_fail(self):
+        """Standard output is flushed first, so a merged log shows the line after the last output."""
+        order = ["stdout.flush", "stderr.write", "stderr.flush"]
+        cases = {
+            "nothing fails": ((), ()),
+            "stderr is a dead pipe": ((), ("write", "flush")),
+            "stdout is a dead pipe": (("flush",), ()),
+            "both are dead pipes": (("flush",), ("write", "flush")),
+        }
+        for name, (stdout, stderr) in cases.items():
+            log = []
+            with (
+                self.subTest(name),
+                mock.patch.object(install, "run", side_effect=KeyboardInterrupt),
+                mock.patch.object(sys, "stdout", Stream("stdout", log, stdout)),
+                mock.patch.object(sys, "stderr", Stream("stderr", log, stderr)),
+            ):
+                self.assertEqual(install.main(), signal.SIGINT)
+                self.assertEqual(list(dict.fromkeys(log)), order)
+
+    def leave(self, platform, signum):
+        """Call reraise where the signal does not end this process, returning what it called.
+
+        That is the `os.kill` mock, the `signal.signal` mock, and the status `os._exit` was given.
+        """
+        with (
+            mock.patch.object(sys, "platform", platform),
+            mock.patch.object(signal, "signal") as handler,
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(os, "_exit", side_effect=Exited) as leave,
+            mock.patch.object(sys, "exit", side_effect=AssertionError("left through sys.exit")),
+            contextlib.suppress(Exited),
+        ):
+            install.reraise(signum)
+        leave.assert_called_once()
+        return kill, handler, leave.call_args.args[0]
+
+    def test_a_signal_that_does_not_end_the_process_leaves_through_os_exit(self):
+        """PID 1 in a container outlives the re-sent signal, and a normal exit there exits 120."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                kill, handler, status = self.leave("linux", signum)
+                handler.assert_called_once_with(signum, signal.SIG_DFL)
+                kill.assert_called_once_with(os.getpid(), signum)
+                self.assertEqual(status, 128 + signum)
+
+    def test_windows_leaves_through_os_exit_with_130(self):
+        """On Windows `os.kill` would exit with the signal number as the status, so 130 stands in."""
+        kill, handler, status = self.leave("win32", signal.SIGINT)
+        kill.assert_not_called()
+        handler.assert_not_called()
+        self.assertEqual(status, 130)
 
 
 class TestLocalInstructionsPath(unittest.TestCase):
@@ -3344,7 +3456,7 @@ class TestSelftestIgnoresAmbientGitDir(unittest.TestCase):
             self.fail("the guard did not load as a module")
         guard = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(guard)
-        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        clean = git_env.without_git_location()
 
         def git(*args):
             return subprocess.run(
@@ -3730,6 +3842,88 @@ class TestLauncher(StampCase):
         plain = pathlib.Path(self.tmp) / "bin" / "python"
         plain.symlink_to(sys.executable)
         self.assertIsNone(install.shim_problem(str(plain)))
+
+    def _link(self, link, target):
+        """Make `link` a symlink to `target`, as written, skipping the case where this host cannot."""
+        link = pathlib.Path(link)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            link.symlink_to(target)
+        except OSError:
+            self.skipTest("this host cannot create a symlink")
+        return link
+
+    def _chain(self, hops, target):
+        """A chain of `hops` links ending at `target`, each in a directory not named `shims`, returning its first link."""
+        link = pathlib.Path(target)
+        for hop in range(hops):
+            link = self._link(pathlib.Path(self.tmp) / "chain" / f"hop-{hop}" / "python3", link)
+        return link
+
+    def test_the_link_walk_judges_the_launcher_and_up_to_the_bound(self):
+        """An alias chain of exactly the bound is caught, and one hop past it is not judged."""
+        self.assertEqual(install.SHIM_LINK_HOPS, 8)
+        shim = self._shim(f'exec "{sys.executable}" "$@"', "pyenv")
+        at_bound = self._chain(install.SHIM_LINK_HOPS, shim)
+        self.assertEqual(install.shim_path(str(at_bound)), str(shim))
+        past_bound = self._link(pathlib.Path(self.tmp) / "past" / "python3", at_bound)
+        self.assertIsNone(install.shim_path(str(past_bound)))
+
+    def test_a_link_loop_ends_at_the_bound(self):
+        first = pathlib.Path(self.tmp) / "loop" / "a"
+        self._link(pathlib.Path(self.tmp) / "loop" / "b", first)
+        self._link(first, pathlib.Path(self.tmp) / "loop" / "b")
+        self.assertIsNone(install.shim_path(str(first)))
+
+    def test_a_relative_link_and_a_two_hop_chain_to_a_shim_are_shims(self):
+        """`os.readlink` returns a relative target as written, so it is read from the link's own directory."""
+        self._shim(f"echo {install.LAUNCHER_TOKEN} 3 12", "pyenv")
+        relative = self._link(
+            pathlib.Path(self.tmp) / "bin" / "python3",
+            os.path.join("..", "pyenv", "shims", "python3"),
+        )
+        self.assertEqual(os.readlink(relative), os.path.join("..", "pyenv", "shims", "python3"))
+        two_hop = self._link(pathlib.Path(self.tmp) / "other" / "python3", relative)
+        for label, alias in (("relative", relative), ("two hops", two_hop)):
+            with self.subTest(label):
+                self.assertIn("version-manager shim", install.shim_problem(str(alias)))
+                naming = self._shim(f'echo "{alias}"', f"case-{label}")
+                self.assertIsNone(install.shim_target(str(naming)))
+
+    def test_a_relative_link_and_a_two_hop_chain_to_an_interpreter_are_not_shims(self):
+        real = pathlib.Path(sys.executable)
+        relative = self._link(
+            pathlib.Path(self.tmp) / "bin" / "python3",
+            os.path.relpath(real, pathlib.Path(self.tmp) / "bin"),
+        )
+        two_hop = self._link(pathlib.Path(self.tmp) / "other" / "python3", relative)
+        for label, alias in (("relative", relative), ("two hops", two_hop)):
+            with self.subTest(label):
+                self.assertIsNone(install.shim_problem(str(alias)))
+
+    def test_a_directory_aliasing_a_shims_directory_hides_no_shim(self):
+        """The launcher's own name is no link, so only the resolved directory shows the shim."""
+        shim = self._shim(f'exec "{sys.executable}" "$@"', "pyenv")
+        alias_dir = self._link(pathlib.Path(self.tmp) / "opt" / "bin", shim.parent)
+        alias = alias_dir / "python3"
+        self.assertEqual(install.shim_path(str(alias)), str(alias))
+        naming = self._shim(f'echo "{alias}"', "case-alias")
+        self.assertIsNone(install.shim_target(str(naming)))
+        self._path_first(alias_dir)
+        launcher, rejected = install.hook_launcher()
+        self.assertNotEqual(launcher, str(alias))
+        self.assertIn("version-manager shim", rejected[0])
+
+    def test_a_directory_aliasing_a_plain_directory_keeps_the_launcher_as_written(self):
+        """Resolving the directory only adds rejections, so a working interpreter is still chosen by its own path."""
+        plain = pathlib.Path(self.tmp) / "real" / "bin"
+        self._link(plain / "python3", sys.executable)
+        alias_dir = self._link(pathlib.Path(self.tmp) / "opt" / "bin", plain)
+        alias = alias_dir / "python3"
+        self.assertIsNone(install.shim_problem(str(alias)))
+        self._path_first(alias_dir)
+        launcher, _ = install.hook_launcher()
+        self.assertEqual(launcher, str(alias))
 
     def test_a_failing_shim_reports_its_own_failure_first(self):
         shim = self._shim("exit 9", "pyenv")
