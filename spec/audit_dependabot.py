@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
+import validate
 from audit_markdown import nested
 
 Finding = tuple[str, str]
@@ -55,8 +56,7 @@ def _directory(value: str) -> str:
 
 
 def _strings(value: Any) -> list[str] | None:
-    """`value` where it is a list of only strings, else None."""
-    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else None
+    return value if validate.is_str_list(value) else None
 
 
 def declared_directories(doc: Any) -> dict[str, list[str]]:
