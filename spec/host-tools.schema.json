@@ -73,7 +73,7 @@
                 "minimum": {
                     "type": ["string", "null"],
                     "pattern": "^\\d+(\\.\\d+)*$",
-                    "description": "The lowest acceptable version as dot-separated integers, or null where no floor applies. A floor is either measured, sitting above a version known to break a documented procedure, or a target, naming the version the repo's toolchain is configured for. The why field says which, since the two carry different weight to a host that fails one."
+                    "description": "The lowest acceptable version as dot-separated integers, or null where no floor applies. A floor is either measured, sitting above a version known to break a documented procedure, or a target, naming a version chosen rather than measured. The why field says which, since the two carry different weight to a host that fails one."
                 },
                 "why": {
                     "type": "string",

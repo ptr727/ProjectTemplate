@@ -223,7 +223,10 @@ the whole procedure below. Run every step without being reminded of any of them.
    ```
 
    That clone is the hub checkout "Running the Chain" sets `$handoff` from, so every later step
-   runs the chain's script there. Bring it up to date with
+   runs the chain's script there. Name the clone by its absolute path where a command allows it,
+   as `git -C` does. A command run from inside it, such as `pr_review.py` per `pr-review-conduct`,
+   leaves the shell there. On Claude Code a `cd` under a working directory carries to the next
+   call, so "Closing a Session" step 4 leaves the clone before deleting it. Bring it up to date with
    `git -C ~/repos/worktrees/ProjectTemplate-hub-"<unique>" pull --ff-only` before
    step 6 writes, since a clone is whatever it last fetched. Wherever this skill was loaded from is
    never this session's hub checkout, whatever checkout or snapshot holds it. So no step reads that
@@ -305,6 +308,17 @@ it.
    message. Otherwise name each `!!` entry in that message, since the removal deletes them, and
    delete that exact directory. `--porcelain` alone never lists ignored entries. The explicit
    untracked mode keeps a `status.showUntrackedFiles=no` setting from hiding untracked ones too.
+   Read `pwd` before the delete. Where the shell's directory is the clone or inside it, leave it
+   first. Change to a directory outside it, such as the session's own checkout, in a call of its
+   own. Then delete it in a command of its own, as `rm -rf -- "<path>"` in a POSIX shell or
+   `Remove-Item -LiteralPath "<path>" -Recurse -Force` in PowerShell. `<path>` is the clone's
+   absolute path spelled out from the filesystem root, `/` or a Windows drive letter. It never
+   starts from `~`, which does not expand inside quotes, or from a variable. Confirm the directory is gone afterwards, since `rm -f` exits `0` on a
+   path that does not exist. Claude Code's built-in removal check refuses to delete the shell's
+   current directory, or one of the session's working directories or any directory above one. It
+   also refuses a target it cannot resolve statically, such as one that starts with a variable. No permission or auto-mode rule
+   lifts that refusal, so leave the directory rather than reach the delete through another tool.
+   Hand the delete to the maintainer only where the check still refuses it after that.
 5. **Save memories last.** Where the host keeps a per-user memory, what goes there is the
    environment-specific nuance "Durable Knowledge and Self-Improvement" leaves to memory. A quirk of
    this machine or this account is one such nuance. What goes there is saved as the session's final
@@ -380,7 +394,9 @@ chain, since `new` then archives and rewrites whatever `default` holds, and `clo
 
 `<hub-checkout>` below is a hub checkout of the session's own, never the maintainer's. In an
 attended session it is the clone "The Attended Session" step 0 makes, in the hub itself as in any
-other repository.
+other repository. Write it as that clone's absolute path from the filesystem root, never `~` or
+`.`, since `~` does not expand inside the quotes below. A shell variable does not carry from one tool call to the next. So each line below that uses
+`$handoff` runs in a tool call that sets `handoff` first.
 
 ```sh
 handoff="<hub-checkout>/scripts/handoff.py"   # a hub checkout of the session's own

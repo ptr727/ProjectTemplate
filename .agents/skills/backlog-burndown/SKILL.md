@@ -103,8 +103,11 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    Attended, where the step is the maintainer's, the orchestrator also offers the maintainer a walk-through. It gives one step at a time,
    each confirmed done before the next. An action that needs a promotion or a release first gets no offer.
    Where the maintainer confirmed the step done, in a walk-through or otherwise, a comment on the issue says so and it is closed.
-   Any other issue stays open with no done comment, so the maintainer confirms the step there. That includes an action the run only
-   believes done, and a declined or unfinished walk-through.
+   Any other issue stays open with no done comment. That includes an action the run only
+   believes done, and a declined or unfinished walk-through. Where the step is the maintainer's,
+   the maintainer confirms it there. Where it is an agent's, the maintainer starts a session for
+   it from `decision-triage` step 8's list. That session takes the step unless it finds it
+   already done, comments what it did or found, and closes the issue.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
@@ -505,8 +508,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   ```
 
   Git refuses a non-force removal while an
-  untracked file remains. The baseline then goes through a non-force `git worktree remove`, and an
-  extra comparison clone is deleted.
+  untracked file remains. The baseline then goes through a non-force `git worktree remove` run from the checkout it was
+  added over, per `repo-worktree` "Listing and Cleanup". An extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
   own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
   removes. The brief names the run's one `UV_CACHE_DIR`, which the worker's own uv commands use. Its

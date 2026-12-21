@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import contextlib
 import functools
+import hashlib
+import importlib.util
 import io
 import json
 import locale
@@ -264,6 +266,19 @@ def locale_patch_bites() -> bool:
         except UnicodeDecodeError:
             return True
     return any(issubclass(kind, UnicodeDecodeError) for kind in raised)
+
+
+@functools.cache
+def carry_module() -> Any:
+    """The carry script, loaded by path, since its directory also holds a `prose_lint.py`."""
+    if (loaded := sys.modules.get("carry")) is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location("carry", REPO / "scripts" / "carry.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["carry"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 class BaitCase(unittest.TestCase):
@@ -2890,6 +2905,219 @@ class TestCommentAddedRule(BaitCase):
                                 "read", yaml_value(text, job, "permissions", "pull-requests")
                             )
         self.assertGreaterEqual(len(callers), 5, callers)
+
+
+class TestHubIdenticalCarriedCopy(unittest.TestCase):
+    """A carried copy holding its hub canonical's bytes leaves its added comments to the hub's gate.
+
+    Each case reads the canonicals the data file names from this checkout. So a case carries the
+    comment lines the hub actually ships rather than a stand-in for them.
+    """
+
+    APPENDED = b"# A line this repository wrote.\n"
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "README.md").write_text("Base.\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.email=gate@example.invalid",
+                "-c",
+                "user.name=gate test",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    def canonicals(self) -> dict[str, bytes]:
+        """Each carried key and its canonical's bytes, read from the data file rather than the code."""
+        entries = prose_lint.BASE["hub_canonical"]
+        return {key: (REPO / e["canonical"]).read_bytes() for key, e in entries.items()}
+
+    def carry(self, key: str, data: bytes) -> None:
+        target = self.root / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        self.git("add", "--", key)
+
+    def gate(self) -> subprocess.CompletedProcess[str]:
+        """The gate as a hook runs it, the environment stand-down cleared so the rule runs."""
+        return subprocess.run(
+            [
+                sys.executable,
+                str(PROSE_LINT_SCRIPT),
+                ".",
+                "--diff",
+                "HEAD",
+                "--check",
+                "comment-added",
+            ],
+            cwd=self.root,
+            env=os.environ | {prose_lint.COMMENT_ENV_NAME: "", "PYTHONIOENCODING": "utf-8"},
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=False,
+        )
+
+    def test_an_identical_copy_passes_and_the_run_names_it(self) -> None:
+        """A re-vendor the gate once refused, each carried copy adding its canonical's comments."""
+        carried = self.canonicals()
+        self.assertGreaterEqual(len(carried), 2, carried)
+        for key, data in carried.items():
+            self.carry(key, data)
+        result = self.gate()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                self.assertIn(f"comment-added skips {key}, ", result.stderr)
+                self.assertIn(entry["canonical"], result.stderr)
+
+    def test_a_copy_that_differs_is_still_checked(self) -> None:
+        """One byte away from the canonical, the comment this repository wrote is its own."""
+        for key, data in self.canonicals().items():
+            self.carry(key, data + self.APPENDED)
+        result = self.gate()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("comment-added skips", result.stderr)
+        for key, data in self.canonicals().items():
+            with self.subTest(key=key):
+                last = data.count(b"\n") + 1
+                self.assertIn(f"{key}:{last}: comment-added", result.stdout)
+
+    def test_the_canonical_bytes_at_another_path_are_still_checked(self) -> None:
+        """The skip is keyed to the carried path, so the same bytes anywhere else are this repository's."""
+        self.carry("tools/hub_fetch_run.py", self.canonicals()["hub_fetch_run.py"])
+        result = self.gate()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("tools/hub_fetch_run.py:", result.stdout)
+        self.assertNotIn("comment-added skips", result.stderr)
+
+    def test_each_digest_is_its_canonical_as_this_checkout_holds_it(self) -> None:
+        """A hook fetches the data file and never the canonical, so a stale digest skips nothing."""
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                digest = hashlib.sha256((REPO / entry["canonical"]).read_bytes()).hexdigest()
+                self.assertEqual(
+                    digest,
+                    entry["sha256"],
+                    f"set hub_canonical[{key!r}].sha256 in prose-gate.json to {digest}",
+                )
+
+    def test_no_canonical_is_its_own_carried_path(self) -> None:
+        """Otherwise the hub's own edit of that file would match itself and skip its own comments."""
+        for key, entry in prose_lint.BASE["hub_canonical"].items():
+            with self.subTest(key=key):
+                self.assertNotEqual(key, entry["canonical"])
+
+    def test_every_other_rule_still_reads_an_identical_copy(self) -> None:
+        """The skip is the hub's comments, so a rule other than `comment-added` still reports."""
+        text = b"value=1\n# the value is read once.\n"
+        canonical = {"canonical": "catalog/tool.sh", "sha256": hashlib.sha256(text).hexdigest()}
+        self.carry("tool.sh", text)
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
+            mock.patch.dict(prose_lint.HUB_CANONICAL, {"tool.sh": canonical}),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = prose_lint.main(
+                [
+                    "--check",
+                    "comment-added",
+                    "--check",
+                    "comment-case",
+                    "--diff",
+                    "HEAD",
+                    str(self.root),
+                ]
+            )
+        self.assertEqual(1, code, out.getvalue())
+        self.assertIn("tool.sh:2: comment-case", out.getvalue())
+        self.assertNotIn("comment-added", out.getvalue())
+
+    def test_a_run_without_the_rule_names_no_skip(self) -> None:
+        """A skip note beside the stand-down note would claim a rule the run never ran."""
+        key, data = next(iter(self.canonicals().items()))
+        self.carry(key, data)
+        for args in (
+            ["--check", "comment-added", "--allow-comments", "--diff", "HEAD"],
+            ["--check", "comment-added"],
+            ["--check", "comment-case", "--diff", "HEAD"],
+        ):
+            err = io.StringIO()
+            with (
+                self.subTest(args=args),
+                mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                prose_lint.main([*args, str(self.root)])
+                self.assertNotIn("comment-added skips", err.getvalue())
+
+    HAND_CARRIED: ClassVar[dict[str, str]] = {
+        ".husky/pre-commit": "catalog/snippets/husky/pre-commit",
+        ".pre-commit-config.yaml": "catalog/snippets/pre-commit/.pre-commit-config.yaml",
+    }
+
+    def test_every_carried_file_holding_comments_has_its_canonical(self) -> None:
+        """A carried file the data misses refuses a re-vendor of the hub's own comment edit.
+
+        The expected set is read from the baseline manifest, its trees matched as `carry.py` matches
+        them. Each verbatim check carrying a catalog snippet to the root adds that snippet. The two hook
+        snippets STANDUP.md "Wire a local commit hook" carries outside the manifest are named in
+        `HAND_CARRIED`, since no spec maps them. A path carried where the hub keeps it is left out,
+        since it is its own canonical. Whether the gate reads comments in a file is the gate's own
+        lexer choice for the carried path.
+        """
+        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        carried: dict[str, str] = dict(self.HAND_CARRIED)
+        for tree in manifest["trees"]:
+            if tree["fidelity"] != "verbatim-tree":
+                continue
+            listed = subprocess.run(
+                ["git", "-C", str(REPO), "ls-files", "-z", "--", tree["source"]],
+                check=True,
+                capture_output=True,
+            ).stdout.decode("utf-8")
+            for source in filter(None, listed.split("\0")):
+                rel_path = source.removeprefix(tree["source"] + "/")
+                if carry_module().included(rel_path, tree["include"]):
+                    carried[f"{tree['target']}/{rel_path}"] = source
+        for entry in manifest["baseline"]:
+            if entry.get("fidelity") == "verbatim" and entry.get("whole"):
+                carried[entry["path"]] = entry.get("reference", entry["path"])
+        checks = json.loads((REPO / "spec" / "checks.json").read_text(encoding="utf-8"))
+        for check in checks["checks"]:
+            snippet = check.get("spec", "")
+            if check["family"] == "verbatim" and snippet.startswith("catalog/snippets/"):
+                carried[Path(snippet).name] = snippet
+        self.assertIn("lib/fleet/sh/secrets.sh", carried)
+        self.assertIn("hub_fetch_run.py", carried)
+        pinned = prose_lint.BASE["hub_canonical"]
+        for key, source in sorted(carried.items()):
+            if key == source:
+                continue
+            text = (REPO / source).read_text(encoding="utf-8")
+            units, _fenced, _plain = prose_lint.extract(Path(key), text)
+            if not any(u.kind == "comment" and u.lines for u in units):
+                continue
+            with self.subTest(key=key):
+                self.assertIn(key, pinned)
+                self.assertEqual(source, pinned[key]["canonical"])
 
 
 class TestSentenceSplitRule(BaitCase):
