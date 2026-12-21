@@ -71,8 +71,9 @@ def hold_signals() -> Iterator[None]:
     with the frame it interrupted. The handler's raise replaces any exception already leaving the
     block. Its raise can land in a put-back, or between two. So the put-backs run a second time
     once the first run ends, by a raise or not. A record-first handler raises once, so the second
-    run completes. A put-back is skipped where the hold no longer stands, so a change the caller's
-    handler made stands.
+    run completes. A put-back is skipped where the hold no longer stands. A pending signal's
+    handler runs before the swap, so a put-back whose swap replaced something other than the hold
+    puts that back. So a change the caller's handler made stands.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -101,10 +102,12 @@ def hold_signals() -> Iterator[None]:
             hand_off(frame)
 
     def put_back() -> None:
-        """Put each handler back where the hold still stands."""
+        """Put each handler back where the hold still stands, keeping a change made as it swaps."""
         for signum, handler in handlers.items():
             if signal.getsignal(signum) is hold:
-                signal.signal(signum, handler)
+                replaced = signal.signal(signum, handler)
+                if replaced is not hold:
+                    signal.signal(signum, replaced)
 
     try:
         for signum in HELD_SIGNALS:

@@ -595,6 +595,37 @@ class HoldTests(HandlerCase):
         self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
         self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
 
+    def test_a_disposition_a_returning_handler_changes_as_its_signal_is_put_back_stands(
+        self,
+    ) -> None:
+        """`signal.signal` runs a pending signal's handler before its swap, here the hold's.
+
+        The hold hands SIGINT on at once, and the handler has a later Ctrl-C ignored and returns.
+        The put-back's swap then replaces that change, so it puts the change back.
+        """
+        real = run_deadline.signal.signal
+        pending: list[int] = []
+
+        def ignore_later(signum: int, frame: FrameType | None) -> None:
+            received.append(signum)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        def swap(swapped: int, handler: object) -> object:
+            if handler is self.handler and swapped == signal.SIGINT and not pending:
+                pending.append(swapped)
+                deliver(signal.SIGINT)
+            return real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+
+        self.use(ignore_later)
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+        self.assertEqual([signal.SIGINT], received)
+        self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
+        self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
+
     def test_a_handler_that_returns_is_given_the_first_signal_and_the_block_ends_normally(
         self,
     ) -> None:
