@@ -12,7 +12,7 @@ directory it names as a code span.
 import glob
 import posixpath
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -32,8 +32,30 @@ def ecosystems(doc: Any) -> set[str]:
     return {str(u["package-ecosystem"]) for u in _updates(doc) if u.get("package-ecosystem")}
 
 
+def capped_paths(paths: list[str], shown: int = 5) -> str:
+    more = f" and {len(paths) - shown} more" if len(paths) > shown else ""
+    return f"{', '.join(paths[:shown])}{more}"
+
+
+def stale_exemptions(
+    spans: Sequence[list[str]], reported: set[str], id_: str, what: str, norm: Callable[[str], str]
+) -> tuple[list[Finding], set[str]]:
+    """`(findings, exempted)` over each driftNote's spans, a finding for those `reported` lacks after `norm`."""
+    findings: list[Finding] = []
+    for names in spans:
+        stale = [s for s in names if norm(s) not in reported]
+        if stale:
+            msg = f"registry: a driftNote naming ({id_}) exempts {len(stale)} {what} does not report. Drop each from the note, and the note once it exempts none: {capped_paths(stale)}"
+            findings.append(("DRIFT", msg))
+    return findings, {norm(s) for names in spans for s in names}
+
+
 def _directory(value: str) -> str:
     return value.strip("/") or "."
+
+
+def _strings(value: Any) -> list[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 def declared_directories(doc: Any) -> dict[str, list[str]]:
@@ -46,9 +68,10 @@ def declared_directories(doc: Any) -> dict[str, list[str]]:
         if not update.get("package-ecosystem"):
             continue
         patterns = out.setdefault(str(update["package-ecosystem"]), [])
-        if update.get("directory"):
-            patterns.append(glob.escape(_directory(update["directory"])))
-        patterns.extend(_directory(v) for v in update.get("directories", []))
+        patterns.extend(
+            glob.escape(_directory(v)) for v in _strings([update.get("directory")]) if v
+        )
+        patterns.extend(_directory(v) for v in _strings(update.get("directories")))
     return out
 
 
@@ -142,7 +165,7 @@ def python_findings(
     doc: Any,
     tree: Iterable[str],
     read: Callable[[str], str | None],
-    exempt: Iterable[list[str]] = (),
+    exempt: Sequence[list[str]] = (),
 ) -> list[Finding]:
     """DRIFT for each Python directory no entry of an ecosystem it implies names, given `doc`'s dependabot.yml.
 
@@ -159,17 +182,10 @@ def python_findings(
         )
     ]
     reported = {directory for directory, _, _ in open_needs}
-    exempted: set[str] = set()
-    for spans in exempt:
-        stale = [s for s in spans if _directory(s) not in reported]
-        if stale:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"registry: a driftNote naming ({SUPPRESSION_ID}) exempts {len(stale)} directory(ies) this check does not report. Drop each from the note, and the note once it exempts none: {', '.join(stale)}",
-                )
-            )
-        exempted.update(_directory(s) for s in spans)
+    stale, exempted = stale_exemptions(
+        exempt, reported, SUPPRESSION_ID, "directory(ies) this check", _directory
+    )
+    findings.extend(stale)
     for directory, options, why in open_needs:
         if directory in exempted:
             continue

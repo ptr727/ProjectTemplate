@@ -371,7 +371,7 @@ def python_directory_coverage_findings(run):
             "DRIFT",
             (
                 f"python-directories: {len(missed)} tracked .py file(s) sit outside every expected "
-                f"directory ({', '.join(directories) or 'none'}): {capped_paths(missed)}"
+                f"directory ({', '.join(directories) or 'none'}): {audit_dependabot.capped_paths(missed)}"
             ),
         )
     ]
@@ -400,15 +400,6 @@ WORKSPACE_FOLDER = re.compile(r'"folders"\s*:\s*\[\s*\{[^}]*?"path"\s*:\s*"([^"]
 EDITOR_COMMENT = re.compile(r"(?:^|(?<=\s))//.*$", re.MULTILINE)
 SECRET_PATH = re.compile(rf"{SECRET_FOLDER}(?:/(.*))?")
 SECRET_FILE_NAME = re.compile(r"[\w.-]+")
-PATHS_SHOWN = 5
-
-
-def capped_paths(paths):
-    shown = ", ".join(paths[:PATHS_SHOWN])
-    more = f" and {len(paths) - PATHS_SHOWN} more" if len(paths) > PATHS_SHOWN else ""
-    return f"{shown}{more}"
-
-
 FILE_NAMING_ID = "filenaming.scripts"
 CODE_SPAN = re.compile(r"`([^`]+)`")
 
@@ -474,21 +465,10 @@ def file_naming_findings(run):
     rule = 'CODESTYLE.md "Script and Utility File Names"'
     findings, spanned = spanned_notes(entry, FILE_NAMING_ID, CODE_SPAN, "path")
     reported = set(broken) | {path for path, _ in undecided}
-    exempt = set()
-    for paths in spanned:
-        stale = [p for p in paths if p not in reported]
-        if stale:
-            findings.append(
-                (
-                    "DRIFT",
-                    (
-                        f"registry: a driftNote naming ({FILE_NAMING_ID}) exempts {len(stale)} "
-                        "path(s) the file-naming check does not report. Drop each from the note, and "
-                        f"the note once it exempts none: {capped_paths(stale)}"
-                    ),
-                )
-            )
-        exempt.update(paths)
+    stale, exempt = audit_dependabot.stale_exemptions(
+        spanned, reported, FILE_NAMING_ID, "path(s) the file-naming check", str
+    )
+    findings.extend(stale)
     broken = [p for p in broken if p not in exempt]
     undecided = [f"{path} ({why})" for path, why in undecided if path not in exempt]
     if broken:
@@ -498,7 +478,7 @@ def file_naming_findings(run):
                 (
                     f"file-naming: {len(broken)} file(s) break {rule}. Rename each, or where a "
                     f"tool or platform fixes the name, record a driftNote naming "
-                    f"({FILE_NAMING_ID}) and the path as a code span: {capped_paths(broken)}"
+                    f"({FILE_NAMING_ID}) and the path as a code span: {audit_dependabot.capped_paths(broken)}"
                 ),
             )
         )
@@ -508,7 +488,7 @@ def file_naming_findings(run):
                 "DRIFT",
                 (
                     f"file-naming: {len(undecided)} file(s) the per-extension patterns cannot "
-                    f"decide, judge each by hand against {rule}: {capped_paths(undecided)}"
+                    f"decide, judge each by hand against {rule}: {audit_dependabot.capped_paths(undecided)}"
                 ),
             )
         )
@@ -820,7 +800,7 @@ def secret_stem_findings(run):
                     f"runtime-secrets: {len(broken)} env or secret file(s) break the env and secret "
                     f'file rule of CODESTYLE.md "Script and Utility File Names", or are a .txt or '
                     f'bare .env file in a secrets directory, which GOVERNANCE.md "Repo-Scoped '
-                    f'Secrets" rules out: {capped_paths(broken)}'
+                    f'Secrets" rules out: {audit_dependabot.capped_paths(broken)}'
                 ),
             )
         )
@@ -831,7 +811,7 @@ def secret_stem_findings(run):
                 (
                     f"runtime-secrets: {len(bare)} tracked file(s) name or sit in a secrets directory "
                     f'not named .secrets/, which GOVERNANCE.md "Repo-Scoped Secrets" rules out. Rename '
-                    f"it .secrets/ and update each: {capped_paths(bare)}"
+                    f"it .secrets/ and update each: {audit_dependabot.capped_paths(bare)}"
                 ),
             )
         )
@@ -841,7 +821,7 @@ def secret_stem_findings(run):
                 "DRIFT",
                 (
                     f"runtime-secrets: could not read {len(unread)} file(s) to look for a bare "
-                    f"secrets/ directory or a named secret file, verify by hand: {capped_paths(unread)}"
+                    f"secrets/ directory or a named secret file, verify by hand: {audit_dependabot.capped_paths(unread)}"
                 ),
             )
         )
@@ -1889,7 +1869,7 @@ def intent_findings(entry, ground, trails):
                 (
                     f"registry: a driftNote naming ({INTENT_ID}) acknowledges {len(stale)} copy(ies) "
                     "the advisory does not report at that sha. Re-verify each against the change it "
-                    f"now cites, or drop it: {capped_paths(stale)}"
+                    f"now cites, or drop it: {audit_dependabot.capped_paths(stale)}"
                 ),
             )
         )
