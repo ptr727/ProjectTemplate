@@ -403,23 +403,16 @@ class StopTests(HandlerCase):
 class HoldTests(HandlerCase):
     """The first signal the hold records is the one the caller's handler is given.
 
-    Most cases deliver a signal as one of the caller's handlers is put back, through a stand-in swap.
+    Most cases deliver a signal as the hold or a caller's handler is swapped in, through a stand-in swap.
     """
 
-    def hold_with_signal_as_put_back(
-        self, signum: int, held: int | None, *, once: bool = False
-    ) -> None:
-        """A swap delivering `signum` as a handler is put back, after `held` lands in the block.
-
-        With `once`, it is delivered as the first handler is put back and not again.
-        """
+    def hold_with_signal_as_put_back(self, signum: int, held: int | None) -> None:
+        """A swap delivering `signum` as a handler is put back, after `held` lands in the block."""
         real = run_deadline.signal.signal
-        delivered: list[int] = []
 
         def swap(swapped: int, handler: object) -> object:
             previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
-            if handler is self.handler and not (once and delivered):
-                delivered.append(signum)
+            if handler is self.handler:
                 deliver(signum)
             return previous
 
@@ -445,29 +438,124 @@ class HoldTests(HandlerCase):
                 self.assertEqual([signal.SIGINT], recorded)
                 self.assert_handlers_restored()
 
-    def test_a_signal_recorded_as_the_handlers_are_put_back_reaches_them_once_all_are_back(
+    def two_signals_as_swapped(self, fired: list[int], *, installing: bool) -> None:
+        """Run an empty block, delivering two signals at the first swap that installs or puts back.
+
+        Right after that swap, the signal swapped and the other one stand on different handlers.
+        The one on the hold is delivered first, then the one on the caller's handler, and `fired`
+        notes the first.
+        """
+        real = run_deadline.signal.signal
+
+        def swap(swapped: int, handler: object) -> object:
+            previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+            if (handler is not self.handler) is installing and not fired:
+                other = signal.SIGTERM if swapped == signal.SIGINT else signal.SIGINT
+                first, later = (swapped, other) if installing else (other, swapped)
+                fired.append(first)
+                try:
+                    deliver(first)
+                finally:
+                    deliver(later)
+            return previous
+
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            self.assertFalse(installing, "the block ran though the install raised")
+
+    def test_a_first_signal_as_the_hold_is_installed_is_reported_over_a_later_one(self) -> None:
+        """One signal has the hold and the other the caller's handler, and the first reaches it.
+
+        The hold hands its signal on at once, so the raise unwinds the install, every swap made is
+        put back, and the block never runs. The later signal, on the caller's handler, is passed over.
+        """
+        for handler, recorded in [(on_signal, received), (interrupt.on_signal, interrupt.received)]:
+            with self.subTest(handler=handler.__module__):
+                self.use(handler)
+                recorded.clear()
+                fired: list[int] = []
+                with self.assertRaises(KeyboardInterrupt):
+                    self.two_signals_as_swapped(fired, installing=True)
+                self.assertEqual(fired, recorded)
+                self.assert_handlers_restored()
+
+    def test_a_first_signal_as_the_handlers_are_put_back_is_reported_over_a_later_one(
         self,
     ) -> None:
-        """With nothing held in the block, a SIGINT landing as SIGTERM's handler is put back is held.
+        """With nothing held in the block, a signal the hold takes as the handlers are put back wins.
 
-        It reaches the caller's handler once SIGINT's is back too, rather than being lost.
+        One signal's handler is back and the other's is still the hold. The hold hands its signal on
+        at once, and its raise lands inside the put-backs, which still all complete. A later
+        signal, on the handler already back, is passed over.
         """
-        seen: list[tuple[object, object]] = []
+        for handler, recorded in [(on_signal, received), (interrupt.on_signal, interrupt.received)]:
+            with self.subTest(handler=handler.__module__):
+                self.use(handler)
+                recorded.clear()
+                fired: list[int] = []
+                with self.assertRaises(KeyboardInterrupt):
+                    self.two_signals_as_swapped(fired, installing=False)
+                self.assertEqual(fired, recorded)
+                self.assert_handlers_restored()
 
-        def record_state(signum: int, frame: FrameType | None) -> None:
-            """`on_signal`, also noting which handlers stand as it is given the signal."""
-            if received or (frame is not None and frame.f_code is record_state.__code__):
-                return
-            received.append(signum)
-            seen.append((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)))
-            raise KeyboardInterrupt
+    def signal_inside_the_caller_as_swapped(self, fired: list[int], *, installing: bool) -> None:
+        """Run an empty block, landing the hold's signal inside the caller's at the first such swap.
 
-        self.use(record_state)
-        with self.assertRaises(KeyboardInterrupt):
-            self.hold_with_signal_as_put_back(signal.SIGINT, None, once=True)
-        self.assertEqual([signal.SIGINT], received)
-        self.assertEqual([(record_state, record_state)], seen)
-        self.assert_handlers_restored()
+        Right after that swap, one signal has the caller's handler and the other has the hold. The
+        caller's is delivered first, and `fired` notes it. The hold's lands as the caller's handler
+        starts, before it records anything, given that handler's frame as Python gives it.
+        """
+        real = run_deadline.signal.signal
+        later: list[int] = []
+
+        def enter(frame: FrameType, event: str, _arg: object) -> None:
+            if event == "call" and frame.f_code is getattr(self.handler, "__code__", None):
+                sys.setprofile(None)
+                hold = signal.getsignal(later[0])
+                assert callable(hold)
+                hold(later[0], frame)
+
+        def swap(swapped: int, handler: object) -> object:
+            previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+            if (handler is not self.handler) is installing and not fired:
+                other = signal.SIGTERM if swapped == signal.SIGINT else signal.SIGINT
+                first, on_hold = (other, swapped) if installing else (swapped, other)
+                fired.append(first)
+                later.append(on_hold)
+                sys.setprofile(enter)
+                try:
+                    deliver(first)
+                finally:
+                    sys.setprofile(None)
+            return previous
+
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+
+    def test_a_signal_the_hold_takes_inside_the_caller_s_handler_is_passed_over(self) -> None:
+        """The hold hands its signal on with the frame it interrupted, so the caller's check holds.
+
+        A signal reaching the caller's handler first is the one reported, in both windows. Given no
+        frame, the handler would record the hold's later signal before its own.
+        """
+        for installing in (True, False):
+            for handler, recorded in [
+                (on_signal, received),
+                (interrupt.on_signal, interrupt.received),
+            ]:
+                with self.subTest(installing=installing, handler=handler.__module__):
+                    self.use(handler)
+                    recorded.clear()
+                    fired: list[int] = []
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.signal_inside_the_caller_as_swapped(fired, installing=installing)
+                    self.assertEqual(fired, recorded)
+                    self.assert_handlers_restored()
 
     def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
         """`signal.signal` runs a pending signal's handler before its swap, and that one can raise.
@@ -503,6 +591,37 @@ class HoldTests(HandlerCase):
         self.use(ignore_later)
         with self.assertRaises(KeyboardInterrupt), run_deadline.hold_signals():
             deliver(signal.SIGINT)
+        self.assertEqual([signal.SIGINT], received)
+        self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
+        self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
+
+    def test_a_disposition_a_returning_handler_changes_as_its_signal_is_put_back_stands(
+        self,
+    ) -> None:
+        """`signal.signal` runs a pending signal's handler before its swap, here the hold's.
+
+        The hold hands SIGINT on at once, and the handler has a later Ctrl-C ignored and returns.
+        The put-back's swap then replaces that change, so it puts the change back.
+        """
+        real = run_deadline.signal.signal
+        pending: list[int] = []
+
+        def ignore_later(signum: int, frame: FrameType | None) -> None:
+            received.append(signum)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        def swap(swapped: int, handler: object) -> object:
+            if handler is self.handler and swapped == signal.SIGINT and not pending:
+                pending.append(swapped)
+                deliver(signal.SIGINT)
+            return real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+
+        self.use(ignore_later)
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
         self.assertEqual([signal.SIGINT], received)
         self.assertIs(signal.SIG_IGN, signal.getsignal(signal.SIGINT))
         self.assertIs(ignore_later, signal.getsignal(signal.SIGTERM))
