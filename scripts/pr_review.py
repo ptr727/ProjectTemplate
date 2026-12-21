@@ -317,6 +317,7 @@ from pr_review_rounds import (
     thread_author,
     threads_truncated,
 )
+from pr_review_settle import settle
 from run_deadline import run_with_deadline
 
 mutated = shared.mutated
@@ -766,7 +767,10 @@ def transient_state(owner: str, repo: str, num: int, pr: dict, node: dict) -> tu
 
 
 def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
-    """The full payload with its files paged, re-read while they are unread, and its push stamp."""
+    """The full payload with its files paged, re-read while they are unread, and its push stamp.
+
+    A promotion's closing set is attached and, where it holds an issue missing, settled.
+    """
 
     def read(held: dict | None = None) -> dict:
         fresh = gql(Q_FULL, owner, repo, num) if held is None else held
@@ -774,7 +778,8 @@ def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
         return fresh
 
     pr = backoff(read(pr), read, files_unread, delays=READ_RETRY_DELAYS)
-    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
+    pr = promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
+    return settle(pr, owner, repo, num, follow, time.sleep)
 
 
 def reread_json(path: str, jq: str) -> object:

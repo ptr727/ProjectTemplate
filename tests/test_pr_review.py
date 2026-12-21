@@ -95,6 +95,7 @@ GATE_SOURCES = (
     "pr_review_payload.py",
     "pr_review_promotion.py",
     "pr_review_closing.py",
+    "pr_review_settle.py",
     "pr_review_hold.py",
     "pr_review_summary.py",
     "pr_review_title.py",
@@ -123,6 +124,7 @@ READER_IMPORTS = frozenset(
         "pr_review_promotion",
         "pr_review_references",
         "pr_review_rounds",
+        "pr_review_settle",
         "pr_review_summary",
         "pr_review_title",
     }
@@ -137,6 +139,7 @@ READER_FLOORS = {
     "pr_review_payload": "typing",
     "pr_review_promotion": "pr_review_rounds",
     "pr_review_closing": "pr_review_rounds",
+    "pr_review_settle": "pr_review_closing",
     "pr_review_hold": "pr_review_checks",
     "pr_review_summary": "pr_review_rounds",
     "pr_review_title": "pr_review_rounds",
