@@ -45,6 +45,10 @@ BOUND_SECONDS = 30
 PROMPT_SECONDS = 5
 POSIX_SHELLS = [["sh"], *([["dash"]] if shutil.which("dash") else []), ["bash", "--posix"]]
 IGNORE_SIGTERM = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+DROP_FIRST_SIGTERM = (
+    "import signal\n"
+    "signal.signal(signal.SIGTERM, lambda *_: signal.signal(signal.SIGTERM, signal.SIG_DFL))\n"
+)
 
 
 def mark_sigterm(marker: Path) -> str:
@@ -444,6 +448,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         sig: signal.Signals,
         ignore_term: bool = False,
         second: signal.Signals | None = None,
+        prelude: str = "",
     ) -> tuple[int, str]:
         """Signal the hook's own process while its background step runs, as a `kill` of one PID does.
 
@@ -452,6 +457,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         shell this case signals.
         With `second`, the step ignores the trap's SIGTERM and marks it.
         The hook then takes `second` past half its bound, while the trap is still waiting.
+        With neither `second` nor `ignore_term`, `prelude` runs before the step marks itself started.
         """
         ready = self.outside / "step-started"
         ready.unlink(missing_ok=True)
@@ -459,8 +465,8 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         stopping.unlink(missing_ok=True)
         if second is not None:
             prelude = mark_sigterm(stopping)
-        else:
-            prelude = IGNORE_SIGTERM if ignore_term else ""
+        elif ignore_term:
+            prelude = IGNORE_SIGTERM
         self.block_last_step(ready, prelude)
         hook = subprocess.Popen(
             ["sh", ".husky/pre-commit"],
@@ -624,6 +630,24 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         self.assertEqual(-signal.SIGTERM, status, stderr)
         self.assertIn("pre-commit: interrupted by SIGTERM.", stderr)
         self.assertEqual([], list(self.tmp.iterdir()))
+
+    def test_a_step_that_dropped_the_first_sigterm_is_sent_another(self) -> None:
+        """A step that lost the trap's SIGTERM still stops well inside the bound, by the second one.
+
+        Dash drops a SIGTERM that a child takes before it resets the traps it inherited from the hook.
+        A stub cannot take a signal that early, so it drops its first SIGTERM and the next one ends it.
+        """
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                status, stderr = self.interrupt_the_hook_alone(sig, prelude=DROP_FIRST_SIGTERM)
+                self.assertLess(
+                    time.monotonic() - self.signalled_at,
+                    PROMPT_SECONDS,
+                    "the trap sent one SIGTERM and waited out the bound",
+                )
+                self.assertEqual(-sig, status, stderr)
+                self.assertIn(f"pre-commit: interrupted by {sig.name}.", stderr)
+                self.assertEqual([], list(self.tmp.iterdir()))
 
     def test_a_second_signal_during_the_trap_is_ignored(self) -> None:
         """A SIGTERM inside the SIGINT trap cannot end the hook by SIGTERM, nor a SIGINT restart it.
