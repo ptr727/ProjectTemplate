@@ -107,10 +107,7 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    believes done, and a declined or unfinished walk-through. Where the step is the maintainer's,
    the maintainer confirms it there. Where it is an agent's, the maintainer starts a session for
    it from `decision-triage` step 8's list. That session takes the step unless it finds it
-   already done, and comments what it did or found. It closes the issue only once the step is
-   complete or found already done. Where work remains, such as a pull request waiting on the
-   maintainer's merge, the issue stays open. Its comment names
-   the step left and whose it is.
+   already done, comments what it did or found, and closes the issue.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
@@ -1058,8 +1055,8 @@ no one is worked, and the undecided part is filed as its own `decision` issue. S
 issue for one undecided item is the failure this rule exists to prevent.
 
 An option offered on a question is first checked against the rule text. Search the repository's
-committed rule text for each dimension, check, or file the option touches. That covers its skills,
-its `AUDIT.md`, and its `spec/` manifests, wherever it holds them. Drop an option a committed rule already rules out, or offer it naming that rule as one
+committed rule text for each dimension, check, or file the option touches. That is its instruction
+files, and also its skills, its `AUDIT.md`, and its `spec/` manifests wherever it holds them. Drop an option a committed rule already rules out, or offer it naming that rule as one
 it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
 can reverse a rule nobody read.
 
