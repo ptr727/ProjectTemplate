@@ -9,7 +9,7 @@
         {
             "host": "host-setup/agent-safety/claude/claude-md-safety.md > Data in Agent-Authored Text (Any Project, Every Session)",
             "section": "GOVERNANCE.md > Representative Data in Agent-Authored Text",
-            "digest": "sha256:fc390084c3bcb19a25cbcf9ab7b8eb53230a3a2d20b7596951312fdfeee200ae"
+            "digest": "sha256:19b960091552fa23cbe9043dcd4667f4964d58d76192c2f910d083ce8476518b"
         },
         {
             "host": "host-setup/agent-safety/claude/claude-md-fleet.md > Fleet Governance Entry Point (Any Project, Every Session)",
