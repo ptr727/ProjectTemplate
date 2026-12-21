@@ -767,10 +767,7 @@ def transient_state(owner: str, repo: str, num: int, pr: dict, node: dict) -> tu
 
 
 def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
-    """The full payload with its files paged, re-read while they are unread, and its push stamp.
-
-    A promotion's closing set is attached and, where it holds an issue missing, settled.
-    """
+    """The full payload with its files paged, re-read while they are unread, and its push stamp."""
 
     def read(held: dict | None = None) -> dict:
         fresh = gql(Q_FULL, owner, repo, num) if held is None else held
@@ -778,8 +775,7 @@ def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
         return fresh
 
     pr = backoff(read(pr), read, files_unread, delays=READ_RETRY_DELAYS)
-    pr = promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
-    return settle(pr, owner, repo, num, follow, time.sleep)
+    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
 
 
 def reread_json(path: str, jq: str) -> object:
@@ -1531,6 +1527,7 @@ def utf8_console() -> None:
 def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = None) -> int:
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
+    pr = settle(pr, owner, repo, a.number, follow, backoff)
     print(digest(owner, repo, a.number, pr=pr, grace=a.check_grace, stall=a.check_stall)[0])
     return report_moved(pr, promotion.verdict(pr, report_verdict(pr)))
 
@@ -1728,6 +1725,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         final = polled if polled is last_full[0] else None
     # One payload decides the digest and the exit code together, and the digest also prints at the timeout.
     final = full_read(owner, repo, a.number, None if polls else final)
+    bounded = functools.partial(backoff, start=start, timeout=a.timeout)
+    final = settle(final, owner, repo, a.number, follow, bounded)
     if not is_open(final):
         return run_status(owner, repo, a, final)
     now = datetime.now(UTC)

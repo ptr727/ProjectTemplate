@@ -12,6 +12,7 @@ import contextlib
 import io
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -45,6 +46,25 @@ def reads(*pages: dict | BaseException) -> mock.MagicMock:
     return mock.MagicMock(side_effect=walk)
 
 
+def schedule(slept: list[float]) -> Callable[..., settle.Pair]:
+    """A `backoff` with no clock, recording each delay it would sleep."""
+
+    def poll(
+        value: settle.Pair,
+        read: Callable[[], settle.Pair],
+        keep: Callable[[settle.Pair], bool],
+        delays: tuple[float, ...],
+    ) -> settle.Pair:
+        for delay in delays:
+            if not keep(value):
+                break
+            slept.append(delay)
+            value = read()
+        return value
+
+    return poll
+
+
 class TestSettle(unittest.TestCase):
     def settle(
         self, first: dict, *later: dict | BaseException
@@ -54,7 +74,7 @@ class TestSettle(unittest.TestCase):
         follow = reads(first, *later)
         closing.attach(pr, "o", "r", 7, follow)
         slept: list[float] = []
-        settle.settle(pr, "o", "r", 7, follow, slept.append)
+        settle.settle(pr, "o", "r", 7, follow, schedule(slept))
         return pr, follow, slept
 
     def test_a_set_filling_in_after_a_short_read_holds_nothing(self) -> None:
@@ -105,25 +125,65 @@ class TestSettle(unittest.TestCase):
     def test_a_pull_request_with_no_closing_set_is_returned_as_is(self) -> None:
         pr = base.promotion(headRefName="feature/x")
         follow = mock.MagicMock()
-        pause = mock.MagicMock()
-        self.assertIs(pr, settle.settle(pr, "o", "r", 7, follow, pause))
+        poll = mock.MagicMock()
+        self.assertIs(pr, settle.settle(pr, "o", "r", 7, follow, poll))
         follow.assert_not_called()
-        pause.assert_not_called()
+        poll.assert_not_called()
+
+
+class Clock:
+    """A monotonic clock that only a sleep moves, so a case can read how long a run waited."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
 
 
 class TestGate(base.fixtures.GqlCase):
-    """Through `status`, so the full read's wiring and its injected sleep are held too."""
+    """Through `main`, so each command's wiring, and the clock it waits on, are held too."""
 
-    def test_status_clears_a_short_first_read_and_sleeps_the_schedule(self) -> None:
+    def run_main(self, follow: mock.MagicMock, *argv: str) -> tuple[int, str, Clock]:
         self.answer(base.promotion())
+        clock, out = Clock(), io.StringIO()
         with (
-            mock.patch.object(pr_review, "follow", reads(read(25), read(25, 26))),
-            mock.patch.object(pr_review.time, "sleep") as sleep,
-            contextlib.redirect_stdout(io.StringIO()),
+            mock.patch.object(pr_review, "follow", follow),
+            mock.patch.object(pr_review.time, "monotonic", clock.monotonic),
+            mock.patch.object(pr_review.time, "sleep", clock.sleep),
+            contextlib.redirect_stdout(out),
         ):
-            code = pr_review.main(["status", "7", "--repo", "o/r"])
-        self.assertEqual(0, code)
-        sleep.assert_called_once_with(30)
+            code = pr_review.main([argv[0], "7", "--repo", "o/r", *argv[1:]])
+        return code, out.getvalue(), clock
+
+    def test_status_and_wait_clear_a_short_first_read(self) -> None:
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                code, out, clock = self.run_main(reads(read(25), read(25, 26)), command)
+                self.assertEqual(0, code, out)
+                self.assertNotIn("CLOSING_", out)
+                self.assertEqual([30], clock.slept)
+
+    def test_a_wait_deadline_cuts_the_re_reads_and_the_set_reads_unread(self) -> None:
+        """No sleep runs past `--timeout`, and a set the bound cut before it settled is unread."""
+        disagreeing = reads(read(), read(25), read(26), read(25), read(26), read(25))
+        code, out, clock = self.run_main(disagreeing, "wait", "--timeout", "45")
+        self.assertEqual(50, code, out)
+        self.assertIn(f"status={closing.UNREAD} ", out)
+        self.assertNotIn(f"status={closing.MISSING} ", out)
+        self.assertLessEqual(sum(clock.slept), 45)
+        self.assertEqual([30, 15], clock.slept)
+
+    def test_an_acknowledgment_read_never_waits_on_a_held_set(self) -> None:
+        argv = ("comment", "--ack", "0" * 12 + "=declined", "--body", "Declined, as stated.")
+        code, out, clock = self.run_main(reads(read(25), read(25, 26)), *argv)
+        self.assertEqual(69, code, out)
+        self.assertEqual([], clock.slept)
 
 
 if __name__ == "__main__":
