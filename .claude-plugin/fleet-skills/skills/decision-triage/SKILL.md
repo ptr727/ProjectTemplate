@@ -77,6 +77,12 @@ An issue where only part needs the maintainer is a split rather than a whole. Th
 no one is worked, and the undecided part is filed as its own `decision` issue. Skipping the whole
 issue for one undecided item is the failure this rule exists to prevent.
 
+An option offered on a question is first checked against the rule text. Search the repository's
+committed rule text for each dimension, check, or file the option touches. That is its instruction
+files, and also its skills, its `AUDIT.md`, and its `spec/` manifests wherever it holds them. Drop an option a committed rule already rules out, or offer it naming that rule as one
+it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
+can reverse a rule nobody read.
+
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
 issue that is `blocked` on another issue waits on that issue. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
@@ -126,7 +132,8 @@ of its own.
    `HELD`. Before dispatching, state how many researchers the run sends and an estimate of the
    tokens they spend. The cost is then visible before it is paid.
    A researcher reads each issue with all of its comments, the rule text it touches, and the
-   code. It returns in the form "Return Lines" below, and writes only to the scratch directory
+   code. It checks each option against the rule text before offering it, per "Needs the
+   Maintainer". It returns in the form "Return Lines" below. It writes only to the scratch directory
    its brief names. A queued question a later change has already answered or overtaken comes
    back as `OVERTAKEN` rather than as options. A fix counts as that change only once it is on
    `refs/remotes/origin/main`. The triaging session repeats step 2's fetch before dispatching,
@@ -203,7 +210,8 @@ reported as unclassified where it fails twice.
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
 quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
-it touches. It also states how to weigh what the issue holds:
+it touches. It quotes the rule-text check in "Needs the Maintainer". It also states how to weigh
+what the issue holds:
 
 - Read every comment, newest last, rather than the body alone.
 - A later comment from the maintainer, or one recording evidence, outranks the design the body
