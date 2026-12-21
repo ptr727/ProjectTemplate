@@ -149,7 +149,7 @@
     },
     ".husky/pre-commit": {
       "canonical": "catalog/snippets/husky/pre-commit",
-      "sha256": "24dd57660f06bec0e4baf0394b0860374547bf8e08708ee554c9cdc7bb9a4ffa"
+      "sha256": "76349baefd7539e563c1f67d712eb636dc6593a2393f383d9f767d4fca5ae3b5"
     },
     ".pre-commit-config.yaml": {
       "canonical": "catalog/snippets/pre-commit/.pre-commit-config.yaml",
