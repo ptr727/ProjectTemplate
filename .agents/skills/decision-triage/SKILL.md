@@ -78,8 +78,8 @@ no one is worked, and the undecided part is filed as its own `decision` issue. S
 issue for one undecided item is the failure this rule exists to prevent.
 
 An option offered on a question is first checked against the rule text. Search the repository's
-committed rule text, its skills included, for each dimension, check, or file the option touches.
-Drop an option a committed rule already rules out, or offer it naming that rule as one
+committed rule text for each dimension, check, or file the option touches. That covers its skills,
+its `AUDIT.md`, and its `spec/` manifests, wherever it holds them. Drop an option a committed rule already rules out, or offer it naming that rule as one
 it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
 can reverse a rule nobody read.
 
@@ -113,9 +113,10 @@ of its own.
    into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
    `OVERTAKEN`. An `**Owed action:**` issue, as "Needs the Maintainer" defines one, skips the
    `git log` reads, since git records no step taken.
-   A later comment from an account with write access recording the step done still makes it `OVERTAKEN`. Otherwise it
-   is `HELD` on the step it names, whoever's step it is, unless it waits on the maintainer already.
-   Where a later such comment names a step left, that is the step it names.
+   A later comment from an account with write access that names a step left makes it `HELD` on
+   that step, whatever it records as done. One recording the step done and naming none still makes
+   it `OVERTAKEN`. Otherwise it is `HELD` on the step its body names, whoever's step it is, unless
+   it waits on the maintainer already.
    The queued `decision` issues get the same check and no classification beyond it.
    The classifier returns one line per issue in the form "Return Lines" below.
    Each batch also carries the `deferred` issues to re-check, which get no classification. The

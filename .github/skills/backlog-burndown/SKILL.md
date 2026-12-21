@@ -1058,8 +1058,8 @@ no one is worked, and the undecided part is filed as its own `decision` issue. S
 issue for one undecided item is the failure this rule exists to prevent.
 
 An option offered on a question is first checked against the rule text. Search the repository's
-committed rule text, its skills included, for each dimension, check, or file the option touches.
-Drop an option a committed rule already rules out, or offer it naming that rule as one
+committed rule text for each dimension, check, or file the option touches. That covers its skills,
+its `AUDIT.md`, and its `spec/` manifests, wherever it holds them. Drop an option a committed rule already rules out, or offer it naming that rule as one
 it would reverse. The maintainer often takes the recommendation as offered, so an unchecked option
 can reverse a rule nobody read.
 
