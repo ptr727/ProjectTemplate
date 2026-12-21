@@ -3,8 +3,8 @@
 This is a library module and has no command line, and it makes no call of its own. `settle` reads
 through the pager `pr_review.py` hands it, and waits through the `poll` it hands in, its `backoff`.
 So a `wait` deadline cuts these sleeps as it cuts every other poll, and a test drives it with no
-clock. `pr_review.py` runs it where the closing set is printed or gated on. That is `status`, and
-`wait`, the one `merge` gates on included, each after `pr_review_promotion.py` attached the set.
+clock. `pr_review.py` runs it where the closing set is printed or gated on. That is `status` and
+`wait`, each after `pr_review_promotion.py` attached the set.
 A read only for an acknowledgment never waits.
 
 GitHub fills a pull request's `closingIssuesReferences` over the first moments after it opens or
