@@ -403,7 +403,7 @@ class StopTests(HandlerCase):
 class HoldTests(HandlerCase):
     """The first signal the hold records is the one the caller's handler is given.
 
-    Each signal lands as one of the caller's handlers is put back, through a stand-in swap.
+    Most cases deliver a signal as one of the caller's handlers is put back, through a stand-in swap.
     """
 
     def hold_with_signal_as_put_back(
@@ -452,9 +452,21 @@ class HoldTests(HandlerCase):
 
         It reaches the caller's handler once SIGINT's is back too, rather than being lost.
         """
+        seen: list[tuple[object, object]] = []
+
+        def record_state(signum: int, frame: FrameType | None) -> None:
+            """`on_signal`, also noting which handlers stand as it is given the signal."""
+            if received or (frame is not None and frame.f_code is record_state.__code__):
+                return
+            received.append(signum)
+            seen.append((signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)))
+            raise KeyboardInterrupt
+
+        self.use(record_state)
         with self.assertRaises(KeyboardInterrupt):
             self.hold_with_signal_as_put_back(signal.SIGINT, None, once=True)
         self.assertEqual([signal.SIGINT], received)
+        self.assertEqual([(record_state, record_state)], seen)
         self.assert_handlers_restored()
 
     def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
@@ -500,14 +512,17 @@ class HoldTests(HandlerCase):
     ) -> None:
         """A saved handler need not raise, and every handler is still put back."""
         given: list[int] = []
+        calls: list[int] = []
 
         def record(signum: int, frame: FrameType | None) -> None:
+            calls.append(signum)
             if not given:
                 given.append(signum)
 
         self.use(record)
         self.hold_with_signal_as_put_back(signal.SIGTERM, signal.SIGINT)
         self.assertEqual([signal.SIGINT], given)
+        self.assertEqual(1, calls.count(signal.SIGINT))
         self.assert_handlers_restored()
 
 

@@ -218,9 +218,9 @@ def hold_signals() -> Iterator[None]:
     lands between two of the swaps. `signal.signal` runs a pending signal's handler before its
     swap, so a put-back that a raise there interrupts is made again. A put-back is skipped where
     the hold no longer stands, so a change the caller's handler made stands. A signal held in the
-    block reaches its handler before any is put back. So a later signal finds the hold, or a
-    handler that has already recorded the first. One the hold records while they are put back
-    reaches its handler once all are back.
+    block reaches its handler before any is put back. Where the caller's handlers share one
+    record-first state, a later signal then finds the hold or a handler that has already recorded
+    the first. One the hold records while they are put back reaches its handler once all are back.
     That handler's raise then replaces any exception already leaving the block.
     """
     if threading.current_thread() is not threading.main_thread():
