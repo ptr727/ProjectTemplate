@@ -214,7 +214,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      clone to current `develop`. To do so, check `develop` out first only where it sits on another
      branch, and fast-forward it with `git merge --ff-only origin/develop`. Where the
      worktree's removal was handed off, `develop` stays checked out there, so the base clone
-     cannot take it. Leave the base clone on its branch, and report that the maintainer returns it to `develop` after removing the tree. Where that checkout
+     cannot take it. Leave the base clone on its branch. Report that whoever received the handed-off removal returns it to `develop` after removing the tree. Where that checkout
      is needed, removing first, not after, matters. The reason is that the base clone cannot check out `develop`
      while the promotion worktree still has it checked out. That is because one branch checked out
      in two worktrees at once is refused outright. Never delete `develop`: it is the promotion PR's
@@ -246,7 +246,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      delete. `64` is a target under an owner other than the hub checkout's own `origin`, or an
      unreadable `origin`. A registry refusal is a `1`.
      `cleanup` also refuses while another open pull request in the repository has the branch as its head or base, naming each.
-     Where this seat cannot run `cleanup`, report the cleanup to the maintainer instead of running its steps by hand. That report names the pull request number and `--repo`.
+     Where this seat cannot run `cleanup`, it reports the cleanup instead of running its steps by hand. That report goes to whoever dispatched this seat, or to the maintainer where nothing dispatched it. It names the pull request number and `--repo`.
      No direct `git push origin --delete`, ref API delete, `git worktree remove`, or `git branch -D` runs on a feature branch from this skill. That is because `cleanup` is the one place holding the checks.
      Never apply this sweep to `develop` or `main`
      themselves, only to feature branches a drive-pr loop created.
