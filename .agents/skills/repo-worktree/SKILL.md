@@ -304,7 +304,8 @@ since git then runs whatever that directory holds, and nothing where it holds no
   message. That naming carries every step the removal leaves, at each relay. Those are the exact
   path, the command that removes it, and the base clone's return to `develop` for a
   `develop`-headed tree. For a tree added over a standalone clone, they are also that clone's exact
-  path and its deletion once the tree is gone. The terminal step and its proof allow it to remain.
+  path, since the clone stays until the tree is gone. The clone's deletion is a step only where the
+  clone itself is finished. The terminal step and its proof allow it to remain.
 - **A pull request merged into `develop` is cleaned up by one command.** Run
   `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`
   from a hub checkout outside the worktree it removes, after the
