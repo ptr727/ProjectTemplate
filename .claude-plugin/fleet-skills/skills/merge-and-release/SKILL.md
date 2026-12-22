@@ -194,8 +194,10 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    `--report` again. A SHADOWED Codex is reported to the maintainer and not fixed, since the override
    is theirs. An EDITED file is rewritten after its backup, and that is reported. A failure is reported
    with its output, never retried. Then, whatever any report said, leave the worktree and remove
-   it. Change to the hub checkout this skill runs from in a call of its own, and run
-   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout. Removing it leaves the skills
+   it, per the leave-first bullet in `repo-worktree` "Listing and Cleanup". A shell that moved in
+   with `cd` changes to the hub checkout this skill runs from, in a call of its own. Then run
+   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout. A
+   seat that cannot leave hands the removal off as that bullet says. Removing it leaves the skills
    snapshot, the installed kit, and their stamps unchanged. A result that does not read current
    is reported to the maintainer. The skills `--report` exits on the snapshot alone. This step runs whether step 5
    or 6 dispatched, skipped, or failed a release. That is because it is gated only on the chosen scope,
@@ -205,7 +207,10 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
 8. Run cleanup regardless of how steps 5 through 7 ended. No release configured, a dispatch
    failure, an ambiguous run match, a timeout, a failed run, or a hub refresh all still reach
    this step. So does step 2 finding the promotion already merged. The merge already landed
-   by then, in step 3 or before step 2 read it. Every part below is required:
+   by then, in step 3 or before step 2 read it. Before each removal below, leave the tree it
+   removes, or hand that removal off, per the leave-first bullet in `repo-worktree` "Listing and
+   Cleanup". The session that drove a promotion or resolved its conflict may still sit in that
+   tree. Every part below is required:
    - A `develop`-headed promotion PR's own worktree, where one exists: fetch and prune, remove the worktree, then bring the base
      clone to current `develop`. To do so, check `develop` out first only where it sits on another
      branch, and fast-forward it with `git merge --ff-only origin/develop`. Where that checkout
@@ -215,9 +220,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      own head. The repo's auto-delete-head-branches setting is kept off fleet-wide for exactly
      this reason, so nothing does this automatically.
    - A conflicted promotion's own branch, where one exists. That promotion's head is a branch cut
-     from `main` that merges `develop` rather than `develop` itself. That worktree is where the
-     conflict was resolved, so leave it first, or hand its cleanup off, as the next bullet says.
-     Then run the `cleanup <number>` command the next bullet names on the promotion PR. It removes that branch's worktree, its local
+     from `main` that merges `develop` rather than `develop` itself. Run the `cleanup <number>` command the next bullet names on the promotion PR. It removes that branch's worktree, its local
      branch, and its remote branch.
    - A defensive sweep for anything drive-pr's own cleanup should already have removed but might
      not have. The causes include an interrupted loop, a fix landed by hand outside that skill, or
