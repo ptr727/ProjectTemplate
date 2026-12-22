@@ -262,12 +262,14 @@ since git then runs whatever that directory holds, and nothing where it holds no
   worker cannot give that approval. No permission or auto-mode rule lifts either, so never reach the delete through
   another tool. `cleanup` below deletes from a process of its own, which the check never sees. On
   Linux `cleanup` refuses a tree some live process has as its working directory, and names the
-  process. That refusal is a backstop, and it misses an idle Claude Code session that entered the
-  tree with `cd`. Such a session's process keeps the directory it was launched in, so `cleanup`
-  deletes the tree under it. On Windows `cleanup` sees only its own directory. The removal then
+  process. That refusal is a backstop. It sees a Claude Code seat only where its session was launched
+  in the tree or is running a command there. An idle seat that reached the tree any other way keeps
+  no process in it, a dispatched worker between its calls included. `cleanup` deletes the tree
+  under such a seat. On Windows `cleanup` sees only its own directory. The removal then
   fails after the remote branch is already gone. So this bullet binds before
   `cleanup` runs as much as before a hand removal. Never end a process `cleanup` names unless this
-  task started it. Report the refusal, and run the same command again once the process has left. Which case applies depends on where each seat sits:
+  task started it. Report the refusal with the process it names, so that whoever receives
+  it runs `cleanup` once that process has left. Which case applies depends on where each seat sits:
   - **A main session whose shell moved into the tree with `cd`.** Read `pwd`. Where it is the tree
     or inside it, change to a directory outside it in a call of its own. On Claude Code a main
     session's `cd` under a working directory carries to the next call.
@@ -342,6 +344,6 @@ since git then runs whatever that directory holds, and nothing where it holds no
   unseen by the removal check. The report keeps a tree a live process stands in as `cwd-inside`,
   within the limits the leave-first bullet states. So a listed tree can still hold a live session. The request for that go-ahead says so, and names each tree this session handed off.
 - **Prove the cleanup.** Finish with `git status --short --branch --untracked-files=normal` in the base clone and `git worktree list`. The expected result is a clean base clone at `origin/develop` and no worktree belonging only to the completed task. One handed off is the exception, and so is a base clone such a tree keeps off `develop`.
-- A worktree that refuses removal is dirty or holds a submodule's repository, and force is not the fix. Look at what is
+- A worktree that refuses removal is dirty, holds a submodule's repository, or has a live process standing in it, and force is not the fix. The leave-first bullet above covers the last. For the others, look at what is
   uncommitted in it first, by the hand-removal read above. Discarding uncommitted work runs only on explicit instruction,
   per the `git-commit-conventions` skill. Where it holds a submodule's repository, `cleanup` for the pull request that merged it names the submodule and what holds it. `cleanup --sweep` only lists such a worktree as `keep submodules`. So run that `cleanup` where a pull request merged the worktree's branch, and report the worktree to the maintainer otherwise. One refusal can be this task's own to clear: uncommitted changes in a submodule's tree. Commit that work on a new branch of the submodule's and push that branch only where the work is this task's. Its remote must also be under this repository's owner, and otherwise the refusal goes to the maintainer. The merged pull request still pins the submodule's old commit, so report the pushed branch and its repository to the maintainer as well. Never push to a permanent branch such as `develop` or `main`, or to a branch already merged upstream. Then return every submodule to the commit the worktree records, with `git -C "<worktree>" submodule update --checkout --recursive` run at the worktree's root, and run `cleanup` again. Report every other refusal to the maintainer with what it names. That covers a commit reached from a branch, from `HEAD`, or only from its reflog, and a tag. A branch's commit is often one a squash merge already landed upstream. It also covers a shallow submodule, a stash, a paused operation, and an embedded repository. It also covers a git directory named in place of a tree path, and the hand step a failed clear prints for the maintainer.
