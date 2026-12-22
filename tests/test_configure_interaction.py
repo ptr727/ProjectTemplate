@@ -107,6 +107,7 @@ class Harness(unittest.TestCase):
         return (
             f"interaction={interaction}\ninteraction_limit={limit}\n"
             f"public_discussions={discussions}\ninteraction_warn_days=30\n"
+            "pull_request_policy=collaborators_only\n"
             f"py_cmd=({shlex.quote(Path(sys.executable).as_posix())})\n"
             f"interaction_record={RECORD_PATH}\ninteraction_verified={str(verified).lower()}\n"
         )
@@ -140,6 +141,11 @@ class ResolveCase(Harness):
         result = self.resolve({"name": "Fixture", "publicInteraction": "community"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("resolved community existing_users true", result.stdout)
+
+    def test_issues_limits_new_accounts_without_discussions(self) -> None:
+        result = self.resolve({"name": "Fixture", "publicInteraction": "issues"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("resolved issues existing_users false", result.stdout)
 
     def test_an_unknown_value_stops_the_run(self) -> None:
         result = self.resolve({"name": "Fixture", "publicInteraction": "everyone"})
@@ -498,7 +504,11 @@ class AuditDiscussionsCase(unittest.TestCase):
 
         run = SimpleNamespace(
             spec={"settings": {}},
-            live={"private": private, "has_discussions": discussions},
+            live={
+                "private": private,
+                "has_discussions": discussions,
+                "pull_request_creation_policy": "collaborators_only",
+            },
             entry=entry,
             main=None,
         )

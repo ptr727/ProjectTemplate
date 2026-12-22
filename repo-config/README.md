@@ -109,7 +109,7 @@ The class labels `introduced` and `pre-existing` record which class, per the `lo
 
 ## Repo Settings
 
-The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api --method PATCH repos/{owner}/{repo}`). Two settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`) and `default_branch` (main-must-exist). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
+The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api --method PATCH repos/{owner}/{repo}`). Some settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`), `default_branch` (main-must-exist), and `pull_request_creation_policy` (public repositories only). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
 
 - **Default branch `main`** (the script sets it only when a `main` branch exists, never pointing the default at a missing branch).
 - **Merge methods**: `Allow merge commits` and `Allow squash merging` on, **rebase off**, and each branch ruleset then picks its method (merge on `main`, squash on `develop`).
@@ -140,20 +140,30 @@ Lowering `write` to `read` fails any job that relied on the implicit write. So a
 
 `apply` validates the payload and reads the live policy list in its pre-flight, before the first write group. A token without admin therefore stops the run with nothing written. The list lacks each policy's conditions and rules, so those come from a read of the single policy. `apply` matches by name, creates an absent policy, and updates a differing one by the id that same list gave. It prints that an equal policy already matches and writes nothing. It never deletes a live policy the payload does not declare. It reads each policy it wrote back by its id and fails the run where it does not match. `check` asserts each declared policy on `name`, `enforcement`, `conditions`, and `rules`, comparing parsed JSON with sorted keys. It warns on an undeclared live policy, since that policy may restrict events.
 
+## Outside Pull Requests
+
+Anyone may file an issue on a public repository that takes outside issues, but only a collaborator may open a pull request. [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review-etiquette] states the rule and what an agent does with a pull request that arrives anyway. `configure.sh` enforces it with two settings on every public repository, whatever its `publicInteraction`. Neither expires, and neither waits for the interaction-limit pilot below.
+
+- **`pull_request_creation_policy: collaborators_only`** refuses a pull request from any account that is not a collaborator, and leaves issues open. It is set with the general settings.
+- **Fork workflow approval `all_external_contributors`** holds every outside account's `pull_request` workflow runs until a maintainer approves them. It is the second layer, should the first be relaxed. GitHub's default, `first_time_contributors`, stops holding an account's runs after one merged commit. The policy does not hold a `pull_request_target` run, which GitHub starts without approval.
+
+`apply` reads the live approval policy in its pre-flight, writes it only where it differs, and reads it back. `check` asserts both settings. GitHub refuses the approval policy on a private repository, which has no outside account to hold back, so neither setting is written or checked there.
+
 ## Public Interaction
 
-A public repository is open to comments, issues, and pull requests from any account unless something limits it. The registry's `publicInteraction` field declares which of two groups each repository is in, and `configure.sh` turns that into GitHub's repository interaction limit (`PUT /repos/{owner}/{repo}/interaction-limits`). It sets that limit only once a pilot repository has verified one, per the pilot rule below.
+A public repository is open to comments and issues from any account unless something limits it. The registry's `publicInteraction` field declares which of three groups each repository is in, and `configure.sh` turns that into GitHub's repository interaction limit (`PUT /repos/{owner}/{repo}/interaction-limits`). It sets that limit only once a pilot repository has verified one, per the pilot rule below.
 
 - **`collaborators`**, the default when the field is absent, is a repository public for reference only, such as the hub. `apply` sets the `collaborators_only` limit, so only collaborators can comment, open an issue, or open a pull request. It also turns Discussions off, since a reference-only repository invites no outside conversation.
-- **`community`** is a product with a user community. `apply` sets the `existing_users` limit, which blocks only accounts younger than 24 hours, and keeps Discussions on. Anyone else can still open and comment on an issue.
+- **`issues`** is a repository that takes outside issues but runs no user community. `apply` sets the `existing_users` limit, which blocks only accounts younger than 24 hours, and turns Discussions off. Anyone else can still open and comment on an issue.
+- **`community`** is a product with a user community. It takes the same limit as `issues` and keeps Discussions on.
 
 The default is `collaborators` so that a repository made public starts locked down rather than open. The field has no effect on a private repository. The script reads visibility live, sets no limit there, and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
 
-**The limit expires.** GitHub's longest expiry is six months, after which it removes the limit silently. Every `apply` that sets a limit sets that longest expiry, so a re-apply is the renewal. Once a limit is owed, `check` asserts the declared limit, set on the repository itself, and warns once fewer than 30 days remain. A lapsed limit reads as missing and fails the check. A limit set on the owning account instead (`PUT /user/interaction-limits`) cannot express the two groups. GitHub then refuses a repository limit. So once a limit is owed, `apply` stops in its pre-flight with nothing written and `check` fails on the limit's origin.
+**The limit expires.** GitHub's longest expiry is six months, after which it removes the limit silently. Every `apply` that sets a limit sets that longest expiry, so a re-apply is the renewal. Once a limit is owed, `check` asserts the declared limit, set on the repository itself, and warns once fewer than 30 days remain. A lapsed limit reads as missing and fails the check. A limit set on the owning account instead (`PUT /user/interaction-limits`) cannot express the three groups. GitHub then refuses a repository limit. So once a limit is owed, `apply` stops in its pre-flight with nothing written and `check` fails on the limit's origin.
 
 **No limit is set until a pilot verifies one.** It is not yet verified that a limit leaves the review bots and Dependabot able to work. A limit that silenced a reviewer would read as a false green in the review gate. So `apply` sets no interaction limit until a committed record, `repo-config/interaction-verification.json`, shows that a pilot repository verified one. Without the record, `apply` skips the limit with a note and applies every other group. `check` then notes that no limit is owed, or names a limit already in force and its expiry, since nothing renews it. The record is absent until the pilot is done, so the pilot's first limit is set by hand:
 
-1. Pick one public `collaborators` repository as the pilot. Its `collaborators_only` limit is the stricter of the two, and the record turns on both.
+1. Pick one public `collaborators` repository as the pilot. Its `collaborators_only` limit is the stricter of the two limits, and the record turns on both.
 2. In its settings, under **Moderation options**, open **Interaction limits**. Set the limit its `publicInteraction` declares, for six months.
 3. Verify there that Copilot, CodeRabbit, Qodo, and Dependabot still work under the limit.
 4. Commit the record through a hub pull request whose body carries that evidence.
@@ -168,7 +178,7 @@ The record names the pilot repository, the date of the verification, and the fou
 }
 ```
 
-A record of any other shape stops `apply` and `check` before any write. Each command reads the record from the hub checkout it runs from, so a checkout at `main` honors it once it is promoted. From then on `apply` sets the limit on every public repository, which renews the pilot's hand-set one. Also check that the README of each `collaborators` repository links to no Discussions page, since `apply` turns Discussions off there.
+A record of any other shape stops `apply` and `check` before any write. Each command reads the record from the hub checkout it runs from, so a checkout at `main` honors it once it is promoted. From then on `apply` sets the limit on every public repository, which renews the pilot's hand-set one. Also check that the README of each `collaborators` or `issues` repository links to no Discussions page, since `apply` turns Discussions off there.
 
 ## Agent Policy
 
