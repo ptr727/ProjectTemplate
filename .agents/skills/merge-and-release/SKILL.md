@@ -195,9 +195,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    is theirs. An EDITED file is rewritten after its backup, and that is reported. A failure is reported
    with its output, never retried. Then, whatever any report said, leave the worktree and remove
    it. Change to the hub checkout this skill runs from in a call of its own, and run
-   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout.
-   A seat whose working directory resets into the worktree cannot leave it. It hands the
-   removal to its dispatcher, or to the maintainer, per `repo-worktree` "Listing and Cleanup". Removing it leaves the skills
+   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout. Removing it leaves the skills
    snapshot, the installed kit, and their stamps unchanged. A result that does not read current
    is reported to the maintainer. The skills `--report` exits on the snapshot alone. This step runs whether step 5
    or 6 dispatched, skipped, or failed a release. That is because it is gated only on the chosen scope,
@@ -217,8 +215,9 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      own head. The repo's auto-delete-head-branches setting is kept off fleet-wide for exactly
      this reason, so nothing does this automatically.
    - A conflicted promotion's own branch, where one exists. That promotion's head is a branch cut
-     from `main` that merges `develop` rather than `develop` itself. Run the `cleanup <number>`
-     command the next bullet names on the promotion PR. It removes that branch's worktree, its local
+     from `main` that merges `develop` rather than `develop` itself. That worktree is where the
+     conflict was resolved, so leave it first, or hand its cleanup off, as the next bullet says.
+     Then run the `cleanup <number>` command the next bullet names on the promotion PR. It removes that branch's worktree, its local
      branch, and its remote branch.
    - A defensive sweep for anything drive-pr's own cleanup should already have removed but might
      not have. The causes include an interrupted loop, a fix landed by hand outside that skill, or

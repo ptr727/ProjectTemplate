@@ -213,10 +213,12 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`,
    and its exit is the command's. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. It deletes the remote branch, then removes the task's worktree and local branch.
    That delete runs in a process of its own, which Claude Code's removal check never sees. So it
-   deletes the working directory of any seat sitting in that worktree, without a refusal. Where
-   this seat's own working directory is in it, merge without `--cleanup`. Do the same where this is a dispatched drive whose brief
-   does not say its dispatcher has left the worktree. Report the `cleanup` command to whoever
-   dispatched the drive, or to the maintainer, per `repo-worktree` "Listing and Cleanup".
+   deletes the directory of any seat sitting in that worktree, without a refusal. Before the
+   merge, this seat leaves the worktree or finds it cannot, per its leave-first bullet in
+   `repo-worktree` "Listing and Cleanup". Where it cannot leave,
+   it merges without `--cleanup` or `--checkout`. It does the same where this is a dispatched
+   drive whose brief does not say its dispatcher is outside the worktree. It then reports the
+   `cleanup` command to whoever dispatched the drive, or to the maintainer.
    It decides its local refusals before the remote delete. `repo-worktree` "Listing and
    Cleanup" says what a refusal after the remote delete and a `base=kept` line each leave to do.
    It takes the pull request rather than a branch name and does the verify-then-delete in
