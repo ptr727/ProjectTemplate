@@ -141,9 +141,9 @@ of its own.
    its brief names. A queued question a later change has already answered or overtaken comes
    back as `OVERTAKEN` rather than as options. A fix counts as that change only once it is on
    `refs/remotes/origin/main`. The triaging session repeats step 2's fetch before dispatching,
-   under the same stop. Outside the hub, it also fetches one hub checkout then, per `AGENTS.md`
-   "Fleet Bootstrap", under that stop too. Every researcher reads the hub's rule text in that one
-   checkout.
+   under the same stop. Outside the hub, it also prepares one hub checkout of its own then, per
+   `AGENTS.md` "Fleet Bootstrap", with the freshly fetched `main` checked out. It stops and reports
+   if that fails. Every researcher reads the hub's rule text in that one checkout.
 4. **Record each question** before asking it, so the question survives an interrupted session.
    - For an `ASK`, comment the researched question on the issue and add the `decision` label.
    - For a `SPLIT`, file a new issue holding only the undecided item, carrying `decision`.
@@ -217,7 +217,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A cla
 quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
 it touches. It quotes the rule-text check in "Needs the Maintainer". Outside the hub, it names the
-path of the hub checkout step 3 fetched, and says the researcher reads the hub's rule text there.
+path of the hub checkout step 3 prepared, and says the researcher reads the hub's rule text there.
 It also states how to weigh what the issue holds:
 
 - Read every comment, newest last, rather than the body alone.

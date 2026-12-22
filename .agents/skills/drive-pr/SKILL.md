@@ -379,8 +379,8 @@ bullet calls identifying data.
      "Repository Boundaries and Write Safety" and the session's own scope both allow that write.
      It goes to the maintainer otherwise. Where work here waits on that fix, it also takes the
      local record `GOVERNANCE.md` "Durable Knowledge and Self-Improvement" requires. Where the
-     fix went to the maintainer, that record names the other repository and the fix. It is edited
-     to name the upstream issue once one is filed. A deferral noted
+     fix went to the maintainer and no upstream issue exists, that record names the other
+     repository and the fix. It is edited to name the upstream issue once one is filed. A deferral noted
      only in a thread is lost the moment the PR merges, so each of these leaves its record where
      its outcome says.
    - Every other finding is recorded by one test. **Can you name an input or a state, and the
