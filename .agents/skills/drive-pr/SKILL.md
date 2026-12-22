@@ -173,11 +173,11 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
 
    - `next=done` is merged and cleaned up.
    - `next=cleanup` is a merge that landed with its cleanup still owed. Give its open findings the
-     outcome step 3 owes after a peer merge, then run the `cleanup` command below. Report a pull
+     outcome step 3 owes after a peer merge, then run the `cleanup` command below where its leave gate allows. Report a pull
      request another hand merged as a merge this run cannot vouch for. The head that merged may be
      one the gate never read.
    - `next=readback` is a merge that may have landed. Read it back with `gh pr view "<number>" --repo
-     "<owner>/<repo>" --json state`. `MERGED` means run `cleanup`, and `OPEN` means treat it as
+     "<owner>/<repo>" --json state`. `MERGED` means treat it as `next=cleanup`, and `OPEN` means treat it as
      `redrive`. Only a read that still cannot answer is reported, saying the merge may have landed.
    - `next=redrive` is a refusal that merged nothing and that this seat can clear. Do what its
      `status=` lines name, per step 3 and pr-review-conduct, giving each finding they count an
@@ -212,13 +212,16 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    confirmed, `--cleanup` runs repo-worktree's post-merge cleanup,
    `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`,
    and its exit is the command's. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. It deletes the remote branch, then removes the task's worktree and local branch.
-   That delete runs in a process of its own, which Claude Code's removal check never sees. So it
-   deletes the directory of any seat sitting in that worktree, without a refusal. Before the
-   merge, this seat leaves the worktree or finds it cannot, per its leave-first bullet in
-   `repo-worktree` "Listing and Cleanup". Where it cannot leave,
-   it merges without `--cleanup` or `--checkout`. It does the same where this is a dispatched
-   drive whose brief does not say its dispatcher is outside the worktree. It then reports the
-   `cleanup` command to whoever dispatched the drive, or to the maintainer.
+   That delete runs in a process of its own, which Claude Code's removal check never sees. On
+   Linux it deletes the directory of any seat sitting in that worktree without a refusal. On
+   Windows the removal fails instead, after the remote branch is already gone. So a leave gate
+   binds every `cleanup` this step runs, by `--cleanup` or by a `next=` route above. This seat
+   first leaves the worktree or finds it cannot, per the leave-first bullet in `repo-worktree`
+   "Listing and Cleanup". A dispatched drive also needs its brief to say its dispatcher is
+   outside the worktree, unless the drive created that worktree itself. Where this seat cannot
+   leave, or that line is owed and missing, it merges without `--cleanup` or `--checkout`. It
+   runs no `cleanup` a `next=` route names, and reports the command to whoever dispatched the
+   drive, or to the maintainer.
    It decides its local refusals before the remote delete. `repo-worktree` "Listing and
    Cleanup" says what a refusal after the remote delete and a `base=kept` line each leave to do.
    It takes the pull request rather than a branch name and does the verify-then-delete in

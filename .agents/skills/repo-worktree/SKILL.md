@@ -260,9 +260,10 @@ since git then runs whatever that directory holds, and nothing where it holds no
   directories, or any directory above one. It also holds a target it cannot resolve statically,
   such as one that starts with a variable, for an explicit approval. Auto mode and a dispatched
   worker cannot give that approval. No permission or auto-mode rule lifts either, so never reach the delete through
-  another tool. `cleanup` below deletes from a process of its own, which the check never sees. So
-  `cleanup` deletes a session's working directory without a refusal, and this bullet binds before
-  it runs as much as before a hand removal. Which case applies depends on where each seat sits:
+  another tool. `cleanup` below deletes from a process of its own, which the check never sees. On
+  Linux `cleanup` deletes a session's working directory without a refusal. On Windows its
+  removal fails instead, after the remote branch is already gone. So this bullet binds before
+  `cleanup` runs as much as before a hand removal. Which case applies depends on where each seat sits:
   - **A main session whose shell moved into the tree with `cd`.** Read `pwd`. Where it is the tree
     or inside it, change to a directory outside it in a call of its own. On Claude Code a main
     session's `cd` under a working directory carries to the next call.
@@ -290,7 +291,9 @@ since git then runs whatever that directory holds, and nothing where it holds no
     below. Where the worktree-isolation layer still blocks the command,
     it hands the removal off as above.
 
-  A dispatcher reports a tree a worker handed it unless it removes the tree itself. A tree
+  No seat can see another live session's directories. So a tree a separate live session may
+  still hold is handed to the maintainer rather than removed. A dispatcher reports a tree a
+  worker handed it unless it removes the tree itself. A tree
   handed off is named as left for the maintainer, in the handoff or else in the session's closing
   message. The terminal step and its proof allow it to remain.
 - **A pull request merged into `develop` is cleaned up by one command.** Run

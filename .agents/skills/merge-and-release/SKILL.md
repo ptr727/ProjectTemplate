@@ -209,11 +209,12 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    this step. So does step 2 finding the promotion already merged. The merge already landed
    by then, in step 3 or before step 2 read it. Before each removal below, leave the tree it
    removes, or hand that removal off, per the leave-first bullet in `repo-worktree` "Listing and
-   Cleanup". The session that drove a promotion or resolved its conflict may still sit in that
-   tree. Every part below is required:
+   Cleanup". Every part below is required:
    - A `develop`-headed promotion PR's own worktree, where one exists: fetch and prune, remove the worktree, then bring the base
      clone to current `develop`. To do so, check `develop` out first only where it sits on another
-     branch, and fast-forward it with `git merge --ff-only origin/develop`. Where that checkout
+     branch, and fast-forward it with `git merge --ff-only origin/develop`. Where the
+     worktree's removal was handed off, `develop` stays checked out there, so the base clone
+     cannot take it. Leave the base clone on its branch and report that. Where that checkout
      is needed, removing first, not after, matters. The reason is that the base clone cannot check out `develop`
      while the promotion worktree still has it checked out. That is because one branch checked out
      in two worktrees at once is refused outright. Never delete `develop`: it is the promotion PR's
