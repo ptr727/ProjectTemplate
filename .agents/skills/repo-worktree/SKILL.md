@@ -322,9 +322,9 @@ since git then runs whatever that directory holds, and nothing where it holds no
   tracked changes or no fast-forward, exits `0` with `base=kept` on its `status=CLEANED` line.
   That line, and every hand removal, leaves this step to run. The step fetches and prunes `origin` and confirms the base clone is clean by the hand-removal read above.
   It then switches the base clone to `develop` when needed, and fast-forwards it with `git merge --ff-only origin/develop`. Where a `develop`-headed
-  tree's removal was handed off, `develop` stays checked out there, and the switch fails with
-  "already checked out". Leave the base clone on its branch then, as `merge-and-release` step 8 does. Report that the
-  maintainer returns it to `develop` after removing that tree. Apart from that case, a completed promotion or
+  tree's removal was handed off, `develop` stays checked out there, and git refuses the switch.
+  Leave the base clone on its branch then, as `merge-and-release` step 8 does. Report that
+  whoever received the handed-off removal returns it to `develop` after removing that tree. Apart from that case, a completed promotion or
   release does not leave the base clone on `main`. Stop and report a dirty base clone or a
   non-fast-forward instead of switching or reconciling it.
 - **What an interrupted or abandoned session left behind is swept.** Run

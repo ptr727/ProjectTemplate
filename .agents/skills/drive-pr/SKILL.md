@@ -152,8 +152,8 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    such backstop.
    Before that merge, this seat leaves the task's worktree or finds it cannot, per the leave-first
    bullet in `repo-worktree` "Listing and Cleanup". That leave gate binds every `cleanup` this
-   step runs, by `--cleanup` or by a `next=` route below, for the reason the `--cleanup`
-   paragraph below gives. A dispatched drive also needs its brief to say its dispatcher is
+   drive runs, for the reason the `--cleanup` paragraph below gives. That covers `--cleanup`, a
+   `next=` route below, and step 3's post-merge path after a peer merge, which runs no merge. A dispatched drive also needs its brief to say its dispatcher is
    outside the worktree, unless the drive created that worktree itself. Where this seat cannot
    leave, or that line is owed and missing, it merges without `--cleanup` or `--checkout`. It
    then runs no `cleanup` a `next=` route names. It reports the command to whoever dispatched the
