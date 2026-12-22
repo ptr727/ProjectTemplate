@@ -500,30 +500,41 @@ class HoldTests(HandlerCase):
                 self.assertEqual(fired, recorded)
                 self.assert_handlers_restored()
 
-    def signal_inside_the_caller_as_swapped(self, fired: list[int], *, installing: bool) -> None:
-        """Run an empty block, landing the hold's signal inside the caller's at the first such swap.
+    def signal_inside_another_as_swapped(
+        self, fired: list[int], *, installing: bool, hold_first: bool
+    ) -> None:
+        """Run an empty block, landing one signal inside the other's handler at the first such swap.
 
-        Right after that swap, one signal has the caller's handler and the other has the hold. The
-        caller's is delivered first, and `fired` notes it. The hold's lands as the caller's handler
-        starts, before it records anything, given that handler's frame as Python gives it.
+        Right after that swap, one signal has the caller's handler and the other has the hold. With
+        `hold_first`, the hold's is delivered first, and the caller's lands at the first call the
+        hold makes. Otherwise the caller's is first, and the hold's lands as the caller's handler
+        starts, before it records anything. Each is given the frame Python gives it, and `fired`
+        notes both in order.
         """
         real = run_deadline.signal.signal
         later: list[int] = []
 
         def enter(frame: FrameType, event: str, _arg: object) -> None:
-            if event == "call" and frame.f_code is getattr(self.handler, "__code__", None):
+            if hold_first:
+                caller = frame.f_back if event == "call" else frame if event == "c_call" else None
+                lands = caller is not None and caller.f_code.co_name == "hold"
+            else:
+                code = getattr(self.handler, "__code__", None)
+                lands = event == "call" and frame.f_code is code
+            if lands:
                 sys.setprofile(None)
-                hold = signal.getsignal(later[0])
-                assert callable(hold)
-                hold(later[0], frame)
+                handler = signal.getsignal(later[0])
+                assert callable(handler)
+                fired.append(later[0])
+                handler(later[0], frame)
 
         def swap(swapped: int, handler: object) -> object:
             previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
             if (handler is not self.handler) is installing and not fired:
                 other = signal.SIGTERM if swapped == signal.SIGINT else signal.SIGINT
-                first, on_hold = (other, swapped) if installing else (swapped, other)
+                first, second = (swapped, other) if installing is hold_first else (other, swapped)
                 fired.append(first)
-                later.append(on_hold)
+                later.append(second)
                 sys.setprofile(enter)
                 try:
                     deliver(first)
@@ -553,8 +564,30 @@ class HoldTests(HandlerCase):
                     recorded.clear()
                     fired: list[int] = []
                     with self.assertRaises(KeyboardInterrupt):
-                        self.signal_inside_the_caller_as_swapped(fired, installing=installing)
-                    self.assertEqual(fired, recorded)
+                        self.signal_inside_another_as_swapped(
+                            fired, installing=installing, hold_first=False
+                        )
+                    self.assertEqual(2, len(fired))
+                    self.assertEqual(fired[:1], recorded)
+                    self.assert_handlers_restored()
+
+    def test_a_signal_on_the_caller_s_handler_as_the_hold_hands_on_is_passed_over(self) -> None:
+        """The hold calls the caller's handler itself, so no later signal is recorded in between."""
+        for installing in (True, False):
+            for handler, recorded in [
+                (on_signal, received),
+                (interrupt.on_signal, interrupt.received),
+            ]:
+                with self.subTest(installing=installing, handler=handler.__module__):
+                    self.use(handler)
+                    recorded.clear()
+                    fired: list[int] = []
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.signal_inside_another_as_swapped(
+                            fired, installing=installing, hold_first=True
+                        )
+                    self.assertEqual(2, len(fired))
+                    self.assertEqual(fired[:1], recorded)
                     self.assert_handlers_restored()
 
     def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
