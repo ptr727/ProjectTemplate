@@ -150,14 +150,16 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    its merge report. Where a promotion to `main` follows, a break it lets through still fails that
    promotion's checks before it reaches `main`. An operational repository's live `develop` has no
    such backstop.
-   Before that merge, this seat leaves the task's worktree or finds it cannot, per the leave-first
-   bullet in `repo-worktree` "Listing and Cleanup". That leave gate binds every `cleanup` this
-   drive runs, for the reason the `--cleanup` paragraph below gives. That covers `--cleanup`, a
-   `next=` route below, and step 3's post-merge path after a peer merge, which runs no merge. A dispatched drive also needs its brief to say its dispatcher is
+   Before that merge, and before any `cleanup` this drive runs, this seat leaves the task's
+   worktree or finds it cannot. The leave-first bullet in `repo-worktree` "Listing and Cleanup"
+   says how. That leave gate binds every `cleanup` this drive runs, for the reason the
+   `--cleanup` paragraph below gives. That covers `--cleanup`, a `next=` route below, and step
+   3's post-merge path after a peer merge, which runs no merge. A dispatched drive also needs its brief to say its dispatcher is
    outside the worktree, unless the drive created that worktree itself. Where this seat cannot
    leave, or that line is owed and missing, it merges without `--cleanup` or `--checkout`. It
-   then runs no `cleanup` a `next=` route names. It reports the command to whoever dispatched the
-   drive, or to the maintainer where nothing dispatched it.
+   then runs no `cleanup` at all. It reports the `cleanup` command below, with the pull request
+   number and `--repo`, to whoever dispatched the drive. Where nothing dispatched it, the report
+   goes to the maintainer.
    Where the leave gate holds, merge the feature PR into develop with
    `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo "<owner>/<repo>" --cleanup --checkout ~/repos/"<Repo>"`.
    Run it from a hub checkout outside the task's worktree, `~/repos/<Repo>` being the repository's
@@ -223,7 +225,7 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    That delete runs in a process of its own, which Claude Code's removal check never sees. On
    Linux it deletes the directory of any seat sitting in that worktree without a refusal. On
    Windows the removal fails instead, after the remote branch is already gone. That is why the
-   leave gate above runs before the merge rather than after it.
+   leave gate above runs before any `cleanup`, the one `--cleanup` makes included.
    It decides its local refusals before the remote delete. `repo-worktree` "Listing and
    Cleanup" says what a refusal after the remote delete and a `base=kept` line each leave to do.
    It takes the pull request rather than a branch name and does the verify-then-delete in
