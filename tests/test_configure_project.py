@@ -568,15 +568,16 @@ class WiringCase(unittest.TestCase):
                 'project_node_id() { printf "%s\\n" ' + PROJECT_ID + "; }\n"
                 "apply_labels() { :; }\napply_ruleset() { :; }\napply_secrets() { :; }\n"
                 "interaction_origin() { :; }\napply_interaction() { :; }\n"
+                "fork_approval_live() { :; }\napply_fork_approval() { :; }\n"
                 'apply_project() { echo "the link write ran with $1"; }\n'
                 "workflow_permissions_problem() { :; }\nworkflow_permissions_live() { :; }\n"
                 "workflow_permissions_held() { return 1; }\napply_workflow_permissions() { :; }\n"
                 "actions_policies_problem() { :; }\nactions_policies_live() { :; }\napply_actions_policies() { :; }\n"
-                'gh() { printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
+                'gh() { case "$*" in *"--input -") cat >/dev/null ;; esac; printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
                 'jqr() { printf "1\\n"; }\n'
             )
             script = (
-                f"repo=ptr727/Fixture\nmodel=release\nrepo_arg=\ndescription=\ncheckout_given=false\npublic_discussions=false\n"
+                f"repo=ptr727/Fixture\nmodel=release\nrepo_arg=\ndescription=\ncheckout_given=false\npublic_discussions=false\npull_request_policy=collaborators_only\n"
                 f"secrets_registered=false\nsecrets_only=false\ndry_run=false\nregistry=registry.json\nsecrets_skip_reason=none\nsecret_names_skip=\n"
                 f"settings_file={files['settings']}\nlabels_file={files['labels']}\n"
                 f"develop_ruleset={files['develop']}\nmain_ruleset={files['main']}\n"
@@ -618,6 +619,7 @@ class WiringCase(unittest.TestCase):
             for name in (
                 "check_ruleset",
                 "check_settings",
+                "check_fork_approval",
                 "check_interaction",
                 "check_security",
                 "check_workflow_permissions",

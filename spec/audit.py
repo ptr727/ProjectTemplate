@@ -2159,9 +2159,12 @@ def check_settings_general(run):
     expected["has_discussions"] = (
         not run.live.get("private", True) and run.entry.get("publicInteraction") == "community"
     )
+    # Only a public repository has outside accounts, so configure.sh sets this on no private one.
+    if not run.live.get("private", True):
+        expected["pull_request_creation_policy"] = "collaborators_only"
     findings = [
         ("DEFECT", f"settings: {key} live={run.live.get(key)} expected={expected[key]}")
-        for key in SETTINGS_KEYS + ["has_discussions"]
+        for key in SETTINGS_KEYS + ["has_discussions", "pull_request_creation_policy"]
         if key in expected and run.live.get(key) != expected[key]
     ]
     if run.main is not None and run.live.get("default_branch") != "main":

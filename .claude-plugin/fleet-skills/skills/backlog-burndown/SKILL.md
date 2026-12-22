@@ -329,8 +329,11 @@ for, and it binds harder than any throughput target.
   that set from the assignments and outcomes its working notes hold, per "Run State". A refill
   planner's brief names the groups in it. A claim comment alone cannot say, since a merged group's cleanup
   leaves its claim reading like one whose worker has yet to start.
-  `gh pr list --state open --limit 1000 --json number,baseRefName,headRefName,isCrossRepository --jq '.[] | select(.headRefName != "develop" or .baseRefName != "main" or .isCrossRepository) | .number'`
-  lists the open pull requests, its filter applying the promotion exclusion below.
+  `gh pr list --state open --limit 1000 --json number,baseRefName,headRefName,isCrossRepository --jq '.[] | select((.isCrossRepository | not) and (.headRefName != "develop" or .baseRefName != "main")) | .number'`
+  lists the open pull requests, its filter applying the promotion exclusion below. It leaves out a
+  pull request from a fork too. That one is unsolicited, per `GOVERNANCE.md` "PR Review Etiquette",
+  so it holds no file and is reported to the maintainer instead.
+  `gh pr list --state open --limit 1000 --json url,isCrossRepository --jq '.[] | select(.isCrossRepository) | .url'` lists those.
   `gh api "repos/<owner>/<repo>/pulls/<number>/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
   then reads each one's files, unquoted. It lists a rename's previous path beside its new one,
   where `gh pr diff --name-only` lists the new path alone. `git worktree list` reports the
@@ -1103,7 +1106,7 @@ subagents and holds only what they return.
    `decision`. It comments the question there, unless the issue already carries the label. Any
    option it offers first passes the rule-text check "Needs the Maintainer" states. It
    returns the round plan: each group's issues, branch, claimed files, and tier, then each held-back
-   issue with its reason. It also names each `deferred` issue it lifted. A planner stopping short of
+   issue with its reason. It also names each `deferred` issue it lifted, and each open pull request from a fork. A planner stopping short of
    a plan still returns each claim comment it wrote. A promotion fix comes first, and a group resuming parked work names the
    parked worktree.
 2. **Retire each parked worktree a resuming group names**, before dispatching its worker. Git
@@ -1293,7 +1296,8 @@ A promotion opened elsewhere, or already open when such a worker merges and not 
 missing or wrong shared git hook a worker reported, per `repo-worktree` "Preparing Git Hooks". It
 also covers an issue held back for a setting, a credential, a host, or the agent-safety tree,
 reported as needing the maintainer present. An outsider's issue awaiting acceptance is reported
-as needing the maintainer to accept it. Work in a repository under another owner is reported as
+as needing the maintainer to accept it. A pull request from a fork is reported by its URL, since closing it
+is the maintainer's call. Work in a repository under another owner is reported as
 needing the maintainer's permission for the write there. Each other reason is named as itself, never as a
 decision. Those are `blocked` on another issue, needs a platform, any other work in another
 repository, and an owed action. They are also held by an open group or pull request, awaiting promotion, and
