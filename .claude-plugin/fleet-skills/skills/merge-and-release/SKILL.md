@@ -214,7 +214,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      clone to current `develop`. To do so, check `develop` out first only where it sits on another
      branch, and fast-forward it with `git merge --ff-only origin/develop`. Where the
      worktree's removal was handed off, `develop` stays checked out there, so the base clone
-     cannot take it. Leave the base clone on its branch and report that. Where that checkout
+     cannot take it. Leave the base clone on its branch, and report that the maintainer returns it to `develop` after removing the tree. Where that checkout
      is needed, removing first, not after, matters. The reason is that the base clone cannot check out `develop`
      while the promotion worktree still has it checked out. That is because one branch checked out
      in two worktrees at once is refused outright. Never delete `develop`: it is the promotion PR's
@@ -233,8 +233,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      merged --repo owner/repo --json number --jq 'if length == 1 then .[0].number else
      error("expected exactly one merged PR for this head, got \(length)") end'`. Then run
      `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo owner/repo --checkout ~/repos/"<Repo>"`
-     from a hub checkout outside the worktree it removes, once no seat, this session included,
-     sits in that worktree. `~/repos/<Repo>` is the repository's
+     from a hub checkout outside the worktree it removes, after leaving it, as this step's
+     opening says. `~/repos/<Repo>` is the repository's
      primary clone. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. See `repo-worktree` "Listing and Cleanup". The `cleanup` command re-reads that pull request and
      repeats the merged, base, head-repository, and tip checks in code. It refuses a permanent or
      protected branch, deletes the remote branch, and confirms it by reading the ref back. It treats

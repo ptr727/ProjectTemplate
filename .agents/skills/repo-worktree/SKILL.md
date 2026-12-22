@@ -291,14 +291,13 @@ since git then runs whatever that directory holds, and nothing where it holds no
     below. Where the worktree-isolation layer still blocks the command,
     it hands the removal off as above.
 
-  No seat can see another live session's directories. So a tree a separate live session may
-  still hold is handed to the maintainer rather than removed. A dispatcher reports a tree a
+  A dispatcher reports a tree a
   worker handed it unless it removes the tree itself. A tree
   handed off is named as left for the maintainer, in the handoff or else in the session's closing
   message. The terminal step and its proof allow it to remain.
 - **A pull request merged into `develop` is cleaned up by one command.** Run
   `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`
-  from a hub checkout outside the worktree it removes, once no seat sits in that worktree per the
+  from a hub checkout outside the worktree it removes, after the
   leave-first bullet above. `~/repos/<Repo>` is the repository's
   primary clone. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. It reads the branch from the pull request and deletes the remote branch. It then
   removes every worktree holding the branch without force, deletes the local branch, and
@@ -333,7 +332,7 @@ since git then runs whatever that directory holds, and nothing where it holds no
   work as well as this task's, so `--apply` runs on the maintainer's go-ahead. Its delete is
   unseen by the removal check, and the report cannot tell which listed tree a live session still
   sits in. So the request for that go-ahead says so, and names each tree this session handed off.
-- **Prove the cleanup.** Finish with `git status --short --branch --untracked-files=normal` in the base clone and `git worktree list`. The expected result is a clean base clone at `origin/develop` and no worktree belonging only to the completed task. One handed off is the exception.
+- **Prove the cleanup.** Finish with `git status --short --branch --untracked-files=normal` in the base clone and `git worktree list`. The expected result is a clean base clone at `origin/develop` and no worktree belonging only to the completed task. One handed off is the exception, and so is a base clone such a tree keeps off `develop`.
 - A worktree that refuses removal is dirty or holds a submodule's repository, and force is not the fix. Look at what is
   uncommitted in it first, by the hand-removal read above. Discarding uncommitted work runs only on explicit instruction,
   per the `git-commit-conventions` skill. Where it holds a submodule's repository, `cleanup` for the pull request that merged it names the submodule and what holds it. `cleanup --sweep` only lists such a worktree as `keep submodules`. So run that `cleanup` where a pull request merged the worktree's branch, and report the worktree to the maintainer otherwise. One refusal can be this task's own to clear: uncommitted changes in a submodule's tree. Commit that work on a new branch of the submodule's and push that branch only where the work is this task's. Its remote must also be under this repository's owner, and otherwise the refusal goes to the maintainer. The merged pull request still pins the submodule's old commit, so report the pushed branch and its repository to the maintainer as well. Never push to a permanent branch such as `develop` or `main`, or to a branch already merged upstream. Then return every submodule to the commit the worktree records, with `git -C "<worktree>" submodule update --checkout --recursive` run at the worktree's root, and run `cleanup` again. Report every other refusal to the maintainer with what it names. That covers a commit reached from a branch, from `HEAD`, or only from its reflog, and a tag. A branch's commit is often one a squash merge already landed upstream. It also covers a shallow submodule, a stash, a paused operation, and an embedded repository. It also covers a git directory named in place of a tree path, and the hand step a failed clear prints for the maintainer.
