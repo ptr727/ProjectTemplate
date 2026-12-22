@@ -73,11 +73,11 @@ import pr_cleanup_clear as clearing
 import pr_cleanup_modules as modules
 import pr_cleanup_tree as tree
 import pr_review as core
+from pr_cleanup_holders import cleanup_holders
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
 from pr_cleanup_tree import (
     ANY_EXIT_CODE,
     cleanup_admin,
-    cleanup_holders,
     cleanup_in_progress,
     cleanup_operation_names,
 )
