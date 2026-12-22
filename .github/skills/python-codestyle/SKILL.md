@@ -30,11 +30,12 @@ Read the repo's `OPERATIONS.md` local-verification commands before substituting 
 Then read each Python directory's `pyproject.toml` shape and pick its profile before running Python
 tooling or tests:
 
-- **build** (Project): third-party runtime dependencies, or a deliverable. Either a uv
-  project (`[project]` + `[build-system]` + committed `uv.lock`, run with `uv run`) or a
-  `pyproject.toml` beside a `requirements*.txt` and no `uv.lock`, installed with pip. Uses pytest,
-  and pyright strict or mypy with its strict flags as the CI type checker. A repo enforcing
-  pyright beside mypy runs pyright itself, per Toolchain below.
+- **build** (Project): the directory declares a project to install or build, or a dependency set
+  of its own, whatever its scripts import. Either a uv project (`[project]` + `[build-system]` +
+  committed `uv.lock`, run with `uv run`) or a `pyproject.toml` beside a `requirements*.txt` and no
+  `uv.lock`, installed with pip. Uses pytest, and pyright strict or mypy with its strict flags as
+  the CI type checker. A repo enforcing pyright beside mypy runs pyright itself, per Toolchain
+  below.
 - **lint-only** (Scripts): no `[project]`, no `[build-system]`, no lockfile, no `requirements*.txt`
   (the hub validator runs pytest wherever one sits). Uses `uvx` for third-party tools, unittest
   for tests, and mypy as the CI gate. Do not run pytest or diagnose its absence as an environment
