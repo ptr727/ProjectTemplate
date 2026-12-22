@@ -170,11 +170,7 @@ def hold_signals() -> Iterator[None]:
     taken = False
 
     def hold(signum: int, frame: FrameType | None) -> None:
-        """Take the first signal, handing it on outside the block, and return from a later one.
-
-        Python runs a later signal's handler at a call. So outside the block nothing is called
-        before the saved handler, which could otherwise be given the later signal first.
-        """
+        """Take the first signal, handing it on outside the block, and return from a later one."""
         nonlocal taken
         if taken or (frame is not None and frame.f_code is hold.__code__):
             return
