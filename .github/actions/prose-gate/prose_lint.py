@@ -214,54 +214,67 @@ def hold_signals() -> Iterator[None]:
     One raising inside a stop skips the kill. So each runs inside this hold.
     Only a Python handler raises, so a signal ignored or left to its default action is not held.
     Only the main thread runs a Python handler, and only it may install one. So a call from any
-    other thread holds nothing, and needs no hold. Each handler is put back even when a signal
-    lands between two of the swaps. `signal.signal` runs a pending signal's handler before its
-    swap, so a put-back that a raise there interrupts is made again. A put-back is skipped where
-    the hold no longer stands, so a change the caller's handler made stands. A signal held in the
-    block reaches its handler before any is put back. Where the caller's handlers share one
-    record-first state, a later signal then finds the hold or a handler that has already recorded
-    the first. One the hold records while they are put back reaches its handler once all are back.
-    That handler's raise then replaces any exception already leaving the block.
+    other thread holds nothing, and needs no hold. The hold records the first signal it takes. One
+    taken in the block reaches its handler once the block ends, before any handler is put back.
+    One taken while the hold is swapped in, or while the handlers are put back, reaches it at once,
+    with the frame it interrupted. The handler's raise replaces any exception already leaving the
+    block. Its raise can land in a put-back, or between two. So the put-backs run a second time
+    once the first run ends, by a raise or not. A record-first handler raises once, so the second
+    run completes. A put-back is skipped where the hold no longer stands. A pending signal's
+    handler runs before the swap, so a put-back whose swap replaced something other than the hold
+    puts that back. So a change the caller's handler made stands.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
     recorded: list[int] = []
+    owed: list[int] = []
+    handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
+    passing = True
+
+    def hand_off(frame: FrameType | None) -> None:
+        """Give the recorded signal to its handler, once, from whichever call pops it first."""
+        try:
+            signum = owed.pop()
+        except IndexError:
+            return
+        handlers[signum](signum, frame)
 
     def hold(signum: int, frame: FrameType | None) -> None:
-        """Record the first signal, returning at once from a later one, which can start in here."""
-        if recorded or (frame is not None and frame.f_code is hold.__code__):
+        """Record the first signal, handing it on outside the block, and return from a later one."""
+        if frame is not None and frame.f_code is hold.__code__:
             return
-        recorded.append(signum)
+        if not recorded:
+            recorded.append(signum)
+            owed.append(signum)
+        if passing:
+            hand_off(frame)
 
-    def put_back(signum: int, handler: Callable[[int, FrameType | None], object]) -> None:
-        """Put `handler` back where the hold still stands, again where a pending signal raised."""
-        try:
+    def put_back() -> None:
+        """Put each handler back where the hold still stands, keeping a change made as it swaps."""
+        for signum, handler in handlers.items():
             if signal.getsignal(signum) is hold:
-                signal.signal(signum, handler)
-        finally:
-            if signal.getsignal(signum) is hold:
-                signal.signal(signum, handler)
+                replaced = signal.signal(signum, handler)
+                if replaced is not hold:
+                    signal.signal(signum, replaced)
 
-    handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
-    handed_off = False
     try:
-        with contextlib.ExitStack() as restore:
-            for signum in HELD_SIGNALS:
-                handler = signal.getsignal(signum)
-                if callable(handler):
-                    handlers[signum] = handler
-                    restore.callback(put_back, signum, handler)
-                    signal.signal(signum, hold)
-            try:
-                yield
-            finally:
-                if recorded:
-                    handed_off = True
-                    handlers[recorded[0]](recorded[0], None)
+        for signum in HELD_SIGNALS:
+            handler = signal.getsignal(signum)
+            if callable(handler):
+                handlers[signum] = handler
+                signal.signal(signum, hold)
+        passing = False
+        try:
+            yield
+        finally:
+            passing = True
+            hand_off(None)
     finally:
-        if recorded and not handed_off:
-            handlers[recorded[0]](recorded[0], None)
+        try:
+            put_back()
+        finally:
+            put_back()
 
 
 def stop(child: subprocess.Popen, timeout: float) -> None:

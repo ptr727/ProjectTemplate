@@ -142,21 +142,27 @@ class FindingsCase(unittest.TestCase):
     MOVE = (sha(7), "2026-07-27", "2.14", "2.15")
 
     def test_an_unacknowledged_move_names_its_commit_and_floors(self) -> None:
-        [(severity, text)] = audit_floor.findings([self.MOVE], "develop", set())
+        [(severity, text)] = audit_floor.findings([self.MOVE], "develop", [])
         self.assertEqual(severity, "DRIFT")
         for part in ("2.14 -> 2.15", sha(7)[:7], "develop", f"({audit_floor.CHECK_ID})"):
             self.assertIn(part, text)
 
     def test_a_short_sha_acknowledgement_clears_its_move(self) -> None:
-        self.assertEqual(audit_floor.findings([self.MOVE], "develop", {sha(7)[:7]}), [])
+        self.assertEqual(audit_floor.findings([self.MOVE], "develop", [[sha(7)[:7]]]), [])
 
     def test_two_acknowledgements_of_one_move_are_both_used(self) -> None:
-        self.assertEqual(audit_floor.findings([self.MOVE], "develop", {sha(7)[:7], sha(7)}), [])
+        self.assertEqual(audit_floor.findings([self.MOVE], "develop", [[sha(7)[:7], sha(7)]]), [])
 
     def test_an_acknowledgement_covering_no_move_is_reported(self) -> None:
-        [(severity, text)] = audit_floor.findings([], "develop", {"abcdef1"})
+        [(severity, text)] = audit_floor.findings([], "develop", [["abcdef1"]])
         self.assertEqual(severity, "DRIFT")
         self.assertIn("abcdef1", text)
+
+    def test_each_note_reports_its_own_stale_acknowledgements_capped(self) -> None:
+        spans = [[f"abcde{n:02}" for n in range(7)], ["fedcba9"]]
+        first, second = [t for _, t in audit_floor.findings([], "develop", spans)]
+        self.assertTrue(first.endswith("abcde04 and 2 more"), first)
+        self.assertTrue(second.endswith("fedcba9"), second)
 
 
 def contents(text: str) -> dict[str, str]:

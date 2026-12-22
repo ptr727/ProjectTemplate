@@ -327,6 +327,8 @@ def main() -> int | signal.Signals:
     """Run the script, returning its status, or the signal that interrupted it.
 
     A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
     """
     signal.signal(signal.SIGTERM, on_signal)
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
@@ -336,20 +338,26 @@ def main() -> int | signal.Signals:
         return run(args)
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        sys.stderr.write(f"Interrupted by {signum.name}, no further file was written.\n")
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            sys.stderr.write(f"Interrupted by {signum.name}, no further file was written.\n")
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: signal.Signals) -> None:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `main` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":

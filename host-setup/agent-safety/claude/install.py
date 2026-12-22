@@ -90,6 +90,8 @@ LAUNCHER_TOKEN = "agent-safety-launcher"
 LAUNCHER_PROBE = f"import sys; print({LAUNCHER_TOKEN!r}, *sys.version_info[:2])"
 LAUNCHER_TIMEOUT_SECONDS = 30
 
+SHIM_LINK_HOPS = 8
+
 # The stamp's own format version, separate from the content it describes.
 # A reader that predates a field needs to know the shape changed rather than infer it from a missing key.
 STAMP_VERSION = 1
@@ -257,9 +259,9 @@ def shell_names_hook(command, name):
     """Whether shell-form `command` runs a file whose own name is exactly `name` (e.g. GUARD_NAME), at any path.
 
     Matched with `shell_runs_hook`'s own boundary characters rather than by tokenizing the command.
-    A command `shell_runs_hook` already treats as running the deployed hook carries wrapping characters
+    Some commands `shell_runs_hook` already treats as running the deployed hook carry wrapping characters
     attached to the path with no separating space.
-    Such a command is, for example, one wrapped in `bash -c "..."`, in `(...)`, or followed by `; true`.
+    One wrapped in `bash -c "..."`, in `(...)`, or followed by `; true` is such a command.
     `shlex.split` folds those characters into the token.
     A plain whitespace split (its own fallback on an unbalanced quote) leaves them attached to a quote character.
     So neither reads the trailing path segment as `name` alone.
@@ -760,14 +762,19 @@ def shim_path(launcher):
     A bare name is resolved through PATH first, as a legacy shell-form entry names it.
     A `.exe` is not one, since Scoop's shims forward to one fixed interpreter.
     A link is followed one step at a time, so an alias of a shim is one too, and `/usr/bin/python3` stays usable.
+    The launcher and up to `SHIM_LINK_HOPS` link targets are judged, a bound that also ends a link loop.
+    A directory is judged by its name as written and by the name it resolves to.
+    So a directory that is a link to a `shims` directory hides no shim inside it.
     """
     found = shutil.which(launcher) or launcher
-    for _ in range(8):
+    for _ in range(SHIM_LINK_HOPS + 1):
         path = pathlib.PurePath(found)
-        if path.parent.name == "shims" and path.suffix.lower() != ".exe":
+        parent = os.path.dirname(found)
+        names = {path.parent.name, os.path.basename(os.path.realpath(parent)) if parent else ""}
+        if "shims" in names and path.suffix.lower() != ".exe":
             return str(path)
         try:
-            found = os.path.join(os.path.dirname(found), os.readlink(found))
+            found = os.path.join(parent, os.readlink(found))
         except OSError:
             return None
     return None
@@ -2556,6 +2563,8 @@ def main() -> int | signal.Signals:
     """Run the installer, returning its status, or the signal that interrupted it.
 
     A SIGINT inherited as ignored, as a background child's is, stays ignored.
+    Each interrupt write can reach a pipe whose reader the same signal ended.
+    So each has a suppression of its own, and one failing skips no other.
     """
     try:
         signal.signal(signal.SIGTERM, on_signal)
@@ -2564,22 +2573,28 @@ def main() -> int | signal.Signals:
         return run()
     except KeyboardInterrupt:
         signum = signal.Signals(received[0] if received else signal.SIGINT)
-        sys.stderr.write(
-            f"Interrupted by {signum.name}, so the install stopped. Re-run it to finish.\n"
-        )
+        with contextlib.suppress(OSError):
+            sys.stdout.flush()
+        with contextlib.suppress(OSError):
+            sys.stderr.write(
+                f"Interrupted by {signum.name}, so the install stopped. Re-run it to finish.\n"
+            )
+        with contextlib.suppress(OSError):
+            sys.stderr.flush()
         return signum
 
 
 def reraise(signum: int) -> NoReturn:
-    """End this process by `signum`, so a caller sees the signal rather than an exit status."""
-    with contextlib.suppress(OSError):
-        sys.stdout.flush()
-        sys.stderr.flush()
+    """End this process by `signum`, so a caller sees the signal rather than an exit status.
+
+    Where the signal does not end it, as on Windows or as PID 1, it leaves through `os._exit`.
+    A normal exit's shutdown flush would retry a write `main` gave up on, and exit 120.
+    """
     if sys.platform == "win32":
-        sys.exit(130)
+        os._exit(130)
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
-    sys.exit(128 + signum)
+    os._exit(128 + signum)
 
 
 if __name__ == "__main__":
