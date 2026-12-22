@@ -15,9 +15,8 @@ name: Publish plan task
 # Both outputs are the strings 'true'/'false', so gate with == 'true'.
 # A bare `if: ${{ needs.plan.outputs.publish }}` is always truthy, since a non-empty string is truthy in an Actions expression.
 #
-# Shared across repo types: a library/package repo triggers only push + dispatch and uses `publish`.
-# A Docker/wrapper repo also triggers the weekly schedule and gates main-only jobs on `stable`.
-# A case a given caller never triggers (e.g. schedule for a library) is simply inert for it.
+# Shared across publishing models, whose triggers the model table in WORKFLOW.md "Release Model" gives.
+# A case a given caller never triggers is simply inert for it.
 # That is expected of a single-source task.
 # A schedule kept only to retest still yields publish=true, so its caller gates each release job on a dispatch event.
 

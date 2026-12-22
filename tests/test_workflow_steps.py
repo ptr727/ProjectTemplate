@@ -12,9 +12,14 @@ import unittest
 from pathlib import Path
 from typing import NamedTuple
 
-from host_capability import bash_or_skip
-from test_release_guards import run_step_script
-from workflow_steps import job_texts, step_script, step_script_text, yaml_step, yaml_value
+from workflow_steps import (
+    job_texts,
+    run_step_script,
+    step_script,
+    step_script_text,
+    yaml_step,
+    yaml_value,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "spec"))
@@ -410,32 +415,23 @@ class PromotionHistoryCase(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "main")
         if self.git("branch", "--list", "develop"):
             self.git("update-ref", "refs/remotes/origin/develop", "develop")
-        env = (
-            git_env.without_git_location(os.environ)
-            | {
-                "BASE_REF": "main",
-                "DEFAULT_BRANCH": "main",
-                "HEAD_REPOSITORY": "example/widget",
-                "REPOSITORY": "example/widget",
-                "HEAD_SHA": self.git("rev-parse", head),
-                "SQUASH_FLOOR": self.floor(),
-            }
-            | facts
-        )
-        result = subprocess.run(
-            [
-                bash_or_skip(),
-                "-c",
+        env = {
+            "BASE_REF": "main",
+            "DEFAULT_BRANCH": "main",
+            "HEAD_REPOSITORY": "example/widget",
+            "REPOSITORY": "example/widget",
+            "HEAD_SHA": self.git("rev-parse", head),
+            "SQUASH_FLOOR": self.floor(),
+        } | facts
+        with tempfile.TemporaryDirectory() as scratch:
+            code, stdout, stderr, _ = run_step_script(
                 step_script(VALIDATE_TASK_WORKFLOW, "Check promotion history step"),
-            ],
-            cwd=self.root,
-            env=env,
-            text=True,
-            encoding="utf-8",
-            capture_output=True,
-            check=False,
-        )
-        return result.returncode, result.stdout + result.stderr
+                self.root,
+                env,
+                scratch=Path(scratch),
+                base=git_env.without_git_location(os.environ),
+            )
+        return code, stdout + stderr
 
     def test_merge_only_history_passes(self) -> None:
         self.feature()

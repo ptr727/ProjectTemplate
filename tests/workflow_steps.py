@@ -1,4 +1,4 @@
-"""Read one named step out of a workflow or composite action, bounded to that step.
+"""Read one named step out of a workflow or composite action, bounded to that step, and run it.
 
 The readers work by indentation. A step is sliced out before any key is looked for in it. A step missing a key therefore reads as missing
 rather than as the next step's key.
@@ -6,8 +6,13 @@ rather than as the next step's key.
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from subprocess import run
+
+from host_capability import bash_or_skip
 
 
 def step_script_text(text: str, name: str) -> str:
@@ -36,6 +41,40 @@ def step_script_text(text: str, name: str) -> str:
 def step_script(path: Path, name: str) -> str:
     """The `run` block of the step called `name` in the workflow or action at `path`."""
     return step_script_text(path.read_text(encoding="utf-8"), name)
+
+
+def run_step_script(
+    script: str,
+    workspace: Path,
+    env: dict[str, str],
+    timeout: int = 60,
+    *,
+    scratch: Path | None = None,
+    base: Mapping[str, str] | None = None,
+) -> tuple[int, str, str, str]:
+    """Run a step's `script` in `workspace`, with `env` added, for at most `timeout` seconds.
+
+    The step file and GITHUB_OUTPUT sit in `scratch`, defaulting to `workspace`. The environment
+    starts from `base`, defaulting to the process environment. Returns the exit status, the step's
+    stdout where its workflow commands go, its stderr, and the text it wrote to GITHUB_OUTPUT.
+    """
+    where = workspace if scratch is None else scratch
+    output = where / "github-output"
+    output.write_text("", encoding="utf-8")
+    # A file rather than bash -c, since Git Bash collapses the script's doubled backslashes in a -c argument.
+    step = where / "step.sh"
+    step.write_text(script, encoding="utf-8", newline="\n")
+    result = run(
+        [bash_or_skip(), str(step)],
+        cwd=workspace,
+        env={**(os.environ if base is None else base), "GITHUB_OUTPUT": str(output), **env},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=timeout,
+    )
+    return result.returncode, result.stdout, result.stderr, output.read_text(encoding="utf-8")
 
 
 def yaml_step(text: str, name: str) -> str:
