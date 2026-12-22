@@ -2964,8 +2964,6 @@ def main(argv: list[str] | None = None) -> int:
     if a.diff is not None and a.diff_commit:
         return refuse("error-diff-twice")
     rules = set(a.checks or DEFAULT_RULES)
-    # Every input to a verdict is read from the repository scanned, never from the working directory.
-    # TestScanRootDecidesTheRuleSet carries the cases.
     scan_paths = a.paths or ["."]
     # An empty exclusion matches every key and empties the scan while the run exits 0.
     if any(not x.strip(ASCII_BLANK) for x in a.exclude):
