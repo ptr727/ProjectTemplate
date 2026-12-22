@@ -573,7 +573,7 @@ class WiringCase(unittest.TestCase):
                 "workflow_permissions_problem() { :; }\nworkflow_permissions_live() { :; }\n"
                 "workflow_permissions_held() { return 1; }\napply_workflow_permissions() { :; }\n"
                 "actions_policies_problem() { :; }\nactions_policies_live() { :; }\napply_actions_policies() { :; }\n"
-                'gh() { printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
+                'gh() { case "$*" in *"--input -") cat >/dev/null ;; esac; printf "false\\n"; }\njq() { printf "{}\\n"; }\n'
                 'jqr() { printf "1\\n"; }\n'
             )
             script = (
