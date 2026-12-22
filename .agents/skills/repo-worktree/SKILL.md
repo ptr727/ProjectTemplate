@@ -261,9 +261,13 @@ since git then runs whatever that directory holds, and nothing where it holds no
   such as one that starts with a variable, for an explicit approval. Auto mode and a dispatched
   worker cannot give that approval. No permission or auto-mode rule lifts either, so never reach the delete through
   another tool. `cleanup` below deletes from a process of its own, which the check never sees. On
-  Linux `cleanup` deletes a session's working directory without a refusal. On Windows its
-  removal fails instead, after the remote branch is already gone. So this bullet binds before
-  `cleanup` runs as much as before a hand removal. Which case applies depends on where each seat sits:
+  Linux `cleanup` refuses a tree some live process has as its working directory, and names the
+  process. That refusal is a backstop, and it misses an idle Claude Code session that entered the
+  tree with `cd`. Such a session's process keeps the directory it was launched in, so `cleanup`
+  deletes the tree under it. On Windows `cleanup` sees only its own directory. The removal then
+  fails after the remote branch is already gone. So this bullet binds before
+  `cleanup` runs as much as before a hand removal. Never end a process `cleanup` names unless this
+  task started it. Report the refusal, and run the same command again once the process has left. Which case applies depends on where each seat sits:
   - **A main session whose shell moved into the tree with `cd`.** Read `pwd`. Where it is the tree
     or inside it, change to a directory outside it in a call of its own. On Claude Code a main
     session's `cd` under a working directory carries to the next call.
@@ -280,8 +284,8 @@ since git then runs whatever that directory holds, and nothing where it holds no
     path and the command that removes it. A worker hands it to its dispatcher in its report, and a
     session to the maintainer.
   - **A dispatcher of work that ends in removing a tree that already exists.** The removal
-    check guards only the seat that runs the delete, so a worker's `cleanup` deletes its
-    dispatcher's directory unchecked. A dispatcher sitting in the tree therefore leaves it, or
+    check guards only the seat that runs the delete, so a worker's `cleanup` can delete its
+    dispatcher's directory. A dispatcher sitting in the tree therefore leaves it, or
     hands its removal off, before dispatching that work. It stays outside the tree until the
     worker returns. Every such brief states that the dispatcher is outside the tree, since a
     worker reading no such line hands the removal back. A tree the worker adds itself, such as a
@@ -294,7 +298,9 @@ since git then runs whatever that directory holds, and nothing where it holds no
   A dispatcher reports a tree a
   worker handed it unless it removes the tree itself. A tree
   handed off is named as left for the maintainer, in the handoff or else in the session's closing
-  message. The terminal step and its proof allow it to remain.
+  message. That naming carries every step the removal leaves, at each relay. Those are the exact
+  path, the command that removes it, and the base clone's return to `develop` for a
+  `develop`-headed tree. The terminal step and its proof allow it to remain.
 - **A pull request merged into `develop` is cleaned up by one command.** Run
   `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`
   from a hub checkout outside the worktree it removes, after the
@@ -333,8 +339,8 @@ since git then runs whatever that directory holds, and nothing where it holds no
   finished. Adding `--apply` removes what the report lists through the same checks, the remote
   branch of a merged `develop` pull request included. The report reaches other sessions' finished
   work as well as this task's, so `--apply` runs on the maintainer's go-ahead. Its delete is
-  unseen by the removal check, and the report cannot tell which listed tree a live session still
-  sits in. So the request for that go-ahead says so, and names each tree this session handed off.
+  unseen by the removal check. The report keeps a tree a live process stands in as `cwd-inside`,
+  within the limits the leave-first bullet states. So a listed tree can still hold a live session. The request for that go-ahead says so, and names each tree this session handed off.
 - **Prove the cleanup.** Finish with `git status --short --branch --untracked-files=normal` in the base clone and `git worktree list`. The expected result is a clean base clone at `origin/develop` and no worktree belonging only to the completed task. One handed off is the exception, and so is a base clone such a tree keeps off `develop`.
 - A worktree that refuses removal is dirty or holds a submodule's repository, and force is not the fix. Look at what is
   uncommitted in it first, by the hand-removal read above. Discarding uncommitted work runs only on explicit instruction,

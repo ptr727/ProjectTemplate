@@ -28,8 +28,10 @@ The tip is checked against the pull
 request's `headRefOid` before the delete and the delete is confirmed by reading the ref back.
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
-is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses, as does
-a branch tip neither at the merged head nor behind it. Git keeps a worktree holding a
+is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses. So does
+one a live process stands in, and a branch tip neither at the merged head nor behind it. A process
+stands in a worktree where its working directory is the worktree or below it. Other processes are
+seen on Linux alone, through `/proc`, and only where this user may read their directory. Git keeps a worktree holding a
 submodule's repository. That is a `modules` directory in its git directory, or a gitlink whose
 path holds a `.git` entry, a broken symlink being none. Such a worktree refuses unless
 `pr_cleanup_modules.py` proves nothing in it would be lost. An uninitialized submodule alone
@@ -44,7 +46,8 @@ with `--apply`. An item must sit untouched for `--min-age-hours` (default 24) an
 branch is finished when a pull request from `--repo` merged it at its exact tip or past it. It is
 also finished when `origin/develop` or `origin/main` contains it. For a merged develop pull request the sweep also
 deletes the remote head branch through the same checks as `cleanup <n>`. Permanent branches,
-locked worktrees, and worktrees mid-operation are never touched.
+locked worktrees, worktrees mid-operation, and worktrees a live process stands in are never
+touched.
 
 Exit 0 = deleted and confirmed gone, or already gone, or a sweep that completed. Exit 1 = refused,
 a moved tip naming both commits among them. Exit 2 = a read did not answer, a partial one included.
@@ -74,7 +77,7 @@ from pr_cleanup_rest import CleanupUnread, cleanup_rest, promotion_refusal
 from pr_cleanup_tree import (
     ANY_EXIT_CODE,
     cleanup_admin,
-    cleanup_cwd_inside,
+    cleanup_holders,
     cleanup_in_progress,
     cleanup_operation_names,
 )
@@ -450,7 +453,6 @@ def cleanup(owner: str, repo: str, num: int, checkout: str | None = None) -> int
         return 2
 
 
-ON_WINDOWS = os.name == "nt"
 GIT_FATAL = 128
 
 
@@ -581,16 +583,12 @@ def cleanup_submodule_kept(w: Worktree, fetch: bool) -> str | None:
 def cleanup_remove_worktree(primary: str, path: str) -> None:
     """Remove the worktree at `path` without force and read the list back for it.
 
-    The git-ignored entries the removal deletes are named first. A process standing inside the
-    worktree moves to the primary checkout and says so. Windows cannot free a directory the parent
-    shell holds, so callers refuse there before the first removal.
+    The git-ignored entries the removal deletes are named first. Callers refuse a worktree a live
+    process stands in before the first removal, so none is expected inside it here.
     """
     note = cleanup_status(path, True)[1] if os.path.isdir(path) else ""
     if note:
         print(f"removing worktree {path}{note}")
-    inside = cleanup_cwd_inside(path)
-    if inside:
-        os.chdir(primary)
     proc = None
     error: CleanupUnread | None = None
     try:
@@ -614,8 +612,6 @@ def cleanup_remove_worktree(primary: str, path: str) -> None:
         print(f"  git reported an error, yet {path} is no longer listed, so it is already gone")
     elif listed:
         raise CleanupUnread(f"the worktree {path} is still listed after its removal")
-    if inside:
-        print(f"  note: the shell's directory was {path}, which is gone, so change directory")
 
 
 def cleanup_delete_branch(primary: str, branch: str, tip: str) -> bool:
@@ -745,8 +741,8 @@ def cleanup_preflight(
             if w.locked
             else "a rebase, bisect, merge, cherry-pick, or revert is in progress in it"
             if cleanup_in_progress(w.path)
-            else "run from a directory outside it, such as the base clone"
-            if ON_WINDOWS and cleanup_cwd_inside(w.path)
+            else f"it is the working directory of {', '.join(holders)}, which must leave it first"
+            if not w.prunable and (holders := cleanup_holders(w.path))
             else f"it is prunable, and {orphan} still holds its submodule repositories (submodules)"
             if w.prunable and (orphan := modules.orphaned(common, w.path))
             else cleanup_submodule_kept(w, fetch)
@@ -1009,8 +1005,8 @@ class CleanupSweep:
             if cleanup_holds_submodule(w.path):
                 self.keep("submodules", what)
                 return
-            if ON_WINDOWS and cleanup_cwd_inside(w.path):
-                self.keep("cwd-inside", what)
+            if holders := cleanup_holders(w.path):
+                self.keep("cwd-inside", f"{what} held by {', '.join(holders)}")
                 return
             if w.branch in self.permanent:
                 self.keep("permanent-branch", what)
