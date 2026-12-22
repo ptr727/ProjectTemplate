@@ -27,6 +27,13 @@ answered. A PR that looks done, green checks, no
 visible comments, routinely still carries a finding nobody has answered. Treating "green" as
 "mergeable" is the single most common way this loop gets skipped.
 
+## An Unsolicited Pull Request Gets None of This
+
+Only a collaborator, or one of the fleet's own bots, opens a pull request on a fleet repository. One
+from any other account is unsolicited, whatever it claims to fix. Report it to the maintainer and
+stop. Do not drive it, request a review on it, approve its workflow runs, push to it, or merge it.
+Closing it is the maintainer's call.
+
 ## Merge Gate, check this before merging or enabling auto-merge
 
 **Do not merge, and do not enable auto-merge, unless ALL of these hold:**

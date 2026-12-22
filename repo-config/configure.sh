@@ -15,6 +15,7 @@
 # It adds the agent policy files when --checkout names a local checkout of the repo.
 # A last group of secrets follows.
 # First settings.json via PATCH, plus has_discussions (public community repos only) and default_branch (main, only when it exists).
+# On a public repo the same PATCH lets only collaborators open a pull request, and the fork workflow approval policy is set beside it.
 # The same group then sets the interaction limit the registry's publicInteraction declares, on a public repo only, for six months.
 # It sets none until interaction-verification.json records a pilot's bot verification, and check owes none before then.
 # Then the Dependabot vulnerability alerts and automated security updates.
@@ -61,7 +62,8 @@
 # Comparing the parameters object rather than named fields means a parameter added to a payload is audited with no change here.
 # Both directions matter, since a rule added live that the payload never declared is drift this catches.
 # That still survives the GitHub API normalizing a stored ruleset, since the comparison is over parsed JSON with sorted keys rather than a byte diff.
-# The derived settings apply computes are asserted by name rather than from a payload, meaning has_discussions and default_branch.
+# The derived settings apply computes are asserted by name rather than from a payload, meaning has_discussions, default_branch, and pull_request_creation_policy.
+# The fork workflow approval policy is asserted the same way, on a public repo only.
 # The interaction limit is asserted the same way.
 # Once a verification is recorded, a limit inside 30 days of its expiry is a warning, and a fresh apply renews it.
 # The two Dependabot security features are asserted the same way, since apply enables them and no payload declares them.
@@ -374,22 +376,32 @@ if [ -f "$registry" ]; then
     fi
 fi
 case "$interaction" in
-collaborators | community) ;;
+collaborators | issues | community) ;;
 *)
-    echo "Unknown publicInteraction '$interaction' for $name in $registry (expected collaborators or community)." >&2
+    echo "Unknown publicInteraction '$interaction' for $name in $registry (expected collaborators, issues, or community)." >&2
     exit 1
     ;;
 esac
 # A collaborators repo is public for reference only, so it gets GitHub's collaborators_only limit and no Discussions.
-# A community repo keeps both open to its users, and existing_users blocks only accounts younger than 24 hours.
+# An issues repo takes outside issues and comments but no Discussions, and a community repo takes both.
+# The existing_users limit those two get blocks only accounts younger than 24 hours.
 # The limit lasts six months at most, after which GitHub removes it silently, so check warns this many days ahead.
 interaction_limit=collaborators_only
 public_discussions=false
-if [ "$interaction" = community ]; then
+if [ "$interaction" != collaborators ]; then
     interaction_limit=existing_users
+fi
+if [ "$interaction" = community ]; then
     public_discussions=true
 fi
 interaction_warn_days=30
+
+# ----- Outside contribution policy (shared by apply and check) -----
+# Only a collaborator may open a pull request on a public repo, whether or not it takes outside issues, and neither setting expires.
+# The approval policy is the second layer, holding every outside account's fork workflow runs should the first ever be relaxed.
+# It does not hold a pull_request_target run, which GitHub starts without approval.
+pull_request_policy=collaborators_only
+fork_approval_policy=all_external_contributors
 
 # ----- Resolve a Python interpreter (shared by apply and check) -----
 # The ruleset composition and the description both come from plain Python scripts, so neither needs uv.
@@ -733,6 +745,22 @@ workflow_permissions_live() {
     jqr -c -S '{default_workflow_permissions, can_approve_pull_request_reviews}' <<<"$live"
 }
 
+# ----- Fork workflow approval policy (public repos only, shared by apply and check) -----
+# GitHub refuses the read and the write on a private repo, so a caller reads the visibility first.
+# It fails with its own message on a read error or a body without the policy.
+fork_approval_live() {
+    local live
+    if ! live="$(gh api "repos/$repo/actions/permissions/fork-pr-contributor-approval")"; then
+        echo "Failed to read the fork workflow approval policy of $repo. Either the token lacks admin on the repository or the endpoint is unavailable there." >&2
+        return 1
+    fi
+    if ! jq_has -s 'length == 1 and (.[0] | type == "object" and (.approval_policy | type == "string"))' <<<"$live"; then
+        echo "The fork workflow approval policy of $repo did not read as one JSON object holding approval_policy." >&2
+        return 1
+    fi
+    jqr '.approval_policy' <<<"$live"
+}
+
 # ----- Actions event policies (shared by apply and check) -----
 # A repository without a policy of its own gets GitHub's default, which blocks the pull_request_target trigger the merge-bot workflow uses.
 # Each policy is path scoped, so no other workflow regains an event it was denied.
@@ -958,6 +986,29 @@ apply_workflow_permissions() { # live-defaults-json
     echo "Set the workflow token defaults from $1 to $want"
 }
 
+# The endpoint answers a write with no body, so the value is read back to confirm it.
+apply_fork_approval() { # private live-policy
+    local settled=""
+    if [ "$1" != false ]; then
+        echo "Skipped the fork workflow approval policy, since $repo is private and GitHub offers none there"
+        return
+    fi
+    if [ "$2" = "$fork_approval_policy" ]; then
+        echo "Fork workflow approval policy already is $fork_approval_policy"
+        return
+    fi
+    if ! jq -n --arg p "$fork_approval_policy" '{approval_policy: $p}' |
+        gh api --method PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" --input -; then
+        echo "Failed to set the fork workflow approval policy of $repo from $2 to $fork_approval_policy." >&2
+        exit 1
+    fi
+    if ! read_back_settles fork_approval_live "$fork_approval_policy"; then
+        echo "Setting the fork workflow approval policy of $repo reported success, but it read back as ${settled:-unreadable} rather than $fork_approval_policy after $readback_attempts reads, so the write is unconfirmed. Run apply again, since the groups after this one did not run." >&2
+        exit 1
+    fi
+    echo "Set the fork workflow approval policy from $2 to $fork_approval_policy"
+}
+
 # Create or update each policy actions-policies.json declares, matched by name, using the live array cmd_apply's pre-flight read.
 # The id of an update comes from that same read, never from memory.
 # A create takes its id from the POST response, so confirming it never depends on the list catching up.
@@ -1074,7 +1125,7 @@ apply_interaction() { # private
 }
 
 cmd_apply() {
-    local f private disc payload project_id why origin workflow_live policies_live workflow_held=false held_status=0
+    local f private disc payload project_id why origin workflow_live policies_live fork_live="" workflow_held=false held_status=0
     # The secrets-only run shares the prologue above, then takes none of the groups below.
     if [ "$secrets_only" = true ]; then
         cmd_secrets_only
@@ -1145,6 +1196,11 @@ cmd_apply() {
             exit 1
         fi
     fi
+    # The fork workflow approval policy is read here for the same reason, on a public repo only.
+    if [ "$private" = false ] && ! fork_live="$(fork_approval_live)"; then
+        echo "Aborting before any write." >&2
+        exit 1
+    fi
     # The Actions event policies are validated and read here for the same reason.
     if ! why="$(actions_policies_problem)"; then
         echo "Actions policies payload $actions_policies_file $why. Aborting before any write." >&2
@@ -1202,8 +1258,14 @@ cmd_apply() {
     if [ -n "$description" ]; then
         payload="$(jq --arg desc "$description" '. + {description: $desc}' <<<"$payload")"
     fi
-    echo "Applying general settings (has_discussions=$disc$([ -n "$description" ] && echo ", description from registry/repos.json"))"
+    # Pull request creation closes to outside accounts on every public repo, whatever its publicInteraction.
+    # A private repo has no outside account to refuse, so the setting is left alone there.
+    if [ "$private" = false ]; then
+        payload="$(jq --arg p "$pull_request_policy" '. + {pull_request_creation_policy: $p}' <<<"$payload")"
+    fi
+    echo "Applying general settings (has_discussions=$disc$([ "$private" = false ] && echo ", pull_request_creation_policy=$pull_request_policy")$([ -n "$description" ] && echo ", description from registry/repos.json"))"
     printf '%s' "$payload" | gh api --method PATCH "repos/$repo" --input - >/dev/null
+    apply_fork_approval "$private" "$fork_live"
     apply_interaction "$private"
     # ----- Dependabot alerts + automated security updates -----
     gh api --method PUT "repos/$repo/vulnerability-alerts" >/dev/null
@@ -1406,6 +1468,9 @@ check_settings() {
         wantdisc="$public_discussions"
     fi
     assert "has_discussions = $wantdisc" test "$(jqr '.has_discussions' <<<"$live")" = "$wantdisc"
+    if [ "$private" = false ]; then
+        assert "pull_request_creation_policy = $pull_request_policy" test "$(jqr '.pull_request_creation_policy' <<<"$live")" = "$pull_request_policy"
+    fi
     if gh api "repos/$repo/branches/main" --jq '.name' >/dev/null 2>&1; then
         assert "default_branch = main" test "$(jqr '.default_branch' <<<"$live")" = main
     fi
@@ -1416,6 +1481,27 @@ check_settings() {
         note "description: no $registry to read (it resolves relative to this script, not from the repo argument). Run from a hub checkout for it to exist, and verify manually."
     else
         note "description: no matching registry entry or no declared description key for $name (falls back to the README tagline, see GOVERNANCE.md 'Repository Details'). Verify manually."
+    fi
+}
+
+check_fork_approval() {
+    local private live
+    if ! private="$(gh api "repos/$repo" --jq '.private')"; then
+        fail "fork workflow approval policy - could not read the repository visibility"
+        return
+    fi
+    if [ "$private" != false ]; then
+        note "fork workflow approval policy: $repo is private, so none is owed"
+        return
+    fi
+    if ! live="$(fork_approval_live)"; then
+        fail "could not read the fork workflow approval policy"
+        return
+    fi
+    if [ "$live" = "$fork_approval_policy" ]; then
+        pass "fork workflow approval policy = $fork_approval_policy"
+    else
+        fail "fork workflow approval policy = $fork_approval_policy, live $live"
     fi
 }
 
@@ -1768,6 +1854,7 @@ cmd_check() {
     check_ruleset "$develop_ruleset"
     check_ruleset "$main_ruleset"
     check_settings
+    check_fork_approval
     check_interaction
     check_security
     check_workflow_permissions
