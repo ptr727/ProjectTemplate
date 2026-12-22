@@ -51,7 +51,7 @@ def hold_signals() -> Iterator[None]:
     One raising inside a stop skips the kill. So each runs inside this hold.
     Only a Python handler raises, so a signal ignored or left to its default action is not held.
     Only the main thread runs a Python handler, and only it may install one. So a call from any
-    other thread holds nothing, and needs no hold. The hold records the first signal it takes. One
+    other thread holds nothing, and needs no hold. The hold keeps the first signal it takes. One
     taken in the block reaches its handler once the block ends, before any handler is put back.
     One taken while the hold is swapped in, or while the handlers are put back, reaches it at once,
     with the frame it interrupted. The handler's raise replaces any exception already leaving the
@@ -65,27 +65,24 @@ def hold_signals() -> Iterator[None]:
         yield
         return
     recorded: list[int] = []
-    owed: list[int] = []
     handlers: dict[int, Callable[[int, FrameType | None], object]] = {}
     passing = True
-
-    def hand_off(frame: FrameType | None) -> None:
-        """Give the recorded signal to its handler, once, from whichever call pops it first."""
-        try:
-            signum = owed.pop()
-        except IndexError:
-            return
-        handlers[signum](signum, frame)
+    taken = False
 
     def hold(signum: int, frame: FrameType | None) -> None:
-        """Record the first signal, handing it on outside the block, and return from a later one."""
-        if frame is not None and frame.f_code is hold.__code__:
+        """Take the first signal, handing it on outside the block, and return from a later one.
+
+        Python runs a later signal's handler at a call. So outside the block nothing is called
+        before the saved handler, which could otherwise be given the later signal first.
+        """
+        nonlocal taken
+        if taken or (frame is not None and frame.f_code is hold.__code__):
             return
-        if not recorded:
-            recorded.append(signum)
-            owed.append(signum)
+        taken = True
         if passing:
-            hand_off(frame)
+            handlers[signum](signum, frame)
+        else:
+            recorded.append(signum)
 
     def put_back() -> None:
         """Put each handler back where the hold still stands, keeping a change made as it swaps."""
@@ -106,7 +103,8 @@ def hold_signals() -> Iterator[None]:
             yield
         finally:
             passing = True
-            hand_off(None)
+            if recorded:
+                handlers[recorded[0]](recorded[0], None)
     finally:
         try:
             put_back()

@@ -557,6 +557,61 @@ class HoldTests(HandlerCase):
                     self.assertEqual(fired, recorded)
                     self.assert_handlers_restored()
 
+    def signal_as_the_hold_hands_on(self, fired: list[int], *, installing: bool) -> None:
+        """Run an empty block, landing the caller's signal in the hold's hand-off at the first such swap.
+
+        The hold's signal is delivered first, and `fired` notes it. The other lands at the
+        first call the hold makes, whichever that is, given the frame Python would give.
+        """
+        real = run_deadline.signal.signal
+        later: list[int] = []
+
+        def enter(frame: FrameType, event: str, _arg: object) -> None:
+            caller = frame.f_back if event == "call" else frame if event == "c_call" else None
+            if caller is not None and caller.f_code.co_name == "hold":
+                sys.setprofile(None)
+                handler = signal.getsignal(later[0])
+                assert callable(handler)
+                fired.append(later[0])
+                handler(later[0], frame)
+
+        def swap(swapped: int, handler: object) -> object:
+            previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
+            if (handler is not self.handler) is installing and not fired:
+                other = signal.SIGTERM if swapped == signal.SIGINT else signal.SIGINT
+                first, on_caller = (swapped, other) if installing else (other, swapped)
+                fired.append(first)
+                later.append(on_caller)
+                sys.setprofile(enter)
+                try:
+                    deliver(first)
+                finally:
+                    sys.setprofile(None)
+            return previous
+
+        with (
+            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            run_deadline.hold_signals(),
+        ):
+            pass
+
+    def test_a_signal_on_the_caller_s_handler_as_the_hold_hands_on_is_passed_over(self) -> None:
+        """The hold calls the caller's handler itself, so no later signal is recorded in between."""
+        for installing in (True, False):
+            for handler, recorded in [
+                (on_signal, received),
+                (interrupt.on_signal, interrupt.received),
+            ]:
+                with self.subTest(installing=installing, handler=handler.__module__):
+                    self.use(handler)
+                    recorded.clear()
+                    fired: list[int] = []
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.signal_as_the_hold_hands_on(fired, installing=installing)
+                    self.assertEqual(2, len(fired))
+                    self.assertEqual(fired[:1], recorded)
+                    self.assert_handlers_restored()
+
     def test_a_put_back_a_pending_signal_interrupts_is_made_again(self) -> None:
         """`signal.signal` runs a pending signal's handler before its swap, and that one can raise.
 
