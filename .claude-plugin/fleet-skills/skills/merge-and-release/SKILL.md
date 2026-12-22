@@ -193,8 +193,11 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    maintainer together. Where the rules are not current, run `python3 host-setup/agent-safety/global_rules.py`, then
    `--report` again. A SHADOWED Codex is reported to the maintainer and not fixed, since the override
    is theirs. An EDITED file is rewritten after its backup, and that is reported. A failure is reported
-   with its output, never retried. Then remove the worktree with
-   `git worktree remove "<worktree>"`, whatever any report said. Removing it leaves the skills
+   with its output, never retried. Then, whatever any report said, leave the worktree and remove
+   it. Change to the hub checkout this skill runs from in a call of its own, and run
+   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout.
+   A seat whose working directory resets into the worktree cannot leave it. It hands the
+   removal to its dispatcher, or to the maintainer, per `repo-worktree` "Listing and Cleanup". Removing it leaves the skills
    snapshot, the installed kit, and their stamps unchanged. A result that does not read current
    is reported to the maintainer. The skills `--report` exits on the snapshot alone. This step runs whether step 5
    or 6 dispatched, skipped, or failed a release. That is because it is gated only on the chosen scope,
@@ -227,7 +230,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
      merged --repo owner/repo --json number --jq 'if length == 1 then .[0].number else
      error("expected exactly one merged PR for this head, got \(length)") end'`. Then run
      `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo owner/repo --checkout ~/repos/"<Repo>"`
-     from a hub checkout outside the worktree it removes, `~/repos/<Repo>` being the repository's
+     from a hub checkout outside the worktree it removes, once no seat, this session included,
+     sits in that worktree. `~/repos/<Repo>` is the repository's
      primary clone. That path is the convention layout, and a machine not yet migrated passes its actual primary clone instead. See `repo-worktree` "Listing and Cleanup". The `cleanup` command re-reads that pull request and
      repeats the merged, base, head-repository, and tip checks in code. It refuses a permanent or
      protected branch, deletes the remote branch, and confirms it by reading the ref back. It treats
