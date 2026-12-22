@@ -14,7 +14,7 @@
 # The apply mode writes seven groups, in order.
 # It adds the agent policy files when --checkout names a local checkout of the repo.
 # A last group of secrets follows.
-# First settings.json via PATCH, plus has_discussions (public community repos only) and default_branch (main, only when it exists).
+# First settings.json via PATCH, plus has_discussions (public community repos only), default_branch (main, only when it exists), and any declared description.
 # On a public repo the same PATCH lets only collaborators open a pull request, and the fork workflow approval policy is set beside it.
 # The same group then sets the interaction limit the registry's publicInteraction declares, on a public repo only, for six months.
 # It sets none until interaction-verification.json records a pilot's bot verification, and check owes none before then.
