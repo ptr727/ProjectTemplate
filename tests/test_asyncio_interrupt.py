@@ -14,6 +14,7 @@ Run as `python3 tests/test_asyncio_interrupt.py`, or under `python3 -m unittest 
 from __future__ import annotations
 
 import asyncio
+import functools
 import signal
 import threading
 import unittest
@@ -243,6 +244,46 @@ class AsyncioRunnerTests(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     run(main)
                 self.assertEqual(["raised"], steps)
+
+    def test_a_failed_sub_task_is_read_after_the_wait_and_replaces_no_cancel(self) -> None:
+        """The wait raises no failure, so the coroutine reads it, and raises it with no cancel held."""
+
+        async def sub(fails_first: bool) -> None:
+            try:
+                await asyncio.sleep(0 if fails_first else 60)
+            finally:
+                raise RuntimeError("the sub-task failed")
+
+        async def main(fails_first: bool, interrupted: bool, failures: list[str]) -> int:
+            sub_task = asyncio.create_task(sub(fails_first))
+            for _ in range(3):
+                await asyncio.sleep(0)
+            self.assertEqual(fails_first, sub_task.done())
+            try:
+                if interrupted:
+                    deliver(signal.SIGINT)
+                    await asyncio.sleep(60)
+            finally:
+                sub_task.cancel()
+                await asyncio.wait({sub_task})
+                self.assertFalse(sub_task.cancelled())
+                failures.append(str(sub_task.exception()))
+            sub_task.result()
+            return 0
+
+        for fails_first in (False, True):
+            for interrupted in (False, True):
+                with self.subTest(fails_first=fails_first, interrupted=interrupted):
+                    received.clear()
+                    failures: list[str] = []
+                    with self.assertRaises(
+                        KeyboardInterrupt if interrupted else RuntimeError
+                    ) as caught:
+                        run(functools.partial(main, fails_first, interrupted, failures))
+                    self.assertEqual(["the sub-task failed"], failures)
+                    if interrupted:
+                        context = caught.exception.__context__
+                        self.assertIsInstance(context, asyncio.CancelledError)
 
     def test_with_no_signal_the_run_returns_the_tasks_result(self) -> None:
         async def main() -> int:
