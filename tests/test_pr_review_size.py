@@ -17,6 +17,7 @@ CEILINGS = {
     "pr_cleanup.py": 1200,
     "pr_cleanup_rest.py": 100,
     "pr_cleanup_tree.py": 100,
+    "pr_cleanup_holders.py": 100,
     "pr_cleanup_modules.py": 200,
     "pr_cleanup_reach.py": 200,
     "pr_cleanup_clear.py": 100,

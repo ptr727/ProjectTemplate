@@ -1,8 +1,8 @@
 """The reads `pr_cleanup.py` makes of a worktree's own files, with no git call of their own.
 
 This is a library module and has no command line. It holds what a worktree's git directory says
-about an operation paused in it, and whether this process stands inside it. It also holds whether
-git would keep it for holding a submodule's repository.
+about an operation paused in it, and whether git would keep it for holding a submodule's
+repository.
 """
 
 from __future__ import annotations
@@ -59,15 +59,6 @@ def cleanup_operation_names(path: str) -> set[str]:
             continue
         names.add(text.removeprefix("refs/heads/"))
     return names
-
-
-def cleanup_cwd_inside(path: str) -> bool:
-    """Whether this process's working directory is the worktree at `path` or inside it."""
-    try:
-        here = os.path.realpath(os.getcwd())
-    except OSError:
-        return False
-    return here == path or here.startswith(path + os.sep)
 
 
 def gitlink_paths(gitlinks: str) -> list[str]:

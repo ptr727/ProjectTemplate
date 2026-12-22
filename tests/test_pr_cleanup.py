@@ -39,6 +39,7 @@ PROMOTION_BRANCH = "promote/develop-to-main"
 MAIN_PARENT = "d" * 40
 DEVELOP_PARENT = "e" * 40
 MERGE_COMMIT = "c" * 40
+HAS_PROC = os.path.exists("/proc/self/cwd")
 
 
 def fork_head(number: int) -> dict:
@@ -841,6 +842,13 @@ class LocalCleanupCase(CleanupCase):
         argv = ["cleanup", "7", "--repo", "o/r", "--checkout", checkout or self.primary]
         return pr_review.main(argv)
 
+    def stand_in(self, path: str) -> subprocess.Popen[bytes]:
+        """Another live process whose working directory is `path`, ended with the test."""
+        argv = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+        peer = subprocess.Popen(argv, cwd=path, stdin=subprocess.PIPE)
+        self.addCleanup(peer.communicate)
+        return peer
+
     def pause_rebase(self, repo: str) -> None:
         env = {**os.environ, "GIT_SEQUENCE_EDITOR": SEQUENCE_EDITOR}
         argv = ["git", "-C", repo, "rebase", "-i", "HEAD~2"]
@@ -1103,30 +1111,45 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         self.assertFalse(os.path.exists(path))
         self.assertNotIn(CLEANUP_BRANCH, self.branches())
 
-    def test_the_shell_directory_inside_a_removed_worktree_is_handled_per_platform(self) -> None:
+    def test_a_cleanup_run_from_inside_the_worktree_refuses(self) -> None:
         path, tip = self.worktree(CLEANUP_BRANCH)
         self.wire_merged(tip)
-        before = os.getcwd()
-        self.addCleanup(os.chdir, before)
+        self.addCleanup(os.chdir, os.getcwd())
         os.chdir(path)
-        if pr_cleanup.ON_WINDOWS:
-            self.assertEqual(1, self.run_local())
-            self.assertIn("status=WORKTREE_KEPT", self.out.getvalue())
-            self.assertTrue(os.path.isdir(path))
-        else:
-            self.assertEqual(0, self.run_local())
-            self.assertIn(f"note: the shell's directory was {path}, which", self.out.getvalue())
-            self.assertFalse(os.path.exists(path))
+        self.assertEqual(1, self.run_local())
+        self.assert_held(path, f"this process (pid {os.getpid()})")
 
-    def test_a_shell_inside_the_worktree_refuses_on_windows(self) -> None:
+    @unittest.skipUnless(HAS_PROC, "only /proc shows another process's directory")
+    def test_a_worktree_another_process_stands_in_refuses_until_it_leaves(self) -> None:
         path, tip = self.worktree(CLEANUP_BRANCH)
         self.wire_merged(tip)
-        before = os.getcwd()
-        self.addCleanup(os.chdir, before)
-        os.chdir(path)
-        with mock.patch.object(pr_cleanup, "ON_WINDOWS", True):
-            self.assertEqual(1, self.run_local())
-        self.assertIn("status=WORKTREE_KEPT", self.out.getvalue())
+        peer = self.stand_in(path)
+        self.assertEqual(1, self.run_local())
+        self.assert_held(path, f"(pid {peer.pid})")
+        peer.kill()
+        peer.wait()
+        self.assertEqual(0, self.run_local())
+        self.assertFalse(os.path.exists(path))
+
+    @unittest.skipUnless(HAS_PROC, "only /proc shows another process's directory")
+    def test_only_a_process_in_the_worktree_or_below_it_holds_it(self) -> None:
+        path, _ = self.worktree(CLEANUP_BRANCH)
+        below = os.path.join(path, "sub")
+        beside = f"{path}-other"
+        os.mkdir(below)
+        os.mkdir(beside)
+        inner = self.stand_in(below)
+        self.stand_in(beside)
+        found = pr_cleanup.cleanup_holders(path)
+        self.assertEqual(1, len(found), found)
+        self.assertIn(f"(pid {inner.pid})", found[0])
+
+    def assert_held(self, path: str, holder: str) -> None:
+        """The refusal names `holder`, and the tree and both branches are still there."""
+        out = self.out.getvalue()
+        self.assertIn("status=WORKTREE_KEPT nothing was deleted", out)
+        self.assertIn(holder, out)
+        self.assertFalse(self.deleted())
         self.assertTrue(os.path.isdir(path))
         self.assertIn(CLEANUP_BRANCH, self.branches())
 
@@ -1912,30 +1935,32 @@ class TestCleanupSweep(LocalCleanupCase):
         self.assertEqual(0, self.sweep("--apply"))
         self.assertNotIn(path, self.listed())
 
-    @unittest.skipIf(pr_cleanup.ON_WINDOWS, "Windows keeps a worktree the shell stands in")
-    def test_a_shell_inside_a_removed_worktree_is_told_by_the_sweep(self) -> None:
-        path, tip = self.worktree("held-work")
-        self.merged_pr("held-work", tip)
-        self.age(path, 48)
-        self.wire_sweep(remote_gone=True)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(path)
-        self.assertEqual(0, self.sweep("--apply"))
-        self.assertIn(f"note: the shell's directory was {path}, which", self.out.getvalue())
-        self.assertNotIn(path, self.listed())
-
-    def test_a_shell_inside_a_worktree_keeps_it_on_windows(self) -> None:
+    def test_a_worktree_the_sweep_stands_in_is_kept(self) -> None:
         path, tip = self.worktree("held-work")
         self.merged_pr("held-work", tip)
         self.age(path, 48)
         self.wire_sweep()
-        before = os.getcwd()
-        self.addCleanup(os.chdir, before)
+        self.addCleanup(os.chdir, os.getcwd())
         os.chdir(path)
-        with mock.patch.object(pr_cleanup, "ON_WINDOWS", True):
-            self.assertEqual(0, self.sweep("--apply"))
+        self.assertEqual(0, self.sweep("--apply"))
         self.assertIn("keep cwd-inside", self.out.getvalue())
         self.assertIn(path, self.listed())
+
+    @unittest.skipUnless(HAS_PROC, "only /proc shows another process's directory")
+    def test_a_worktree_another_process_stands_in_is_kept_in_both_modes(self) -> None:
+        path, tip = self.worktree("held-work")
+        self.merged_pr("held-work", tip)
+        self.age(path, 48)
+        self.wire_sweep()
+        peer = self.stand_in(path)
+        for extra in ([], ["--apply"]):
+            with self.subTest(extra=extra):
+                self.out.truncate(0)
+                self.assertEqual(0, self.sweep(*extra))
+                out = self.out.getvalue()
+                self.assertIn(f"keep cwd-inside worktree {path} branch=held-work held by", out)
+                self.assertIn(f"(pid {peer.pid})", out)
+                self.assertIn(path, self.listed())
 
     def test_a_worktree_mid_operation_is_kept(self) -> None:
         path, tip = self.worktree("paused-work")
