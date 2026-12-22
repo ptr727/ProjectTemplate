@@ -499,9 +499,9 @@
             ]
         },
         {
-            "name": "ImmichPeopleMerge",
+            "name": "ImmichMerge",
             "shortName": "immichpeoplemerge",
-            "url": "https://github.com/ptr727/ImmichPeopleMerge",
+            "url": "https://github.com/ptr727/ImmichMerge",
             "status": "cataloged",
             "types": ["python", "docker"],
             "groundTruthBranch": "main",
@@ -515,10 +515,11 @@
             "releaseTrigger": "scheduled",
             "pythonDirectories": ["."],
             "driftNotes": [
-                "It is a Python 3.14 uv project at the root, stood up from a local pre-beta repository through the standup pull request ptr727/ImmichPeopleMerge#36. It serves a Vite and React frontend under frontend/ and is built into a multi-arch Docker image (linux/amd64,linux/arm64 on main) pushed to Docker Hub as ptr727/immichpeoplemerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, so a repository-owned frontend job in test-pull-request.yml runs its lint, type check, vitest, and Playwright suites.",
+                "It is a Python 3.14 uv project at the root, stood up from a local pre-beta repository through the standup pull request ptr727/ImmichMerge#36. It serves a Vite and React frontend under frontend/ and is built into a multi-arch Docker image (linux/amd64,linux/arm64 on main) pushed to Docker Hub as ptr727/immichmerge via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release with no assets. The frontend has no fleet type of its own, so a repository-owned frontend job in test-pull-request.yml runs its lint, type check, vitest, and Playwright suites.",
                 "Release is scheduled, its publisher running on a dispatch plus a main-only weekly Mon 02:00 schedule with no push trigger, and that schedule publishes.",
-                "version.json sets the deliberate major.minor floor 0.1, and main publishes public 0.1.x releases.",
-                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."
+                "Renamed from ImmichPeopleMerge on 2026-12-21. Its shortName keeps the old name, which spec/validate.py pins.",
+                "version.json sets the deliberate major.minor floor 0.3, raised with the rename.",
+                "(version.floor-agent) `1dc5499`, `0ff3bc5` confirmed by the maintainer on 2026-12-21, per ptr727/ImmichMerge#289 and ptr727/ImmichMerge#360. Each move was intended."
             ]
         },
         {
