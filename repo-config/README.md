@@ -147,7 +147,7 @@ Anyone may file an issue on a public repository that takes outside issues, but o
 - **`pull_request_creation_policy: collaborators_only`** refuses a pull request from any account that is not a collaborator, and leaves issues open. It is set with the general settings.
 - **Fork workflow approval `all_external_contributors`** holds every outside account's `pull_request` workflow runs until a maintainer approves them. It is the second layer, should the first be relaxed. GitHub's default, `first_time_contributors`, stops holding an account's runs after one merged commit. The policy does not hold a `pull_request_target` run, which GitHub starts without approval.
 
-`apply` reads the live approval policy in its pre-flight, writes it only where it differs, and reads it back. `check` asserts both settings. GitHub refuses the approval policy on a private repository, which has no outside account to hold back, so neither setting is written or checked there.
+`apply` reads the live approval policy in its pre-flight, writes it only where it differs, and reads it back. `check` asserts both settings. GitHub refuses the approval policy on a private repository, which has no outside account to hold back, so neither setting is written or checked there. A repository made public therefore owes a fresh `apply`, since until then any account can open a pull request on it.
 
 ## Public Interaction
 

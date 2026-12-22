@@ -329,8 +329,11 @@ for, and it binds harder than any throughput target.
   that set from the assignments and outcomes its working notes hold, per "Run State". A refill
   planner's brief names the groups in it. A claim comment alone cannot say, since a merged group's cleanup
   leaves its claim reading like one whose worker has yet to start.
-  `gh pr list --state open --limit 1000 --json number,baseRefName,headRefName,isCrossRepository --jq '.[] | select(.headRefName != "develop" or .baseRefName != "main" or .isCrossRepository) | .number'`
-  lists the open pull requests, its filter applying the promotion exclusion below.
+  `gh pr list --state open --limit 1000 --json number,baseRefName,headRefName,isCrossRepository --jq '.[] | select((.isCrossRepository | not) and (.headRefName != "develop" or .baseRefName != "main")) | .number'`
+  lists the open pull requests, its filter applying the promotion exclusion below. It leaves out a
+  pull request from a fork too. That one is unsolicited, per `GOVERNANCE.md` "PR Review Etiquette",
+  so it holds no file and is reported to the maintainer instead.
+  `gh pr list --state open --limit 1000 --json url,isCrossRepository --jq '.[] | select(.isCrossRepository) | .url'` lists those.
   `gh api "repos/<owner>/<repo>/pulls/<number>/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'`
   then reads each one's files, unquoted. It lists a rename's previous path beside its new one,
   where `gh pr diff --name-only` lists the new path alone. `git worktree list` reports the

@@ -397,7 +397,7 @@ fi
 interaction_warn_days=30
 
 # ----- Outside contribution policy (shared by apply and check) -----
-# Anyone may file an issue on a public repo, but only a collaborator may open a pull request, and neither setting expires.
+# Only a collaborator may open a pull request on a public repo, whether or not it takes outside issues, and neither setting expires.
 # The approval policy is the second layer, holding every outside account's fork workflow runs should the first ever be relaxed.
 # It does not hold a pull_request_target run, which GitHub starts without approval.
 pull_request_policy=collaborators_only
