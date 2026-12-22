@@ -363,7 +363,7 @@ function Get-UpgradeHint {
 
 # Every wsl.exe call goes through here, because wsl.exe emits UTF-16 by default and its output then reads as NUL separated characters.
 # WSL_UTF8 changes what wsl.exe emits.
-# Setting the console encoding instead would only change how this process decodes it, and would corrupt in-distribution output that is already UTF-8.
+# Setting the console encoding to UTF-16 instead would only change how this process decodes it, and would corrupt in-distribution output that is already UTF-8.
 # A host whose WSL predates WSL_UTF8 still answers in UTF-16, so a result carrying a NUL is stripped rather than reported as unreadable.
 function Invoke-Wsl {
     param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
@@ -2134,6 +2134,34 @@ function Resolve-Mode {
     return $given[0]
 }
 
+# --- Console encoding ---
+
+function Test-OutputToConsole {
+    return (-not [Console]::IsOutputRedirected)
+}
+
+# Runs the script with the console in UTF-8, since a tool's UTF-8 output otherwise reads as the console's OEM code page.
+# Redirected output is left alone, since PowerShell keeps writing it in the encoding it started with and the switch would lose characters.
+# A process with no console refuses the switch, which is not a failure.
+function Invoke-WithUtf8Console {
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    $previous = [Console]::OutputEncoding
+    $switched = $false
+    if (Test-OutputToConsole) {
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $switched = $true
+        } catch {
+            $switched = $false
+        }
+    }
+    try {
+        & $Body
+    } finally {
+        if ($switched) { [Console]::OutputEncoding = $previous }
+    }
+}
+
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
     $script:MODE = Resolve-Mode
@@ -2146,4 +2174,4 @@ function main {
     }
 }
 
-main
+Invoke-WithUtf8Console { main }

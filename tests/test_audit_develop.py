@@ -16,6 +16,8 @@ import audit
 import audit_develop
 
 CLEAN_DOC = "head\n---\nmain region\n---\ntail\n"
+# Resolved at import, since the check list is cached from the first read and a case here points ROOT at a temporary checkout.
+DRIFT_NOTES_CHECK = audit.check_function(audit.registered_check("registry.driftnotes"))
 
 
 def region(text: str) -> str | None:
@@ -237,7 +239,7 @@ class VerbatimCase(DevelopCase):
         entry = {"name": "Widget", "driftNotes": ["Tracked here, yet unfinished."]}
         run = audit.Run(entry, {"types": {"types": {}}}, "o/r", "main", {}, None, None)
         run.findings = [("DRIFT", "x")]
-        got = audit.check_function(audit.registered_check("registry.driftnotes"))(run)
+        got = DRIFT_NOTES_CHECK(run)
         self.assertEqual(1, len(got))
         self.assertIn("says 'yet'", got[0][1])
 

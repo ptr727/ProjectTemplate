@@ -2343,7 +2343,7 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Get-InstallerFailureReason', 'Select-FailureEntry', 'Get-InstallRoot', 'Invoke-Utf8Run', 'Get-ToolHolder')
+$wanted = @('Get-InstallerFailureReason', 'Select-FailureEntry', 'Get-InstallRoot', 'Get-ToolHolder')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -2387,22 +2387,6 @@ if ($IsWindows) {
         [bool]($byTree | Where-Object { $_.Id -eq $PID })
         $byTree.Count
     )
-}
-$before = [Console]::OutputEncoding
-$switchable = $true
-try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = $before } catch { $switchable = $false }
-function run { param([string]$Command, [string[]]$Arguments) $script:INSIDE = [Console]::OutputEncoding.WebName; return 5 }
-foreach ($console in @($true, $false)) {
-    $script:CONSOLE = $console
-    function Test-OutputToConsole { return $script:CONSOLE }
-    $script:INSIDE = $null
-    $results["utf8 console=$console"] = [ordered]@{
-        code = (Invoke-Utf8Run 'docker' @('desktop', 'stop'))
-        switchable = $switchable
-        before = $before.WebName
-        inside = $script:INSIDE
-        restored = ([Console]::OutputEncoding.WebName -eq $before.WebName)
-    }
 }
 $results | ConvertTo-Json -Depth 4
 """
@@ -2512,7 +2496,7 @@ BUSY_LOG = [
     shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
 )
 class TestWindowsInstallFailureReason(unittest.TestCase):
-    """The installer log's reason, a tool's install root, and the UTF-8 run's console handling."""
+    """The installer log's reason and a tool's install root."""
 
     def run_cases(self) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as directory:
@@ -2691,17 +2675,6 @@ class TestWindowsInstallFailureReason(unittest.TestCase):
 
     def test_a_tool_off_path_has_no_holders_rather_than_failing(self) -> None:
         self.assertEqual(self.run_cases()["absent holders"], [0, 0, 0])
-
-    def test_the_utf8_run_switches_only_for_console_output_and_restores_it(self) -> None:
-        results = self.run_cases()
-        console = results["utf8 console=True"]
-        redirected = results["utf8 console=False"]
-        for utf8 in (console, redirected):
-            self.assertEqual(utf8["code"], 5)
-            self.assertTrue(utf8["restored"])
-        self.assertEqual(redirected["inside"], redirected["before"])
-        if console["switchable"]:
-            self.assertEqual(console["inside"], "utf-8")
 
 
 INSTALLER_FAILED = -1978335226

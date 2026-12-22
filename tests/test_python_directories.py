@@ -5,7 +5,8 @@ The resolution itself is pure over a tracked-file list, so most cases pass one i
 cases run main() in a temp git repository, since the GITHUB_OUTPUT shape and the exit code are what
 the validator's steps actually read.
 
-Run as `python3 tests/test_python_directories.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_python_directories.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations

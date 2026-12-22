@@ -4,7 +4,8 @@
 Nothing here builds or installs a package.
 The end-to-end proof is the hub's own self-test job in test-pull-request.yml.
 
-Run as `python3 tests/test_package_consume_pypi.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_package_consume_pypi.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations
