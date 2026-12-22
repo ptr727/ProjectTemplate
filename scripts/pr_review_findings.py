@@ -18,12 +18,8 @@ what is nested in it, a paragraph, a quote, or a table row. A paragraph reading 
 Nor is the line `\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)` alone as
 the body's last non-blank line, not counting a CodeRabbit release-notes block that ends the body. An
 entry is read as the reviewer adapter's CommonMark parser parses it. So a reference-style link
-resolves, and code, HTML, and a rule are passed over.
-
-A CodeRabbit release-notes block is passed over whole. So it holds no entry, and its own heading
-neither opens nor ends a section. It runs from an end marker back to the nearest start marker before
-it. Each marker is the exact comment alone on its line, outside any list, quote, or code. A marker
-with no partner passes nothing over.
+resolves, and code, HTML, and a rule are passed over. So is a CodeRabbit release-notes block, as
+`pr_review_notes.py` bounds it, and its own heading neither opens nor ends a section.
 
 The check reads on any open head, since a body edit owes no review. An unrecorded entry holds the
 verdict at `50` where it would otherwise read `0`, and a code it already holds keeps its meaning.
@@ -32,9 +28,9 @@ verdict at `50` where it would otherwise read `0`, and a code it already holds k
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from pr_review_copilot import BREAK, PARSER
+from pr_review_notes import set_aside
 from pr_review_references import recorded
 from pr_review_rounds import is_open
 
@@ -44,26 +40,8 @@ EXEMPT = re.compile(r"\W*(?:fixed|declined|resolved|disproven)\b", re.IGNORECASE
 HEADING = re.compile(r".*\bfindings\b|\W*(?:out of scope|held for the maintainer)", re.IGNORECASE)
 NONE = re.compile(r"\s*none\.?\s*", re.IGNORECASE)
 ATTRIBUTION = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
-NOTES_START = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->"
-NOTES_END = "<!-- end of auto-generated comment: release notes by coderabbit.ai -->"
 ENTRIES = frozenset(("paragraph_open", "blockquote_open"))
 EXCERPT = 80
-
-
-def release_notes(tokens: list[Any]) -> list[tuple[int, int]]:
-    """The index in `tokens` of each release-notes block's start and end marker."""
-    blocks: list[tuple[int, int]] = []
-    start = None
-    for index, token in enumerate(tokens):
-        if token.type != "html_block" or token.level:
-            continue
-        marker = token.content.removesuffix("\n")
-        if marker == NOTES_START:
-            start = index
-        elif marker == NOTES_END and start is not None:
-            blocks.append((start, index))
-            start = None
-    return blocks
 
 
 def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
@@ -72,21 +50,13 @@ def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
     `own` and `repo` name the pull request, so a reference to it is no record.
     """
     rows = BREAK.split(body)
-    tokens = PARSER.parse(body)
+    tokens = set_aside(rows, PARSER.parse(body))
     found: list[str] = []
-    blocks = release_notes(tokens)
-    aside = {index for start, end in blocks for index in range(start, end + 1)}
-    filled = [row for row, line in enumerate(rows) if line.strip()]
-    if blocks and tokens[blocks[-1][1]].map[0] == filled[-1]:
-        notes = tokens[blocks[-1][0]].map[0]
-        filled = [row for row in filled if row < notes]
-    last = filled[-1] if filled else -1
+    last = max((row for row, line in enumerate(rows) if line.strip()), default=-1)
     tail = [last, last + 1] if rows[last].strip() == ATTRIBUTION else None
     depth = skip = 0
     rows_open = False
     for index, token in enumerate(tokens):
-        if index in aside:
-            continue
         if token.type == "heading_open" and token.level == 0:
             level, title = int(token.tag[1:]), tokens[index + 1].content.strip()
             depth, skip = (0 if level <= depth else depth), (0 if level <= skip else skip)
