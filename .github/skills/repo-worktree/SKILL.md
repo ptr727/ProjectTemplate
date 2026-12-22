@@ -262,11 +262,12 @@ since git then runs whatever that directory holds, and nothing where it holds no
   worker cannot give that approval. No permission or auto-mode rule lifts either, so never reach the delete through
   another tool. `cleanup` below deletes from a process of its own, which the check never sees. On
   Linux `cleanup` refuses a tree some live process has as its working directory, and names the
-  process. That refusal is a backstop. It sees a Claude Code seat only where its session was launched
+  process. That refusal is a backstop. It does not see a process whose directory this user may not
+  read. It sees a Claude Code seat only where its session was launched
   in the tree or is running a command there. An idle seat that reached the tree any other way keeps
   no process in it, a dispatched worker between its calls included. `cleanup` deletes the tree
-  under such a seat. On Windows `cleanup` sees only its own directory. The removal then
-  fails after the remote branch is already gone. So this bullet binds before
+  under such a seat. On any other platform `cleanup` checks only its own directory. On Windows a
+  tree another process stands in then fails to remove after the remote branch is already gone. So this bullet binds before
   `cleanup` runs as much as before a hand removal. Never end a process `cleanup` names unless this
   task started it. Report the refusal with the process it names, so that whoever receives
   it runs `cleanup` once that process has left. Which case applies depends on where each seat sits:
