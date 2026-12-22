@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Drive the Table of Contents generator and checker against constructed Markdown.
 
-Run as `python3 tests/test_markdown_toc.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_markdown_toc.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations

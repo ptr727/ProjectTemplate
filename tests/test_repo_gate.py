@@ -5,7 +5,8 @@ Each check runs on a crafted temp root rather than on this repo. So a case prove
 to the fault instead of proving the repo is currently clean. The coverage floors are the other half:
 a check whose scan matches nothing reports zero issues and reads exactly like a pass.
 
-Run as `python3 tests/test_repo_gate.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_repo_gate.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations

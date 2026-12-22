@@ -5,7 +5,8 @@ The jq filters run on constructed release data. The hook's step runs whole under
 curl ahead of the real one on PATH serves constructed files by basename, so no case reaches the
 network. The caller and the state file are read for the shape the reusable task diffs against.
 
-Run as `python3 tests/test_resolve_upstream.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_resolve_upstream.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations
