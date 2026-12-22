@@ -316,8 +316,9 @@ it.
    starts from `~`, which does not expand inside quotes, or from a variable. Confirm the directory is gone afterwards, since `rm -f` exits `0` on a
    path that does not exist. Claude Code's built-in removal check refuses to delete the shell's
    current directory, or one of the session's working directories or any directory above one. It
-   also refuses a target it cannot resolve statically, such as one that starts with a variable. No permission or auto-mode rule
-   lifts that refusal, so leave the directory rather than reach the delete through another tool.
+   also holds a target it cannot resolve statically, such as one that starts with a variable, for an
+   explicit approval. Auto mode and a dispatched worker cannot give that approval. No permission or auto-mode rule
+   lifts either, so leave the directory rather than reach the delete through another tool.
    Hand the delete to the maintainer only where the check still refuses it after that.
 5. **Save memories last.** Where the host keeps a per-user memory, what goes there is the
    environment-specific nuance "Durable Knowledge and Self-Improvement" leaves to memory. A quirk of
