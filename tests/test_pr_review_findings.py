@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -254,18 +255,62 @@ class TestUnrecorded(unittest.TestCase):
         body = section("Recorded findings", UNLINKED, "", findings.ATTRIBUTION, "", *NOTES)
         self.assertEqual([UNLINKED], findings.unrecorded(body))
         excerpt = findings.ATTRIBUTION[: findings.EXCERPT]
-        for notes in (NOTES[:-1], [*NOTES, "", "Trailing prose."], [*NOTES[:-1], CLOSING + " "]):
+        for notes, more in (
+            (NOTES[:-1], []),
+            ([*NOTES, "", "Trailing prose."], ["Trailing prose."]),
+            ([*NOTES[:-1], CLOSING + " "], []),
+        ):
             with self.subTest(notes=notes[-1]):
                 body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", *notes)
-                self.assertEqual([excerpt], findings.unrecorded(body))
+                self.assertEqual([excerpt, *more], findings.unrecorded(body))
         body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", *NOTES[1:])
         self.assertEqual([excerpt], findings.unrecorded(body))
 
-    def test_setting_the_block_aside_still_reads_every_entry_inside_it(self) -> None:
-        """Only the last line moves, so an entry under the heading inside the block still counts."""
-        body = section("Recorded findings", "None", "", findings.ATTRIBUTION, "", OPENING, "")
-        body += f"\n{UNLINKED}\n\n{CLOSING}\n"
+    def test_a_release_notes_block_holds_no_entry_at_any_heading_level(self) -> None:
+        """The reported shape: the block's level-two heading ends no level-one section."""
+        for level in range(1, 7):
+            for lines in (["None"], [LINKED], ["None", "", findings.ATTRIBUTION]):
+                with self.subTest(level=level, lines=lines):
+                    body = "\n".join([f"{'#' * level} Recorded findings", "", *lines, "", *NOTES])
+                    self.assertEqual([], findings.unrecorded(body))
+                    self.assertEqual([], findings.unrecorded(body.replace("\n", "\r\n")))
+
+    def test_an_entry_before_or_after_a_release_notes_block_is_counted(self) -> None:
+        """The block's own heading ends no section, so an entry past it still counts."""
+        after = UNLINKED.replace("b.py", "c.py")
+        for level in (1, 2, 3):
+            for gap in ([""], []):
+                with self.subTest(level=level, gap=gap):
+                    lines = [f"{'#' * level} Recorded findings", "", UNLINKED, *gap, *NOTES]
+                    body = "\n".join([*lines, *gap, after])
+                    self.assertEqual([UNLINKED, after], findings.unrecorded(body))
+
+    def test_an_entry_between_two_release_notes_blocks_is_counted(self) -> None:
+        body = "\n".join(["# Recorded findings", "", *NOTES, "", UNLINKED, "", *NOTES])
         self.assertEqual([UNLINKED], findings.unrecorded(body))
+
+    def test_a_marker_missing_malformed_or_quoted_hides_no_entry(self) -> None:
+        opened, closed = [OPENING, "", UNLINKED, ""], ["", UNLINKED, "", CLOSING]
+        inside = ["", UNLINKED, ""]
+        for lines in (
+            opened,
+            closed,
+            [CLOSING, *inside, OPENING],
+            [OPENING + " ", *inside, CLOSING],
+            [OPENING, *inside, CLOSING + " "],
+            [" " + OPENING, *inside, CLOSING],
+            [OPENING.replace("release notes", "summarize"), *inside, CLOSING],
+            [OPENING, *inside, CLOSING.replace("coderabbit.ai", "example.com")],
+            ["```text", OPENING, "```", *inside, CLOSING],
+            [OPENING, *inside, "```text", CLOSING, "```"],
+            ["> " + OPENING, *inside, CLOSING],
+            [f"`{OPENING}`", *inside, CLOSING],
+            [OPENING, *inside, "- " + CLOSING],
+            [*opened, *NOTES],
+        ):
+            with self.subTest(lines=lines):
+                body = "\n".join(["# Recorded findings", "", *lines, ""])
+                self.assertIn(UNLINKED, findings.unrecorded(body))
 
     def test_only_the_block_from_the_last_start_marker_is_set_aside(self) -> None:
         """Setting aside from the first marker would also drop the prose and skip the line."""
@@ -437,10 +482,11 @@ class TestGate(fixtures.GqlCase):
         """Without it a reference to the pull request itself compares the number alone."""
         self.assertIn("baseRepository{ nameWithOwner ", pr_review.Q_FULL)
 
-    def test_status_does_not_hold_on_the_closing_attribution_line(self) -> None:
-        body = section("Recorded findings", "None", "", findings.ATTRIBUTION)
-        for command in ("status", "wait"):
-            with self.subTest(command=command):
+    def test_status_does_not_hold_on_what_closes_a_body(self) -> None:
+        attributed = section("Recorded findings", "None", "", findings.ATTRIBUTION)
+        noted = "\n".join(["# Recorded findings", "", "None", "", *NOTES])
+        for command, body in itertools.product(("status", "wait"), (attributed, noted)):
+            with self.subTest(command=command, body=body):
                 code, out = self.run_main(body, command)
                 self.assertEqual(0, code, out)
                 self.assertNotIn(findings.STATUS, out)
