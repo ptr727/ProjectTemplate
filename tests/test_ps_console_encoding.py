@@ -72,7 +72,7 @@ $results | ConvertTo-Json -Depth 4
 )
 
 OEM_CONSOLE_HARNESS = (
-    "param([string]$Script, [string]$Python, [string]$Emit, [string]$Out)"
+    "param([string]$Script, [string]$Python, [string]$Emit, [string]$Installer, [string]$Shim, [string]$Out)"
     + LOAD
     + r"""
 [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
@@ -81,6 +81,13 @@ $results['bare'] = (Invoke-Captured -Command $Python -Arguments @($Emit)).Output
 $results['captured'] = Invoke-WithUtf8Console { (Invoke-Captured -Command $Python -Arguments @($Emit)).Output }
 $results['captured_error'] = Invoke-WithUtf8Console { (Invoke-Captured -Command $Python -Arguments @($Emit)).Error }
 $results['piped'] = Invoke-WithUtf8Console { (& $Python $Emit 2>$null | Out-String).Trim() }
+$pwsh = (Get-Process -Id $PID).Path
+$fromInstaller = Invoke-WithUtf8Console { Invoke-Captured -Command $pwsh -Arguments @('-NoProfile', '-File', $Installer) }
+$results['installer'] = $fromInstaller.Output.Trim()
+$results['installer_code'] = $fromInstaller.ExitCode
+$fromShim = Invoke-WithUtf8Console { Invoke-Captured -Command $Shim -Arguments @('two words') }
+$results['shim'] = $fromShim.Output.Trim()
+$results['shim_code'] = $fromShim.ExitCode
 $results['after'] = [Console]::OutputEncoding.CodePage
 [IO.File]::WriteAllText($Out, ($results | ConvertTo-Json))
 """
@@ -161,7 +168,7 @@ class TestSwitch(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "only Windows has a console code page")
     def test_utf8_output_survives_an_oem_console(self) -> None:
-        """A tool's UTF-8 reads back intact in a real code page 437 console, on both capture paths."""
+        """A tool's UTF-8 reads back intact in a real code page 437 console, on every capture path."""
         with tempfile.TemporaryDirectory() as directory:
             harness = Path(directory, "harness.ps1")
             harness.write_text(OEM_CONSOLE_HARNESS, encoding="utf-8")
@@ -171,9 +178,15 @@ class TestSwitch(unittest.TestCase):
                 "sys.stdout.buffer.write(data)\nsys.stderr.buffer.write(data)\n",
                 encoding="utf-8",
             )
+            # A script writing its own text, which follows the console it runs in, unlike the raw bytes above.
+            installer = Path(directory, "vendor installer.ps1")
+            installer.write_text(f"Write-Output '{TEXT}'\nexit 7\n", encoding="utf-8-sig")
+            shim = Path(directory, "a shim.cmd")
+            shim.write_text(f'@"{sys.executable}" "{emit}"\n@echo  %1\n@exit /b 9\n', "utf-8")
             out = Path(directory, "out.json")
             command = [str(PWSH), "-NoProfile", "-NonInteractive", "-File", str(harness)]
-            command += [str(AGENTS), sys.executable, str(emit), str(out)]
+            command += [str(AGENTS), sys.executable, str(emit), str(installer), str(shim)]
+            command += [str(out)]
             result = run_in_own_console(command)
             self.assertEqual(result.returncode, 0)
             results = json.loads(out.read_text(encoding="utf-8"))
@@ -181,6 +194,8 @@ class TestSwitch(unittest.TestCase):
         self.assertEqual(results["bare"], TEXT.encode().decode("cp437"))
         for name in ("captured", "captured_error", "piped"):
             self.assertEqual(results[name], TEXT, name)
+        self.assertEqual((results["installer"], results["installer_code"]), (TEXT, 7))
+        self.assertEqual((results["shim"], results["shim_code"]), (f'{TEXT} "two words"', 9))
         self.assertEqual(results["after"], 437)
 
 

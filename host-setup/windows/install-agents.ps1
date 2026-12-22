@@ -172,9 +172,11 @@ function Invoke-Captured {
         $resolved = $found.Source
     }
     # A batch shim, the form npm installs a command as, cannot be started directly, so cmd.exe runs it.
-    if ($resolved -match '\.(cmd|bat)$') {
+    # So does PowerShell, which writes in its console's code page, and CreateNoWindow gives it a new console at the OEM default.
+    # So cmd.exe sets that console to UTF-8 first.
+    if ($IsWindows -and $resolved -match '(\.(cmd|bat)|\\(pwsh|powershell)\.exe)$') {
         $psi = [Diagnostics.ProcessStartInfo]::new($(if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }))
-        foreach ($argument in @('/d', '/c', $resolved)) { $psi.ArgumentList.Add($argument) }
+        foreach ($argument in @('/d', '/c', 'chcp', '65001', '>nul', '&', $resolved)) { $psi.ArgumentList.Add($argument) }
     } else {
         $psi = [Diagnostics.ProcessStartInfo]::new($resolved)
     }
