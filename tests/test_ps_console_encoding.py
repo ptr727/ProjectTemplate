@@ -102,7 +102,7 @@ def scripts() -> list[Path]:
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.ps1"],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.splitlines()
     return [ROOT / name for name in listed if name not in THIN_LAUNCHERS]

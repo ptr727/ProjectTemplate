@@ -2496,7 +2496,7 @@ BUSY_LOG = [
     shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
 )
 class TestWindowsInstallFailureReason(unittest.TestCase):
-    """The installer log's reason, a tool's install root, and the UTF-8 run's console handling."""
+    """The installer log's reason and a tool's install root."""
 
     def run_cases(self) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as directory:
