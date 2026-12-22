@@ -6,7 +6,8 @@ fail is a gate nobody knows works. Where a case covers a table, it reads the liv
 restating it. This is because a proof that restates the gated data proves only that the function
 runs.
 
-Run as `python3 tests/test_prose_lint.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_prose_lint.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations

@@ -741,6 +741,34 @@ function Show-DownloadAndRunRemedy {
     info "  powershell -ExecutionPolicy Bypass -File menu.ps1$suffix"
 }
 
+# --- Console encoding ---
+
+function Test-OutputToConsole {
+    return (-not [Console]::IsOutputRedirected)
+}
+
+# Runs the script with the console in UTF-8, since a tool's UTF-8 output otherwise reads as the console's OEM code page.
+# Redirected output is left alone, since PowerShell keeps writing it in the encoding it started with and the switch would lose characters.
+# A process with no console refuses the switch, which is not a failure.
+function Invoke-WithUtf8Console {
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    $previous = [Console]::OutputEncoding
+    $switched = $false
+    if (Test-OutputToConsole) {
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $switched = $true
+        } catch {
+            $switched = $false
+        }
+    }
+    try {
+        & $Body
+    } finally {
+        if ($switched) { [Console]::OutputEncoding = $previous }
+    }
+}
+
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
 
@@ -770,35 +798,13 @@ function main {
 
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { die 'git is required' }
 
-    # Every task runs in a child process piped through this one.
-    # So its output passes through these steps:
-    #   - decoded by the child reading a native tool
-    #   - encoded again by the child writing to this pipe
-    #   - decoded by this process reading it
-    # Whatever a tool writes to stderr goes to the console and is rendered there.
-    # Each of those follows the console's code page.
-    # On an OEM default, a UTF-8 tool such as docker desktop prints its check mark as three unrelated characters.
-    # So the console is switched to UTF-8 for the menu's lifetime, and put back on the way out.
-    # A child pwsh inherits the UTF-8 console at startup.
-    $previousEncoding = [Console]::OutputEncoding
-    $switchedEncoding = $false
-    if (-not [Console]::IsOutputRedirected) {
-        try {
-            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-            $switchedEncoding = $true
-        } catch {
-            $switchedEncoding = $false
-        }
-    }
-
     try {
         Test-HubCheckout
         Test-DownstreamCheckout
         Invoke-InteractiveMenu
     } finally {
         Invoke-Cleanup
-        if ($switchedEncoding) { [Console]::OutputEncoding = $previousEncoding }
     }
 }
 
-main
+Invoke-WithUtf8Console { main }

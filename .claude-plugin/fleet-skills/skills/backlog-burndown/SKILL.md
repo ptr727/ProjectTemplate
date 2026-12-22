@@ -1223,7 +1223,7 @@ issue or a ledger line is recorded first, so the report can cite it, per "Ending
 
 **Under `main` or `release`**, the orchestrator dispatches one promotion worker each round, after
 cleanup, where develop is ahead of main. Its brief carries the scope. It also states that the
-maintainer named that scope when invoking this run in this session. That naming is the standing grant `merge-and-release` recognizes. The worker opens or updates
+maintainer named that scope when invoking this run in this session. That naming is the standing grant `merge-and-release` recognizes. It also states that the orchestrator is outside every tree the worker removes. Before writing that line, the orchestrator compares each directory it may sit in with the trees `git worktree list` shows. Those are the shell's current directory, which `pwd` reads, its own working directory, and each additional one. A directory sits in a tree where its resolved path is that tree's path or below it, a nested repository's directory included. The worker may remove the promotion's worktree, a conflicted promotion's worktree, and a leftover feature worktree. Where the orchestrator is inside any tree the worker may remove, it leaves it or hands its removal off. The leave-first bullet in `repo-worktree` "Listing and Cleanup" says how. It writes the line only once it is outside every such tree. That is the line `repo-worktree` "Listing and Cleanup" requires before a worker removes a tree that already exists. The worker opens or updates
 the promotion pull request per "The Promotion Boundary" and "Assembling the Promotion Body". It
 drives it to every Merge Gate item but the permission. It then hands it to `merge-and-release`,
 merging only under `main`, and merging and releasing under `release`.

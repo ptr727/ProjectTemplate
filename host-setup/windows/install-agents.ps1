@@ -172,9 +172,12 @@ function Invoke-Captured {
         $resolved = $found.Source
     }
     # A batch shim, the form npm installs a command as, cannot be started directly, so cmd.exe runs it.
-    if ($resolved -match '\.(cmd|bat)$') {
+    # So does PowerShell, which writes in its console's code page, and CreateNoWindow gives it a new console at the OEM default.
+    # So cmd.exe first sets that console to the code page this script decodes by.
+    if ($IsWindows -and $resolved -match '(\.(cmd|bat)|\\(pwsh|powershell)\.exe)$') {
         $psi = [Diagnostics.ProcessStartInfo]::new($(if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }))
-        foreach ($argument in @('/d', '/c', $resolved)) { $psi.ArgumentList.Add($argument) }
+        $page = [string][Console]::OutputEncoding.CodePage
+        foreach ($argument in @('/d', '/c', 'chcp', $page, '>nul', '&', $resolved)) { $psi.ArgumentList.Add($argument) }
     } else {
         $psi = [Diagnostics.ProcessStartInfo]::new($resolved)
     }
@@ -1230,6 +1233,34 @@ function Test-Elevated {
     return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# --- Console encoding ---
+
+function Test-OutputToConsole {
+    return (-not [Console]::IsOutputRedirected)
+}
+
+# Runs the script with the console in UTF-8, since a tool's UTF-8 output otherwise reads as the console's OEM code page.
+# Redirected output is left alone, since PowerShell keeps writing it in the encoding it started with and the switch would lose characters.
+# A process with no console refuses the switch, which is not a failure.
+function Invoke-WithUtf8Console {
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    $previous = [Console]::OutputEncoding
+    $switched = $false
+    if (Test-OutputToConsole) {
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $switched = $true
+        } catch {
+            $switched = $false
+        }
+    }
+    try {
+        & $Body
+    } finally {
+        if ($switched) { [Console]::OutputEncoding = $previous }
+    }
+}
+
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
     $unknown = @($script:WANT_TOOLS | Where-Object { $_ -like '-*' })
@@ -1262,4 +1293,4 @@ function main {
     exit $code
 }
 
-main
+Invoke-WithUtf8Console { main }

@@ -216,40 +216,6 @@ function run {
     return $LASTEXITCODE
 }
 
-# Whether this process's own output reaches a console rather than a file or a pipe.
-# A function of its own so a test can drive the console branch of Invoke-Utf8Run from a harness whose output is always captured.
-function Test-OutputToConsole {
-    return (-not [Console]::IsOutputRedirected)
-}
-
-# The run wrapper above, for a command that writes UTF-8 whatever the console's code page, as Docker's CLI does.
-# A console left at its OEM default decodes those bytes as that code page.
-# The check mark docker desktop prints on success therefore reads as three unrelated characters.
-# The console is switched to UTF-8 for this one call and put back after, rather than for the whole run.
-# Every other native tool here therefore keeps the decoding it was written against.
-# Output redirected to a file or a pipe is left alone.
-# PowerShell keeps writing it in the encoding it started with.
-# Decoding the command as UTF-8 there would therefore turn the check mark into one lossy byte, where it otherwise passes through intact.
-# A process with no console at all refuses the switch, and that is not a failure either, since nothing renders the bytes there.
-function Invoke-Utf8Run {
-    param([Parameter(Mandatory)][string]$Command, [Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
-    $previous = [Console]::OutputEncoding
-    $switched = $false
-    if (Test-OutputToConsole) {
-        try {
-            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-            $switched = $true
-        } catch {
-            $switched = $false
-        }
-    }
-    try {
-        return (run -Command $Command -Arguments $Arguments)
-    } finally {
-        if ($switched) { [Console]::OutputEncoding = $previous }
-    }
-}
-
 function confirm {
     param([Parameter(Mandatory)][string]$Question)
     if ($script:ASSUME_YES -or $script:DRY_RUN) { return $true }
@@ -1393,7 +1359,7 @@ function Stop-DockerDesktop {
         return 1
     }
     info 'Stopping Docker Desktop'
-    $code = Invoke-Utf8Run 'docker' @('desktop', 'stop', '--timeout', '90')
+    $code = run 'docker' @('desktop', 'stop', '--timeout', '90')
     if ($code -ne 0) { warn "docker desktop stop exited $code" }
     return $code
 }
@@ -1404,7 +1370,7 @@ function Start-DockerDesktop {
         return 1
     }
     info 'Starting Docker Desktop'
-    $code = Invoke-Utf8Run 'docker' @('desktop', 'start', '--timeout', '180')
+    $code = run 'docker' @('desktop', 'start', '--timeout', '180')
     if ($code -ne 0) { warn 'docker desktop start did not exit cleanly, start Docker Desktop by hand and check WSL integration per distro' }
     return $code
 }
@@ -1970,6 +1936,34 @@ function Resolve-Selection {
     return , @($names | Where-Object { $script:WANT_TOOLS -contains $_ })
 }
 
+# --- Console encoding ---
+
+function Test-OutputToConsole {
+    return (-not [Console]::IsOutputRedirected)
+}
+
+# Runs the script with the console in UTF-8, since a tool's UTF-8 output otherwise reads as the console's OEM code page.
+# Redirected output is left alone, since PowerShell keeps writing it in the encoding it started with and the switch would lose characters.
+# A process with no console refuses the switch, which is not a failure.
+function Invoke-WithUtf8Console {
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    $previous = [Console]::OutputEncoding
+    $switched = $false
+    if (Test-OutputToConsole) {
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $switched = $true
+        } catch {
+            $switched = $false
+        }
+    }
+    try {
+        & $Body
+    } finally {
+        if ($switched) { [Console]::OutputEncoding = $previous }
+    }
+}
+
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
     $unknown = @($script:WANT_TOOLS | Where-Object { $_ -like '-*' })
@@ -1986,4 +1980,4 @@ function main {
     }
 }
 
-main
+Invoke-WithUtf8Console { main }

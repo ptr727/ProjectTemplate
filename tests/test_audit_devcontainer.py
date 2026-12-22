@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Drive the audit's `workspace.fragments` check over `.devcontainer/` files with constructed repositories.
 
-Run as `python3 tests/test_audit_devcontainer.py`, or under `python3 -m unittest discover -s tests`.
+Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_audit_devcontainer.py`,
+or under `-m unittest discover -s tests` the same way.
 """
 
 from __future__ import annotations
