@@ -72,7 +72,7 @@ $results | ConvertTo-Json -Depth 4
 )
 
 OEM_CONSOLE_HARNESS = (
-    "param([string]$Script, [string]$Python, [string]$Emit, [string]$Installer, [string]$Shim, [string]$Out)"
+    "param([string]$Script, [string]$Python, [string]$Emit, [string]$Installer, [string]$Shim, [string]$Accented, [string]$Out)"
     + LOAD
     + r"""
 [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
@@ -88,6 +88,8 @@ $results['installer_code'] = $fromInstaller.ExitCode
 $fromShim = Invoke-WithUtf8Console { Invoke-Captured -Command $Shim -Arguments @('two words') }
 $results['shim'] = $fromShim.Output.Trim()
 $results['shim_code'] = $fromShim.ExitCode
+# Redirected output leaves the console unswitched, and a child's text still has to match the page it is decoded by.
+$results['unswitched_installer'] = (Invoke-Captured -Command $pwsh -Arguments @('-NoProfile', '-File', $Accented)).Output.Trim()
 $results['after'] = [Console]::OutputEncoding.CodePage
 [IO.File]::WriteAllText($Out, ($results | ConvertTo-Json))
 """
@@ -138,7 +140,7 @@ class TestEveryScriptSwitches(unittest.TestCase):
                     self.fail(f"{name} carries no console encoding block ahead of main")
                 blocks.setdefault(match.group(), []).append(name)
                 self.assertTrue(text.endswith(ENTRY), f"{name} does not end by entering the switch")
-                self.assertNotIn("OutputEncoding", text.replace(match.group(), ""))
+                self.assertNotRegex(text.replace(match.group(), ""), r"OutputEncoding\s*=")
         self.assertEqual(len(blocks), 1, f"the copies differ: {list(blocks.values())}")
 
 
@@ -183,10 +185,12 @@ class TestSwitch(unittest.TestCase):
             installer.write_text(f"Write-Output '{TEXT}'\nexit 7\n", encoding="utf-8-sig")
             shim = Path(directory, "a shim.cmd")
             shim.write_text(f'@"{sys.executable}" "{emit}"\n@echo  %1\n@exit /b 9\n', "utf-8")
+            accented = Path(directory, "accented.ps1")
+            accented.write_text("Write-Output 'caf\u00e9'\n", encoding="utf-8-sig")
             out = Path(directory, "out.json")
             command = [str(PWSH), "-NoProfile", "-NonInteractive", "-File", str(harness)]
             command += [str(AGENTS), sys.executable, str(emit), str(installer), str(shim)]
-            command += [str(out)]
+            command += [str(accented), str(out)]
             result = run_in_own_console(command)
             self.assertEqual(result.returncode, 0)
             results = json.loads(out.read_text(encoding="utf-8"))
@@ -196,6 +200,7 @@ class TestSwitch(unittest.TestCase):
             self.assertEqual(results[name], TEXT, name)
         self.assertEqual((results["installer"], results["installer_code"]), (TEXT, 7))
         self.assertEqual((results["shim"], results["shim_code"]), (f'{TEXT} "two words"', 9))
+        self.assertEqual(results["unswitched_installer"], "caf\u00e9")
         self.assertEqual(results["after"], 437)
 
 
