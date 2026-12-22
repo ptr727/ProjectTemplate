@@ -305,7 +305,10 @@ it.
    above still needs `$handoff`. No other step or sweep reaches that clone. From outside it, read
    `git -C ~/repos/worktrees/ProjectTemplate-hub-"<unique>" status --porcelain --ignored --untracked-files=normal`.
    Any line not starting `!!` is uncommitted work, so the clone is left in place and named in the session's closing
-   message. Otherwise name each `!!` entry in that message, since the removal deletes them, and
+   message. Then read `git -C ~/repos/worktrees/ProjectTemplate-hub-"<unique>" worktree list`. Git cannot
+   remove a worktree added over the clone once the clone is gone. `merge-and-release` step 7 adds
+   one. Where the list names another tree not marked `prunable`, clear that tree or hand both off.
+   The hand-removal bullet of `repo-worktree` "Listing and Cleanup" says how, for a standalone clone. Otherwise name each `!!` entry in that message, since the removal deletes them, and
    delete that exact directory. `--porcelain` alone never lists ignored entries. The explicit
    untracked mode keeps a `status.showUntrackedFiles=no` setting from hiding untracked ones too.
    Read `pwd` before the delete. Where the shell's directory is the clone or inside it, leave it
