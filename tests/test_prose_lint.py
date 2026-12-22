@@ -16,6 +16,7 @@ import ast
 import contextlib
 import functools
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -31,7 +32,9 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from collections.abc import Callable, Iterator
+from email.message import Message
 from pathlib import Path
 from types import FrameType
 from typing import Any, ClassVar
@@ -3119,6 +3122,128 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key, pinned)
                 self.assertEqual(source, pinned[key]["canonical"])
+
+
+class TestHubMainIdenticalCopy(unittest.TestCase):
+    """A file carried at the hub's own path is compared with the hub `main` copy, read live.
+
+    The read is stubbed, so no case touches the network.
+    """
+
+    KEY = ".markdownlint-cli2.jsonc"
+    MAIN = b'{\n  // The hub wrote this line.\n  "config": {}\n}\n'
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.git("commit", "-qm", "base", "--allow-empty")
+
+    def git(self, *args: str) -> None:
+        identity = (
+            "user.email=gate@example.invalid",
+            "user.name=gate test",
+            "commit.gpgsign=false",
+        )
+        settings = [part for setting in identity for part in ("-c", setting)]
+        subprocess.run(
+            ["git", "-C", str(self.root), *settings, *args], check=True, capture_output=True
+        )
+
+    def gate(
+        self, data: bytes, hub: bytes | Exception, *args: str, key: str = KEY
+    ) -> tuple[int, str, str, mock.Mock]:
+        """The gate over `data` at `key`, the hub answering `hub`: status, both streams, the read."""
+        target = self.root / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        self.git("add", "--", key)
+        read = mock.Mock(side_effect=[hub if isinstance(hub, Exception) else io.BytesIO(hub)])
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
+            mock.patch.object(prose_lint.urllib.request, "urlopen", read),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = prose_lint.main(
+                [*(args or ("--check", "comment-added", "--diff", "HEAD")), str(self.root)]
+            )
+        return code, out.getvalue(), err.getvalue(), read
+
+    def test_a_copy_matching_hub_main_passes_and_the_run_names_it(self) -> None:
+        code, out, err, read = self.gate(self.MAIN, self.MAIN)
+        self.assertEqual((0, ""), (code, out), err)
+        self.assertIn(f"comment-added skips {self.KEY}, ", err)
+        read.assert_called_once_with(
+            prose_lint.HUB_MAIN_URL + self.KEY, timeout=prose_lint.HUB_READ_TIMEOUT
+        )
+
+    def test_a_copy_one_byte_from_hub_main_is_still_checked(self) -> None:
+        code, out, err, _ = self.gate(self.MAIN + b"\n", self.MAIN)
+        self.assertEqual(1, code, err)
+        self.assertIn(f"{self.KEY}:2: comment-added", out)
+        self.assertNotIn("comment-added skips", err)
+
+    def test_a_hub_edit_ahead_of_main_stays_gated(self) -> None:
+        """A hub pull request into `develop` edits the comment while `main` holds the old one."""
+        self.gate(self.MAIN, self.MAIN)
+        self.git("commit", "-qm", "main")
+        edited = self.MAIN.replace(b"wrote", b"rewrote")
+        code, out, err, _ = self.gate(edited, self.MAIN)
+        self.assertEqual(1, code, err)
+        self.assertIn(f"{self.KEY}:2: comment-added", out)
+
+    def test_a_failed_read_skips_nothing_and_says_why(self) -> None:
+        for failure in (
+            urllib.error.URLError("no route"),
+            urllib.error.HTTPError("https://example.invalid", 404, "Not Found", Message(), None),
+            TimeoutError("timed out"),
+            http.client.IncompleteRead(b""),
+            http.client.InvalidURL("bad port"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                code, out, err, _ = self.gate(self.MAIN, failure)
+                self.assertEqual(1, code, err)
+                self.assertIn(f"{self.KEY}:2: comment-added", out)
+                self.assertIn(f"could not be read to compare it: {failure}", err)
+
+    def test_every_other_rule_still_reads_a_matching_copy(self) -> None:
+        text = self.MAIN.replace(b"The hub", b"the hub")
+        checks = ("--check", "comment-added", "--check", "comment-case", "--diff", "HEAD")
+        code, out, err, _ = self.gate(text, text, *checks)
+        self.assertEqual(1, code, err)
+        self.assertIn(f"{self.KEY}:2: comment-case", out)
+        self.assertNotIn("comment-added", out)
+
+    def test_the_hub_is_read_only_where_the_rule_reports_a_carried_path(self) -> None:
+        """A private repository's own path is never sent, and a run with nothing to skip reads nothing."""
+        diff = ("--check", "comment-added", "--diff", "HEAD")
+        for data, args, key in (
+            (self.MAIN, diff, "private/settings.jsonc"),
+            (b"{}\n", diff, self.KEY),
+            (self.MAIN, ("--check", "comment-added"), self.KEY),
+            (self.MAIN, (*diff, "--allow-comments"), self.KEY),
+            (self.MAIN, ("--check", "comment-case", "--diff", "HEAD"), self.KEY),
+        ):
+            with self.subTest(args=args, key=key):
+                _, _, _, read = self.gate(data, self.MAIN, *args, key=key)
+                read.assert_not_called()
+                self.git("rm", "-qf", "--", key)
+
+    def test_the_data_names_each_file_the_hub_carries_whole_at_its_own_path(self) -> None:
+        """Markdown is left out, since the rule never reads it."""
+        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        same = {
+            entry["path"]
+            for entry in manifest["baseline"]
+            if entry.get("whole") and entry.get("reference", entry["path"]) == entry["path"]
+        }
+        for tree in manifest["trees"]:
+            if tree["source"] == tree["target"]:
+                files = (p for p in (REPO / tree["source"]).rglob("*") if p.is_file())
+                same |= {p.relative_to(REPO).as_posix() for p in files}
+        expected = sorted(path for path in same if not path.endswith(".md"))
+        self.assertEqual(expected, prose_lint.BASE["hub_same_path"])
 
 
 class TestSentenceSplitRule(BaitCase):

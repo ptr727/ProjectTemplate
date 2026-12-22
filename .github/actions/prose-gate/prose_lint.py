@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import functools
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -44,6 +45,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import urllib.request
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -2902,6 +2904,30 @@ def hub_identical(key: str, path: Path) -> str | None:
     return entry["canonical"] if digest == entry["sha256"] else None
 
 
+HUB_MAIN_URL = "https://raw.githubusercontent.com/ptr727/ProjectTemplate/main/"
+HUB_READ_TIMEOUT = 10
+HUB_SAME_PATH = frozenset(BASE["hub_same_path"])
+
+
+def hub_main_identical(key: str, path: Path) -> bool:
+    """Whether `path`, at repository key `key`, holds the hub `main` copy of that key byte for byte.
+
+    The copy is read live rather than pinned. In the hub the file is its own canonical, so a pin
+    would match the hub's own edit. Such an edit differs from `main`, so it stays gated. Only a path
+    the hub itself carries is requested. So a private repository's own file name is never sent. A
+    read that fails skips nothing and is named on stderr.
+    """
+    if key not in HUB_SAME_PATH:
+        return False
+    url = HUB_MAIN_URL + key
+    try:
+        with urllib.request.urlopen(url, timeout=HUB_READ_TIMEOUT) as response:
+            return response.read() == path.read_bytes()
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        note("note-hub-unread", path=key, url=url, why=exc)
+        return False
+
+
 EXCLUDES_FILE = ".github/prose-gate-excludes"
 
 
@@ -2938,8 +2964,6 @@ def main(argv: list[str] | None = None) -> int:
     if a.diff is not None and a.diff_commit:
         return refuse("error-diff-twice")
     rules = set(a.checks or DEFAULT_RULES)
-    # Every input to a verdict is read from the repository scanned, never from the working directory.
-    # TestScanRootDecidesTheRuleSet carries the cases.
     scan_paths = a.paths or ["."]
     # An empty exclusion matches every key and empties the scan while the run exits 0.
     if any(not x.strip(ASCII_BLANK) for x in a.exclude):
@@ -3037,12 +3061,17 @@ def main(argv: list[str] | None = None) -> int:
             added -= Counter(
                 check_file(f, checked, scan_root, allowed, at=(scan_root / source, opener))
             )
+        kept: list[Finding] = []
         for found in findings:
-            ln, kind, msg = found
-            if allowed is not None and ln not in allowed and kind not in FILE_SCOPED:
+            if allowed is not None and found[0] not in allowed and found[1] not in FILE_SCOPED:
                 if not added[found]:
                     continue
                 added[found] -= 1
+            kept.append(found)
+        if any(kind == "comment-added" for _, kind, _ in kept) and hub_main_identical(keys[f], f):
+            kept = [found for found in kept if found[1] != "comment-added"]
+            note("note-hub-identical", path=keys[f], canonical=f"main copy of {keys[f]}")
+        for ln, kind, msg in kept:
             total += 1
             bykind[kind] = bykind.get(kind, 0) + 1
             byfile[keys[f]] = byfile.get(keys[f], 0) + 1
