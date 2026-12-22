@@ -992,6 +992,34 @@ function Resolve-Mode {
     return $given[0]
 }
 
+# --- Console encoding ---
+
+function Test-OutputToConsole {
+    return (-not [Console]::IsOutputRedirected)
+}
+
+# Runs the script with the console in UTF-8, since a tool's UTF-8 output otherwise reads as the console's OEM code page.
+# Redirected output is left alone, since PowerShell keeps writing it in the encoding it started with and the switch would lose characters.
+# A process with no console refuses the switch, which is not a failure.
+function Invoke-WithUtf8Console {
+    param([Parameter(Mandatory)][scriptblock]$Body)
+    $previous = [Console]::OutputEncoding
+    $switched = $false
+    if (Test-OutputToConsole) {
+        try {
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $switched = $true
+        } catch {
+            $switched = $false
+        }
+    }
+    try {
+        & $Body
+    } finally {
+        if ($switched) { [Console]::OutputEncoding = $previous }
+    }
+}
+
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
     $script:MODE = Resolve-Mode
@@ -1000,4 +1028,4 @@ function main {
     if ($script:MODE -eq 'status') { Show-Status } else { Invoke-Configure }
 }
 
-main
+Invoke-WithUtf8Console { main }
