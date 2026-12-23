@@ -105,13 +105,17 @@ project.
    structs, and nested classes. Within one kind, order by access: public -> internal -> protected
    internal -> protected -> private protected -> private (SA1202). Within one kind and access,
    const precedes static, which precedes instance, and readonly precedes mutable (SA1203, SA1204,
-   SA1214).
+   SA1214). SA1202 applies to every file of a library and to a new file in any project. In an
+   existing file of any other project, a new member goes beside the members it works with, within
+   the other ordering rules. `SKILL.md` "Coding standards and conventions" says what a library is.
 
 ## Comments and documentation
 
-XML documentation is on: `<GenerateDocumentationFile>true</GenerateDocumentationFile>`. Every
+XML documentation is on: `<GenerateDocumentationFile>true</GenerateDocumentationFile>`. A library's
 public surface must be documented: a single-line summary, additional details in remarks, documented input
-parameters, return values, exceptions, and crefs.
+parameters, return values, exceptions, and crefs. In any other project it is optional, and warning
+CS1591 may be turned off there, per `SKILL.md` "Analyzer suppressions (.NET)". `SKILL.md` "Coding
+standards and conventions" says what a library is.
 
 ```csharp
 /// <summary>
