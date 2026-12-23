@@ -33,7 +33,9 @@ from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import requires_symlink
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
+from test_signal_guard import load
 
+GATE = load(".github/actions/prose-gate/prose_lint.py")
 OMIT = "<!-- omit from toc -->"
 DOC = (
     f"# Title {OMIT}\n\n## Table of Contents {OMIT}\n\n- [Old](#old)\n\n"
@@ -1182,9 +1184,7 @@ class TestOneEntryPoint(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = root / "DOC.md"
         path.write_text(text, encoding="utf-8")
-        import prose_lint
-
-        self.assertEqual([], prose_lint.check_file(path, {"toc"}, root))
+        self.assertEqual([], GATE.check_file(path, {"toc"}, root))
         self.assertEqual([], toc.check(text.encode()))
 
 
