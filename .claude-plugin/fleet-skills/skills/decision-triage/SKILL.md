@@ -55,7 +55,8 @@ and a guess costs a revert and a review round.
   a comment from an account with write access that states what done looks like. The work follows
   that comment rather than the issue body, which its author can still edit.
 - **It waits on the maintainer already.** It carries the `decision` label, or a comment asks the
-  maintainer something still unanswered.
+  maintainer something still unanswered. Or it is `blocked` on a fix handed to the maintainer that
+  has not landed, with no upstream issue filed for it.
 - **The fix reaches past the repository's tree.** It changes a repository setting, a ruleset,
   visibility, a secret, or a release condition. Or its remaining work lies in a repository under
   another owner, whose writes need the maintainer's permission. Or it needs a credential, an account, or a host
@@ -88,7 +89,7 @@ it would reverse. The maintainer often takes the recommendation as offered, so a
 can reverse a rule nobody read.
 
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
-issue that is `blocked` waits on what its body names. One that needs a platform, by the
+issue that is `blocked` in any other way waits on what its body names. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
 lies wholly in another repository under the same owner waits on work there. One that another group
 or pull request holds waits on that work. One carrying `canonical-sweep` belongs to the workflow
