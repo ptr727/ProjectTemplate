@@ -294,8 +294,9 @@ The .NET mechanics, narrowest first:
   states the rule. It is the only rung for such a rule. Every other rung either silences the lowest
   build too, which must keep enforcing it, or hides the suppression from the drift rule.
 - **Project-scoped** (e.g. a test project): a `dotnet_diagnostic.<RULE>.severity` entry in that
-  project's own `.editorconfig`, with a comment explaining why. Outside a library, a `NoWarn` in
-  the project's own `.csproj` may turn CS1591 off instead.
+  project's own `.editorconfig`, with a comment explaining why. Outside a library, a `NoWarn` for
+  CS1591 in the project's own `.csproj`, with the same comment, may stand in its place. The
+  per-project settings drift in "Central build and package configuration" does not cover it.
 - **Repo-wide**: a `dotnet_diagnostic.<RULE>.severity` entry in the root `.editorconfig`, only
   when the rule is genuinely not applicable to any project. Relaxing a batch of `CA*` rules (or
   `dotnet_analyzer_diagnostic.severity`) to push a brownfield port through the build is exactly
