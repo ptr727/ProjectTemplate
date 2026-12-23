@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Configure or validate a repository against the committed fleet config in this directory, via the GitHub API.
 #
-#   Apply:  repo-config/configure.sh apply [owner/repo] [release|operational] [--checkout <path>] [--dry-run] [--lower-workflow-token]   # create-or-update settings + workflow token defaults + Actions event policies + labels + rulesets + the fleet project link + secrets (writes), and with --checkout the agent policy files
+#   Apply:  repo-config/configure.sh apply [owner/repo] [release|operational] [--checkout <path>] [--dry-run] [--lower-workflow-token]   # create-or-update the fleet configuration (writes), and with --checkout the agent policy files
 #   Secrets: repo-config/configure.sh apply [owner/repo] [release|operational] --secrets-only [--dry-run]   # run only the secrets group of apply (writes secrets, nothing else)
 #   Check:  repo-config/configure.sh check [owner/repo] [release|operational] [--ref <branch>]   # validate an existing repo, non-zero on drift (reads)
 #
@@ -14,7 +14,7 @@
 # The apply mode writes seven groups, in order.
 # It adds the agent policy files when --checkout names a local checkout of the repo.
 # A last group of secrets follows.
-# First settings.json via PATCH, plus has_discussions (public community repos only) and default_branch (main, only when it exists).
+# First settings.json via PATCH, plus has_discussions (public community repos only), default_branch (main, only when it exists), and any declared description.
 # On a public repo the same PATCH lets only collaborators open a pull request, and the fork workflow approval policy is set beside it.
 # The same group then sets the interaction limit the registry's publicInteraction declares, on a public repo only, for six months.
 # It sets none until interaction-verification.json records a pilot's bot verification, and check owes none before then.
@@ -62,7 +62,7 @@
 # Comparing the parameters object rather than named fields means a parameter added to a payload is audited with no change here.
 # Both directions matter, since a rule added live that the payload never declared is drift this catches.
 # That still survives the GitHub API normalizing a stored ruleset, since the comparison is over parsed JSON with sorted keys rather than a byte diff.
-# The derived settings apply computes are asserted by name rather than from a payload, meaning has_discussions, default_branch, and pull_request_creation_policy.
+# The derived settings apply computes are asserted by name rather than from a payload.
 # The fork workflow approval policy is asserted the same way, on a public repo only.
 # The interaction limit is asserted the same way.
 # Once a verification is recorded, a limit inside 30 days of its expiry is a warning, and a fresh apply renews it.
@@ -660,7 +660,7 @@ project_payload_ok() {
 # The declared title is asserted against the live one because a project number is unique only per owner and is reusable.
 # A deleted and recreated project can leave the declared number pointing at a project the fleet never chose.
 # The title is also asserted because project_node_id is the one place that resolves the number.
-# It does so before every fleet repo is linked to what it names.
+# It does so before every fleet repo is linked to what that number names.
 project_node_id() { # owner number title
     local out id title
     # -f sends a string and -F sends a typed value, so the login goes through -f.
@@ -1461,7 +1461,7 @@ check_settings() {
         got="$(jqr --arg k "$key" '.[$k]' <<<"$live")"
         assert "setting $key = $want" test "$got" = "$want"
     done <<<"$pairs"
-    # Dynamic settings apply sets: has_discussions (public community repos only), default_branch (main, if it exists).
+    # Dynamic settings apply sets, computed per repo rather than read from settings.json.
     private="$(jqr '.private' <<<"$live")"
     wantdisc=false
     if [ "$private" = false ]; then

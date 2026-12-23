@@ -1,7 +1,7 @@
 """A pull request's body read for the review findings it names and no issue records.
 
 This is a library module and has no command line, and it makes no call of its own. It reads the
-`body` the last whole closing-set read fetched on a promotion, and the full read's otherwise.
+`body` the last whole closing-set read fetched on a promotion, and the full read's `body` otherwise.
 `pr_review_promotion.verdict` prints `report`'s line and adds its hold to the exit `status` and
 `wait` return. So `merge`, which reads the gate through `wait`, refuses it too.
 
@@ -18,7 +18,8 @@ what is nested in it, a paragraph, a quote, or a table row. A paragraph reading 
 Nor is the line `\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)` alone as
 the body's last non-blank line, not counting a CodeRabbit release-notes block that ends the body. An
 entry is read as the reviewer adapter's CommonMark parser parses it. So a reference-style link
-resolves, and code, HTML, and a rule are passed over.
+resolves, and code, HTML, and a rule are passed over. So is a CodeRabbit release-notes block, as
+`pr_review_notes.py` bounds it, and its own heading neither opens nor ends a section.
 
 The check reads on any open head, since a body edit owes no review. An unrecorded entry holds the
 verdict at `50` where it would otherwise read `0`, and a code it already holds keeps its meaning.
@@ -29,6 +30,7 @@ from __future__ import annotations
 import re
 
 from pr_review_copilot import BREAK, PARSER
+from pr_review_notes import set_aside
 from pr_review_references import recorded
 from pr_review_rounds import is_open
 
@@ -38,7 +40,6 @@ EXEMPT = re.compile(r"\W*(?:fixed|declined|resolved|disproven)\b", re.IGNORECASE
 HEADING = re.compile(r".*\bfindings\b|\W*(?:out of scope|held for the maintainer)", re.IGNORECASE)
 NONE = re.compile(r"\s*none\.?\s*", re.IGNORECASE)
 ATTRIBUTION = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
-NOTES = "<!-- {} auto-generated comment: release notes by coderabbit.ai -->"
 ENTRIES = frozenset(("paragraph_open", "blockquote_open"))
 EXCERPT = 80
 
@@ -49,13 +50,9 @@ def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
     `own` and `repo` name the pull request, so a reference to it is no record.
     """
     rows = BREAK.split(body)
-    tokens = PARSER.parse(body)
+    tokens = set_aside(rows, PARSER.parse(body))
     found: list[str] = []
-    filled = [row for row, line in enumerate(rows) if line.strip()]
-    opening, closing = NOTES.format("This is an"), NOTES.format("end of")
-    if filled and rows[filled[-1]] == closing and opening in rows:
-        filled = [row for row in filled if row < len(rows) - rows[::-1].index(opening) - 1]
-    last = filled[-1] if filled else -1
+    last = max((row for row, line in enumerate(rows) if line.strip()), default=-1)
     tail = [last, last + 1] if rows[last].strip() == ATTRIBUTION else None
     depth = skip = 0
     rows_open = False

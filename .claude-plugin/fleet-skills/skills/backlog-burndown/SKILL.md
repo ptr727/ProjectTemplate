@@ -1068,7 +1068,7 @@ it would reverse. The maintainer often takes the recommendation as offered, so a
 can reverse a rule nobody read.
 
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
-issue that is `blocked` on another issue waits on that issue. One that needs a platform, by the
+issue that is `blocked` waits on what its body names. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
 lies wholly in another repository under the same owner waits on work there. One that another group
 or pull request holds waits on that work. One carrying `canonical-sweep` belongs to the workflow
@@ -1299,7 +1299,7 @@ reported as needing the maintainer present. An outsider's issue awaiting accepta
 as needing the maintainer to accept it. A pull request from a fork is reported by its URL, since closing it
 is the maintainer's call. Work in a repository under another owner is reported as
 needing the maintainer's permission for the write there. Each other reason is named as itself, never as a
-decision. Those are `blocked` on another issue, needs a platform, any other work in another
+decision. Those are `blocked`, needs a platform, any other work in another
 repository, and an owed action. They are also held by an open group or pull request, awaiting promotion, and
 `deferred`, given by count. A held promotion is named too, with each `decision` issue holding
 it. An ending that cannot dispatch a promotion worker the run owes is named too. A run ended by a dispatch failure does not attempt one, since the same harness error would meet it. A session ending on a context limit has no room to run one. The final message says that worker did not run, and names any open promotion pull request. The report gives the count of open `decision` issues and names each by number. It names `decision-triage` as where they get answered. It asks nothing.

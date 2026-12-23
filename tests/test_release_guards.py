@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from subprocess import run
 from typing import NamedTuple
@@ -21,7 +21,14 @@ from typing import NamedTuple
 from host_capability import bash_or_skip
 from runner_commands import forged_lines
 from sdk_baseline import baseline_line
-from workflow_steps import job_texts, step_script, step_script_text, yaml_step, yaml_value
+from workflow_steps import (
+    job_texts,
+    run_step_script,
+    step_script,
+    step_script_text,
+    yaml_step,
+    yaml_value,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spec"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -3393,40 +3400,6 @@ def run_dotnet_leg(
         env = dotnet_tree(scratch, projects)
         env |= {"DOTNET_VERSION": line, "DOTNET_TEST_EXCLUDE": json.dumps(excluded)}
         return run_dotnet_step(script, scratch, env)
-
-
-def run_step_script(
-    script: str,
-    workspace: Path,
-    env: dict[str, str],
-    timeout: int = 60,
-    *,
-    scratch: Path | None = None,
-    base: Mapping[str, str] | None = None,
-) -> tuple[int, str, str, str]:
-    """Run a step's `script` in `workspace`, with `env` added, for at most `timeout` seconds.
-
-    The step file and GITHUB_OUTPUT sit in `scratch`, defaulting to `workspace`. The environment
-    starts from `base`, defaulting to the process environment. Returns the exit status, the step's
-    stdout where its workflow commands go, its stderr, and the text it wrote to GITHUB_OUTPUT.
-    """
-    where = workspace if scratch is None else scratch
-    output = where / "github-output"
-    output.write_text("", encoding="utf-8")
-    # A file rather than bash -c, since Git Bash collapses the script's doubled backslashes in a -c argument.
-    step = where / "step.sh"
-    step.write_text(script, encoding="utf-8", newline="\n")
-    result = run(
-        [bash_or_skip(), str(step)],
-        cwd=workspace,
-        env={**(os.environ if base is None else base), "GITHUB_OUTPUT": str(output), **env},
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=timeout,
-    )
-    return result.returncode, result.stdout, result.stderr, output.read_text(encoding="utf-8")
 
 
 def run_selection_step(
