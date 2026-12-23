@@ -28,7 +28,7 @@ maintainer is present. The run that follows then has the answers and meets fewer
 
 - **The triage seat** is the session this skill runs in. It reads the issue list, dispatches the
   classifiers and researchers, writes the `decision` issues, and asks the maintainer. It reads no
-  issue body itself beyond what a subagent returns, save a `HELD` owed-action issue in step 8.
+  issue body itself beyond what a subagent returns, save each `HELD` issue step 8 lists.
 - **A classifier** is a subagent given a batch of issue numbers. It returns one line per issue.
 - **A researcher** is a subagent given a cluster of questions that share a topic, five or six by
   default. It returns each question with its options and its evidence.
@@ -55,8 +55,7 @@ and a guess costs a revert and a review round.
   a comment from an account with write access that states what done looks like. The work follows
   that comment rather than the issue body, which its author can still edit.
 - **It waits on the maintainer already.** It carries the `decision` label, or a comment asks the
-  maintainer something still unanswered. Or it is `blocked` on a fix handed to the maintainer that
-  has not landed, with no upstream issue filed for it.
+  maintainer something still unanswered.
 - **The fix reaches past the repository's tree.** It changes a repository setting, a ruleset,
   visibility, a secret, or a release condition. Or its remaining work lies in a repository under
   another owner, whose writes need the maintainer's permission. Or it needs a credential, an account, or a host
@@ -89,7 +88,7 @@ it would reverse. The maintainer often takes the recommendation as offered, so a
 can reverse a rule nobody read.
 
 These are not reasons an issue needs the maintainer, and a report never counts them as such. An
-issue that is `blocked` in any other way waits on what its body names. One that needs a platform, by the
+issue that is `blocked` waits on what its body names. One that needs a platform, by the
 test `session-handoff` "The Chain" states, waits on that platform's lane. One whose remaining work
 lies wholly in another repository under the same owner waits on work there. One that another group
 or pull request holds waits on that work. One carrying `canonical-sweep` belongs to the workflow
@@ -188,7 +187,8 @@ of its own.
    questions still open, overtaken issues closed, and splits filed. Give the count of open
    `deferred` issues as well, after step 2's lifts, and how many it lifted. Also name each issue held back for any other reason "Needs the
    Maintainer" does not count, under that reason. List each `HELD` owed action that is the
-   maintainer's as a step to take. Beside them, list each one whose step is an agent's as a
+   maintainer's as a step to take. Do the same for each fix handed to the maintainer that a `HELD`
+   `blocked` issue waits on. Beside them, list each owed action whose step is an agent's as a
    session to start. Name the skill or seat that takes it, such as a `resync-a-repo` session.
    The maintainer dispatches that session once any promotion or release the step waits on has
    landed. It takes the step unless it finds it already done, comments on the issue what it did or
@@ -202,7 +202,7 @@ of its own.
 | classifier | `AUTO #<n>` | an agent can fix it alone |
 | classifier | `ASK #<n> <the question in one sentence>` | the whole issue needs the maintainer |
 | classifier | `SPLIT #<n> <the undecided item in one sentence>` | part needs the maintainer, the rest does not |
-| classifier | `HELD #<n> <reason>`, the reason for an owed action reading `owed action, <whose step>` | waits on something other than a decision, such as a promotion, an attended run for an approved agent-safety edit, or an `**Owed action:**` issue's step |
+| classifier | `HELD #<n> <reason>`, the reason for an owed action reading `owed action, <whose step>`, and for a `blocked` issue `blocked, <the issue or the maintainer-held fix it waits on>` | waits on something other than a decision, such as a promotion, an attended run for an approved agent-safety edit, or an `**Owed action:**` issue's step |
 | classifier | `OVERTAKEN #<n> <what answered or overtook it>` | a later change already settled it, found by the history check |
 | classifier | `LIFT #<n> <open or settled> <the condition and the evidence that it holds>` | a `deferred` issue whose checkable condition now holds |
 | classifier | `KEEP #<n> <the condition it still waits on>` | a `deferred` issue that stays deferred |
@@ -215,7 +215,7 @@ reported as unclassified where it fails twice.
 ## Briefs
 
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
-quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It lists its issue
+quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It gives the `blocked` `HELD` reason from "Return Lines". It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
 it touches. It quotes the rule-text check in "Needs the Maintainer". Outside the hub, it names the
 path of the hub checkout step 3 prepared, and says the researcher reads the hub's rule text there.
