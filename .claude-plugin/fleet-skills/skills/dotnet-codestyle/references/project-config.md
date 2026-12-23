@@ -36,4 +36,4 @@
 
 5. **Nullable and XML documentation**: `<Nullable>enable</Nullable>`,
    `<GenerateDocumentationFile>true</GenerateDocumentationFile>` (see `references/conventions.md`
-   for the XML documentation format and which projects need it).
+   for the XML documentation format and which projects may opt out).

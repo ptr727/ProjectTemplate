@@ -111,10 +111,13 @@ project.
 
 ## Comments and documentation
 
-XML documentation is on: `<GenerateDocumentationFile>true</GenerateDocumentationFile>`. A library's
-public surface must be documented: a single-line summary, additional details in remarks, documented input
-parameters, return values, exceptions, and crefs. In any other project it is optional, and warning
-CS1591 may be turned off there, per `SKILL.md` "Analyzer suppressions (.NET)". `SKILL.md` "Coding
+XML documentation is on by default in every project:
+`<GenerateDocumentationFile>true</GenerateDocumentationFile>`. A library's public surface must be
+documented: a single-line summary, additional details in remarks, documented input parameters,
+return values, exceptions, and crefs. CS1591, the missing-comment warning, is never turned off for a
+library. Any other project may opt out by turning CS1591 off in its own `.csproj` or
+`.editorconfig`, per `SKILL.md` "Analyzer suppressions (.NET)". In a project that has opted out,
+documentation is still welcome, and a missing comment is not a review finding. `SKILL.md` "Coding
 standards and conventions" says what a library is.
 
 ```csharp
