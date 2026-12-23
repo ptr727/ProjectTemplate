@@ -99,18 +99,12 @@ of its own.
 
 ## When a Blocker Clears
 
-A `blocked` issue is judged on what its body names, not on the label. Its blocker clears once each
-thing named there has reached its state below, and nothing else clears it.
-
-- **An issue's fix:** the fix has merged into its repository's `develop`, or into the branch that
-  repository works on where it has none. The issue can still be open, awaiting a promotion. An issue
-  closed as completed has cleared too, and one closed as a duplicate or as not planned has not.
-- **An issue's decision:** the issue carries neither `decision` nor `deferred`.
-- **A promotion or a release:** it has landed.
-- **A fix handed to the maintainer:** its own state, or a comment on the `blocked` issue from an
-  account with write access, shows it made.
-
-A state that cannot be read leaves the blocker standing.
+A `blocked` issue is judged on what its body waits for, not on the label or on whether an issue it
+names is open. The blocker has cleared once that thing is done and this repository can use it. A fix
+is usable once it has landed on the branch or in the release this repository takes it from. A
+decision is usable once an answer other than "not yet" is recorded. The evidence is the thing's own
+state, or a comment from an account with write access recording it. Where neither shows it, the
+blocker stands.
 
 ## The Procedure
 
