@@ -104,11 +104,11 @@ thing named there has reached its state below, and nothing else clears it.
 
 - **An issue's fix:** the fix has merged into its repository's `develop`, or into the branch that
   repository works on where it has none. The issue can still be open, awaiting a promotion. An issue
-  that is closed has cleared too.
-- **An issue's decision:** the issue no longer carries `decision`.
+  closed as completed has cleared too, and one closed as a duplicate or as not planned has not.
+- **An issue's decision:** the issue carries neither `decision` nor `deferred`.
 - **A promotion or a release:** it has landed.
-- **A fix handed to the maintainer:** a comment on the `blocked` issue, from an account with write
-  access, records the fix made.
+- **A fix handed to the maintainer:** its own state, or a comment on the `blocked` issue from an
+  account with write access, shows it made.
 
 A state that cannot be read leaves the blocker standing.
 
@@ -222,7 +222,7 @@ A state that cannot be read leaves the blocker standing.
 | classifier | `AUTO #<n>` | an agent can fix it alone |
 | classifier | `ASK #<n> <the question in one sentence>` | the whole issue needs the maintainer |
 | classifier | `SPLIT #<n> <the undecided item in one sentence>` | part needs the maintainer, the rest does not |
-| classifier | `HELD #<n> <reason>`, the reason for an owed action reading `owed action, <whose step>`, and for a `blocked` issue `blocked, <what it waits on>`, then `, state unread` where the state could not be read | waits on something outside the issue, another issue's decision included. Examples are a promotion, an attended run for an approved agent-safety edit, and an `**Owed action:**` issue's step |
+| classifier | `HELD #<n> <reason>`, the reason for an owed action reading `owed action, <whose step>`, and for a `blocked` issue `blocked, <the issue, the promotion or release, or the maintainer-held fix it waits on>`, then `, state unread` where the state could not be read | waits on something outside the issue, another issue's decision included. Examples are a promotion, an attended run for an approved agent-safety edit, and an `**Owed action:**` issue's step |
 | classifier | `OVERTAKEN #<n> <what answered or overtook it>` | a later change already settled it, found by the history check |
 | classifier | `LIFT #<n> <open or settled> <the condition and the evidence that it holds>` | a `deferred` issue whose checkable condition now holds |
 | classifier | `KEEP #<n> <the condition it still waits on>` | a `deferred` issue that stays deferred |
