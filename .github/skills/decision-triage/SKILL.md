@@ -119,6 +119,10 @@ of its own.
    `git log` reads, since git records no step taken.
    A later comment from an account with write access recording the step done still makes it `OVERTAKEN`. Otherwise it
    is `HELD` on the step it names, whoever's step it is, unless it waits on the maintainer already.
+   For a `blocked` issue, read whether the blocker stands from the state of what its body names,
+   not from the label. While it stands, the issue is `HELD` on it, whoever holds it, unless it
+   waits on the maintainer already. Once it has cleared, classify the issue like any other. Where
+   the read cannot be made, the blocker stands.
    The queued `decision` issues get the same check and no classification beyond it.
    The classifier returns one line per issue in the form "Return Lines" below.
    Each batch also carries the `deferred` issues to re-check, which get no classification. The
@@ -215,7 +219,7 @@ reported as unclassified where it fails twice.
 ## Briefs
 
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
-quotes "Needs the Maintainer" whole and states the history check, the owed-action `HELD` line, and the `deferred` re-check in step 2. It gives the `blocked` `HELD` reason from "Return Lines". It lists its issue
+quotes "Needs the Maintainer" whole and states the history check, the owed-action and `blocked` `HELD` rules, and the `deferred` re-check in step 2. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
 it touches. It quotes the rule-text check in "Needs the Maintainer". Outside the hub, it names the
 path of the hub checkout step 3 prepared, and says the researcher reads the hub's rule text there.
