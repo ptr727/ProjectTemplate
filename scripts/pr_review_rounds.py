@@ -604,7 +604,7 @@ def attestation(pr: dict) -> str | None:
 
 
 def promotion(pr: dict) -> bool:
-    """Whether this head is owed a Copilot round, which a local pass covers only once it has no table.
+    """Whether this head is owed a Copilot round, which limits a local pass to `head_tables_yield`.
 
     Without a review policy on the payload that is a merge into the default branch, the behavior
     before `pr_review_policy` existed. With one, it is a base the policy's gated Copilot entry covers,

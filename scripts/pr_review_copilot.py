@@ -1170,8 +1170,6 @@ def unread_row(vocab: dict, row: list[Token]) -> bool:
     It is one where a cell carries the reviewer's note saying so. It is also one where no cell
     after the path holds a letter or digit, since such a row says nothing about the file.
     """
-    if not vocab["table_header"]:
-        return False
     said = [" ".join(bare(inline_text(cell)).split()) for cell in row]
     return any(vocab["table_unread_note"].search(s) for s in said) or not any(
         c.isalnum() for s in said[1:] for c in s
