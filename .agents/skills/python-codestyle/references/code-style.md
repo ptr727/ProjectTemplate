@@ -116,8 +116,7 @@ Whether a public API must have a docstring depends on whether the project is pub
 - **Retired Python, neither run nor maintained any more, is the one exception to these rules.** It
   stays outside the declared Python directories and owes no annotation or type check, where a
   registry `driftNote` naming `(python.directories.coverage)` records it with its reason. The
-  maintainer decides that note, so an agent never adds one by itself. Code that still runs is never
-  retired.
+  maintainer decides that note, never an agent.
 - **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which
   does it. pyright's strict mode leaves the equivalent off. So the config of a pyright that CI runs
   sets `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where CI runs mypy too, that config also
