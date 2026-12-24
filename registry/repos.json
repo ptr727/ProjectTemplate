@@ -49,7 +49,7 @@
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
             "driftNotes": [
-                "(version.floor-agent) `6514c33`, `cbda385` confirmed by the maintainer on 2026-12-17, and `67006fe` on 2026-12-23, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `6514c33`, `cbda385` confirmed by the maintainer on 2026-12-17, per #4912 and #4972, and `67006fe` on 2026-12-23, per #5239. Each move was intended and has shipped."
             ]
         },
         {
