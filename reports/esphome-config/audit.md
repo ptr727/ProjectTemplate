@@ -66,6 +66,7 @@ Judged at `main@bb3cd94`.
 
 - readme.sections: README.md:16-19 lacks the Releases sentence. Judged drift because the dimension's intent (structure and order) holds. The sentence itself is stated nowhere else in the README.
 - `.github/dependabot.yml:18-51` names `/` alone for github-actions, so the third-party pin in the repository's composite action gets no update pull request.
+- `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - readme-structure: the README `3rd Party Tools` list omits pre-commit, which runs `.pre-commit-config.yaml`, and jq, which `.github/workflows/test-pull-request.yml:127` runs.
 - `.github/workflows/publish-release.yml:10`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.

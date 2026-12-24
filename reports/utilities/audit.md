@@ -34,7 +34,7 @@ Judged at `main@75259c3`.
 
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
-| csharp | miss | pass | operational | .editorconfig:50 [*.cs] block equals the hub block (248 keys, none differ). Directory.Build.props:6-9 latest-all, All, TreatWarningsAsErrors. global.json:3,8 (11.0.100, MTP). Utilities.csproj:5-6 net10.0;net11.0. Coverage through validate-task.yml with CodeCoverage (Directory.Packages.props:8). Letter miss: ManagePackageVersionsCentrally sits in Directory.Build.props:12, not Directory.Packages.props |
+| csharp | miss | pass | operational | .editorconfig:50 [*.cs] block equals the hub block (250 keys, none differ). Directory.Build.props:6-9 latest-all, All, TreatWarningsAsErrors. global.json:3,8 (11.0.100, MTP). Utilities.csproj:5-6 net10.0;net11.0. Coverage through validate-task.yml with CodeCoverage (Directory.Packages.props:8). Letter miss: ManagePackageVersionsCentrally sits in Directory.Build.props:12, not Directory.Packages.props |
 | nuget | pass | pass | operational | publish-release.yml: publish-nuget in the repo publisher, OIDC via NuGet/login :114-119, no stored API key. id-token and actions write 91-94. --skip-duplicate :126-129, gated through needs: :89. consume-then-delete :130-146. expect_release_assets left default |
 | pypi | N/A | N/A | N/A | no Python package and no pypi target in the publisher |
 | python | N/A | N/A | N/A | only the carried hook helper hub_fetch_run.py is tracked (AUDIT.md section 2 excludes it) |
@@ -48,7 +48,7 @@ Judged at `main@75259c3`.
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
 | verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. The mechanical audit reports the carried trees clean against hub main |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:58-68). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
-| recurring-violations | pass | pass | operational | .editorconfig:19-21 LF default, cspell en-US. whole-tree prose count (69) is the known backlog |
+| recurring-violations | pass | pass | operational | .editorconfig:19-21 LF default, cspell en-US. whole-tree prose count (65) is the known backlog |
 | readme-structure | miss | pass | operational | sections, order, Releases sentence (README.md:19, matches bot-push), 3rd Party list and License are in shape. Letter miss: inline link [Release History](./HISTORY.md) at README.md:32, where the spec requires reference-style links |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |

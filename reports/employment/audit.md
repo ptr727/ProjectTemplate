@@ -22,7 +22,7 @@ audit run 2026-12-24T22:19:24Z | hub 309485c4 | main 438acec4
 - `repo-config/configure.sh check` (operational) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
 - The host gate passed over 10 declared tools, 0 of them layered from the repository's own `host-tools.json`.
 - Dependabot: github-actions present. The newest Dependabot run succeeded on a GitHub-hosted runner.
-- The whole-tree prose gate reports 118 violations across 11 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
+- The whole-tree prose gate reports 119 violations across 12 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
 
 ## Develop Drift
 
