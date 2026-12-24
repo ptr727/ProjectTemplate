@@ -486,7 +486,7 @@
             "pythonDirectories": ["scripts"],
             "driftNotes": [
                 "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
-                "(python.directories.coverage) Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. The one holding Python, `Resume/Archive`, sits outside pythonDirectories for that reason and owes no type check.",
+                "(python.directories.coverage) Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. The one holding Python, `Resume/Archive`, is retired, neither run nor maintained any more, so the maintainer kept it outside pythonDirectories (2026-12-24) and it owes no type check.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
                 "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped.",
                 "(python.typecheck-platform) `scripts` runs on Windows and on Linux, so its mypy config names no platform and the commit hook checks both."
