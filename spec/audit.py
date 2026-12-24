@@ -30,6 +30,7 @@ import sys
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 import audit_contract
@@ -350,31 +351,49 @@ def python_undeclared_root_findings(run):
     ]
 
 
+PYTHON_COVERAGE_ID = "python.directories.coverage"
+
+
 def python_directory_coverage_findings(run):
     """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
+    A driftNote naming (python.directories.coverage) exempts each file or directory it names as a code span.
     """
     entry, tree = run.entry, run.tree
-    if tree is None or "python" not in declared_types(entry):
+    if tree is None:
         return []
     directories = expected_python_directories(entry, tree)
-    missed = sorted(
-        p
-        for p in tree
-        if is_repo_python(p) and not any(python_directory_covers(d, p) for d in directories)
+    exempting_names = {
+        p: {p, *(str(d) for d in PurePosixPath(p).parents[:-1])}
+        for p in sorted(tree)
+        if "python" in declared_types(entry)
+        and is_repo_python(p)
+        and not any(python_directory_covers(d, p) for d in directories)
+    }
+    findings, spanned = spanned_notes(entry, PYTHON_COVERAGE_ID, CODE_SPAN, "path or directory")
+    stale, exempt = audit_dependabot.stale_exemptions(
+        spanned,
+        set().union(*exempting_names.values()),
+        PYTHON_COVERAGE_ID,
+        "path(s) the python-directories coverage check",
+        lambda name: name.rstrip("/"),
     )
-    if not missed:
-        return []
-    return [
-        (
-            "DRIFT",
+    findings.extend(stale)
+    open_paths = [p for p, names in exempting_names.items() if not names & exempt]
+    if open_paths:
+        findings.append(
             (
-                f"python-directories: {len(missed)} tracked .py file(s) sit outside every expected "
-                f"directory ({', '.join(directories) or 'none'}): {audit_dependabot.capped_paths(missed)}"
-            ),
+                "DRIFT",
+                (
+                    f"python-directories: {len(open_paths)} tracked .py file(s) sit outside every expected "
+                    f"directory ({', '.join(directories) or 'none'}). Declare the directory, or where one "
+                    f"stays undeclared by design, record a driftNote naming ({PYTHON_COVERAGE_ID}) with the "
+                    f"path or directory as a code span and the reason: {audit_dependabot.capped_paths(open_paths)}"
+                ),
+            )
         )
-    ]
+    return findings
 
 
 PYTHON_FILE_STEM = re.compile(r"[a-z0-9_]+")
