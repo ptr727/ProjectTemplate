@@ -327,7 +327,7 @@ A repo whose `validate` hook needs a git submodule's content sets the `submodule
       SUBMODULES_TOKEN: ${{ secrets.LIBRARY_READ_TOKEN }}
 ```
 
-**Release repos with a smoke build** carry the standard `pull_request` trigger, a `changes` paths-filter job, and a `smoke-build` job. The paths-filter follows WORKFLOW.md D1.1: each of the repo's own targets gets an entry listing that target's own paths, a document it ships included. That leaves both docs no target ships and `.github/workflows/**` matching nothing. So it satisfies D1.4 without naming a workflow path at all. The smoke build reaches the hub's `build-release-task.yml` by pin, the same task the repo's own `publish-release.yml` calls. So the repo deletes its copy of `build-release-task.yml` per the `retire` disposition in `spec/divergences.json`. So the repo does not keep one for the smoke leg, per [Adopting the Release Chain][adopting-the-release-chain].
+**Release repos with a smoke build** carry the standard `pull_request` trigger, a `changes` paths-filter job, and a `smoke-build` job. The paths-filter follows WORKFLOW.md D1.1: each of the repo's own targets gets an entry listing that target's own paths, a document it ships included. That leaves both docs outside every target and `.github/workflows/**` matching nothing. So it satisfies D1.4 without naming a workflow path at all. The smoke build reaches the hub's `build-release-task.yml` by pin, the same task the repo's own `publish-release.yml` calls. So the repo deletes its copy of `build-release-task.yml` per the `retire` disposition in `spec/divergences.json`. So the repo does not keep one for the smoke leg, per [Adopting the Release Chain][adopting-the-release-chain].
 
 ```yaml
 name: Test pull request action
@@ -345,7 +345,7 @@ permissions: {}
 jobs:
 
   # One entry per target this repo builds, listing that target's own paths, so a touched target never falls through unfiltered (D1.1).
-  # A negation such as '!.github/workflows/**' marks a pull request changing only unshipped docs as a target change, which scenario S2 requires to skip.
+  # A negation such as '!.github/workflows/**' marks a pull request changing only docs outside every target as a target change, which scenario S2 requires to skip.
   # A repo carrying its own build hook lists .github/actions/** too, since that hook builds the target.
   changes:
     name: Detect changed targets job

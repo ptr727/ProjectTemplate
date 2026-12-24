@@ -78,7 +78,7 @@ PRs validate fast and never publish: a paths-filter smoke-builds only changed ta
 flowchart TD
   pr[pull request] --> ch[changes paths-filter]
   ch -->|target changed| sb["smoke-build changed targets, a Docker image linux/amd64 only"]
-  ch -->|workflow-only or unshipped docs| skip[smoke-build skipped]
+  ch -->|workflow-only, or docs in no target entry| skip[smoke-build skipped]
   val[validation job] --> agg["Check pull request workflow status job (D1)"]
   sb --> agg
   skip --> agg
