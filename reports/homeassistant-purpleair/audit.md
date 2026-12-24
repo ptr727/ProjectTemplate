@@ -59,7 +59,7 @@ Judged at `main@a9f8d54`.
 
 ## Defects (most severe first)
 
-- python.pyright.config: CI runs pyright in basic mode over the integration package (`pyrightconfig.json:5`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package, and the mode follows the home-assistant/core convention. The check carries no exception for that convention, so the maintainer may want to rule on it.
+- python.pyright.config: CI runs pyright in basic mode over the integration package (`pyrightconfig.json:5`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package. The maintainer decided on 2026-12-23 that CI pyright runs strict here too, since the home-assistant/core convention decides where the config lives and not its mode.
 - D9.1: `home-assistant/actions/hassfest` is pinned with the comment `# master` (`.github/actions/validate/action.yml:13`). Expected: the comment names the release tag at the pinned SHA. The pinned SHA is one commit past the newest release tag, `2026.11.0`.
 
 ## Drift Findings
@@ -78,4 +78,3 @@ None.
 ## Proposed Registry / Spec Updates
 
 - Delete the registry driftNote "ruff/pyright in standalone .ruff.toml + pyrightconfig.json instead of pyproject.toml (canonicalize)". ha.python.conventions and python.config.placement say this is expected for Home Assistant, not drift.
-- Spec: state whether a Home Assistant integration owes strict CI pyright, since the verdict turns on it.

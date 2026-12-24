@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'Widget/**'
+      - 'README.md' # Packed into the package, so a shipped input (D1.1).
       - 'version.json'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'

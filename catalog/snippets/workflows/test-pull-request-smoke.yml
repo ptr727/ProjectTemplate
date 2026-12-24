@@ -36,6 +36,7 @@ jobs:
           filters: |
             release:
               - 'Widget/**'
+              - 'README.md' # Packed into the package, so a shipped input (D1.1).
               - 'Directory.Build.props'
               - 'Directory.Packages.props'
               - 'global.json'

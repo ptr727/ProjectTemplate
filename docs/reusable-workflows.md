@@ -327,7 +327,7 @@ A repo whose `validate` hook needs a git submodule's content sets the `submodule
       SUBMODULES_TOKEN: ${{ secrets.LIBRARY_READ_TOKEN }}
 ```
 
-**Release repos with a smoke build** carry the standard `pull_request` trigger, a `changes` paths-filter job, and a `smoke-build` job. The paths-filter follows WORKFLOW.md D1.1: each of the repo's own targets gets an entry listing that target's own paths. That leaves both docs and `.github/workflows/**` matching nothing and satisfies D1.4 without naming a workflow path at all. The smoke build reaches the hub's `build-release-task.yml` by pin, the same task the repo's own `publish-release.yml` calls. So the repo deletes its copy of `build-release-task.yml` per the `retire` disposition in `spec/divergences.json`. So the repo does not keep one for the smoke leg, per [Adopting the Release Chain][adopting-the-release-chain].
+**Release repos with a smoke build** carry the standard `pull_request` trigger, a `changes` paths-filter job, and a `smoke-build` job. The paths-filter follows WORKFLOW.md D1.1: each of the repo's own targets gets an entry listing that target's own paths, a document it ships included. That leaves both docs no target ships and `.github/workflows/**` matching nothing. So it satisfies D1.4 without naming a workflow path at all. The smoke build reaches the hub's `build-release-task.yml` by pin, the same task the repo's own `publish-release.yml` calls. So the repo deletes its copy of `build-release-task.yml` per the `retire` disposition in `spec/divergences.json`. So the repo does not keep one for the smoke leg, per [Adopting the Release Chain][adopting-the-release-chain].
 
 ```yaml
 name: Test pull request action
@@ -368,6 +368,7 @@ jobs:
           filters: |
             release:
               - 'Widget/**'
+              - 'README.md' # Packed into the package, so a shipped input (D1.1).
               - 'Directory.Build.props'
               - 'Directory.Packages.props'
               - 'global.json'
@@ -600,6 +601,7 @@ on:
     branches: [main]
     paths:
       - 'Widget/**'
+      - 'README.md' # Packed into the package, so a shipped input (D1.1).
       - 'version.json'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'

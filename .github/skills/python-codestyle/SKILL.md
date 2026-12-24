@@ -83,7 +83,9 @@ than one checker is normal when each serves a purpose (the .NET side pairs CShar
 `dotnet format` the same way). pyright's inference and mypy's plugin ecosystem (e.g.
 `pydantic.mypy`) catch different classes of error. A Home Assistant integration runs
 `mypy --strict` because the platinum `strict-typing` quality-scale tier requires it, and a
-pydantic-heavy library may opt in for the plugin. When a repo uses mypy it runs in CI and the
+pydantic-heavy library may opt in for the plugin. The home-assistant/core conventions decide where
+that integration's config lives, never its mode, so a pyright its CI also runs is strict
+too. When a repo uses mypy it runs in CI and the
 editor (the `ms-python.mypy-type-checker` extension) so the two stay consistent. That repo's mypy
 command joins the clean-compile. The hub validator runs at most one checker in each Python
 directory, mypy where both are configured. A repo enforcing pyright beside mypy runs pyright from

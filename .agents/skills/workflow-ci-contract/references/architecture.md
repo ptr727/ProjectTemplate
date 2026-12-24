@@ -106,7 +106,7 @@ Choose a model by asking these questions in order, and take the first that answe
 
 `dispatch-only` is then the model of a project that ships only on demand. A source-only repository declaring no build-target type, a Home Assistant integration, and every operational repository take it.
 
-A `bot-push` publisher decides what is code-affecting through its `on.push.paths` list. The list is inclusion-only, and a path joins it when it starts affecting the shipped output. So an Actions bump matches no path and publishes nothing. One imprecision is an open question rather than a requirement. `Directory.Packages.props` and `uv.lock` also pin test-only dependencies, so a test-only bump republishes.
+A `bot-push` publisher decides what publishes through its `on.push.paths` list. The list is inclusion-only, and a path joins it when it ships in a target or starts affecting the shipped output (D1.1). So an Actions bump matches no path and publishes nothing. One imprecision is an open question rather than a requirement. `Directory.Packages.props` and `uv.lock` also pin test-only dependencies, so a test-only bump republishes.
 
 ```mermaid
 flowchart TD
