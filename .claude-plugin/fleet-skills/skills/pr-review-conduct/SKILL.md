@@ -67,8 +67,9 @@ Closing it is the maintainer's call.
    such as a binary. That holds while some changed file has one.
    A table row noted as possibly not reviewed does not cover its file, and nor does a row that
    says nothing readable. A table with such a row for a changed file stands in for nothing, and
-   the digest names the noted rows. That head owes the attested local pass below, which covers it
-   where the newest head table otherwise names exactly the changed files. On a develop -> main promotion, a
+   the digest names the noted rows. An attested local pass covers that head. On a head owed a
+   Copilot round it does so only where the newest head table otherwise names exactly the changed
+   files. On a develop -> main promotion, a
    file that only green Dependabot bumps changed is taken out of that comparison. The head reads
    `coverage=dependabot`, which satisfies this item, where that covers every changed file or the
    table names the rest.
@@ -155,8 +156,8 @@ Closing it is the maintainer's call.
    - Every change it carries had full coverage on its own feature -> develop pull request, from its
      attested local pass or a Copilot round. That pull request met item 2 at its merged head by
      coverage, not by permission. Failing that, each file it changed has positive evidence of a
-     full read, at the head that last changed the file or a later one. A Copilot table row with no
-     note, on that pull request or on the promotion, is such evidence. It counts only where no
+     full read, at the head that last changed the file or a later one. A Copilot table row, on that pull
+     request or on the promotion, is such evidence where it is neither noted nor blank, as above. It counts only where no
      Copilot round on the pull request holding it, on any commit, states partial coverage. A round stating full coverage is evidence for every file. So is the
      attestation `pr_review.py attest` published on the feature pull request, for each file the attested
      head's diff held. That head is held to the same rule, the head that last changed the file or a
