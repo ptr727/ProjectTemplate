@@ -6,7 +6,7 @@
 - **Verdict:** not operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250. It was corrected again against the same audited commit, per ptr727/ProjectTemplate#5261.
 
 The mechanical run:
 
@@ -50,21 +50,22 @@ Judged at `main@7cb061d`.
 | linter-parity | pass | pass | operational | .husky/pre-commit:70,95-101. .husky/task-runner.json:4-31. .vscode/tasks.json Lint group |
 | recurring-violations | miss | pass | operational | Drift: ARCHITECTURE.md:61 describes the hub Docker shape as dispatch plus schedule alone |
 | readme-structure | miss | pass | operational | Drift: README.md:22 pre-release badge is frozen |
-| workflow (WORKFLOW.md 5A/5B) | miss | miss | not-operational | D1.4: .github/workflows/test-pull-request.yml:74. D4.3 and S7: .github/workflows/publish-release.yml:83-84. See Defects |
+| workflow (WORKFLOW.md 5A/5B) | miss | miss | not-operational | D1.1 and D1.4: .github/workflows/test-pull-request.yml:74. D4.3 and S7: .github/workflows/publish-release.yml:83-84. See Defects |
 | upstream-wrapper | miss | pass | operational | the upstream pins arrive by codegen (ARCHITECTURE.md:67), so there is no tracker or state-file caller. docker-prepare/action.yml:41-51 builds tags and args from Make/Matrix.json |
 | codegen | pass | pass | operational | run-periodic-codegen-pull-request.yml:19-23. Hub run-codegen-pull-request-task.yml:23-28 matrix over main and develop. codegen/action.yml:13-14. No timestamp source found in CreateMatrix (the one `Guid` is a temp file name, AtomicFile.cs:18). Determinism not proven by running it |
 | dependabot | miss | pass | operational | .github/dependabot.yml:57-75 github-actions uses `directory: "/"` only |
 
-**5A.** D1: test-pull-request.yml:34-83 change gate, :86-94 validate, :101-125 smoke (NxMeta and NxMeta-LSIO, amd64, `smoke: true`), :131-153 `always()` aggregator. D2: hub build-release-task.yml:142-175. docker-build-base/action.yml:37-40. docker-prepare/action.yml:52-55. D3: version.json:3-6. D4: publish-release.yml:20-27 (dispatch, weekly, push of Make/Matrix.json), :44-50 plan, :83-84 release on main only, :91. D5: no upload in repo workflows. D7: publish-release.yml:34-36, :39. D8: merge-bot-pull-request.yml:6-29. D9: SHA pins at docker-build-base/action.yml:45,50,56,71.
+**5A.** D1: test-pull-request.yml:34-83 change gate, :86-94 validate, :101-125 smoke (NxMeta and NxMeta-LSIO, amd64, `smoke: true`), :131-153 `always()` aggregator. D2: hub build-release-task.yml:142-175. docker-build-base/action.yml:37-40. docker-prepare/action.yml:52-55. D3: version.json:3-6. D4: publish-release.yml:20-27 (dispatch, weekly, push of Make/Matrix.json), :44-50 plan, :83-84 release on main only, :91. D5.1 to D5.3 and D5.5: the hub release task holds the `release-asset-*` delete (`ptr727/ProjectTemplate@aae843c:.github/workflows/build-release-task.yml:627-653`), gated on `expect_release_assets` and the release create condition (:633), so it is skipped on this caller. It is best-effort (:637-652) and deletes by the branch-scoped name prefix alone (:645). D5.4: each `upload-artifact` in the task and its default leaves sets `retention-days: 1`. D5.6: N/A, no deploy destination. D6.1: the download is by `pattern:` with `merge-multiple:` (:496-501). D7: publish-release.yml:34-36, :39. D8: merge-bot-pull-request.yml:6-29. D9: SHA pins at docker-build-base/action.yml:45,50,56,71.
 
-**5B.** PR on Docker/ or Matrix: validate and smoke, no push. PR on a base Dockerfile: base also builds, unpushed. Workflow-only PR: smoke runs (test-pull-request.yml:74), where hub D1.4 expects a skip. App Matrix push to main: full matrix, stable release, readme. Human Matrix edit: declined. Develop dispatch: `develop*` images, no GitHub release (publish-release.yml:84), where the hub release model expects a prerelease. Dispatch from another ref: plan fails. S4 (PR into main): the smoke build exits the validate-release check early (D2.2). S10: the pinned hub validate-release job fails. S14: handled inside the pinned hub release task.
+**5B.** PR on Docker/ or Matrix: validate and smoke, no push. PR changing the root `version.json` alone: smoke skipped, where S1 expects it to run. MISMATCH. PR on a base Dockerfile: base also builds, unpushed. Workflow-only PR: smoke runs (test-pull-request.yml:74), where hub D1.4 expects a skip. App Matrix push to main: full matrix, stable release, readme. Human Matrix edit: declined. Develop dispatch: `develop*` images, no GitHub release (publish-release.yml:84), where the hub release model expects a prerelease. Dispatch from another ref: plan fails. S4 (PR into main): the smoke build exits the validate-release check early (D2.2). S10: the pinned hub validate-release job fails. S14: handled inside the pinned hub release task.
 
 ## Defects (most severe first)
 
 1. D1.4 (S3): a workflow-only pull request is smoke-built. Expected: the paths-filter marks no target. Observed: `.github/workflows/test-pull-request.yml:74` includes `.github/workflows/`. The repository's own WORKFLOW.md states it as deliberate.
 2. D4.3 and S7: a `develop` publish cuts no GitHub prerelease. Expected: tag and prerelease. Observed: `.github/workflows/publish-release.yml:83-84` releases on the stable leg alone. ARCHITECTURE.md states it as deliberate.
+3. D1.1 and S1: a root `version.json` change marks no image smoke build. That file sets the version every image ships, as its `:SemVer2` tag and `LABEL_VERSION` build argument (`ptr727/ProjectTemplate@aae843c:.github/workflows/build-docker-task.yml:253-301`), so it is an input of the images. Expected: the filter marks the images. Observed: `.github/workflows/test-pull-request.yml:74` matches `Make/Version.json` and not the root `version.json`.
 
-The maintainer decided on 2026-12-23 that the repository follows the hub on both, so no registry driftNote is owed.
+The maintainer decided on 2026-12-23 that the repository follows the hub on the first two, so no registry driftNote is owed for them.
 
 ## Drift Findings
 

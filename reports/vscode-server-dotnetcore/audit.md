@@ -1,19 +1,19 @@
 # Audit: VSCode-Server-DotNetCore
 
-- **Audited branch:** main (`cde7f0a`)
-- **Run stamp:** `audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd`
+- **Audited branch:** main (`898ff64`)
+- **Run stamp:** `audit run 2026-12-24T22:19:24Z | hub 309485c4 | main 438acec4`
 - **Types:** docker (from registry), release workflow model
 - **Verdict:** operational
-- **Date:** 2026-12-23
+- **Date:** 2026-12-24
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
+Re-audit after the fleet resync to hub release 2.0.1940. The measuring hub checkout is `develop` at `309485c4`. Canonicals are read from `main` at `438acec4`, the release commit. The dimensions were judged by hand from a clone of the audited branch, and a hub file a caller pins was read at `438acec4`. The workflows changed only in their hub pins.
 
 The mechanical run:
 
 ```text
-audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
+audit run 2026-12-24T22:19:24Z | hub 309485c4 | main 438acec4
 
-== VSCode-Server-DotNetCore (docker; release) @ main@cde7f0a ==
+== VSCode-Server-DotNetCore (docker; release) @ main@898ff64 ==
   clean (deterministic checks only; no project-type check in spec/project-types.json runs here, and the cross-cutting ones are covered only in part - AUDIT.md section 4)
 
 1 repo(s) audited; 0 defect/letter/error finding(s).
@@ -26,11 +26,11 @@ audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
 
 ## Develop Drift
 
-`develop` vs `main`: ahead 0, behind 147. The two trees are identical, so this is not a drift finding.
+`develop` vs `main`: ahead 0, behind 148. The two trees are identical, so this is not a drift finding.
 
 ## Dimensions
 
-Judged at `main@cde7f0a`.
+Judged at `main@898ff64`.
 
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ Judged at `main@cde7f0a`.
 | python | N/A | N/A | N/A | only the carried `hub_fetch_run.py` |
 | dotnet-publish | N/A | N/A | N/A | publish-release.yml:57 |
 | hugo | N/A | N/A | N/A | no site config |
-| docker | pass | pass | operational | cache: hub@aae843c:build-docker-task.yml:297-300. Docker/README.md:1-14, pushed by publish-release.yml:64-77. Re-push: publish-release.yml:55 and hub build-release-task.yml:451, independent of the release-exists check at :507 |
+| docker | pass | pass | operational | cache: hub@438acec4:build-docker-task.yml:297-300. Docker/README.md:1-14, pushed by publish-release.yml:64-77. Re-push: publish-release.yml:55 and hub build-release-task.yml:451, independent of the release-exists check at :507 |
 | branch-model | pass | pass | operational | config check: no ruleset failure. test-pull-request.yml:81 carries the ruleset check name |
 | carried-scope | pass | pass | operational | mechanical audit clean |
 | repo-setup | pass | pass | operational | the config check reports these. The only FAIL is the known label  |
@@ -53,7 +53,7 @@ Judged at `main@cde7f0a`.
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see below |
 | dependabot | pass | pass | operational | .github/dependabot.yml:6-25 github-actions on main and develop. Docker/Dockerfile:26 floats on `latest` |
 
-**5A.** D1: test-pull-request.yml:36-40 inclusion filter (`Docker/Dockerfile`, `version.json`. No workflow paths, D1.4), :42-47 validate always runs, :50-73 smoke with `smoke: true` and no push, :80-100 `always()` aggregator requiring changes and validate to succeed. D2: hub build-release-task.yml:142-175. Hub publish-plan-task.yml:67-76. D3: version.json:3-6. D4: publish-release.yml:6-9 (dispatch and weekly schedule, no push), :21-27 plan, :39-61, `expect_release_assets: false` at :60. D5: no upload in repo workflows. D6: N/A (no file target). D7.1: publish-release.yml:11-13. Permissions deny by default at :16. D8: merge-bot-pull-request.yml:6-29. dependabot.yml dual target. D9: SHA pins at test-pull-request.yml:30,35.
+**5A.** D1: test-pull-request.yml:36-40 inclusion filter (`Docker/Dockerfile`, `version.json`. No workflow paths, D1.4), :42-47 validate always runs, :50-73 smoke with `smoke: true` and no push, :80-100 `always()` aggregator requiring changes and validate to succeed. D2: hub build-release-task.yml:142-175. Hub publish-plan-task.yml:67-76. D3: version.json:3-6. D4: publish-release.yml:6-9 (dispatch and weekly schedule, no push), :21-27 plan, :39-61, `expect_release_assets: false` at :60. D5.1 to D5.3 and D5.5: the hub release task holds the `release-asset-*` delete (`ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:627-653`), gated on `expect_release_assets` and the release create condition (:633), so it is skipped on this caller. It is best-effort (:637-652) and deletes by the branch-scoped name prefix alone (:645). D5.4: each `upload-artifact` in the task and its default leaves sets `retention-days: 1`. D5.6: N/A, no deploy destination. D6.1: the download is by `pattern:` with `merge-multiple:` (:496-501). D6.2 to D6.4: the callers pass `branch`, and both disable the same file targets. D7.1: publish-release.yml:11-13. Permissions deny by default at :16. D8: merge-bot-pull-request.yml:6-29. dependabot.yml dual target. D9: SHA pins at test-pull-request.yml:30,35.
 
 **5B.** PR on Dockerfile: validate and amd64 smoke build, nothing published. Workflow-only PR: smoke skipped, aggregator success (test-pull-request.yml:97). Dispatch or schedule on main: stable release, multi-arch `latest` (hub build-docker-task.yml:85), readme push. Develop dispatch: prerelease, amd64 only, readme task skips (hub publish-docker-readme-task.yml:56). Dispatch from another ref: plan fails (hub publish-plan-task.yml:67-71). S4 (PR into main): the smoke build exits the validate-release check early (D2.2). S10: the pinned hub validate-release job fails. S14: handled inside the pinned hub release task.
 
