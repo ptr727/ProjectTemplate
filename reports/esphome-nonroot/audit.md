@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -50,7 +50,7 @@ Judged at `main@cc884f3`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:6-16. .vscode/tasks.json:12-118 |
 | recurring-violations | pass | pass | operational | prose gate backlog only. The README.md:81 warning marker is an admitted callout |
 | readme-structure | miss | pass | operational | Drift: README.md:240 and :317 cross-repo reference. README.md:11, Docker/README.md:13 and :17-19 accuracy |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see below |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see below |
 | upstream-wrapper | pass | pass | operational | `wrapper.tag.fromstate`: docker-prepare/action.yml:36-59. `wrapper.tracker.branches`: check-upstream-version.yml:23-28 takes the default prefix and branches, matching the merge-bot built-ins |
 | dependabot | pass | pass | operational | .github/dependabot.yml:7-85: github-actions (with `/.github/actions/*`), docker, devcontainers, each on main and develop |
 
@@ -71,6 +71,7 @@ None.
 5. check-upstream-dependency.yml:25-27 grants the `GITHUB_TOKEN` `contents: write` and `pull-requests: write`, while every write and the checkout use the App token (:43, :103, :125). The grant looks unused. Not tied to a specific D-guarantee.
 
 - readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
+- `.github/workflows/check-upstream-version.yml:13` and `check-upstream-dependency.yml:15`: neither has a comment above its `concurrency:` key, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (5).
 
 ## Pending Adoption
 

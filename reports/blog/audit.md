@@ -6,7 +6,7 @@
 - **Verdict:** not operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -21,6 +21,7 @@ audit run 2026-12-24T04:17:13Z | hub 1753ab2d | main 274ca2fd
 
 - `repo-config/configure.sh check` (release) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
 - The host gate passed over 11 declared tools, 1 of them layered from the repository's own `host-tools.json`.
+- The hub `sha-pin` gate run without the repository's exclusion reports 5 issues, all in workflows under the vendored `themes/PaperMod/.github/`. The repository's callers exclude `themes/*/**` (`.github/workflows/test-pull-request.yml:28-29`), and GitHub runs no nested workflow, so this is not a finding.
 - Dependabot: github-actions present. The repository is public, so the self-hosted runner check is N/A.
 - The whole-tree prose gate reports 1684 violations across 73 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
 
@@ -50,7 +51,7 @@ Judged at `main@2c9d958`.
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:35,40`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,51`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
 | readme-structure | miss | pass | operational | `README.md:18-21`: no sentence saying when a release happens (spec item 2). `README.md:215`: 3rd Party Tools omits rsync, which `deploy/make-release.sh:389` runs and `deploy/README.md:12` lists as required. |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | See 5A and 5B below. |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | source-only | pass | pass | operational | Release is tag plus source: `publish-release.yml:55-76` (`expect_release_assets: false`). `version.json` retained. |
 | host-secrets | pass | pass | operational | `deploy/make-release.sh:80-81` sources the carried `lib/fleet/sh/secrets.sh`. Carried copy passes the carried-trees gate. |
 
@@ -68,6 +69,7 @@ Judged at `main@2c9d958`.
 - readme-structure: rsync absent from 3rd Party Tools (`README.md:215`).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's `python-directories` finding, quoted above. A registry driftNote covers the `capture/` tree.
+- `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 
 ## Pending Adoption
 

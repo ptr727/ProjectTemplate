@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -51,7 +51,7 @@ Judged at `main@fe7b66d`.
 | verbatim-tree | pass | pass | operational | Mechanical audit clean against hub main (the gate note against develop is expected). |
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:263,268`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,49`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
-| readme-structure | miss | pass | operational | `README.md:1590-1634`: 3rd Party Tools omits Pester (run at `.github/actions/validate/action.yml:21`) and GoAccess (`VPS/vps-traffic-report:34`). Release-cadence sentence present (`:16-18`). |
+| readme-structure | miss | pass | operational | `README.md:1590-1634`: 3rd Party Tools omits Pester (run at `.github/actions/validate/action.yml:21`), GoAccess (`VPS/vps-traffic-report:34`) and rsync (`host-install/services/test-install-guards.sh:162`). Release-cadence sentence present (`:16-18`). |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | source-only | pass | pass | operational | `publish-release.yml:58-76` (`expect_release_assets: false`). `version.json` retained. |
 | host-secrets | pass | pass | operational | Carried library sourced through `scripts/paths.sh:16-21`. Single reads go through `require_secret` (`scripts/paths.sh:134-137`). |
@@ -68,11 +68,12 @@ None.
 
 - python.version.consistent: VPS targets 3.12 (deliberate, system interpreter) with no registry record.
 - python.version.consistent: CloudInit, USBDev and Notify `[project]` pyprojects set target/checker versions. Values agree with each `requires-python`.
-- readme-structure: Pester and GoAccess absent from 3rd Party Tools.
+- readme-structure: Pester, GoAccess and rsync (`host-install/services/test-install-guards.sh:162`) absent from 3rd Party Tools.
 - python-directories: `PhotoCleaner` listed by both callers but not the registry (known, hub 5241).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three `python-directories` findings, quoted above. The `PhotoCleaner` half is tracked at ptr727/ProjectTemplate#5241.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 
 ## Pending Adoption
 

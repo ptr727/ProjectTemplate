@@ -6,7 +6,7 @@
 - **Verdict:** not operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -65,7 +65,7 @@ Judged at `main@7bc80c9`.
 ## Drift Findings
 
 - No python_version (`pyproject.toml:9-13`) or pythonVersion (`:16-22`), same judgment note.
-- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2), check-ha-version.yml:11 (5).
+- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2). `check-ha-version.yml:11` has no comment on its `concurrency:` key at all, so nothing cites exception (5).
 - README: no release-timing sentence (`README.md:21-25`). Stale "AUDIT.md section 4" pointer (`README.md:311`).
 
 ## Pending Adoption
