@@ -53,9 +53,16 @@ Whether a public API must have a docstring depends on whether the project is pub
 
 ## Type hints
 
-- **All public APIs are typed.** The repo's configured type checker runs on `src/` (pyright strict
+- **Types are explicit, the counterpart of the .NET rule against `var`.** Every first-party
+  function annotates its parameters and its return, a private function and a test helper included.
+  `self` and `cls` stay bare. The repo's configured type checker runs on `src/` (pyright strict
   via `[tool.pyright]` `strict = ["src"]`, or mypy's strict flags where mypy is the CI checker).
   Tests run in the checker's looser/standard mode.
+- **A generic names its element types**, `dict[str, int]` and never a bare `dict` or `list`.
+- **A value whose inferred type is `Any` or unknown is annotated where it enters our code**, as in
+  `data: dict[str, Any] = json.loads(text)`. `Any` is for a value that really is mixed, such as
+  parsed JSON. Neither checker's strict mode reports an unannotated `json.loads` result, so the
+  author owes this one. A local whose type the checker already infers in full needs no annotation.
 - **Use modern syntax**: `list[int]` not `List[int]`, `dict[str, X]` not `Dict[str, X]`,
   `X | None` not `Optional[X]`, `from __future__ import annotations` only when needed for forward
   references.
@@ -74,10 +81,27 @@ Whether a public API must have a docstring depends on whether the project is pub
   habit. No other `spec/` code has a reason to hedge. Therefore that import or a quoted annotation
   appearing anywhere else in `spec/` is a sign this one exception got copied. It is not a pattern
   to follow.
-- **Don't add `# type: ignore` to silence pyright errors without a comment** explaining the
-  constraint. If a recurring false positive needs suppression, configure it project-wide in
-  `[tool.pyright]`. A new port doesn't change this, fix freshly surfaced type errors rather than
-  muting them.
+- **First-party code is fixed, never excepted.** A type error in it is corrected in the code, and a
+  new port doesn't change that.
+- **A third-party library with missing or partial types is handled in this order:**
+  1. Use the library's own types, or a maintained stub package such as `types-PyYAML`.
+  2. Write a thin typed wrapper, so the untyped call sits in one place. Where the checker still
+     reports that one call, it carries the ignore step 3 describes.
+  3. For a one-off, ignore the one line, naming the rule and the reason. The form is
+     `# pyright: ignore[<rule>]  # <reason>` for pyright and `# type: ignore[<code>]  # <reason>` for
+     mypy.
+- **A local stub file is only for a small, stable, heavily used library that ships no types.** A
+  checker reads a local stub ahead of the installed package. So a stub for a library that ships its
+  own types, such as Home Assistant, replaces those types and hides later improvements to them.
+- **Never exclude a file or folder to get past a type error, and never switch a rule off
+  project-wide.** `CODESTYLE.md` "Analyzer Diagnostics and Suppressions" allows a config-level
+  suppression in general, and a type checker's rules do not take it. The one config entry allowed is
+  mypy's `ignore_missing_imports` on a named untyped module, since it only stops the import error.
+- **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which does it.
+  pyright's strict mode leaves the equivalent off, so its config sets
+  `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where mypy and pyright both run, the pyright config also
+  sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own `# pyright: ignore`
+  comments and never judges mypy's. A line both checkers report carries both comments, mypy's first.
 
 ## Naming
 
