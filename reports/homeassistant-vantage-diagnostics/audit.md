@@ -3,7 +3,7 @@
 - **Audited branch:** main (`7bc80c9`)
 - **Run stamp:** `audit run 2026-12-24T04:15:58Z | hub 1753ab2d | main 274ca2fd`
 - **Types:** python, homeassistant (from registry), release workflow model
-- **Verdict:** operational
+- **Verdict:** not operational
 - **Date:** 2026-12-23
 
 Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
@@ -37,7 +37,7 @@ Judged at `main@7bc80c9`.
 | csharp | N/A | N/A | N/A | No C# project |
 | nuget | N/A | N/A | N/A | No NuGet package |
 | pypi | N/A | N/A | N/A | No PyPI publish |
-| python | miss | pass | operational | Build profile (pip), all config in pyproject.toml: mypy strict :9-13, pyright :16-22, ruff :27-29, coverage :6. Misses: CI pyright runs basic (pyproject.toml:19, run at .github/actions/validate/action.yml:45). No mypy python_version or pyright pythonVersion without a [project] table |
+| python | miss | miss | not-operational | Build profile (pip), all config in pyproject.toml: mypy strict :9-13, pyright :16-22, ruff :27-29, coverage :6. Misses: CI pyright runs basic (pyproject.toml:19, run at .github/actions/validate/action.yml:45). No mypy python_version or pyright pythonVersion without a [project] table |
 | dotnet-publish | N/A | N/A | N/A | No .NET publish |
 | hugo | N/A | N/A | N/A | No site |
 | docker | N/A | N/A | N/A | No image |
@@ -50,7 +50,7 @@ Judged at `main@7bc80c9`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:8-49 runs ruff, mypy, pyright, prose and eol gates matching the catalog calls |
 | recurring-violations | pass | pass | operational | Whole-tree prose gate: 0 violations |
 | readme-structure | miss | pass | operational | No release-timing sentence under Releases (README.md:21-25). README.md:311 cites 'AUDIT.md section 4', and the carried AUDIT.md has unnumbered sections, settings being under 'General Settings and Rulesets' (AUDIT.md:11) |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | All applicable D-guarantees and S traces hold, see below |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | All applicable D-guarantees and S traces hold, see below |
 | homeassistant | pass | pass | operational | Release-only: .github/workflows/publish-release.yml:87-102. Pip plus requirements*.txt, custom_components layout. Mypy strict (pyproject.toml:11). hacs.json:3 matches .github/ha-test-versions.json:4 |
 
 **5A.** D1.1/D1.4: `.github/workflows/test-pull-request.yml:38-43` lists integration, hacs.json, version.json and actions. Smoke gated at `:86`. D1.2: validate unconditional (`:66-79`). D1.3: smoke true (`:91`). D1.5: `:105-107`, results read through env. D4.1: dispatch term on the release job (publish-release.yml:83-86), schedule validates only (`:15-16`). D6.1: hook asset (`:98`). D7.1: `:22-24`. D7 and least privilege: check-ha-version.yml:15,22 grant nothing to GITHUB_TOKEN. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A.
@@ -59,11 +59,10 @@ Judged at `main@7bc80c9`.
 
 ## Defects (most severe first)
 
-None.
+- python.pyright.config: CI runs pyright in basic mode over the integration package (`pyproject.toml:19`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package, and the mode follows the home-assistant/core convention. The check carries no exception for that convention, so the maintainer may want to rule on it.
 
 ## Drift Findings
 
-- CI pyright is basic, not strict (`pyproject.toml:19`), same judgment note as homeassistant-purpleair.
 - No python_version (`pyproject.toml:9-13`) or pythonVersion (`:16-22`), same judgment note.
 - Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2), check-ha-version.yml:11 (5).
 - README: no release-timing sentence (`README.md:21-25`). Stale "AUDIT.md section 4" pointer (`README.md:311`).

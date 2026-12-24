@@ -41,12 +41,12 @@ Judged at `main@a6a4baf`.
 | dotnet-publish | N/A | N/A | N/A | enable_dotnet_publish false (publish-release.yml:79) |
 | hugo | N/A | N/A | N/A | no Hugo config |
 | docker | N/A | N/A | N/A | no Dockerfile |
-| branch-model | pass | pass | operational | config check: develop and main rulesets active and matching. main..develop tree diff empty (out/Utilities.drift.txt) |
-| carried-scope | pass | pass | operational | mechanical audit clean (out/*.audit.txt), no hub-only path seen in the tracked tree |
-| repo-setup | pass | pass | operational | out/Utilities.config.txt secrets ok in both stores. Only FAIL is the known blocked label |
+| branch-model | pass | pass | operational | config check: develop and main rulesets active and matching. main..develop tree diff empty (the branch comparison) |
+| carried-scope | pass | pass | operational | mechanical audit clean (the mechanical run), no hub-only path seen in the tracked tree |
+| repo-setup | pass | pass | operational | the config check: secrets ok in both stores. Only FAIL is the known blocked label |
 | runtime-secrets | N/A | N/A | N/A | no .secrets/ directory or secret file named |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | out/*.gate.txt carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:56-66). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21 LF default, cspell en-US. whole-tree prose count (69) is the known backlog |
 | readme-structure | miss | pass | operational | sections, order, Releases sentence (README.md:19, matches bot-push), 3rd Party list and License are in shape. Letter miss: inline link [Release History](./HISTORY.md) at README.md:32, where the spec requires reference-style links |

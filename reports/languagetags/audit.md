@@ -32,7 +32,7 @@ audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
 
 ## Dimensions
 
-Judged at `main@8c74457`.
+Judged at `main@a109497`, per the note above.
 
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
@@ -44,16 +44,16 @@ Judged at `main@8c74457`.
 | hugo | N/A | N/A | N/A | no Hugo config |
 | docker | N/A | N/A | N/A | no Dockerfile |
 | branch-model | pass | pass | operational | config check: rulesets match. main..develop tree diff empty at clone time |
-| carried-scope | pass | pass | operational | mechanical audit clean (out/*.audit.txt), no hub-only path seen in the tracked tree |
-| repo-setup | pass | pass | operational | out/LanguageTags.config.txt secrets ok in both stores |
+| carried-scope | pass | pass | operational | mechanical audit clean (the mechanical run), no hub-only path seen in the tracked tree |
+| repo-setup | pass | pass | operational | the config check: secrets ok in both stores |
 | runtime-secrets | N/A | N/A | N/A | no .secrets/ directory or secret file named |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | out/*.gate.txt carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:60-71). .husky/pre-commit:86-117 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, LanguageData/** unset by design. Cspell en-US. whole-tree prose count (133) is backlog, generated data excluded by .github/prose-gate-excludes |
 | readme-structure | miss | pass | operational | order and shields in shape, Releases sentence README.md:19. Letter miss: direct test dependency Microsoft.CodeAnalysis.CSharp (LanguageTagsTests.csproj:11, used by UnM49Tests.cs:2) has no 3rd Party Tools entry (README.md:546-579) |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
-| codegen | pass | pass | operational | run-periodic-codegen-pull-request.yml:23-28 calls the hub task, which runs a main and develop matrix. .github/actions/codegen/action.yml:13-18. Offline drift guard .github/actions/validate/action.yml:33-62 asserts regeneration is byte-stable. No timestamp or GUID source found in the generator grep |
+| codegen | pass | pass | operational | run-periodic-codegen-pull-request.yml:23-28 calls the hub task, which runs a main and develop matrix. .github/actions/codegen/action.yml:13-18. Offline drift guard .github/actions/validate/action.yml:17-44 asserts regeneration is byte-stable. No timestamp or GUID source found in the generator grep |
 
 **5A.** D1: changes filter with inclusion list, unconditional validate, smoke true, expression-named aggregator under always() (test-pull-request.yml:26-58,60-71,79-96,102-122). D2/D3: publish-plan and validate-release in the hub (ptr727/ProjectTemplate@aae843c:.github/workflows/publish-plan-task.yml, build-release-task.yml:142-176). version.json names main as the only public ref. D4: publisher gates on plan and validate (publish-release.yml:44-89). release-create, supersede step and latest decision in ptr727/ProjectTemplate@aae843c:.github/workflows/build-release-task.yml:525-640. D5: hub uploads retention-days 1 and deletes release-asset by pattern. The repo publisher deletes nuget-build after download (best-effort, by id). D6: branch passed as input, branch-named artifacts. D7: ref-scoped non-cancelling publisher group with run_id suffix for non-publishing pushes. id-token granted only on publish-nuget. D8: merge-bot caller under pull_request_target. Dependabot dual-target. D9: third-party and hub refs SHA-pinned with tag comments (gate sha-pin ok). README.md and LanguageData/** are in both the publisher paths (:19-29) and the PR filter (:50-58), matching what is packed. Codegen: cron plus dispatch, App token in the hub task (D8.2).
 

@@ -43,19 +43,19 @@ Judged at `develop@94c6c5d`.
 | docker | pass | pass | operational | hub build-docker-task.yml:297-300. Docker/README.md pushed by publish-release.yml:115-129. re-push at :104 |
 | branch-model | miss | pass | operational | config check: no ruleset failure. Audit DRIFT: four paths changed on both branches. Comparison shows develop carries the newer hub pin and README text, so it supersedes main on those paths |
 | carried-scope | pass | pass | operational | mechanical audit clean |
-| repo-setup | pass | pass | operational | config.txt:64-73. Only the known label FAIL (:31) |
+| repo-setup | pass | pass | operational | the config check reports these. Only the known label FAIL  |
 | runtime-secrets | N/A | N/A | N/A | no secrets directory or env file tracked |
 | file-naming | pass | pass | operational | .py snake_case, .sh hyphenated |
 | verbatim-tree | pass | pass | operational | mechanical audit clean |
 | linter-parity | pass | pass | operational | .husky/pre-commit:70-75,104-106. .vscode/tasks.json:552 `Lint: All (CI parity)` |
 | recurring-violations | miss | pass | operational | Drift: Docker/Dockerfile:5 and :13 name an image tag `ptr727/plexcleaner:ubuntu` that the publisher does not push (Docker/README.md lists latest, develop, versions) |
-| readme-structure | pass | pass | operational | README.md:3 tagline. 3rd Party Tools list and License last. Mechanical check clean |
+| readme-structure | miss | pass | operational | The Releases sub-section holds no release-timing sentence. README.md:3 tagline. 3rd Party Tools list and License last. Mechanical check clean |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see below |
 | dependabot | pass | pass | operational | .github/dependabot.yml:7-59: nuget and github-actions (with `/.github/actions/*`) on main and develop |
 
 **5A.** D1: test-pull-request.yml:36-72 inclusion filters (no workflow paths), covering every `COPY` source in Docker/Dockerfile:60-72. :74-84 validate. :88-109 smoke. :112-127 integration run. :131-155 `always()` aggregator. D2: hub build-release-task.yml:142-175. D3: version.json:3-6. D4: publish-release.yml:18-22 (dispatch and weekly), :38-44 plan, :85-91 publish gated on validate and integration. D5: hub build-release-task.yml:646-651 and `retention-days: 1` in the publish leaf. D6: the `release-asset-` name above. D7: publish-release.yml:26-31. D8: merge-bot-pull-request.yml:6-22. D9: SHA pins at integration-coverage/action.yml:15,37.
 
-**5B.** PR on source: validate, smoke, integration. No uploads to a release and nothing pushed. Workflow-only PR: smoke and integration skip, aggregator success (test-pull-request.yml:151). Failing integration on publish: publish skipped (publish-release.yml:88-90). Main publish: stable release with 7z asset, multi-arch `latest`, readme. Develop dispatch: prerelease, amd64, readme skipped. Bot merge: publishes nothing until the weekly run.
+**5B.** PR on source: validate, smoke, integration. No uploads to a release and nothing pushed. Workflow-only PR: smoke and integration skip, aggregator success (test-pull-request.yml:151). Failing integration on publish: publish skipped (publish-release.yml:88-90). Main publish: stable release with 7z asset, multi-arch `latest`, readme. Develop dispatch: prerelease, amd64, readme skipped. Bot merge: publishes nothing until the weekly run. S4 (PR into main): the smoke build exits the validate-release check early (D2.2). S10: the pinned hub validate-release job fails. S14: handled inside the pinned hub release task. S8: the hub plan task rejects a ref other than main or develop.
 
 ## Defects (most severe first)
 
@@ -68,6 +68,8 @@ Judged at `develop@94c6c5d`.
 3. main and develop both changed the three workflows and README.md since the merge base. Reconcile at promotion (develop's content is newer).
 
 - The mechanical run's `branch` finding, quoted above. The workflow and README paths are reconciled at the promotion.
+
+- readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
 
 ## Pending Adoption
 

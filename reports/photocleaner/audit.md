@@ -42,15 +42,15 @@ Judged at `main@0a8d0ba`.
 | hugo | N/A | N/A | N/A | no Hugo config |
 | docker | pass | pass | operational | ptr727/ProjectTemplate@aae843c:.github/workflows/build-docker-task.yml:297-300 registry `buildcache-<branch>`, no type=gha. build-release-task.yml:442-461 image builds regardless of release-create. Docker/README.md published by publish-release.yml:91-104 (hub task gates on main). Docker/Dockerfile:8,34 SDK and runtime 11.0 match global.json |
 | branch-model | pass | pass | operational | config check: rulesets match. main..develop tree diff empty |
-| carried-scope | pass | pass | operational | mechanical audit clean (out/*.audit.txt), no hub-only path seen in the tracked tree |
-| repo-setup | pass | pass | operational | out/PhotoCleaner.config.txt Docker Hub, Codecov and codegen secrets ok in both stores |
+| carried-scope | pass | pass | operational | mechanical audit clean (the mechanical run), no hub-only path seen in the tracked tree |
+| repo-setup | pass | pass | operational | the config check: Docker Hub, Codecov and codegen secrets ok in both stores |
 | runtime-secrets | pass | pass | operational | .secrets/README.md:7 catalogs immich_api_key (no extension), .secrets/immich_api_key.example tracked, .gitignore:23-25 ignores real files |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | out/*.gate.txt carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:52-59). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, cspell en-US. whole-tree prose count (63) is backlog |
 | readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:18-23. ReleaseTrigger scheduled, publish-release.yml:19-22) and no other README line says it. 3rd Party Tools (README.md:1067-1094) omits uv, which the hook runs (.husky/pre-commit:99), and Microsoft.Testing.Platform (global.json:8), both listed by sibling repos. No Installation heading |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |
 
 **5A.** D1: filter (test-pull-request.yml:35-50), unconditional validate (:52-59), smoke true with dockerhub false (:64-86), expression-named aggregator under always() (:91-107). D2/D3: hub plan and validate-release. version.json names main as public. D4: weekly schedule plus dispatch, no push trigger (publish-release.yml:18-22), publish gated on plan and validate (:62-67). D5/D6: hub tasks, release-asset by pattern, branch passed as input (:79). D7: ref-scoped non-cancelling group (:26-28), actions write only where cleanup needs it. D8: merge-bot caller with delete-branch. Dependabot lists nuget and github-actions for main and develop. D9: SHA pins pass the sha-pin gate. Docker cache is registry (D9.4).
@@ -64,6 +64,7 @@ None.
 ## Drift Findings
 
 - readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries, Installation heading.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption
 

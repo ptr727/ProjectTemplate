@@ -65,7 +65,8 @@ Nothing ships wrongly, since the run only over-builds. The 2026-07-05 report of 
 ## Drift Findings
 
 - `pyproject.toml:69,91,99` set the three Python line settings that python.version.consistent says a [project] directory leaves unset.
-- `.github/workflows/merge-bot-pull-request.yml:11` has a concurrency comment that does not cite GOVERNANCE.md exception (1) by number.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- recurring-violations: letter miss from the whole-tree prose backlog, fixed as files are edited.
 
 ## Pending Adoption
 

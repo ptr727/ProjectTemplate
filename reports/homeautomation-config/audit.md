@@ -52,7 +52,7 @@ Judged at `main@fe7b66d`.
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:263,268`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,49`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
 | readme-structure | miss | pass | operational | `README.md:1590-1634`: 3rd Party Tools omits Pester (run at `.github/actions/validate/action.yml:21`) and GoAccess (`VPS/vps-traffic-report:34`). Release-cadence sentence present (`:16-18`). |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | See 5A and 5B below. |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | source-only | pass | pass | operational | `publish-release.yml:58-76` (`expect_release_assets: false`). `version.json` retained. |
 | host-secrets | pass | pass | operational | Carried library sourced through `scripts/paths.sh:16-21`. Single reads go through `require_secret` (`scripts/paths.sh:134-137`). |
 
@@ -72,6 +72,7 @@ None.
 - python-directories: `PhotoCleaner` listed by both callers but not the registry (known, hub 5241).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three `python-directories` findings, quoted above. The `PhotoCleaner` half is tracked at ptr727/ProjectTemplate#5241.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption
 

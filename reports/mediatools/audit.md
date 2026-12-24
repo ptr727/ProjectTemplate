@@ -42,15 +42,15 @@ Judged at `main@f4c4615`.
 | hugo | N/A | N/A | N/A | no Hugo config |
 | docker | N/A | N/A | N/A | no Dockerfile |
 | branch-model | pass | pass | operational | config check: rulesets match. main..develop tree diff empty |
-| carried-scope | pass | pass | operational | mechanical audit clean (out/*.audit.txt), no hub-only path seen in the tracked tree |
-| repo-setup | pass | pass | operational | out/MediaTools.config.txt secrets ok in both stores. private-only settings correctly not owed |
+| carried-scope | pass | pass | operational | mechanical audit clean (the mechanical run), no hub-only path seen in the tracked tree |
+| repo-setup | pass | pass | operational | the config check: secrets ok in both stores. private-only settings correctly not owed |
 | runtime-secrets | N/A | N/A | N/A | no .secrets/ directory or secret file named |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | out/*.gate.txt carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:57-64). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, cspell en-US. whole-tree prose count (136) is backlog. Its one home-path hit is a vendor placeholder in tool help output (MediaTools/ExifTool/exiftool-help.txt:1337) |
 | readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:17-21) and no other README line says it. There is no Installation heading, install steps sit under Getting Started (README.md:43-75). Intent holds for the adoption path |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |
 
 **5A.** D1: changes filter with inclusion list, unconditional validate, smoke true, expression-named aggregator under always() (test-pull-request.yml:26-55,57-64,72-89,91-114). D2/D3: publish-plan and validate-release in the hub (ptr727/ProjectTemplate@aae843c:.github/workflows/publish-plan-task.yml, build-release-task.yml:142-176). version.json names main as the only public ref. D4: publisher gates on plan and validate (publish-release.yml:35-77). release-create, supersede step and latest decision in ptr727/ProjectTemplate@aae843c:.github/workflows/build-release-task.yml:525-640. D5: hub uploads retention-days 1 and deletes release-asset by pattern. The repo publisher deletes nuget-build after download (best-effort, by id). D6: branch passed as input, branch-named artifacts. D7: ref-scoped non-cancelling publisher group with run_id suffix for non-publishing pushes. id-token granted only on publish-nuget. D8: merge-bot caller under pull_request_target. Dependabot dual-target. D9: third-party and hub refs SHA-pinned with tag comments (gate sha-pin ok).
@@ -65,6 +65,7 @@ Judged at `main@f4c4615`.
 
 - readme-structure (letter): no release-cadence sentence, no Installation heading.
 - The CS1591 NoWarn on the library (MediaTools.csproj:33) belongs to the same csharp fix.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption
 

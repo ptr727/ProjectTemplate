@@ -3,7 +3,7 @@
 - **Audited branch:** main (`a9f8d54`)
 - **Run stamp:** `audit run 2026-12-24T04:15:58Z | hub 1753ab2d | main 274ca2fd`
 - **Types:** python, homeassistant (from registry), release workflow model
-- **Verdict:** operational
+- **Verdict:** not operational
 - **Date:** 2026-12-23
 
 Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
@@ -37,7 +37,7 @@ Judged at `main@a9f8d54`.
 | csharp | N/A | N/A | N/A | No C# project |
 | nuget | N/A | N/A | N/A | No NuGet package |
 | pypi | N/A | N/A | N/A | No PyPI publish |
-| python | miss | pass | operational | Build profile (pip). ruff .ruff.toml:5, pyright pyrightconfig.json:1-7, mypy strict pyproject.toml:10-14, coverage pyproject.toml:6. Misses: CI pyright runs in basic mode (pyrightconfig.json:5, run at .github/actions/validate/action.yml:45) against python.pyright.config. Mypy and pyright set no python_version or pythonVersion although there is no [project] (python.version.consistent). mypy --strict holds the strong-typing intent |
+| python | miss | miss | not-operational | Build profile (pip). ruff .ruff.toml:5, pyright pyrightconfig.json:1-7, mypy strict pyproject.toml:10-14, coverage pyproject.toml:6. Misses: CI pyright runs in basic mode (pyrightconfig.json:5, run at .github/actions/validate/action.yml:45) against python.pyright.config. Mypy and pyright set no python_version or pythonVersion although there is no [project] (python.version.consistent). mypy --strict holds the strong-typing intent |
 | dotnet-publish | N/A | N/A | N/A | No .NET publish |
 | hugo | N/A | N/A | N/A | No site |
 | docker | N/A | N/A | N/A | No image |
@@ -50,7 +50,7 @@ Judged at `main@a9f8d54`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:8-49 runs ruff, mypy, pyright, prose and eol gates matching the catalog calls |
 | recurring-violations | miss | pass | operational | Known prose backlog (748 findings in 38 files), for example pyproject.toml:20,22 and custom_components/purpleair/sensor.py:87,89 |
 | readme-structure | miss | pass | operational | The Releases sub-section holds shields only and no sentence saying when a release happens (README.md:21-26). spec/readme-structure.md item 2 requires one (dispatch-only: on demand) |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | All applicable D-guarantees and S traces hold, see below |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | All applicable D-guarantees and S traces hold, see below |
 | homeassistant | pass | pass | operational | Release-only distribution: .github/workflows/publish-release.yml:87-102. Pip plus requirements*.txt and standalone configs. Mypy strict run by the hub validator from the venv (pyproject.toml:12). hacs.json:3 matches .github/ha-test-versions.json:4 |
 
 **5A.** D1.1/D1.4: filter lists shipped inputs only (`.github/workflows/test-pull-request.yml:38-42`), smoke gated at `:86`. D1.2: validate unconditional (`:66-79`), with the repo hook. D1.3: smoke true (`:91`), upload gated in the hub task. D1.5: aggregator needs all four (`:107-108`). D1.6: `.codecov.yml:10,13`, token mapped (publish-release.yml:70). D1.9: test-matrix from `.github/actions/ha-test-matrix`. D4.1: dispatch term on the release job (publish-release.yml:83-86). Weekly schedule validates only (`:15-16`). D6.1: build-release-asset hook (publish-release.yml:98). D7.1: ref group with a per-run schedule suffix (`:22-24`). D8.3: tracker branch `ha-version-bump/matrix` base develop (check-ha-version.yml:310-311) matches the merge-bot rule. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A.
@@ -59,15 +59,16 @@ Judged at `main@a9f8d54`.
 
 ## Defects (most severe first)
 
-None.
+- python.pyright.config: CI runs pyright in basic mode over the integration package (`pyrightconfig.json:5`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package, and the mode follows the home-assistant/core convention. The check carries no exception for that convention, so the maintainer may want to rule on it.
 
 ## Drift Findings
 
-- CI pyright is basic, not strict (`pyrightconfig.json:5`). Judgment note: this follows home-assistant/core convention, but the check text says each CI checker runs strict and carries no Home Assistant exception.
 - No python_version under `[tool.mypy]` (`pyproject.toml:10-14`) and no pythonVersion (`pyrightconfig.json:1-7`). Judgment note: this reads "sets each of the three it configures" as each configured tool's setting.
 - `.github/workflows/check-ha-version.yml:17-26` grants GITHUB_TOKEN contents and pull-requests write although its writes use the App token. The sibling vantage-diagnostics copy grants none. Not a named D-guarantee.
-- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2), merge-bot-pull-request.yml:11 (1), check-ha-version.yml:13 (5).
+- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2), check-ha-version.yml:13 (5).
 - README release sentence missing (`README.md:21-26`).
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- recurring-violations: letter miss from the whole-tree prose backlog, fixed as files are edited.
 
 ## Pending Adoption
 
@@ -76,4 +77,4 @@ None.
 ## Proposed Registry / Spec Updates
 
 - Delete the registry driftNote "ruff/pyright in standalone .ruff.toml + pyrightconfig.json instead of pyproject.toml (canonicalize)". ha.python.conventions and python.config.placement say this is expected for Home Assistant, not drift.
-- Spec: state whether a Home Assistant integration owes strict CI pyright.
+- Spec: state whether a Home Assistant integration owes strict CI pyright, since the verdict turns on it.

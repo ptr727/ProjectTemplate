@@ -50,7 +50,7 @@ Judged at `main@37a435f`.
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:29,34`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,45`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
 | readme-structure | miss | pass | operational | `README.md:16-19`: Releases sub-section has no sentence saying when a release happens (spec/readme-structure.md item 2. Registry releaseTrigger bot-push). Other sections present and ordered (`:5,10,21,39,50,79,480,510`). |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | See 5A and 5B below. |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | eda | pass | pass | operational | eda.release.zip: `.github/actions/build-release-asset/action.yml:33-48`. eda.validation: `.github/actions/validate/action.yml:20` (library check), `:33-48` (format drift), `:55-66` (freshness, ERC, DRC). eda.build.deterministic: zip contents come from committed files plus the computed version (`build-release-asset/action.yml:33-48`). |
 
 **5A.** D1.1 `test-pull-request.yml:17-46` paths filter. D1.2/D1.5 `:49-51,87-105` validate always runs, always() aggregator with the expression name. D1.3 `:63-79` smoke true, contents: read. D2 and D3 are in the pinned hub tasks (`ptr727/ProjectTemplate@aae843c9` `build-release-task.yml:142-175`, `publish-plan-task.yml:69`). D4.1 `publish-release.yml:9-23,37-49,63-66` (bot push with paths, plan gate, validate success required). D4.2/D4.3 hub `build-release-task.yml:605-621`. D5/D6.1 file target via the hook (`publish-release.yml:80`), upload and delete in the hub task. D6.4 enable set matches in both callers (`publish-release.yml:76-80`, `test-pull-request.yml:75-79`). D7.1 `publish-release.yml:25-29`. D7.2 `:32,68-70`. D8.1 `merge-bot-pull-request.yml:5-22` (pull_request_target, PR-number group, `permissions: {}`, hub task SHA-pinned with release comment). D8.2 `.github/dependabot.yml:10-48` github-actions and pip, each on main and develop (the two composite actions use no third-party action). D9 pins carry tags, workflow and job names follow the suffix rules.
@@ -65,6 +65,7 @@ None.
 
 - readme-structure: `README.md:16-19` lacks the release-cadence sentence. Graded drift rather than defect by judgment (one missing sentence, structure otherwise holds).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption
 

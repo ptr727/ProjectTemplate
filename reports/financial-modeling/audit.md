@@ -53,7 +53,7 @@ Judged at `main@b01d120`.
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:23,28`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,45`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
 | readme-structure | miss | pass | operational | `README.md:18-21`: no sentence saying when a release happens. `README.md:424-473`: 3rd Party Tools omits direct dependencies fonttools (`pyproject.toml:22`) and onnxruntime (`:29`), and the required host tools Tesseract (`host-tools.json:171`) and jpegtran (`:241`). |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | See 5A and 5B below. |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | source-only | pass | pass | operational | `publish-release.yml:65-82` (`expect_release_assets: false`). `version.json` retained. |
 
 **5A.** D1.2/D1.5 `test-pull-request.yml:17-19,31-35`. D2.3 `publish-release.yml:24-37` plus hub plan. D4.1 dispatch only (`:9-10`), publish gated on plan and validate success (`:65-68`). D4.3 `:82`. D5, D6 N/A (no build target). D7.1 `:17-19`. D7.2 `:14,70-72`. D8.1 `merge-bot-pull-request.yml:5-22` (pull_request_target, PR-number group, `permissions: {}`, hub task SHA-pinned with release comment). D8.2 `.github/dependabot.yml:9-46`: github-actions and uv, each on main and develop. D9.1 pins carry tags. Names follow suffix rules. multi-line bash opens with `set -Eeuo pipefail`. `WORKFLOW.md` is a source-only adaptation. The mechanical staleness advisory follows hub 440a539, which changes hub-task failure handling the adaptation need not restate.
@@ -71,6 +71,7 @@ Judged at `main@b01d120`.
 - Dependabot: `.github/dependabot.yml:9-27` uses `directory: "/"`, which does not cover composite actions. The hub snippet adds `/.github/actions/*`. The effect is visible: `.github/actions/validate/action.yml:13` pins setup-uv v10.0.1 while other fleet repos audited here pin v10.4.2.
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three missing `CODESTYLE.md` headings, quoted above, which a registry driftNote records as the maintainer's decision. The `WORKFLOW.md` intent advisory stands until a registry note acknowledges it.
+- `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption
 

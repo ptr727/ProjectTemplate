@@ -3,7 +3,7 @@
 - **Audited branch:** main (`6000e70`)
 - **Run stamp:** `audit run 2026-12-24T04:17:13Z | hub 1753ab2d | main 274ca2fd`
 - **Types:** python, docker (from registry), release workflow model
-- **Verdict:** operational
+- **Verdict:** not operational
 - **Date:** 2026-12-23
 
 Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
@@ -50,7 +50,7 @@ Judged at `main@6000e70`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:18-44 runs ruff, mypy, prose and eol gates. CI adds the frontend lint and typecheck (.github/workflows/test-frontend-task.yml:35-40) |
 | recurring-violations | pass | pass | operational | Whole-tree prose gate: 0 violations (TSX files read as plain text) |
 | readme-structure | pass | pass | operational | Scheduled-release sentence README.md:26. issues-only contribution wording README.md:854-858 and CONTRIBUTING.md:3-4 agree with publicInteraction issues |
-| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | All S traces match. D6.3 letter miss: artifact playwright-test-results carries no branch (.github/workflows/test-frontend-task.yml:46-52) |
+| workflow (WORKFLOW.md 5A/5B) | miss | miss | not-operational | All S traces match. D6.3 letter miss: artifact playwright-test-results carries no branch (.github/workflows/test-frontend-task.yml:46-52) |
 
 **5A.** D1.1/D1.4: filter `.github/workflows/test-pull-request.yml:37-47` covers what the Dockerfile copies. Smoke gated at `:68`. D1.2/D1.5: validate and frontend unconditional, aggregator needs all four (`:102-103`). D1.3: smoke true, push false (`:76-78`). D1.6: `.codecov.yml:6-13`, token mapped (`:58-59`). D4.1: dispatch plus weekly schedule, no push trigger (publish-release.yml:14-18), plan gate (`:32-38`), validate and frontend required by publish (`:65-68`). D4.3: expect_release_assets false (`:88`). D5.4: retention-days 1 (test-frontend-task.yml:52). D7.1: `:22-24`. D9.4 holds in the hub docker task. NuGet, PyPI, dotnet and deploy items are N/A.
 
@@ -58,11 +58,10 @@ Judged at `main@6000e70`.
 
 ## Defects (most severe first)
 
-None.
+- D6.3: the failure-only Playwright upload is named without the branch (`.github/workflows/test-frontend-task.yml:46-52`). Expected: every artifact name carries the branch. It is a one-day diagnostic and nothing collides, so the harm is slight. WORKFLOW.md makes any applicable D failure a defect.
 
 ## Drift Findings
 
-- `.github/workflows/test-frontend-task.yml:46-52`: the failure-only Playwright upload has no branch in its name (D6.3) and no smoke gate (D1.3 wording). Judgment note: it is a diagnostic, not a transfer artifact, kept one day, so intent holds. A strict reading of WORKFLOW.md section 5 would call a failed D item a defect.
 - `Docker/Dockerfile:16` pins `ghcr.io/astral-sh/uv:0.13.13` in a `COPY --from`, mirrored in `frontend/e2e/run.sh` and held equal by `tests/test_image_build.py`. Uncertain: Dependabot's docker ecosystem is understood to read FROM lines only, so this pin would go stale unseen. Not verified live.
 
 Observation, not a finding: the Tier 2 cache path keeps the pre-rename name (`.github/workflows/test-immich-tier2.yml:43`, `scripts/tier2_corpus.py:4,102`).
