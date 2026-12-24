@@ -1,73 +1,78 @@
 # Audit: PlexCleaner
 
-- **Audited branch:** main (`16f196e`)
-- **Types:** csharp, console, docker, python (from registry)
-- **Workflow model:** release
-- **Verdict:** operational
-- **Date:** 2026-08-15
-- **Run stamps:** `audit run 2026-08-15T15:13:26Z | hub d54862a` (the hub `develop` head, byte-identical to `main` at `0e84805`), and `audit run 2026-08-15T17:35:45Z | hub 0713008` after the two gap dispositions below were settled by declaring both files
+- **Audited branch:** develop (`94c6c5d`), since the maintainer holds the `develop` promotion for a trial build (ptr727/PlexCleaner#1317). A re-audit at `main` is owed after that promotion
+- **Run stamp:** `audit run 2026-12-24T04:17:13Z | hub 1753ab2d | main 274ca2fd | branch override develop`
+- **Types:** csharp, dotnet-publish, docker, python (from registry), release workflow model
+- **Verdict:** not operational
+- **Date:** 2026-12-23
 
-Supersedes the 2026-07-04 snapshot, which measured the repository before the `AGENTS.md` and `GOVERNANCE.md` split, before `repo-config/configure.sh` was retired, and before the README structure sweep, so it described drift that no longer exists. This report is measured rather than carried forward: every row below was re-read at `16f196e`, and each structural workflow divergence the old snapshot recorded was re-checked rather than assumed. Two of them are closed.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
 
-The repository was resynced against the hub `main` at `0e84805` and promoted on this date (ptr727/PlexCleaner#922, ptr727/PlexCleaner#923, ptr727/PlexCleaner#924).
+The mechanical run:
+
+```text
+audit run 2026-12-24T04:17:13Z | hub 1753ab2d | main 274ca2fd | branch override develop
+
+== PlexCleaner (csharp, dotnet-publish, docker, python; release) @ develop@94c6c5d ==
+  DRIFT  branch: 4 path(s) changed on both main and develop since the merge-base - reconcile before promoting (develop may already supersede main): .github/workflows/merge-bot-pull-request.yml, .github/workflows/publish-release.yml, .github/workflows/test-pull-request.yml, README.md
+
+1 repo(s) audited; 0 defect/letter/error finding(s).
+```
+
+- `repo-config/configure.sh check` (release) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
+- The host gate passed over 11 declared tools, 1 of them layered from the repository's own `host-tools.json`.
+- Dependabot: github-actions present. The repository is public, so the self-hosted runner check is N/A.
+- The whole-tree prose gate reports 701 violations across 77 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
 
 ## Develop Drift
 
-`develop` (`57d81f5`) is 0 ahead and 89 behind `main`, and the two trees are **identical** (`git diff main develop` is empty). The count is the promotion-merge ancestry artifact this repository's merge model produces (squash into `develop`, merge commit into `main`), so it is benign and not a finding. The 2026-07-04 snapshot reported `develop` as diverged, which the promotions since have closed.
+`develop` vs `main`: ahead 51, behind 332. `develop` carries unpromoted work, held by the maintainer for a trial build (ptr727/PlexCleaner#1317). This report grades `develop`.
 
 ## Dimensions
 
-The deterministic subset is `spec/audit.py` at the run stamps above, and both runs report **0 defect, letter, or error findings**. The first also raised two `hub-only` drift items, the fleet-wide ledger question rather than this repository's. The second, with both files now declared at `intent`, replaces them with two staleness advisories, and reading each against the hub retires both, see Drift Finding 6. The judgment rows are hand-read at `16f196e`.
+Judged at `develop@94c6c5d`.
 
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
-| csharp | pass | pass | pass | `Directory.Build.props:6-9` carries `AnalysisLevel=latest-all`, `AnalysisMode=All`, `EnableNETAnalyzers`, and `TreatWarningsAsErrors`, with `ManagePackageVersionsCentrally` at `:12` and versions in `Directory.Packages.props`. `.editorconfig:72` opens the shared `[*.cs]` block, whose repo-wide CA relaxations each carry a reason and are scoped to a console application. Coverage is collected and uploaded at `.github/workflows/validate-task.yml:36,39-40` |
-| console | pass | pass | pass | `PlexCleaner/PlexCleaner.csproj:16` is `OutputType=Exe` on `System.CommandLine` (`Directory.Packages.props:17`). The smoke matrix `["linux-x64","win-x64"]` is a strict subset of the seven-runtime full matrix (`build-executable-task.yml:44`), and the per-runtime outputs aggregate into one `release-asset-<branch>-executable` (`:103-107`), with every upload gated `!inputs.smoke` (`:75,86`) |
-| docker | pass | pass | pass | Registry layer cache keyed `buildcache-<branch>`, never `type=gha`, reading both branches and writing only the built one on push (`build-docker-task.yml:92-95`). The trimmed overview publishes from `Docker/README.md` on `main` only (`:105-113`). The image push is gated on `inputs.push` alone, independent of the release-create skip |
-| python | pass | pass | pass | Lint-only profile: `RegressionTests/pyproject.toml` carries `[tool.ruff]` and `[tool.mypy]` and no `[project]` table, so there is no lockfile to pin. The tools run through `uvx` at pinned versions, `uvx ruff@0.15.22 check .`, `format --check .`, and `uvx mypy@2.3.0 .` (`validate-task.yml:98-100`), which is `python.scripts.uvx` satisfied. `python.uvlock.pinned` and `python.coverage.codecov` are N/A for this subtree, as the registry records |
-| branch-model | pass | pass | pass | `repo-config/configure.sh check ptr727/PlexCleaner release` from the hub checkout at `d54862a` reports every ruleset rule and every general setting matching the carried payloads, with nothing to apply |
-| carried-scope | pass | pass | pass | `repo-config/configure.sh` is retired from the tree, and no other hub-hosted path is carried. The two `investigate` hits were the fleet-wide question settled in this change, and both files are now declared carries rather than gaps, so this repository's copies are measured instead of unclassified, see Proposed Registry / Spec Updates |
-| repo-setup | pass | pass | pass | Every name in `spec/secrets.json` is present in both stores with no forbidden name, per the mechanized run. `.github/dependabot.yml` declares `nuget` and `github-actions` against both `main` and `develop`, which covers every implied ecosystem (`docker` and `devcontainers` are not implied here). `host-tools.json` declares the .NET 10 SDK alone, with the media tools argued as runtime rather than host dependencies |
-| linter-parity | pass | pass | pass | One config per linter drives editor, CLI, and CI: csharpier and `dotnet format style --verify-no-changes` (`validate-task.yml:64-71`), markdownlint-cli2 and cspell (`:73-85`), ruff and mypy (`:91-100`), actionlint and editorconfig-checker (`:102-106`). The `.husky/pre-commit` hook runs the C# half natively and the Markdown half through already-present Docker images |
-| recurring-violations | drift | pass | drift | The tree passes the mechanized `eol` check and carries no charset violation in text written since the rules took effect, but a whole-tree run of the hub prose gate reports 772 findings and `repo_gate.py --check eol-coverage` reports one. Neither is swept in CI here, because this repository consumes no prose gate. See Drift Findings 1 and 2 |
-| readme-structure | pass | pass | pass | Every required section, shield class, reference name, and third-party-tool entry passes the mechanized `readme.*` checks at `16f196e`, closing the two letters the 2026-07-04 snapshot recorded |
-| agent-instruction-set | pass | pass | pass | Every declared `AGENTS.md` and `GOVERNANCE.md` verbatim section matches the current canonical, and no intent carry is flagged. `CODESTYLE.md` carries the General plus Skill-pointer shape with `PlexCleaner .NET Conventions` (`:44`) and `PlexCleaner Python Conventions` (`:63`) as its repository-owned subsections. `OPERATIONS.md` and `host-tools.json` are present |
-| workflow (WORKFLOW.md 5A/5B) | drift | pass | drift | Every applicable D-guarantee holds by outcome. Two structural divergences from the letter stand and two are closed, see the re-reads below and Drift Findings 3 and 4 |
+| csharp | miss | miss | not-operational | .editorconfig:149. Passing parts: Directory.Build.props:3-12. global.json:3-5,8. PlexCleanerTests.csproj:9,23. test-pull-request.yml:80-81. .codecov.yml:1-30. `ManagePackageVersionsCentrally` sits in Directory.Build.props:12, not Directory.Packages.props (drift) |
+| nuget | N/A | N/A | N/A | Directory.Build.props:11. publish-release.yml:107 |
+| pypi | N/A | N/A | N/A | publish-release.yml:108 |
+| python | pass | pass | operational | lint-only: RegressionTests/pyproject.toml:6-19 (ruff, mypy, python_version and platform). .python-version:1. test-pull-request.yml:83-84 and publish-release.yml:58-59 declare the directory. Tests use unittest. .husky/pre-commit:73-75 (judged against hub main, not develop's newer `python.scripts.uvx` text) |
+| dotnet-publish | pass | pass | operational | hub@aae843c:.github/actions/dotnet-publish-default/action.yml: two-runtime smoke set against seven, `release-asset-<branch>-dotnet-publish` skipped on smoke. publish-release.yml:106,110 |
+| hugo | N/A | N/A | N/A | no site config |
+| docker | pass | pass | operational | hub build-docker-task.yml:297-300. Docker/README.md pushed by publish-release.yml:115-129. re-push at :104 |
+| branch-model | miss | pass | operational | config check: no ruleset failure. Audit DRIFT: four paths changed on both branches. Comparison shows develop carries the newer hub pin and README text, so it supersedes main on those paths |
+| carried-scope | pass | pass | operational | mechanical audit clean |
+| repo-setup | pass | pass | operational | config.txt:64-73. Only the known label FAIL (:31) |
+| runtime-secrets | N/A | N/A | N/A | no secrets directory or env file tracked |
+| file-naming | pass | pass | operational | .py snake_case, .sh hyphenated |
+| verbatim-tree | pass | pass | operational | mechanical audit clean |
+| linter-parity | pass | pass | operational | .husky/pre-commit:70-75,104-106. .vscode/tasks.json:552 `Lint: All (CI parity)` |
+| recurring-violations | miss | pass | operational | Drift: Docker/Dockerfile:5 and :13 name an image tag `ptr727/plexcleaner:ubuntu` that the publisher does not push (Docker/README.md lists latest, develop, versions) |
+| readme-structure | pass | pass | operational | README.md:3 tagline. 3rd Party Tools list and License last. Mechanical check clean |
+| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see below |
+| dependabot | pass | pass | operational | .github/dependabot.yml:7-59: nuget and github-actions (with `/.github/actions/*`) on main and develop |
 
-nuget, pypi, hugo, homeassistant, eda, upstream-wrapper, codegen: N/A (no package publish, no site, no upstream tracker, no codegen).
+**5A.** D1: test-pull-request.yml:36-72 inclusion filters (no workflow paths), covering every `COPY` source in Docker/Dockerfile:60-72. :74-84 validate. :88-109 smoke. :112-127 integration run. :131-155 `always()` aggregator. D2: hub build-release-task.yml:142-175. D3: version.json:3-6. D4: publish-release.yml:18-22 (dispatch and weekly), :38-44 plan, :85-91 publish gated on validate and integration. D5: hub build-release-task.yml:646-651 and `retention-days: 1` in the publish leaf. D6: the `release-asset-` name above. D7: publish-release.yml:26-31. D8: merge-bot-pull-request.yml:6-22. D9: SHA pins at integration-coverage/action.yml:15,37.
 
-## WORKFLOW.md 5A Re-Reads (only where the 2026-07-04 snapshot recorded a divergence)
-
-- **D2.1 and D2.2 (validate at entry, both directions):** now **pass**. `build-release-task.yml:62-88` is a dedicated `validate-release` entry job that strips `+buildmetadata`, fails a `main` version carrying a prerelease suffix **and** a non-`main` version carrying none, and exits early on smoke while the job still reports success. `build-executable` carries it in `needs:` and gates on its result (`:94`). The old snapshot's one-directional gate embedded as a step is closed.
-- **D5.1 (delete at the point of consumption):** now **pass**. `build-release-task.yml:201-215` deletes the `release-asset-<branch>-*` transfer artifacts by pattern once they are attached to the release, gated to the same condition as the create step and `continue-on-error`, with `retention-days: 1` still the backstop. The caller grants `actions: write` (`publish-release.yml:38-39`).
-- **D1.1, D1.4, and D1.5 (paths-filter):** still a letter miss. There is no `changes` job, so `test-pull-request.yml:13-14` smoke-builds both targets on every push, a docs-only or workflow-only one included, and the aggregator reads `needs: [validate, smoke-build]` (`:52`) rather than a `changes` job. The failure D1.1 exists to prevent, a changed target slipping through unbuilt, cannot occur when both targets always build, so the cost is runner time rather than coverage.
-- **D2.3 (dispatch guard):** still a letter miss. `publish-release.yml:33` gates the publish job on `github.ref_name == 'main' || github.ref_name == 'develop'`, so a dispatch from any other ref **skips silently** where D2.3 wants a fail-fast `::error::`. S8 then reports success on a run that published nothing.
-- **D4.1 (gated single-branch publish):** the outcome holds and the canonical shape has moved underneath it. The publisher is `workflow_dispatch` plus a weekly `main` schedule with no push trigger (`publish-release.yml:12-16`), so a human merge never auto-publishes, which is the guarantee. It carries no `publish-plan-task.yml` `plan` job and no code-affecting bot-push path, both of which the current D4.1 names, so a Dependabot bump merged to `main` ships in the next scheduled run rather than immediately.
-- **D3.1 (version from the checked-out branch):** unchanged and still correct here. NBGV runs once in `get-version` with no `IGNORE_GITHUB_REF`, which is sound only while one run builds one branch (`publish-release.yml:42-43` pins `github.sha` and passes `github.ref_name`). A future both-branch matrix would need the flag.
-- **D7.1, D9.1, and D9.4:** unchanged and passing (a ref-independent concurrency group with `cancel-in-progress: false` at `publish-release.yml:20-22`, every action SHA-pinned with `dotnet/nbgv@master` as the sanctioned exception, and the branch-scoped registry buildcache).
+**5B.** PR on source: validate, smoke, integration. No uploads to a release and nothing pushed. Workflow-only PR: smoke and integration skip, aggregator success (test-pull-request.yml:151). Failing integration on publish: publish skipped (publish-release.yml:88-90). Main publish: stable release with 7z asset, multi-arch `latest`, readme. Develop dispatch: prerelease, amd64, readme skipped. Bot merge: publishes nothing until the weekly run.
 
 ## Defects (most severe first)
 
-None. No applicable check fails both letter and intent.
+1. .editorconfig:149 `dotnet_analyzer_diagnostic.severity = suggestion` relaxes analyzer severities repo-wide, against `csharp.analyzers.zerowarnings`. It is not part of the hub `[*.cs]` block and ARCHITECTURE.md records no reason. Scope, checked with a scratch project: CA rules under `AnalysisMode All` and compiler warnings still fail the build. A third-party analyzer warning does not: xunit.analyzers 2.4.0 `xUnit1026` is a build error without the line and the build succeeds with it. The test project references that analyzer package (PlexCleanerTests.csproj:10). IDE rules are largely unaffected because :56-148 set them explicitly.
 
 ## Drift Findings
 
-1. **CI runs no prose gate, and the tree carries the backlog that follows.** The repository vendors no prose gate and consumes none, so nothing checks a new line against the fleet prose rules at any point (`validate-task.yml` runs no such step, and `.husky/pre-commit` runs markdownlint and cspell only). A whole-tree run of the hub's `scripts/prose_lint.py` reports 772 findings, most of them `comment-wrap` (342), `comment-case` (135), `semicolon` (120), and `dash` (82), concentrated in the C# sources and in text written before the rules existed. The fleet remedy is the diff-scoped gate rather than a tree-wide sweep, so consuming the hub's `prose-gate` action in `validate-task.yml`, as PhotoCleaner does, bounds the backlog at today's size and leaves the rest to the fix-as-edited policy. Filed as ptr727/PlexCleaner#925. Two findings are substantive rather than stylistic and can be fixed on sight: `RegressionTests/RegressionTest.sh:75,361` carry the British `behaviour`, and `PlexCleaner/VideoProps.cs:138` duplicates `not`.
-2. **`.gitattributes:29` pins `*.Dockerfile` to LF and no tracked file matches it.** `repo_gate.py --check eol-coverage` fails on exactly this. The repository consolidated on a single `Docker/Dockerfile`, which the `:28` pin already covers, so the `*.Dockerfile` line is either dropped or marked forward-declared the way the `uv.lock` block above it is. Filed as ptr727/PlexCleaner#926.
-3. **No `changes` paths-filter (D1.1, D1.4, D1.5).** Deliberate, and documented in the workflow header. It over-builds on a docs-only or workflow-only push and cannot under-build.
-4. **The dispatch guard skips rather than failing fast (D2.3).** `publish-release.yml:33`. A dispatch from a feature branch is a green run that published nothing, which reads as a successful release.
-5. **Two `GOVERNANCE.md` mentions name a path this tree no longer holds.** `GOVERNANCE.md:29` names `repo-config/configure.sh`, which is the hub-hosted pointer that rule requires rather than a stale mention, and is the false positive filed as #721 and fixed in #731. `GOVERNANCE.md:282` names `.vscode/settings.json`, which this repository genuinely deleted, so that one is a real stale mention for the file's next edit.
-6. **Both `intent` staleness advisories on the newly declared workflows are false trails, read and retired here.** The advisory is date-based by design, a hint rather than proof, and `intent` equivalence is a human call. `validate-task.yml` last changed 2026-08-05 against a hub canonical that moved on 2026-08-14, but that hub change added `ruff format --check` and this copy already runs it, at a pinned version rather than `@latest` per its own convention (`validate-task.yml:99`). `publish-release.yml` last changed 2026-07-24 against a hub canonical that moved on 2026-08-08, and that hub change was a Dependabot action-pin bump, which is per-repo drift by definition. Neither copy trails the hub in substance. The publisher case is not this repository's at all: the advisory has no action-pin normalization, so a Dependabot bump in the hub marks every carrier at once, 17 of them in this run, filed as #735.
+1. Directory.Build.props:12 holds `ManagePackageVersionsCentrally`. `csharp.centralconfig.props` puts it in Directory.Packages.props.
+2. Docker/Dockerfile:5 and :13 name a tag that is not published.
+3. main and develop both changed the three workflows and README.md since the merge base. Reconcile at promotion (develop's content is newer).
+
+- The mechanical run's `branch` finding, quoted above. The workflow and README paths are reconciled at the promotion.
+
+## Pending Adoption
+
+None.
 
 ## Proposed Registry / Spec Updates
 
-- **Delete the branch-hygiene `driftNote`.** It reads "3 stale Dependabot nuget branches (PRs closed/superseded) and an unmerged feature/727-decouple-release-assets branch linger". The Dependabot branches are gone, and the live list now holds seven branches beyond `main` and `develop` rather than four, so the note describes neither the old state nor the new one. Branch hygiene is also not a baseline deviation any check scores, which is what a `driftNote` records, so it is deleted rather than re-snapshotted into prose that rots the same way. Applied in this change.
-- **The other two `driftNotes` stand.** `ARCHITECTURE.md` and `codecov.yml` are both carried beyond the baseline, and the csharp-plus-python shape note is accurate down to its details (the `RegressionTests/` subtree, no `uv.lock`, a `pyproject.toml` holding only ruff and mypy config, and the two N/A check ids).
-- **`status`, `types`, `publish`, `requiredSecrets`, `consumerModel`, `releaseTrigger`, and `configLayout` are unchanged and accurate.**
-- **Settle both `investigate` gap dispositions by declaring the files at `intent` fidelity.** Applied in this change, and it is a fleet decision rather than this repository's, taken by the maintainer on the measurement below. `spec/files.json` gains `.github/workflows/publish-release.yml` (`appliesTo` the three publishing `releaseTrigger` values) and `.github/workflows/validate-task.yml` (`appliesTo` `*`), and both ledger rows are deleted, since a declared file is no longer a gap. What the measurement settled is the fidelity rather than the question of carrying: reading every cataloged repository's copy on its ground-truth branch shows the publisher's job keys are per-repo (`publish` in 15 of the 18 copies read, against `create-release`, `publish-pypi`, and an eight-job orchestration elsewhere) and its triggers run from dispatch-only to dispatch plus schedule plus push, while `validate-task.yml` is uniformly `on: workflow_call` over a per-repo job list in six distinct shapes. No `interface` contract fits that spread, and `intent` is the tier that does: presence asserted, equivalence judged by hand against the `intentRef`, and a staleness advisory raised when the hub's copy moves past a repository's, which is what keeps a copy close to the canonical rather than merely present. The publisher's scope is exact, since every repository lacking one carries `releaseTrigger: none` and all 18 carriers carry a publishing trigger. The validator is declared fleet-wide by decision rather than by measurement, so the eight repositories that inline their validation into `test-pull-request.yml` now carry a presence finding, which is the convergence this asks for rather than noise.
-- **Set the `csharp` plus `python` row's Last audited to 2026-08-15** in `reports/conformance-matrix.md`. Applied in this change.
-
-## Escalations
-
-- **#721, fixed in #731 rather than here.** `prose_lint.py --check dead-path` cannot recognize a hub-hosted path in a repository that retired the file, so `GOVERNANCE.md:29` here reports as a dead path. This repository is a second carrier of the finding PhotoCleaner hit at its promotion gate.
-- **A changelog legitimately names paths the tree no longer holds, and `dead-path` reports them.** `HISTORY.md:110,137` name three Dockerfiles and a script that later releases removed, which is what a changelog records. The finding fails no gate today, because the gate is diff-scoped and those lines are old, so this is recorded rather than filed. It is the same class as #721 and worth folding in if a third instance appears.
+None.
