@@ -54,7 +54,7 @@ Judged at `main@40d88f5`.
 
 **5A.** D1.1 and D1.4 fail: `.github/workflows/test-pull-request.yml:46-66` calls build-release-task with no `changes` job and no `if:`. D1.5 fails on the same point, since the aggregator needs only `validate` and `smoke-build` (`:75`). These pass: D1.2, D1.3 (smoke: true), D1.6, D1.8 (python-versions equal at test-pull-request.yml and publish-release.yml:59,86) and D2 (hub plan and release tasks). D4.1's trigger and plan gate hold (publish-release.yml:19-25,41-47), and its push path list fails as stated next. Also passing are D5.1/D5.2/D5.3 (publish-release.yml:107-141), D5.4 (hub pypi-build-default sets retention-days 1), D7.1 (:28-32), D8.1 and D9. Docker items are N/A. D4.1 fails, per the maintainer's decision of 2026-12-23: the built package ships `README.md`, `LICENSE` and `NOTICE`, and the push paths list none of them. `pyproject.toml:8` names the README, the build backend includes the license files, and `pyproject.toml:62` puts all three in the sdist. That line also ships `tests`, which the push paths omit too. `WORKFLOW.md` D1.1 states the decision: a file a target ships is an input of that target.
 
-**5B.** S1 and S4 match. S2 (docs only) and S3 (workflows only): predicted smoke-build runs, expected skipped. MISMATCH. S5 to S10, S14 and S16 match, for a bot push on a listed path, by trace of the caller and the hub tasks at the pinned sha. S11 to S13 and S15 are N/A.
+**5B.** S1 and S4 match. S2 (docs only) and S3 (workflows only): predicted smoke-build runs, expected skipped. MISMATCH. S5 to S10, S14 and S16 match by trace of the caller and the hub tasks at the pinned sha, S6 for a bot push on a listed path alone. S11 to S13 and S15 are N/A.
 
 ## Defects (most severe first)
 

@@ -345,7 +345,7 @@ permissions: {}
 jobs:
 
   # One entry per target this repo builds, listing that target's own paths, so a touched target never falls through unfiltered (D1.1).
-  # A negation such as '!.github/workflows/**' marks a docs-only pull request as a target change, which scenario S2 requires to skip.
+  # A negation such as '!.github/workflows/**' marks a pull request changing only unshipped docs as a target change, which scenario S2 requires to skip.
   # A repo carrying its own build hook lists .github/actions/** too, since that hook builds the target.
   changes:
     name: Detect changed targets job
@@ -590,7 +590,7 @@ The stub keeps the triggers of the publishing model its registry `releaseTrigger
 name: Publish project release action
 
 # Publishing model: bot-push.
-# A package version cannot be re-pushed, so each code-affecting bot merge ships the dependency bump it carries.
+# A package version cannot be re-pushed, so each bot merge touching a shipped input ships what it carries.
 # Another model names its own token here and takes the triggers WORKFLOW.md "Release Model" gives it.
 # Thin caller: the release chain is the hub's reusable build-release-task.yml, which every release repo reaches rather than carries.
 # A dispatch-only repo whose schedule only retests also gates the publish job on github.event_name == 'workflow_dispatch', since the plan publishes every schedule.
