@@ -57,7 +57,7 @@ The spec rework and its audit check shipped. What remains is the per-repo confor
 
 **State** `decision`, on where `## Build Artifacts` belongs, which is the only thing here a hub pull request settles. The four conformance entries above it are not selectable as hub work at all. Each lands on a repo's own next visit, in the sense "Fleet Sweeps" below gives that phrase. They sit here rather than there because the finding counts are what the shipped check measures. **Touches** each repo's `README.md` on its next visit, plus [`spec/readme-structure.md`][readme-structure] and [`spec/readme-sections.json`][readme-sections] if `Build Artifacts` is adopted. **Cost** one edit per repo, driven by the finding rather than by a sweep.
 
-- **Work off the conformance backlog the `readme-structure` dimension now reports.** Measured across all 22 cataloged repos on 2026-08-08, against the shipped checks. The count is 73 findings, 71 on sections and 2 on shields, plus the 3 retired-badge findings the entry below carries.
+- **Work off the conformance backlog the `readme-structure` dimension now reports.** Measured across all 22 cataloged repos on 2026-08-08, against the shipped checks. The count is 73 findings, 71 on sections and 2 on shields.
   - **Blocked by** - Nothing, and no repo is edited by the hub. Each lands on its own next visit.
   - **Issue** - None filed.
   - **Checked** - Every repo's default branch on 2026-08-08, with the hub read at its own `develop`.
@@ -85,14 +85,6 @@ The spec rework and its audit check shipped. What remains is the per-repo confor
   - **Settled** - The two real naming inconsistencies are the repository root and `./LICENSE`. The repository root is called `github-link` by 10 of 20 repos and named for the project by the rest. `./LICENSE` is called `license-link` by 9 repos, where a repo-local path is a bare reference.
   - **Settled** - The grouping half is drift rather than letter because it is not met. The fleet carries seventeen distinct group-header names. Two repos, NxWitness with 116 definitions and ESPHome-NonRoot with 45, carry no group headers at all.
   - **Settled** - KiCadLibrary is the largest single block at 22 naming findings, almost all of them repo-local paths named `-link`.
-
-- **Delete the retired `byob.yarr.is` last-build badge from the three repos still carrying it.** The service is deprecated and the badge is not required by any shield class, so the fix is a deletion rather than a replacement.
-  - **Blocked by** - Nothing, and each repo's fix is deleting one shield line and one reference definition.
-  - **Issue** - None filed.
-  - **Checked** - Each repo's default branch on 2026-08-08, with the endpoints requested the same day. MediaTools and KiCadLibrary both return **HTTP 404**, so they already render a broken badge. ESPHome-NonRoot still returns 200.
-  - **Settled** - The audit reports it, so this does not rely on anyone remembering. `deprecatedShields` in [`spec/readme-sections.json`][readme-sections] carries the retired service, and the check fires on exactly those three repos.
-  - **Settled** - A dead badge is worse than an absent one. That is because it renders broken rather than missing, and a visitor cannot tell a retired service from a failing build.
-  - **Settled** - All three repos are already non-conformant on other grounds, so this rides their next visit rather than earning a pass of its own.
 
 - **Decide where `## Build Artifacts` belongs.** LanguageTags and aiopurpleair both carry it, opening with the same `**Build process and artifacts**:` line and covering package, versioning, and publishing.
   - **Blocked by** - Nothing.
