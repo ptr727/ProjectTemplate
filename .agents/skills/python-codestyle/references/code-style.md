@@ -55,8 +55,8 @@ Whether a public API must have a docstring depends on whether the project is pub
 
 - **Types are explicit, the counterpart of the .NET rule against `var`.** Every first-party
   function annotates its parameters and its return, a private function and a test helper included.
-  `self` and `cls` stay bare. Each type checker CI runs is strict over the code and its tests alike,
-  per `SKILL.md` "Toolchain".
+  Each type checker CI runs is strict over the code and its tests alike, per `SKILL.md`
+  "Toolchain".
 - **A generic names its element types**, `dict[str, int]` and never a bare `dict` or `list`.
 - **A value whose inferred type is `Any` or unknown is annotated where it enters our code**, as in
   `data: dict[str, Any] = json.loads(text)`. `Any` is for a value that really is mixed, such as
@@ -84,8 +84,7 @@ Whether a public API must have a docstring depends on whether the project is pub
   new port doesn't change that.
 - **A third-party library with missing or partial types is handled in this order:**
   1. Use the library's own types, or a maintained stub package such as `types-PyYAML`.
-  2. Write a thin typed wrapper, so the untyped call sits in one place. Where the checker still
-     reports that one call, it carries the ignore step 3 describes.
+  2. Write a thin typed wrapper, so the untyped call sits in one place.
   3. For a one-off, ignore the one line, naming the rule and the reason. The form is
      `# pyright: ignore[<rule>]  # <reason>` for pyright and `# type: ignore[<code>]  # <reason>` for
      mypy.
@@ -96,15 +95,15 @@ Whether a public API must have a docstring depends on whether the project is pub
   project-wide.** `CODESTYLE.md` "Analyzer Diagnostics and Suppressions" allows a config-level
   suppression in general, and a type checker's rules do not take it. The one config entry allowed is
   mypy's `ignore_missing_imports`, since it only stops the import error. It is always per named
-  module and never global. It is for an untyped module. In a lint-only
-  directory it is also for a third-party module the check does not install. CI runs mypy there with
+  module and never global. It is for an untyped module. In a lint-only directory it is also for a third-party module the check does not install. CI runs mypy there with
   no library or stub present. A value from such a module is annotated where it enters our code. A
   directory that declares its requirements is a build-profile one, and installs its types.
 - **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which does it.
   pyright's strict mode leaves the equivalent off, so its config sets
   `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where mypy and pyright both run, the pyright
   config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own
-  `# pyright: ignore` comments and never judges mypy's. A line both checkers report carries both comments, mypy's first.
+  `# pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
+  comments, mypy's first.
 
 ## Naming
 

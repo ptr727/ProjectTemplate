@@ -38,8 +38,8 @@ tooling or tests:
   below.
 - **lint-only** (Scripts): no `[project]`, no `[build-system]`, no lockfile, no `requirements*.txt`
   (the hub validator runs pytest wherever one sits). Runs third-party tools through uv with no project install, unittest
-  for tests, and mypy with its strict flags as the CI gate. Do not run pytest or diagnose its absence as an environment
-  defect. Use the repository's exact coverage command and unittest scope from `OPERATIONS.md`.
+  for tests, and mypy with its strict flags as the CI gate. Do not run pytest or diagnose its
+  absence as an environment defect. Use the repository's exact coverage command and unittest scope from `OPERATIONS.md`.
 
 A profile belongs to a declared directory, not to the repository. Each deliverable takes a
 build-profile directory of its own. The profile decides only how the tools are installed, never
@@ -65,8 +65,8 @@ declaration, and versioning.
 
 **Type checking targets strongly typed, deterministic code.** Each checker CI runs is strict over
 all first-party code, tests included, in both profiles. pyright does that with
-`typeCheckingMode = "strict"`, and mypy with `strict = true`. The tests are in pyright's `include`, where it is set,
-and in mypy's `files`. pyright is the default in a build-profile directory, and mypy is the
+`typeCheckingMode = "strict"`, and mypy with `strict = true`. The tests are in pyright's
+`include`, where it is set, and in mypy's `files`. pyright is the default in a build-profile directory, and mypy is the
 checker in a lint-only one. A build-profile repo may instead run mypy in CI and keep pyright
 editor-only via Pylance, per the mypy paragraph below. Existing code that fails is drift or a
 defect by the existing grading until its tracked issue is done, which may take several pull
@@ -80,8 +80,8 @@ The standalone `ms-pyright.pyright` extension stays in
 
 **First-party code is fixed, never excepted.** A third-party library with missing or partial types
 is handled in this order. Use its own types or a maintained stub package first, and a thin typed
-wrapper next. For a one-off, use a per-line ignore naming the rule and the reason. Never exclude a file
-or folder to get past a type error, and never switch a rule off project-wide. A stale ignore fails
+wrapper next. For a one-off, use a per-line ignore naming the rule and the reason. Never exclude a
+file or folder to get past a type error, and never switch a rule off project-wide. A stale ignore fails
 the check. mypy's strict flags do that, and a pyright config sets
 `reportUnnecessaryTypeIgnoreComment` to `"error"`. `references/code-style.md` "Type hints" holds the
 full rule, with the local stub file and both-checkers cases.
