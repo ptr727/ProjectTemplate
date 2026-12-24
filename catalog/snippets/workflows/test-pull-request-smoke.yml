@@ -13,7 +13,7 @@ permissions: {}
 jobs:
 
   # One entry per target this repo builds, listing that target's own paths, so a touched target never falls through unfiltered (D1.1).
-  # A negation such as '!.github/workflows/**' marks a docs-only pull request as a target change, which scenario S2 requires to skip.
+  # A negation such as '!.github/workflows/**' marks a pull request changing only docs outside every target as a target change, which scenario S2 requires to skip.
   # A repo carrying its own build hook lists .github/actions/** too, since that hook builds the target.
   changes:
     name: Detect changed targets job
@@ -36,6 +36,7 @@ jobs:
           filters: |
             release:
               - 'Widget/**'
+              - 'README.md' # Packed into the package, so a shipped input (D1.1).
               - 'Directory.Build.props'
               - 'Directory.Packages.props'
               - 'global.json'

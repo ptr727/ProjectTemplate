@@ -64,7 +64,7 @@ Judged at `main@7cb061d`.
 1. D1.4 (S3): a workflow-only pull request is smoke-built. Expected: the paths-filter marks no target. Observed: `.github/workflows/test-pull-request.yml:74` includes `.github/workflows/`. The repository's own WORKFLOW.md states it as deliberate.
 2. D4.3 and S7: a `develop` publish cuts no GitHub prerelease. Expected: tag and prerelease. Observed: `.github/workflows/publish-release.yml:83-84` releases on the stable leg alone. ARCHITECTURE.md states it as deliberate.
 
-No registry driftNote records either choice.
+The maintainer decided on 2026-12-23 that the repository follows the hub on both, so no registry driftNote is owed.
 
 ## Drift Findings
 
@@ -83,4 +83,4 @@ None.
 
 ## Proposed Registry / Spec Updates
 
-- Record the two workflow choices as registry driftNotes if the maintainer accepts them, or decide them against WORKFLOW.md.
+None.
