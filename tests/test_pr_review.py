@@ -103,6 +103,7 @@ GATE_SOURCES = (
     "pr_review_findings.py",
     "pr_review_references.py",
     "pr_review_notes.py",
+    "pr_review_tables.py",
 )
 WRITE_SCANNED = (*GATE_SOURCES, "pr_review_side.py", "pr_review_policy.py")
 # What a reader may import: the stdlib it parses with, the reviewer adapter, and the other readers.
@@ -128,6 +129,7 @@ READER_IMPORTS = frozenset(
         "pr_review_rounds",
         "pr_review_settle",
         "pr_review_summary",
+        "pr_review_tables",
         "pr_review_title",
     }
 )
@@ -149,6 +151,7 @@ READER_FLOORS = {
     "pr_review_findings": "pr_review_copilot",
     "pr_review_references": "typing",
     "pr_review_notes": "typing",
+    "pr_review_tables": "pr_review_copilot",
 }
 # What a reader must never load, directly or through the adapter.
 REACHING_OUT = ("pr_review", "gh_graphql", "subprocess")
@@ -344,6 +347,14 @@ def summarized(paths: list[str], covers: str = COVERED) -> str:
     return (
         f"{OVERVIEW}\n{covers}\n\n<details>\n<summary><strong>What changed in this PR</strong>"
         f"</summary>\n\n| File | Description |\n| ---- | ----------- |\n{rows}\n\n</details>\n"
+    )
+
+
+def noted(paths: list[str], unread: str) -> str:
+    """A `summarized` round whose row for `unread` is noted as possibly not reviewed."""
+    return summarized(paths, covers="").replace(
+        f"| `{unread}` | Prose about the change. |",
+        f"| `{unread}` | This file's changes may not have been reviewed. |",
     )
 
 
@@ -2717,6 +2728,23 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertIn("coverage=table ", out)
         self.assertNotIn("note: no statement", out)
 
+    def test_a_noted_row_keeps_a_table_from_covering_the_head_and_is_named(self) -> None:
+        pr = payload([review(body=noted(["a.py", "b.md"], "b.md"))], files=["a.py", "b.md"])
+        self.assertEqual(0, self.status(pr))
+        out = self.out.getvalue()
+        self.assertIn("coverage=none ", out)
+        self.assertIn("reads 1 of its rows as possibly not reviewed (b.md)", out)
+
+    def test_a_carried_table_with_a_noted_row_covers_nothing(self) -> None:
+        rounds = [
+            review(oid=OLD, body=noted(["a.py"], "a.py"), rid="A"),
+            review(body=OVERVIEW, rid="B"),
+        ]
+        self.assertEqual(0, self.status(payload(rounds, files=["a.py"])))
+        out = self.out.getvalue()
+        self.assertIn("coverage=none ", out)
+        self.assertIn("possibly not reviewed (a.py)", out)
+
     def test_a_table_naming_other_files_covers_nothing_and_says_so(self) -> None:
         pr = payload([review(body=summarized(["a.py"], covers=""))], files=["a.py", "b.md"])
         self.assertEqual(0, self.status(pr))
@@ -4646,6 +4674,24 @@ class TestCli(GqlCase):
                 self.answer(pr)
                 self.assertEqual(0, self.cli(["status", "7"]))
                 self.assertIn(f"coverage={want} ", self.out.getvalue())
+
+    def test_an_attested_pass_covers_a_promotion_whose_table_notes_a_row(self) -> None:
+        """A noted row leaves its file to the local pass, a table naming other files does not."""
+        for paths, attest, want in (
+            (["a.md", "b.md"], True, "local"),
+            (["a.md", "b.md"], False, "none"),
+            (["a.md"], True, "none"),
+        ):
+            with self.subTest(paths=paths, attest=attest):
+                self.out.seek(0)
+                self.out.truncate()
+                pr = payload([review(body=noted(paths, "a.md"))], files=["a.md", "b.md"])
+                self.answer(self.into(pr, base="main", attest=attest))
+                self.assertEqual(0, self.cli(["status", "7"]))
+                self.assertIn(f"coverage={want} ", self.out.getvalue())
+                self.assertIn("a.md", self.out.getvalue())
+                if want == "local":
+                    self.assertIn("possibly not reviewed (a.md)", self.out.getvalue())
 
     def test_a_second_round_on_a_feature_pull_request_is_not_requested(self) -> None:
         """Waiting for a second round holds for the local pass rather than requesting one."""

@@ -111,6 +111,34 @@ class TestVocabulary(unittest.TestCase):
                 self.assertTrue(path.read_bytes().isascii())
 
 
+class TestNotedRows(unittest.TestCase):
+    NOTE = "This file's changes may not have been reviewed."
+
+    def unread(self, cell: str) -> tuple[str, ...]:
+        body = f"| File | Description |\n|---|---|\n| `a.py` | Narrows. |\n| `b.py` | {cell} |\n"
+        return adapter.read(body).table_unread
+
+    def test_the_note_is_read_whatever_its_case_and_markup(self) -> None:
+        for cell in (
+            self.NOTE,
+            self.NOTE.upper(),
+            "This file's changes **may not** have been _reviewed_.",
+            "This file's changes may <em>not</em> have been reviewed.",
+            "This file's changes may&nbsp;not have\u200b been reviewed.",
+            "Narrows the reader. This file may not have been fully reviewed.",
+        ):
+            with self.subTest(cell=cell):
+                self.assertEqual(("b.py",), self.unread(cell))
+
+    def test_a_row_saying_nothing_readable_is_unread(self) -> None:
+        for cell in ("", " ", "-", "<!-- note -->"):
+            with self.subTest(cell=cell):
+                self.assertEqual(("b.py",), self.unread(cell))
+
+    def test_an_ordinary_description_is_not_a_note(self) -> None:
+        self.assertEqual((), self.unread("Lists the files that are not reviewed."))
+
+
 class TestRefusal(unittest.TestCase):
     def test_each_kind_is_named_from_the_vocabulary(self) -> None:
         for text, kind in (

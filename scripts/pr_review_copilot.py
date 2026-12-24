@@ -66,6 +66,7 @@ KEYS = {
     "table_header": str,
     "table_findings": str,
     "table_finding_marker": str,
+    "table_unread_note": str,
     "discussion_link": str,
 }
 
@@ -163,7 +164,8 @@ class Reading(NamedTuple):
     `listed_items` is each findings-list item, or each notes cell where those name more. Each
     prints with a mark wherever the digest prints its findings with no thread.
     `unthreaded` is how many findings it names that no thread on the pull request carries.
-    `table` is the paths the body's file table names, None where it carries no table. `unplaced`
+    `table` is the paths the body's file table names, None where it carries no table. `table_unread`
+    is each of those in a row noted as possibly not reviewed, or whose note cannot be read. `unplaced`
     is each part the reader cannot place, with its text, the subset of `notes` that can hold a
     finding.
     """
@@ -183,6 +185,7 @@ class Reading(NamedTuple):
     unthreaded: int = 0
     sections: tuple[Section, ...] = ()
     table: tuple[str, ...] | None = None
+    table_unread: tuple[str, ...] = ()
     rate_limited: str | None = None
     marked: bool = False
     notes: tuple[str, ...] = ()
@@ -232,6 +235,7 @@ def compiled(vocabulary: dict) -> dict:
         "discussion_link": re.compile(vocabulary["discussion_link"] or r"(?!)"),
         "table_findings": re.compile(vocabulary["table_findings"] or r"(?!)", re.IGNORECASE),
         "table_finding_marker": re.compile(vocabulary["table_finding_marker"] or r"(?!)"),
+        "table_unread_note": re.compile(vocabulary["table_unread_note"] or r"(?!)", re.IGNORECASE),
     }
 
 
@@ -622,6 +626,7 @@ def _read(
     headline_line = verdict_line = first_line = -1
     effort, effort_source = "unknown", "unknown"
     table: list[str] | None = None
+    table_unread: list[str] = []
     listed = tabled = 0
     listed_items: list[Item] = []
     table_items: list[Item] = []
@@ -743,6 +748,9 @@ def _read(
         ):
             heads, rows = cells
             table = (table or []) + [p for row in rows if row for p in paths(row[0])]
+            table_unread += [
+                p for row in rows if row and unread_row(vocab, row) for p in paths(row[0])
+            ]
             column, column_head = next(
                 (
                     (n, m)
@@ -825,6 +833,7 @@ def _read(
         unthreaded=max(named - linked, 0),
         sections=tuple(sections),
         table=tuple(table) if table is not None else None,
+        table_unread=tuple(table_unread),
         rate_limited=rate_limited,
         marked=marked,
         notes=tuple(dict.fromkeys(notes)),
@@ -1153,6 +1162,18 @@ def left_out(named: tuple[str, ...], files: list[dict]) -> set[str]:
     if not any((n.get("additions") or 0) + (n.get("deletions") or 0) > 0 for n in files):
         return set()
     return {p for p in lineless if not any(row_names(e, p) for e in named)}
+
+
+def unread_row(vocab: dict, row: list[Token]) -> bool:
+    """Whether a file table row is no record of its file being read.
+
+    It is one where a cell carries the reviewer's note saying so. It is also one where no cell
+    after the path holds a letter or digit, since such a row says nothing about the file.
+    """
+    said = [" ".join(bare(inline_text(cell)).split()) for cell in row]
+    return any(vocab["table_unread_note"].search(s) for s in said) or not any(
+        c.isalnum() for s in said[1:] for c in s
+    )
 
 
 def table_cells(

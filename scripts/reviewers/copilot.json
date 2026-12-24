@@ -82,5 +82,6 @@
   "table_header": "file",
   "table_findings": "findings|(?P<notes>review notes)",
   "table_finding_marker": "\\[P\\d\\]",
+  "table_unread_note": "(?:may|might)\\s*not\\s*have\\s*been\\s*(?:fully\\s*)?reviewed",
   "discussion_link": "#discussion_r(?P<id>\\d+)$"
 }

@@ -22,9 +22,9 @@ from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 import pr_review_closing as closing
-import pr_review_copilot as adapter
 import pr_review_findings as findings
 import pr_review_rounds as rounds
+import pr_review_tables as tables
 from pr_review_checks import head_commit
 from pr_review_closing import DEVELOP, landing, promotes, walk
 
@@ -163,14 +163,8 @@ def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
     tabled = [n for n in rounds.head_reviews(pr) if rounds.reading(n).table is not None]
     if not (tabled and rounds.attested(pr)) or (refusal and not rounds.excluded_refusal(refusal)):
         return ()
-    nodes = [n for n in (pr.get("files") or {}).get("nodes") or [] if n.get("path") not in gone]
-    changed = [n["path"] for n in nodes if n.get("path")]
-    table = rounds.reading(rounds.newest_of(tabled) or {}).table or ()
-    named = adapter.rows_left(table, changed, gone)
-    left = [p for p in changed if not any(adapter.row_names(e, p) for e in named)]
-    if not rounds.table_matches(named, [p for p in changed if p not in left]):
-        return ()
-    return tuple(p for p in left if p not in adapter.left_out(named, nodes))
+    found = rounds.reading(rounds.newest_of(tabled) or {})
+    return tables.omitted(found, (pr.get("files") or {}).get("nodes") or [], gone)
 
 
 def read_on(dev: dict, path: str) -> bool:
@@ -178,7 +172,7 @@ def read_on(dev: dict, path: str) -> bool:
     return rounds.attested(dev) or (
         not rounds.partial_on_record(dev)
         and any(
-            any(adapter.row_names(e, path) for e in found.table or ())
+            tables.names(found, path)
             and not (found.listed or found.entries or found.verdict == "flagging")
             and not (n.get("comments") or {}).get("totalCount")
             and all(v == 0 for v in found.counts.values())
@@ -238,7 +232,12 @@ def coverage(pr: dict) -> tuple[str, str]:
     if not kept:
         return "dependabot", f"every changed file is one of {note}"
     state, reason = rounds.table_cover({**pr, "files": {**files, "nodes": kept}}, bumps.paths)
-    return ("dependabot", f"{reason}, with {note} left out") if state else local(pr, reason, note)
+    if state:
+        return "dependabot", f"{reason}, with {note} left out"
+    if rounds.local_cover({**pr, "files": {**files, "nodes": kept}}, bumps.paths):
+        passed = f"an attested local pass recorded {rounds.attestation(pr)} finding(s)"
+        return "local", f"{passed}, and {reason}, with {note} left out"
+    return local(pr, reason, note)
 
 
 def local(pr: dict, why: str, note: str = "") -> tuple[str, str]:
