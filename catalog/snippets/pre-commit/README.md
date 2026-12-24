@@ -10,8 +10,8 @@ declared type checker, `pyright` or `mypy`, matching whichever `python-codestyle
 runs.
 A tree whose type checker config names no target platform runs that hook once per platform it runs on, per `python-codestyle`.
 For example, pyright runs once per `--pythonplatform` value.
-Each tool runs via `uvx` by default, native tooling, never Docker. `uvx` needs no project dependency, matching CI's own
-invocation for the lint-only profile (the `python-codestyle` Skill "Two profiles"). A repo on the build
+Each tool runs through uv by default, native tooling, never Docker, and needs no project dependency. CI's own
+invocation for the lint-only profile needs none either (the `python-codestyle` Skill "Two profiles"). ruff runs as `uvx ruff@latest`. The type checker runs as `uv run --no-project --isolated --with "<checker>" "<checker>"`. That form reads `.python-version`, while `uvx` takes the host's default Python. A repo on the build
 profile with a `uv.lock` may swap in `uv run "<tool>"` per entry to pin the project's own
 version instead. A repo with a root ruff config excludes the root `hub_fetch_run.py` copy below in that config, with `extend-exclude = ["./hub_fetch_run.py"]` and `force-exclude = true`. A root ruff config is a root `pyproject.toml` with `[tool.ruff]`, a `ruff.toml`, or a `.ruff.toml`. Every ruff run then skips the copy, whether a bare command, the editor, or CI runs it. In a config, the `./` anchors the pattern to the config's own directory, wherever ruff runs from. Each ruff entry also passes `--extend-exclude ./hub_fetch_run.py --force-exclude`, the backstop for a repo with no root ruff config. A swapped entry keeps both flags. The hub's validator passes the same flags in CI. On the command line, the `./` anchors the pattern to the directory ruff runs from. Either way, a nested file of the same name is still linted. `--force-exclude` keeps the exclude in force for a path named explicitly, as a hook with `pass_filenames` on names each staged file. The hub keeps the helper clean under ruff's built-in defaults, as `ruff check --isolated` and `ruff format --isolated` run them. Where no root ruff config excludes it, the hook flags keep a repo's own ruff run off it. `.pre-commit-config.yaml` also runs the same two shared doc gates the Husky.Net snippet
 carries: the diff-scoped prose/comment-style gate and the whole-tree line-ending check. Those two
@@ -53,7 +53,7 @@ Install with `uv tool install pre-commit` once per host. Enable it once per clon
 `pre-commit` itself is never added as a project dependency.
 The lint-only profile has no
 project environment to add it to, and `uv tool install` gives a persistent command independent
-of any project. The tool hooks run via `uvx` by default, independently of the project. The doc-gate hooks run the hub tooling through `uv run --no-project`.
+of any project. The tool hooks run through uv by default, independently of the project. The doc-gate hooks run the hub tooling through `uv run --no-project`.
 If `pre-commit install` reports the command not found right after installing it, `uv tool
 install`'s own bin directory is not yet on `PATH`.
 Run `uv tool update-shell` and restart or

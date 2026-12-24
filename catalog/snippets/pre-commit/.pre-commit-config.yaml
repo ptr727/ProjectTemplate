@@ -5,8 +5,10 @@
 # Adapt the type-check hook to match this repo's own CI checker (pyright or mypy, per python-codestyle).
 # Install it with `uv tool install pre-commit` once per host.
 # Enable it once per clone with `python3 hub_fetch_run.py scripts/enable_hooks.py`.
-# The type checker and ruff hooks run natively, with no Docker, and via uvx by default.
-# When they run via uvx, they need no project dependency, matching CI's own invocation for the lint-only profile.
+# The type checker and ruff hooks run natively, with no Docker, and through uv by default.
+# Run that way they need no project dependency, as CI's own invocation for the lint-only profile needs none.
+# The type checker runs as `uv run`, which reads `.python-version`, since `uvx` takes the host's default Python.
+# Ruff takes its target version from its config, so it runs as `uvx`.
 # A repo on the build profile with a uv.lock may swap an entry for `uv run <tool>` to pin its own project version instead.
 # Every ruff entry, swapped or not, keeps `--extend-exclude ./hub_fetch_run.py --force-exclude`, per the README.
 # A pip-form repo whose root the validator's `python-directories` input declares may swap an entry for `.venv/bin/python -m <tool>` where its requirements install that tool, matching CI.
@@ -29,8 +31,8 @@ repos:
         language: system
         pass_filenames: false
       - id: type-check
-        name: pyright (swap for "uvx mypy@latest" if this repo's CI runs mypy instead)
-        entry: uvx pyright@latest
+        name: pyright (swap for "uv run --no-project --isolated --with mypy mypy" if this repo's CI runs mypy instead)
+        entry: uv run --no-project --isolated --with pyright pyright
         language: system
         pass_filenames: false
       - id: prose-gate
