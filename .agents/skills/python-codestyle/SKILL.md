@@ -38,8 +38,8 @@ tooling or tests:
   below.
 - **lint-only** (Scripts): no `[project]`, no `[build-system]`, no lockfile, no `requirements*.txt`
   (the hub validator runs pytest wherever one sits). Runs third-party tools through uv with no project install, unittest
-  for tests, and mypy as the CI gate. Do not run pytest or diagnose its absence as an environment
-  defect. Use the repository's exact coverage command and unittest scope from `OPERATIONS.md`.
+  for tests, and mypy with its strict flags as the CI gate. Do not run pytest or diagnose its
+  absence as an environment defect. Use the repository's exact coverage command and unittest scope from `OPERATIONS.md`.
 
 A profile belongs to a declared directory, not to the repository. Each deliverable takes a
 build-profile directory of its own. The profile decides only how the tools are installed, never
@@ -63,20 +63,29 @@ declaration, and versioning.
 | [mypy][mypy-link] | additional/alternate type checker (optional, the CI checker in a mypy-in-CI repo, required for Home Assistant) | `pyproject.toml` `[tool.mypy]` (or per home-assistant/core) |
 | [pytest][docs-link] | test runner (build profile only, lint-only uses `unittest`) | `pyproject.toml` `[tool.pytest.ini_options]` |
 
-**Type checking targets strongly typed, deterministic code.** pyright in strict mode is the
-default baseline on first-party code. That baseline is `[tool.pyright]` `strict = ["src"]`, or the
-integration package for a Home Assistant repo, with tests run in standard mode. A repo may instead
-run mypy with its strict flags in CI and keep pyright editor-only via Pylance, per the next
-paragraph. pyright is the anchor because Pylance embeds it, so where CI runs pyright, the
-editor and the CLI/CI run the same engine. A pyright the requirements pin can lag the one Pylance
+**Type checking targets strongly typed, deterministic code.** Each checker CI runs is strict over
+all first-party code, tests included, in both profiles. pyright does that with
+`typeCheckingMode = "strict"`, and mypy with `strict = true`. The tests are in pyright's
+`include`, where it is set, and in mypy's `files`. pyright is the default in a build-profile directory, and mypy is the
+checker in a lint-only one. A build-profile repo may instead run mypy in CI and keep pyright
+editor-only via Pylance, per the mypy paragraph below. Existing code that fails is drift or a
+defect by the existing grading until its tracked issue is done, which may take several pull
+requests. pyright is the anchor because Pylance embeds it, so where CI runs pyright, the editor
+and the CLI/CI run the same engine. A pyright the requirements pin can lag the one Pylance
 bundles, though. The CLI/CI form is `uv run pyright` in the uv form. In the pip form a declared
 directory runs the environment's own pyright, or `uvx pyright@latest` pointed at the environment
 where it installs none.
 The standalone `ms-pyright.pyright` extension stays in
-`unwantedRecommendations` because Pylance covers it. Relax strictness on third-party code only
-when a dependency has no usable types and no alternative (e.g. `pandas`). The relaxation is a
-targeted, commented `# pyright: ignore[...]` or a scoped `[tool.pyright]` override, never a blanket
-one.
+`unwantedRecommendations` because Pylance covers it.
+
+**First-party code is fixed, never excepted.** A third-party library with missing or partial types
+is handled in this order. Use its own types or a maintained stub package first. Next, write a thin
+typed wrapper that binds the untyped symbol to a declared type and calls it through that name. For
+a one-off, use a per-line ignore naming the rule and the reason. Never exclude a file or folder to
+get past a type error, and never switch a rule off project-wide. A stale ignore fails the check.
+mypy's strict flags do that, and the config of a pyright that CI runs sets
+`reportUnnecessaryTypeIgnoreComment` to `"error"`. `references/code-style.md` "Type hints" holds the
+full rule, with the wrapper, local stub file and both-checkers cases.
 
 **mypy is allowed, and required where the ecosystem demands it, it is not banned.** Running more
 than one checker is normal when each serves a purpose (the .NET side pairs CSharpier and
@@ -280,8 +289,9 @@ Key rules for every Python task:
   `[tool.ruff.lint]` `select`. Add new rule families project-wide, not scattered inline `# noqa`.
 - **`# noqa` is a last resort.** Scope it narrowly (`# noqa: E501`) with a comment. Recurring
   false positives belong in `[tool.ruff.lint]` `ignore` or `per-file-ignores`.
-- **All public APIs are typed.** Use modern syntax (`list[int]`, `X | None`). Don't add
-  `# type: ignore` without an explaining comment.
+- **Types are explicit.** Every first-party function annotates its parameters and its return, private
+  ones and test helpers included. A generic names its element types. Use modern syntax
+  (`list[int]`, `X | None`). An ignore names its rule and its reason.
 - **A package published to PyPI documents its public API.** Its project selects ruff's `D1` rules
   and never turns them off for the package under `src/`. In any other Python project a missing
   docstring is not a review finding. `references/code-style.md` "Docstrings" holds the full rule.
