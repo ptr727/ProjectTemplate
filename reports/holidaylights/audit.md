@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -63,8 +63,10 @@ None.
 
 ## Drift Findings
 
-- `.github/workflows/merge-bot-pull-request.yml:8`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- `.github/workflows/merge-bot-pull-request.yml:8`: the `concurrency:` key has no comment at all, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (1).
+- `.github/workflows/publish-release.yml:8`: the `concurrency:` key has no comment at all, so nothing cites exception (2).
 - readme-structure: the README `3rd Party Tools` list (`README.md:62-74`) omits uv, pre-commit, ruff and mypy, which `.pre-commit-config.yaml` runs.
+- readme-structure: the `3rd Party Tools` list also omits actionlint, shellcheck, shfmt and PSScriptAnalyzer, which `.vscode/tasks.json` lint tasks run.
 
 ## Pending Adoption
 

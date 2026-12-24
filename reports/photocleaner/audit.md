@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -65,6 +65,7 @@ None.
 
 - readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- `.github/workflows/publish-release.yml:26`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 
 ## Pending Adoption
 

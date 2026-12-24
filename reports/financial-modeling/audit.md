@@ -6,7 +6,7 @@
 - **Verdict:** not operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -62,7 +62,7 @@ Judged at `main@b01d120`.
 
 ## Defects (most severe first)
 
-- python.pyright.config: observed CI type check is non-strict mypy (`pyproject.toml:85-95`). Expected strict. Needs a strict pass or a recorded maintainer acceptance. No registry driftNote covers it.
+- python.pyright.config: observed CI type check is non-strict mypy (`pyproject.toml:85-95`). Expected strict. Needs a strict pass or a recorded maintainer acceptance. A registry driftNote records mypy as the CI type checker and says nothing on strictness.
 
 ## Drift Findings
 
@@ -72,7 +72,7 @@ Judged at `main@b01d120`.
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three missing `CODESTYLE.md` headings, quoted above, which a registry driftNote records as the maintainer's decision. The `WORKFLOW.md` intent advisory stands until a registry note acknowledges it.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
-- readme-structure: the README `3rd Party Tools` list omits pre-commit, which `.pre-commit-config.yaml` configures.
+- `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 
 ## Pending Adoption
 

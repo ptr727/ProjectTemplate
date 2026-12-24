@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -67,7 +67,8 @@ None.
 - readme.sections: README.md:16-19 lacks the Releases sentence. Judged drift because the dimension's intent (structure and order) holds. The sentence itself is stated nowhere else in the README.
 - `.github/dependabot.yml:18-51` names `/` alone for github-actions, so the third-party pin in the repository's composite action gets no update pull request.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
-- readme-structure: the README `3rd Party Tools` list omits pre-commit and mypy, which `.pre-commit-config.yaml` runs.
+- readme-structure: the README `3rd Party Tools` list omits pre-commit, which runs `.pre-commit-config.yaml`, and jq, which `.github/workflows/test-pull-request.yml:127` runs.
+- `.github/workflows/publish-release.yml:10`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 
 ## Pending Adoption
 

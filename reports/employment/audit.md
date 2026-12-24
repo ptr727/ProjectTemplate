@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -50,7 +50,7 @@ Judged at `main@a067a32`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:37-46 prose and eol gates match the catalog call. :12-31 ruff and mypy per platform. Nested .markdownlint-cli2.jsonc files do not count as a second root config |
 | recurring-violations | pass | pass | operational | eol and eol-coverage gates 0 issues. US spelling set in cspell.json:3 and the validation run on the audited line passed. .editorconfig:19-21 and .gitattributes:5 pair LF. Carried AUDIT.md, CODESTYLE.md, WORKFLOW.md name no hub or sibling repo. Whole-tree prose violations are the known backlog, not graded. .github/prose-gate-excludes leaves out archived material |
 | readme-structure | miss | pass | operational | README.md:18-21: Releases has shields only, without the sentence saying when a release happens (spec/readme-structure.md:12). Shields, sections and order mechanical clean |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | .github/workflows/test-pull-request.yml:21-51. .github/workflows/publish-release.yml:21-64. .github/workflows/merge-bot-pull-request.yml:5-24 |
+| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | .github/workflows/test-pull-request.yml:21-51. .github/workflows/publish-release.yml:21-64. .github/workflows/merge-bot-pull-request.yml:5-24 |
 | source-only | pass | pass | operational | .github/workflows/publish-release.yml:50-64 tag-only release shape. version.json retained |
 
 **5A.** D1.2: `validate` has no `if:` (.github/workflows/test-pull-request.yml:21-33). D1.5: one `always()` aggregator needs it (.github/workflows/test-pull-request.yml:39-51). D1.1/D1.3/D1.4/D1.7-D1.9: N/A, no build target or smoke build. D2.1/D2.3: `plan` runs first and the hub plan task refuses a ref other than main or develop (.github/workflows/publish-release.yml:21-27). Validation gates the publish (.github/workflows/publish-release.yml:30-43). D2.2/D2.5: in the pinned hub release task. D2.4: N/A. D3.1-D3.3: dispatch versions `github.ref_name` (.github/workflows/publish-release.yml:46-64). version.json:3-6 sets the floor and names main. D3.4/D3.5: N/A. D4.1: only `workflow_dispatch` publishes (.github/workflows/publish-release.yml:8-9). D4.2-D4.4/D4.7: pinned hub task (target_commitish is GitCommitId). Caller passes github: true, all enable_* false or default-off, expect_release_assets: false (.github/workflows/publish-release.yml:46-64). D4.5/D4.6: N/A. D5: N/A, no transfer artifact. D6.1-D6.3: hub task, `branch` passed (.github/workflows/publish-release.yml:46-64). D6.4: consistent. D7.1: ref-scoped group, cancel-in-progress false (.github/workflows/publish-release.yml:11-13). D7.2: publish grants contents and actions write (.github/workflows/publish-release.yml:46-64). D7.3: N/A. D7.4: `needs.validate.result == 'success'` (.github/workflows/publish-release.yml:46-64). D8.1: merge-bot caller on pull_request_target with per-PR group and both App secrets (.github/workflows/merge-bot-pull-request.yml:5-24). D8.2: Dependabot targets both branches. D8.3: N/A. D8.4: allowlist warning lives in the hub plan task. D9.1: every `uses:` SHA-pinned with tag comment (sha-pin gate 0 issues). D9.2: names carry the action/job/step suffixes. D9.3: multi-line run blocks start `set -Eeuo pipefail` (.github/workflows/test-pull-request.yml:39-51). D9.4: N/A. D9.5: eol gate 0 issues.
@@ -63,6 +63,7 @@ None.
 
 ## Drift Findings
 
+- `.github/workflows/publish-release.yml:11`: the `concurrency:` key has no comment at all, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (2).
 - readme.sections: README.md:18-21 lacks the Releases sentence. Judged drift because the dimension's intent (structure and order) holds. The sentence itself is stated nowhere else in the README.
 - python.directories.declared: the mechanical DRIFT on the one archived .py file stands, and is expected per the registry driftNote.
 - The mechanical run's `python-directories` finding, quoted above, which the registry driftNote expects.

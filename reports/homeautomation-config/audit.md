@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -68,11 +68,12 @@ None.
 
 - python.version.consistent: VPS targets 3.12 (deliberate, system interpreter) with no registry record.
 - python.version.consistent: CloudInit, USBDev and Notify `[project]` pyprojects set target/checker versions. Values agree with each `requires-python`.
-- readme-structure: Pester and GoAccess absent from 3rd Party Tools.
+- readme-structure: Pester, GoAccess and rsync (`host-install/services/test-install-guards.sh:162`) absent from 3rd Party Tools.
 - python-directories: `PhotoCleaner` listed by both callers but not the registry (known, hub 5241).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three `python-directories` findings, quoted above. The `PhotoCleaner` half is tracked at ptr727/ProjectTemplate#5241.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 
 ## Pending Adoption
 
