@@ -72,6 +72,7 @@ Judged at `main@b01d120`.
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
 - The mechanical run's three missing `CODESTYLE.md` headings, quoted above, which a registry driftNote records as the maintainer's decision. The `WORKFLOW.md` intent advisory stands until a registry note acknowledges it.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- readme-structure: the README `3rd Party Tools` list omits pre-commit, which `.pre-commit-config.yaml` configures.
 
 ## Pending Adoption
 

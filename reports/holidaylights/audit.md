@@ -49,7 +49,7 @@ Judged at `main@7066efb`.
 | verbatim-tree | pass | pass | operational | carried-trees gate 0 issues (.github/skills differs from hub develop only, known) |
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:35-44 prose and eol gates match the catalog call. :20-34 ruff and mypy. One root .markdownlint-cli2.jsonc. CI through the hub validator |
 | recurring-violations | pass | pass | operational | eol and eol-coverage gates 0 issues. US spelling set in cspell.json:3 and the validation run on the audited line passed. .editorconfig:19-21 and .gitattributes:5 pair LF. Carried AUDIT.md, CODESTYLE.md, WORKFLOW.md name no hub or sibling repo. Whole-tree prose violations are the known backlog, not graded |
-| readme-structure | pass | pass | operational | README.md:18-20 states releases ship on demand. Reference groups sorted and suffixed. Tagline and section order mechanical clean |
+| readme-structure | miss | pass | operational | README.md:18-20 states releases ship on demand. Reference groups sorted and suffixed. Tagline and section order mechanical clean |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | .github/workflows/test-pull-request.yml:17-45. .github/workflows/publish-release.yml:16-56. .github/workflows/merge-bot-pull-request.yml:4-21 |
 | source-only | pass | pass | operational | .github/workflows/publish-release.yml:42-56 tag-only release shape. version.json retained |
 
@@ -64,6 +64,7 @@ None.
 ## Drift Findings
 
 - `.github/workflows/merge-bot-pull-request.yml:8`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
+- readme-structure: the README `3rd Party Tools` list (`README.md:62-74`) omits uv, pre-commit, ruff and mypy, which `.pre-commit-config.yaml` runs.
 
 ## Pending Adoption
 

@@ -49,7 +49,7 @@ Judged at `main@f4c4615`.
 | verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:57-64). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, cspell en-US. whole-tree prose count (136) is backlog. Its one home-path hit is a vendor placeholder in tool help output (MediaTools/ExifTool/exiftool-help.txt:1337) |
-| readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:17-21) and no other README line says it. There is no Installation heading, install steps sit under Getting Started (README.md:43-75). Intent holds for the adoption path |
+| readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:17-21) and no other README line says it. Intent holds for the adoption path |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |
 
@@ -63,7 +63,7 @@ Judged at `main@f4c4615`.
 
 ## Drift Findings
 
-- readme-structure (letter): no release-cadence sentence, no Installation heading.
+- readme-structure (letter): no release-cadence sentence.
 - The CS1591 NoWarn on the library (MediaTools.csproj:33) belongs to the same csharp fix.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 

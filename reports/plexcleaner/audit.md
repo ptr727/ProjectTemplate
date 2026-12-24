@@ -59,7 +59,7 @@ Judged at `develop@94c6c5d`.
 
 ## Defects (most severe first)
 
-1. .editorconfig:149 `dotnet_analyzer_diagnostic.severity = suggestion` relaxes analyzer severities repo-wide, against `csharp.analyzers.zerowarnings`. It is not part of the hub `[*.cs]` block and ARCHITECTURE.md records no reason. Scope, checked with a scratch project: CA rules under `AnalysisMode All` and compiler warnings still fail the build. A third-party analyzer warning does not: xunit.analyzers 2.4.0 `xUnit1026` is a build error without the line and the build succeeds with it. The test project references that analyzer package (PlexCleanerTests.csproj:10). IDE rules are largely unaffected because :56-148 set them explicitly.
+1. .editorconfig:149 `dotnet_analyzer_diagnostic.severity = suggestion` relaxes analyzer severities repo-wide, against `csharp.analyzers.zerowarnings`. It is not part of the hub `[*.cs]` block and ARCHITECTURE.md records no reason. Scope, checked with a scratch project: CA rules under `AnalysisMode All` that are not set to none, and compiler warnings, still fail the build. The repo-wide CA rules set to none (`.editorconfig:153-173`) carry reasons that CODESTYLE.md:152 of the repository records, so they are not counted here. A third-party analyzer warning does not: xunit.analyzers 2.4.0 `xUnit1026` is a build error without the line and the build succeeds with it. The test project references that analyzer package (PlexCleanerTests.csproj:10). IDE rules are largely unaffected because :56-148 set them explicitly.
 
 ## Drift Findings
 
@@ -70,6 +70,8 @@ Judged at `develop@94c6c5d`.
 - The mechanical run's `branch` finding, quoted above. The workflow and README paths are reconciled at the promotion.
 
 - readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
+
+- readme-structure: the README holds inline links where spec/readme-structure.md allows reference-style links only, `./HISTORY.md` among them.
 
 ## Pending Adoption
 

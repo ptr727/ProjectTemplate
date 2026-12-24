@@ -50,16 +50,17 @@ Judged at `main@7bc80c9`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:8-49 runs ruff, mypy, pyright, prose and eol gates matching the catalog calls |
 | recurring-violations | pass | pass | operational | Whole-tree prose gate: 0 violations |
 | readme-structure | miss | pass | operational | No release-timing sentence under Releases (README.md:21-25). README.md:311 cites 'AUDIT.md section 4', and the carried AUDIT.md has unnumbered sections, settings being under 'General Settings and Rulesets' (AUDIT.md:11) |
-| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | All applicable D-guarantees and S traces hold, see below |
+| workflow (WORKFLOW.md 5A/5B) | miss | miss | not-operational | D9.1 misses, see Defects. The other applicable D-guarantees and the S traces hold, see below |
 | homeassistant | pass | pass | operational | Release-only: .github/workflows/publish-release.yml:87-102. Pip plus requirements*.txt, custom_components layout. Mypy strict (pyproject.toml:11). hacs.json:3 matches .github/ha-test-versions.json:4 |
 
-**5A.** D1.1/D1.4: `.github/workflows/test-pull-request.yml:38-43` lists integration, hacs.json, version.json and actions. Smoke gated at `:86`. D1.2: validate unconditional (`:66-79`). D1.3: smoke true (`:91`). D1.5: `:105-107`, results read through env. D4.1: dispatch term on the release job (publish-release.yml:83-86), schedule validates only (`:15-16`). D6.1: hook asset (`:98`). D7.1: `:22-24`. D7 and least privilege: check-ha-version.yml:15,22 grant nothing to GITHUB_TOKEN. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A.
+**5A.** D1.1/D1.4: `.github/workflows/test-pull-request.yml:38-43` lists integration, hacs.json, version.json and actions. Smoke gated at `:86`. D1.2: validate unconditional (`:66-79`). D1.3: smoke true (`:91`). D1.5: `:105-107`, results read through env. D4.1: dispatch term on the release job (publish-release.yml:83-86), schedule validates only (`:15-16`). D6.1: hook asset (`:98`). D7.1: `:22-24`. D7 and least privilege: check-ha-version.yml:15,22 grant nothing to GITHUB_TOKEN. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A. D9.1 misses for the `hassfest` pin, which the sha-pin gate reads for shape only. See Defects.
 
 **5B.** S1 to S4 match. S7, S8, S10, S14 match through the hub tasks at aae843c. S9 schedule validates only. S11 matches (merge-bot rule at merge-bot-pull-request.yml:26). S5, S6, S12, S13, S15, S16 are N/A.
 
 ## Defects (most severe first)
 
 - python.pyright.config: CI runs pyright in basic mode over the integration package (`pyproject.toml:19`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package, and the mode follows the home-assistant/core convention. The check carries no exception for that convention, so the maintainer may want to rule on it.
+- D9.1: `home-assistant/actions/hassfest` is pinned with the comment `# master` (`.github/actions/validate/action.yml:13`). Expected: the comment names the release tag at the pinned SHA. The pinned SHA is release tag `2026.11.0`.
 
 ## Drift Findings
 

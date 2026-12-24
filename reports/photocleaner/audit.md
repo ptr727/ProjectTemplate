@@ -49,7 +49,7 @@ Judged at `main@0a8d0ba`.
 | verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:52-59). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, cspell en-US. whole-tree prose count (63) is backlog |
-| readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:18-23. ReleaseTrigger scheduled, publish-release.yml:19-22) and no other README line says it. 3rd Party Tools (README.md:1067-1094) omits uv, which the hook runs (.husky/pre-commit:99), and Microsoft.Testing.Platform (global.json:8), both listed by sibling repos. No Installation heading |
+| readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:18-23. ReleaseTrigger scheduled, publish-release.yml:19-22) and no other README line says it. 3rd Party Tools (README.md:1067-1094) omits uv, which the hook runs (.husky/pre-commit:99), and Microsoft.Testing.Platform (global.json:8), both listed by sibling repos. |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |
 
@@ -63,7 +63,7 @@ None.
 
 ## Drift Findings
 
-- readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries, Installation heading.
+- readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 
 ## Pending Adoption

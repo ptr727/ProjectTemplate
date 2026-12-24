@@ -50,16 +50,17 @@ Judged at `main@a9f8d54`.
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:8-49 runs ruff, mypy, pyright, prose and eol gates matching the catalog calls |
 | recurring-violations | miss | pass | operational | Known prose backlog (748 findings in 38 files), for example pyproject.toml:20,22 and custom_components/purpleair/sensor.py:87,89 |
 | readme-structure | miss | pass | operational | The Releases sub-section holds shields only and no sentence saying when a release happens (README.md:21-26). spec/readme-structure.md item 2 requires one (dispatch-only: on demand) |
-| workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | All applicable D-guarantees and S traces hold, see below |
+| workflow (WORKFLOW.md 5A/5B) | miss | miss | not-operational | D9.1 misses, see Defects. The other applicable D-guarantees and the S traces hold, see below |
 | homeassistant | pass | pass | operational | Release-only distribution: .github/workflows/publish-release.yml:87-102. Pip plus requirements*.txt and standalone configs. Mypy strict run by the hub validator from the venv (pyproject.toml:12). hacs.json:3 matches .github/ha-test-versions.json:4 |
 
-**5A.** D1.1/D1.4: filter lists shipped inputs only (`.github/workflows/test-pull-request.yml:38-42`), smoke gated at `:86`. D1.2: validate unconditional (`:66-79`), with the repo hook. D1.3: smoke true (`:91`), upload gated in the hub task. D1.5: aggregator needs all four (`:107-108`). D1.6: `.codecov.yml:10,13`, token mapped (publish-release.yml:70). D1.9: test-matrix from `.github/actions/ha-test-matrix`. D4.1: dispatch term on the release job (publish-release.yml:83-86). Weekly schedule validates only (`:15-16`). D6.1: build-release-asset hook (publish-release.yml:98). D7.1: ref group with a per-run schedule suffix (`:22-24`). D8.3: tracker branch `ha-version-bump/matrix` base develop (check-ha-version.yml:310-311) matches the merge-bot rule. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A.
+**5A.** D1.1/D1.4: filter lists shipped inputs only (`.github/workflows/test-pull-request.yml:38-42`), smoke gated at `:86`. D1.2: validate unconditional (`:66-79`), with the repo hook. D1.3: smoke true (`:91`), upload gated in the hub task. D1.5: aggregator needs all four (`:107-108`). D1.6: `.codecov.yml:10,13`, token mapped (publish-release.yml:70). D1.9: test-matrix from `.github/actions/ha-test-matrix`. D4.1: dispatch term on the release job (publish-release.yml:83-86). Weekly schedule validates only (`:15-16`). D6.1: build-release-asset hook (publish-release.yml:98). D7.1: ref group with a per-run schedule suffix (`:22-24`). D8.3: tracker branch `ha-version-bump/matrix` base develop (check-ha-version.yml:310-311) matches the merge-bot rule. D9.1 passes the sha-pin gate. NuGet, PyPI, Docker and deploy items are N/A. D9.1 misses for the `hassfest` pin, which the sha-pin gate reads for shape only. See Defects.
 
 **5B.** S1 to S4 match (S2 and S3 skip smoke-build). S7, S8, S10, S14 match through the hub tasks at aae843c. S9 schedule validates only, matching the dispatch-only model. S11 matches. S5, S6, S12, S13, S15, S16 are N/A.
 
 ## Defects (most severe first)
 
 - python.pyright.config: CI runs pyright in basic mode over the integration package (`pyrightconfig.json:5`, run by `.github/actions/validate/action.yml:40-45`). Expected: each CI checker runs strict. Strict mypy also gates the package, and the mode follows the home-assistant/core convention. The check carries no exception for that convention, so the maintainer may want to rule on it.
+- D9.1: `home-assistant/actions/hassfest` is pinned with the comment `# master` (`.github/actions/validate/action.yml:13`). Expected: the comment names the release tag at the pinned SHA. The pinned SHA is one commit past the newest release tag, `2026.11.0`.
 
 ## Drift Findings
 
