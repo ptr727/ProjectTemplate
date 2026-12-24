@@ -93,16 +93,17 @@ Whether a public API must have a docstring depends on whether the project is pub
   own types, such as Home Assistant, replaces those types and hides later improvements to them.
 - **Never exclude a file or folder to get past a type error, and never switch a rule off
   project-wide.** `CODESTYLE.md` "Analyzer Diagnostics and Suppressions" allows a config-level
-  suppression in general, and a type checker's rules do not take it. The one config entry allowed is
-  mypy's `ignore_missing_imports`, since it only stops the import error. It is always per named
-  module and never global. It is for an untyped module. In a lint-only directory it is also for a third-party module the check does not install. CI runs mypy there with
-  no library or stub present. A value from such a module is annotated where it enters our code. A
-  directory that declares its requirements is a build-profile one, and installs its types.
-- **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which does it.
-  pyright's strict mode leaves the equivalent off, so its config sets
+  suppression in general, and a type checker's rules do not take it. The one config entry allowed
+  is mypy's `ignore_missing_imports`, since it only stops the import error. It is always per named
+  module and never global. It is for an untyped module. In a lint-only directory it is also for a
+  third-party module the check does not install. CI runs mypy there with no library or stub
+  present. A value from such a module is annotated where it enters our code. A directory that
+  declares its requirements is a build-profile one, and installs its types.
+- **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which
+  does it. pyright's strict mode leaves the equivalent off, so its config sets
   `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where mypy and pyright both run, the pyright
-  config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own
-  `# pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
+  config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own `#
+  pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
   comments, mypy's first.
 
 ## Naming
