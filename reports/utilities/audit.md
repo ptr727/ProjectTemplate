@@ -3,7 +3,8 @@
 - **Audited branch:** main (`a6a4baf`)
 - **Run stamp:** `audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd`
 - **Types:** csharp, nuget (from registry), release workflow model
-- **Verdict:** operational, with one unsettled question under 5A
+- **Verdict:** operational
+- **Unsettled:** whether the path filters owe the packed `README.md`, under 5A
 - **Date:** 2026-12-23
 
 Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.

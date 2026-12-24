@@ -71,7 +71,7 @@ None.
 5. check-upstream-dependency.yml:25-27 grants the `GITHUB_TOKEN` `contents: write` and `pull-requests: write`, while every write and the checkout use the App token (:43, :103, :125). The grant looks unused. Not tied to a specific D-guarantee.
 
 - readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
-- `.github/workflows/check-upstream-version.yml:13` and `check-upstream-dependency.yml:15`: neither concurrency comment cites GOVERNANCE.md "Workflow YAML Conventions" exception (5) by number.
+- `.github/workflows/check-upstream-version.yml:13` and `check-upstream-dependency.yml:15`: neither has a comment above its `concurrency:` key, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (5).
 
 ## Pending Adoption
 

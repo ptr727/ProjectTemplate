@@ -66,7 +66,7 @@ None.
 - `.github/workflows/merge-bot-pull-request.yml:8`: the `concurrency:` key has no comment at all, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (1).
 - `.github/workflows/publish-release.yml:8`: the `concurrency:` key has no comment at all, so nothing cites exception (2).
 - readme-structure: the README `3rd Party Tools` list (`README.md:62-74`) omits uv, pre-commit, ruff and mypy, which `.pre-commit-config.yaml` runs.
-- readme-structure: the `3rd Party Tools` list also omits actionlint, shellcheck, shfmt and PSScriptAnalyzer, which `.vscode/tasks.json` lint tasks run.
+- readme-structure: the `3rd Party Tools` list also omits actionlint, shellcheck, shfmt, PSScriptAnalyzer and Docker, which `.vscode/tasks.json` lint tasks run, coverage.py, which its `Python Test` task runs, and pyright, which `pyproject.toml` configures.
 
 ## Pending Adoption
 

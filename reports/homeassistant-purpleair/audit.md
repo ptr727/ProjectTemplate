@@ -6,7 +6,7 @@
 - **Verdict:** not operational
 - **Date:** 2026-12-23
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
 
 The mechanical run:
 
@@ -66,7 +66,7 @@ Judged at `main@a9f8d54`.
 
 - No python_version under `[tool.mypy]` (`pyproject.toml:10-14`) and no pythonVersion (`pyrightconfig.json:1-7`). Judgment note: this reads "sets each of the three it configures" as each configured tool's setting.
 - `.github/workflows/check-ha-version.yml:17-26` grants GITHUB_TOKEN contents and pull-requests write although its writes use the App token. The sibling vantage-diagnostics copy grants none. Not a named D-guarantee.
-- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2), check-ha-version.yml:13 (5).
+- Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2). `check-ha-version.yml:13` has no comment on its `concurrency:` key at all, so nothing cites exception (5).
 - README release sentence missing (`README.md:21-26`).
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - recurring-violations: letter miss from the whole-tree prose backlog, fixed as files are edited.
