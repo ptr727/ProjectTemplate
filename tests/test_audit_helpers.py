@@ -5559,6 +5559,55 @@ class PythonDirectoriesCase(unittest.TestCase):
                         "missing the '... and N more' cap",
                     )
 
+    def coverage_texts(self, notes: list[str], tree: set[str], **fields: Any) -> list[str]:
+        entry = {
+            "types": ["python"],
+            "pythonDirectories": ["tools"],
+            "driftNotes": notes,
+            **fields,
+        }
+        return [t for _, t in audit.python_directory_coverage_findings(tree_run(entry, tree))]
+
+    def test_a_note_exempts_the_file_or_directory_it_names(self) -> None:
+        tree = {"tools/a.py", "old/a.py", "old/sub/b.py"}
+        for spans in ("`old`", "`old/`", "`old/a.py` `old/sub`", "`old/a.py` `old/sub/b.py`"):
+            with self.subTest(spans):
+                note = f"Run once and kept (python.directories.coverage): {spans}"
+                self.assertEqual(self.coverage_texts([note], tree), [])
+
+    def test_a_note_leaves_every_other_uncovered_file_reported(self) -> None:
+        note = "Run once and kept (python.directories.coverage): `old`"
+        got = self.coverage_texts([note], {"old/a.py", "older/b.py", "old.py"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("2 tracked .py file(s) sit outside every expected directory (tools)", got[0])
+        self.assertTrue(got[0].endswith(": old.py, older/b.py"), got[0])
+
+    def test_a_note_matching_no_uncovered_file_is_reported(self) -> None:
+        note = "Run once and kept (python.directories.coverage): `old` `{}`"
+        for stale in ("gone", "tools/a.py", "."):
+            with self.subTest(stale):
+                got = self.coverage_texts([note.format(stale)], {"tools/a.py", "old/a.py"})
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("exempts 1 path(s)", got[0])
+                self.assertTrue(got[0].endswith(f": {stale}"), got[0])
+
+    def test_a_note_on_an_untyped_repo_is_reported(self) -> None:
+        note = "Run once and kept (python.directories.coverage): `old`"
+        got = self.coverage_texts([note], {"old/a.py"}, types=["docs"])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("exempts 1 path(s)", got[0])
+
+    def test_a_note_naming_no_path_clears_nothing(self) -> None:
+        got = self.coverage_texts(["Kept (python.directories.coverage)."], {"old/a.py"})
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("names no path or directory as a code span", got[0])
+        self.assertTrue(got[1].endswith(": old/a.py"), got[1])
+
+    def test_the_freshness_check_leaves_a_coverage_note_to_the_check(self) -> None:
+        note = "Run once and kept (python.directories.coverage): `old`"
+        entry = {"types": ["python"], "driftNotes": [note]}
+        self.assertEqual(audit.driftnote_findings(note_run(entry, NOTE_SPEC, 0)), [])
+
     def test_python_undeclared_root(self) -> None:
         undeclared_root_cases: list[tuple[Any, ...]] = [
             (
