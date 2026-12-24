@@ -67,9 +67,9 @@ Closing it is the maintainer's call.
    such as a binary. That holds while some changed file has one.
    A table row noted as possibly not reviewed does not cover its file, and nor does a row that
    says nothing readable. A table with such a row for a changed file stands in for nothing, and
-   the digest names the noted rows. An attested local pass covers that head. On a head owed a
-   Copilot round it does so only where the newest head table otherwise names exactly the changed
-   files. On a develop -> main promotion, a
+   the digest names the noted rows. An attested local pass covers that head. A head owed a
+   Copilot round may carry a table of its own. The newest one then has to name exactly the
+   changed files. On a develop -> main promotion, a
    file that only green Dependabot bumps changed is taken out of that comparison. The head reads
    `coverage=dependabot`, which satisfies this item, where that covers every changed file or the
    table names the rest.
