@@ -79,12 +79,13 @@ The standalone `ms-pyright.pyright` extension stays in
 `unwantedRecommendations` because Pylance covers it.
 
 **First-party code is fixed, never excepted.** A third-party library with missing or partial types
-is handled in this order. Use its own types or a maintained stub package first, and a thin typed
-wrapper next. For a one-off, use a per-line ignore naming the rule and the reason. Never exclude a
-file or folder to get past a type error, and never switch a rule off project-wide. A stale ignore fails
-the check. mypy's strict flags do that, and a pyright config sets
+is handled in this order. Use its own types or a maintained stub package first. Next, write a thin
+typed wrapper that binds the untyped symbol to a declared type and calls it through that name. For
+a one-off, use a per-line ignore naming the rule and the reason. Never exclude a file or folder to
+get past a type error, and never switch a rule off project-wide. A stale ignore fails the check.
+mypy's strict flags do that, and the config of a pyright that CI runs sets
 `reportUnnecessaryTypeIgnoreComment` to `"error"`. `references/code-style.md` "Type hints" holds the
-full rule, with the local stub file and both-checkers cases.
+full rule, with the wrapper, local stub file and both-checkers cases.
 
 **mypy is allowed, and required where the ecosystem demands it, it is not banned.** Running more
 than one checker is normal when each serves a purpose (the .NET side pairs CSharpier and

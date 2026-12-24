@@ -84,7 +84,20 @@ Whether a public API must have a docstring depends on whether the project is pub
   new port doesn't change that.
 - **A third-party library with missing or partial types is handled in this order:**
   1. Use the library's own types, or a maintained stub package such as `types-PyYAML`.
-  2. Write a thin typed wrapper, so the untyped call sits in one place.
+  2. Write a thin typed wrapper, so the untyped call sits in one place. The wrapper binds the
+     untyped symbol to a name with a declared type, and calls it through that name. A
+     function binds to a `Callable`, and a class to a `Callable` returning a small `Protocol`. Only
+     where the checker still reports the binding line does that line carry the ignore step 3
+     describes, once per wrapped symbol. For example:
+
+     ```python
+     _scale: Callable[[float, float], float] = untyped.scale
+
+
+     def scale(value: float, factor: float) -> float:
+         return _scale(value, factor)
+     ```
+
   3. For a one-off, ignore the one line, naming the rule and the reason. The form is
      `# pyright: ignore[<rule>]  # <reason>` for pyright and `# type: ignore[<code>]  # <reason>` for
      mypy.
@@ -100,11 +113,11 @@ Whether a public API must have a docstring depends on whether the project is pub
   present. A value from such a module is annotated where it enters our code. A directory that
   declares its requirements is a build-profile one, and installs its types.
 - **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which
-  does it. pyright's strict mode leaves the equivalent off, so its config sets
-  `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where mypy and pyright both run, the pyright
-  config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own
-  `# pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
-  comments, mypy's first.
+  does it. pyright's strict mode leaves the equivalent off. So the config of a pyright that CI runs
+  sets `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where CI runs mypy too, that config also
+  sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own `# pyright: ignore`
+  comments and never judges mypy's. A line both checkers report carries both comments, mypy's
+  first.
 
 ## Naming
 
