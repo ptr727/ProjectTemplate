@@ -38,7 +38,7 @@ Judged at `main@5e41ea4`.
 | csharp | N/A | N/A | N/A | No C# project |
 | nuget | N/A | N/A | N/A | No NuGet package |
 | pypi | N/A | N/A | N/A | No PyPI publish |
-| python | miss | pass | operational | Build profile (pip). ruff .ruff.toml:5, coverage pyproject.toml:6. mypy strict over the integration (pyproject.toml:10-14). pyright strict over the integration and tests with stale ignores failing (pyrightconfig.json:2,5-7), run at .github/actions/validate/action.yml:40-45. Letter miss python.version.consistent: mypy and pyright set no python_version or pythonVersion although there is no [project] |
+| python | miss | pass | operational | Build profile (pip). ruff .ruff.toml:5, coverage pyproject.toml:6. mypy strict over the integration (pyproject.toml:10-14). pyright strict over the integration and tests with stale ignores failing (pyrightconfig.json:2,5-7), run at .github/actions/validate/action.yml:40-45. Letter miss python.pyright.config: mypy `files` leaves out the tests (pyproject.toml:11), which pyright covers. Letter miss python.version.consistent: mypy and pyright set no python_version or pythonVersion although there is no [project] |
 | dotnet-publish | N/A | N/A | N/A | No .NET publish |
 | hugo | N/A | N/A | N/A | No site |
 | docker | N/A | N/A | N/A | No image |
@@ -64,6 +64,7 @@ None.
 
 ## Drift Findings
 
+- python.pyright.config: CI mypy covers `custom_components/purpleair` alone (`pyproject.toml:11`), while each CI checker is to be strict over all first-party code, tests included. Judged drift because CI pyright is strict over the tests.
 - No python_version under `[tool.mypy]` (`pyproject.toml:10-14`) and no pythonVersion (`pyrightconfig.json:1-10`). Judgment note: this reads "sets each of the three it configures" as each configured tool's setting.
 - `.github/workflows/check-ha-version.yml:17-26` grants GITHUB_TOKEN contents and pull-requests write although its writes use the App token. The sibling vantage-diagnostics copy grants none. Not a named D-guarantee.
 - Concurrency comments do not cite a GOVERNANCE.md exception by number: publish-release.yml:22 (2). `check-ha-version.yml:13` has no comment on its `concurrency:` key at all, so nothing cites exception (5).

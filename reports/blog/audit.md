@@ -61,7 +61,7 @@ Judged at `main@df3e14e`.
 
 ## Defects (most severe first)
 
-- python.pyright.config: observed `checks/` type-checked in CI by non-strict mypy (`checks/pyproject.toml:9-12`), with `ignore_missing_imports` on `normalize_media`, which is `scripts/normalize_media.py` and is imported at `checks/tests/test_media_metadata_gate.py:21` (`checks/pyproject.toml:28-30`). Expected: each CI checker runs strict, in the lint-only profile as in the build profile, and first-party code is never excepted. Fix: `strict = true` under that table, and drop that override so mypy reads the module. The `playwright` override beside it (`checks/pyproject.toml:23-25`) owes the same, since that library ships its own types and the hook can install it.
+- python.pyright.config: observed `checks/` type-checked in CI by non-strict mypy (`checks/pyproject.toml:9-12`), with `ignore_missing_imports` on `normalize_media`, which is `scripts/normalize_media.py` and is imported at `checks/tests/test_media_metadata_gate.py:21` (`checks/pyproject.toml:28-30`). Expected: each CI checker runs strict, in the lint-only profile as in the build profile, and first-party code is never excepted. Fix: `strict = true` under that table, a `mypy_path` entry naming `scripts/`, and then drop that override so mypy reads the module.
 
 ## Drift Findings
 
