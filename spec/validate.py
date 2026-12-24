@@ -144,7 +144,6 @@ SHORT_NAME_PINS = {
     "HomeAssistant-Config": "haconfig",
     "DevKitCIoT": "devkitc",
     "PhotoCleaner": "photocleaner",
-    "MediaTools": "mediatools",
     "AudioCleaner": "audiocleaner",
     "Vantage-Config": "vantage",
     "HolidayLights": "holidaylights",
