@@ -36,9 +36,14 @@
         {
             "label": "Python Types",
             "type": "process",
-            "command": "uvx",
+            "command": "uv",
             "args": [
-                "mypy@latest"
+                "run",
+                "--no-project",
+                "--isolated",
+                "--with",
+                "mypy",
+                "mypy"
             ],
             "problemMatcher": [],
             "presentation": {

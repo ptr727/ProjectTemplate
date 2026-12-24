@@ -51,8 +51,15 @@ Tool configuration alone marks the lint-only one:
   environment. The undeclared default root runs ruff through `uvx` at the pinned version the
   lint-only profile below names, and a bare `uvx "<checker>@latest"`, with nothing installed.
 - **Scripts** (the `lint-only` profile): utility scripts with no project to install or build
-  (e.g. a Python tooling subtree of a `csharp` app). Run the tools with `uvx` (no project install,
-  no lockfile). The `pyproject.toml` carries only tool config (`[tool.ruff]`, `[tool.mypy]`, and
+  (e.g. a Python tooling subtree of a `csharp` app). Run the tools with no project install
+  and no lockfile. CI runs them through `uvx` and selects the Python line with `UV_PYTHON`. A local
+  command runs a tool that depends on that line, such as mypy, pyright, or coverage, as
+  `uv run --no-project --isolated --with "<tool>" "<tool>"`. `uv run` reads `.python-version` from the
+  directory it runs in or a parent of it, which `uvx` does not, so `uvx` takes the host's default
+  Python. `--isolated` keeps a `.venv` there from supplying the tool. Where no
+  `.python-version` applies, `uv run` takes a `.venv`'s Python where one is there, and otherwise the
+  host's default. ruff takes its target version from its
+  config, so it runs as `uvx ruff@latest`. The `pyproject.toml` carries only tool config (`[tool.ruff]`, `[tool.mypy]`, and
   an optional `[tool.pyright]` editor block). There is no `[project]`, no `[build-system]`, and no
   `uv.lock` (that metadata would misrepresent it as a shippable package). mypy is the type-check
   gate (there is no first-party package for pyright strict to anchor on). A `[tool.pyright]`

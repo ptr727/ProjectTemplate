@@ -37,7 +37,7 @@ tooling or tests:
   the CI type checker. A repo enforcing pyright beside mypy runs pyright itself, per Toolchain
   below.
 - **lint-only** (Scripts): no `[project]`, no `[build-system]`, no lockfile, no `requirements*.txt`
-  (the hub validator runs pytest wherever one sits). Uses `uvx` for third-party tools, unittest
+  (the hub validator runs pytest wherever one sits). Runs third-party tools through uv with no project install, unittest
   for tests, and mypy as the CI gate. Do not run pytest or diagnose its absence as an environment
   defect. Use the repository's exact coverage command and unittest scope from `OPERATIONS.md`.
 
@@ -135,7 +135,7 @@ neither `uv sync` nor `uv run`, since either writes a `uv.lock` that, once commi
 directory the uv form. A pip-form directory builds its environment as the pip-form block below
 shows. A
 **lint-only** Scripts profile has no `uv.lock` to sync and no pytest to run. For it, substitute
-`uvx` per tool and `unittest` per the Two profiles section above:
+the per-tool forms below and `unittest`, per the Two profiles section above:
 
 ```sh
 uv sync                          # creates .venv, installs deps + dev group
@@ -196,8 +196,21 @@ way, as in `<dir>/.venv/bin/python -m mypy <dir>`. On Windows each interpreter p
 `.venv\Scripts\python.exe` instead. Those ruff commands and that type checker are the pip form's
 clean-compile, run with pytest before committing.
 
-A **lint-only** profile's clean-compile substitutes its `uvx` and `unittest` equivalents, per Two
-profiles above, and it runs only those before committing. These are documented
+A **lint-only** profile's clean-compile substitutes its no-install and `unittest` equivalents, per Two
+profiles above, and it runs only those before committing:
+
+```sh
+uvx ruff@latest format --extend-exclude ./hub_fetch_run.py --force-exclude          # auto-format
+uvx ruff@latest check --extend-exclude ./hub_fetch_run.py --force-exclude           # verify lint clean
+uv run --no-project --isolated --with mypy mypy                                 # verify types
+uv run --no-project --isolated --with coverage coverage run -m unittest discover -s tests   # run tests
+```
+
+Where the directory carries a `tests/requirements.txt`, the test command also takes
+`--with-requirements tests/requirements.txt`, as CI does.
+
+`uvx` ignores `.python-version` and takes the host's default Python, so a tool that depends on the
+Python line runs as `uv run` here. ruff takes its target version from its config. These are documented
 commands. The hub's `vscode-tasks-python.json` snippet carries the VS Code tasks mirror of the uv
 form that the fleet baseline expects. Its header names the pip-form and lint-only adaptations. Every command-executing task in it is `type: process`, and every aggregator is
 `dependsOn`-only. Neither chains with `&&`, so the mirror runs the same on any task shell.
@@ -313,7 +326,7 @@ Before pushing or opening a PR:
   where that loop runs it. Those are `uv run ruff check`, `uv run ruff format --check`, the repo's
   type checker, and `uv run pytest`. CI invokes them as separate steps, not `&&`-chained, so the
   runner shell is irrelevant. Per `references/profiles.md`, the pip form's CI gate is its commands
-  in the local loop above. Per the same file, a **lint-only** profile's is its `uvx` equivalents
+  in the local loop above. Per the same file, a **lint-only** profile's is its no-install equivalents
   plus its `unittest` suite. The local loop names
   what CI relaxes for an undeclared root.
 - Markdown in this directory follows CODESTYLE.md's repo-wide Markdown and Spelling rules,
