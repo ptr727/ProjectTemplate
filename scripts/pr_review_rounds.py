@@ -450,7 +450,8 @@ def coverage(pr: dict) -> tuple[str, str]:
         if state:
             return state, why
     if local_cover(pr):
-        return "local", f"an attested local pass recorded {attestation(pr)} finding(s)"
+        said = f"an attested local pass recorded {attestation(pr)} finding(s)"
+        return "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
     return "none", why
 
 

@@ -32,7 +32,7 @@ class Fit(NamedTuple):
     def reason(self, where: str) -> str:
         """What the table on `where` shows, or why it stands in for nothing."""
         left = f", {self.skipped} more with no changed line left out" if self.skipped else ""
-        noted = f"notes {len(self.noted)} of its rows as possibly not reviewed ({', '.join(self.noted)})"
+        noted = f"reads {len(self.noted)} of its rows as possibly not reviewed ({', '.join(self.noted)})"
         if not self.same_files:
             return (
                 f"the table on {where} names {len(self.named)} path(s) where the pull request "

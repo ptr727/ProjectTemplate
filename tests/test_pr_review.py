@@ -2733,7 +2733,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertEqual(0, self.status(pr))
         out = self.out.getvalue()
         self.assertIn("coverage=none ", out)
-        self.assertIn("notes 1 of its rows as possibly not reviewed (b.md)", out)
+        self.assertIn("reads 1 of its rows as possibly not reviewed (b.md)", out)
 
     def test_a_carried_table_with_a_noted_row_covers_nothing(self) -> None:
         rounds = [
@@ -4689,6 +4689,9 @@ class TestCli(GqlCase):
                 self.answer(self.into(pr, base="main", attest=attest))
                 self.assertEqual(0, self.cli(["status", "7"]))
                 self.assertIn(f"coverage={want} ", self.out.getvalue())
+                self.assertIn("a.md", self.out.getvalue())
+                if want == "local":
+                    self.assertIn("possibly not reviewed (a.md)", self.out.getvalue())
 
     def test_a_second_round_on_a_feature_pull_request_is_not_requested(self) -> None:
         """Waiting for a second round holds for the local pass rather than requesting one."""
