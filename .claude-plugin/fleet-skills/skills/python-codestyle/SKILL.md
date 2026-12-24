@@ -206,6 +206,9 @@ uv run --no-project --isolated --with mypy mypy                                 
 uv run --no-project --isolated --with coverage coverage run -m unittest discover -s tests   # run tests
 ```
 
+Where the directory carries a `tests/requirements.txt`, the test command also takes
+`--with-requirements tests/requirements.txt`, as CI does.
+
 `uvx` ignores `.python-version` and takes the host's default Python, so a tool that depends on the
 Python line runs as `uv run` here. ruff takes its target version from its config. These are documented
 commands. The hub's `vscode-tasks-python.json` snippet carries the VS Code tasks mirror of the uv

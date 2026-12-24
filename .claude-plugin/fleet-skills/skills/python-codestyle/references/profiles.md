@@ -56,8 +56,9 @@ Tool configuration alone marks the lint-only one:
   command runs a tool that depends on that line, such as mypy, pyright, or coverage, as
   `uv run --no-project --isolated --with "<tool>" "<tool>"`. `uv run` reads `.python-version` from the
   directory it runs in or a parent of it, which `uvx` does not, so `uvx` takes the host's default
-  Python. `--isolated` keeps a `.venv` there from supplying the tool. A directory with no
-  `.python-version` gets the host's default either way. ruff takes its target version from its
+  Python. `--isolated` keeps a `.venv` there from supplying the tool. Where no
+  `.python-version` applies, `uv run` takes a `.venv`'s Python where one is there, and otherwise the
+  host's default. ruff takes its target version from its
   config, so it runs as `uvx ruff@latest`. The `pyproject.toml` carries only tool config (`[tool.ruff]`, `[tool.mypy]`, and
   an optional `[tool.pyright]` editor block). There is no `[project]`, no `[build-system]`, and no
   `uv.lock` (that metadata would misrepresent it as a shippable package). mypy is the type-check

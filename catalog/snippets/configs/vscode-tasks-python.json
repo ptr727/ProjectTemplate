@@ -16,6 +16,7 @@
         // A pyright-strict repo keeps `uv run pyright`.
         // A subdirectory listed in CI's `python-directories` input adapts "Python Types" to a command.
         // That command is the one the hub's `validate-task.yml` "Type check Python step" runs for that directory, at the commit this repository's caller workflow pins.
+        // A lint-only subdirectory keeps that command's directory and arguments, and runs the checker in the `uv run` form given below.
         // A build-profile directory in its pip form, a `requirements*.txt` with no `uv.lock`, keeps every task here, "Python Test" included.
         // It runs no `uv sync` and no project-scoped `uv run`, since either writes a `uv.lock`.
         // It replaces "uv Sync" with a `dependsOrder: sequence` aggregator whose first step is `uv venv --clear`.
