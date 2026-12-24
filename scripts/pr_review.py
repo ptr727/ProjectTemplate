@@ -96,7 +96,10 @@ Subcommands
            covers, none stating coverage or carrying a table and no table standing in, or a
            promotion whose head table omits only files each read on the develop pull request last
            changing it, `dependabot` where only green Dependabot bumps changed a promotion's files
-           or a table names the rest, and `none` otherwise. A table stands in only where no round on
+           or a table names the rest, and `none` otherwise. A table with a row for a changed file that
+           is noted as possibly not reviewed, or says nothing readable, stands in for nothing, and the
+           reason names those rows. An attested local pass covers such a head where the newest head
+           table otherwise names exactly the changed files. A table stands in only where no round on
            record states partial coverage and the whole review history is in view. `none` decides
            no exit code and prints a note, since pr-review-conduct's Merge Gate item 2 reads it.
            A promotion re-reviews content its feature pull requests already carried, so the hosted

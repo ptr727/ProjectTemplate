@@ -64,7 +64,11 @@ Closing it is the maintainer's call.
    The bound is that file set rather than file recency. The carry exists for a later head that
    changed those files and drew a round with no table of its own.
    Either table may leave out an added, modified, renamed, or deleted file with no changed line,
-   such as a binary. That holds while some changed file has one. On a develop -> main promotion, a
+   such as a binary. That holds while some changed file has one.
+   A table row noted as possibly not reviewed does not cover its file, and nor does a row that
+   says nothing readable. A table with such a row for a changed file stands in for nothing, and
+   the digest names the noted rows. That head owes the attested local pass below, which covers it
+   where the newest head table otherwise names exactly the changed files. On a develop -> main promotion, a
    file that only green Dependabot bumps changed is taken out of that comparison. The head reads
    `coverage=dependabot`, which satisfies this item, where that covers every changed file or the
    table names the rest.
@@ -73,7 +77,8 @@ Closing it is the maintainer's call.
    The review policy owes a Copilot round to some heads, by default those of a pull request into
    the default branch, a promotion among them. On such a head a file table stays the first route to
    this item. An attested local pass covers it instead, `coverage=local`, only where no Copilot
-   round covering it states coverage or carries a table of its own. No table above may already
+   round covering it states coverage or carries a table of its own. A table with a noted row
+   that otherwise matches is the exception. No table above may already
    stand in, since a carried table is read first. That pass
    runs at the `frontier` tier over the whole diff against the pull request's base,
    `main...develop` on a promotion. It holds only where no round on record states partial
@@ -87,7 +92,7 @@ Closing it is the maintainer's call.
    `coverage=local`. It does so where each file that table leaves out was read on the develop
    pull request that last changed it. That read is an attestation of that pull request's merged
    head against `develop`. A Copilot round on that head whose table names the file also counts,
-   where that round names no finding at all. A round on that pull request stating partial
+   where that round names no finding at all. A noted row names nothing there. A round on that pull request stating partial
    coverage withdraws that table's read, though not an attestation's. A file only green Dependabot bumps changed, or one with no changed
    line, need not be named, as above. `pr_review.py` reads this exception.
    `coverage=none` and `coverage=UNKNOWN` leave this item unsatisfied and decide no exit code,

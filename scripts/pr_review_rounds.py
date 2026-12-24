@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterator
 
 import pr_review_copilot as adapter
+import pr_review_tables as tables
 from pr_review_copilot import first_comment
 from pr_review_payload import FILES_UNREAD, bot_entry, default_branch, trusted_comment_nodes
 
@@ -385,13 +386,6 @@ def partial_on_record(pr: dict) -> bool:
     )
 
 
-def table_matches(named: tuple[str, ...], changed: list[str]) -> bool:
-    """Whether a file table names exactly the changed files, a glob row matching what it names."""
-    return all(any(adapter.row_names(e, p) for e in named) for p in changed) and all(
-        any(adapter.row_names(e, p) for p in changed) for e in named
-    )
-
-
 def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]:
     """Whether a Copilot file table stands in for a missing statement, and the reason either way.
 
@@ -399,6 +393,7 @@ def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]
     Either counts only where it names exactly the files changed now and no round states partial
     coverage. A file the table may leave out under `adapter.left_out` is left out of that match.
     A row naming a path in `gone` leaves the match too, for a caller that took that file out.
+    A row for a changed file noted as possibly not reviewed leaves it standing in for nothing.
     """
     if partial_on_record(pr):
         return "", "a round on this pull request states partial coverage, so no table stands in"
@@ -416,19 +411,12 @@ def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]
     changed, cut = changed_paths(pr)
     if cut or files_unread(pr) or not changed:
         return "", "the changed-file list is incomplete or empty, so no table can be matched"
-    named = adapter.rows_left(reading(node).table or (), changed, gone)
     where = (commit_oid(node) or "")[:8] or "a commit this cannot name"
-    skip = adapter.left_out(named, (pr.get("files") or {}).get("nodes") or [])
-    kept = [p for p in changed if p not in skip]
-    left = f", {len(skip)} more with no changed line left out" if skip else ""
-    if not table_matches(named, kept):
-        return "", (
-            f"the table on {where} names {len(named)} path(s) where the pull request changes "
-            f"{len(kept)} file(s){left}, and the two sets differ"
-        )
-    return ("table" if node in own else "carried:table"), (
-        f"the table on {where} names exactly the {len(kept)} changed file(s){left}"
-    )
+    fit = tables.fit(reading(node), (pr.get("files") or {}).get("nodes") or [], changed, gone)
+    why = fit.reason(where)
+    if fit.noted or not fit.same_files:
+        return "", why
+    return ("table" if node in own else "carried:table"), why
 
 
 def coverage(pr: dict) -> tuple[str, str]:
@@ -670,13 +658,27 @@ def polled_past(pr: dict, ignore_quota: bool, request: bool) -> bool:
     return ignore_quota or (waived and (reviewer_requested(pr) or (not request and holds(pr))))
 
 
-def local_cover(pr: dict) -> bool:
+def head_tables_yield(pr: dict, gone: frozenset[str] = frozenset()) -> bool:
+    """Whether a round covers the head and no table there keeps a local pass from covering it.
+
+    No head round carries a table. Or the newest one names the changed files and notes a row.
+    """
+    head = head_reviews(pr)
+    node = newest_of([n for n in head if reading(n).table is not None])
+    changed, cut = changed_paths(pr)
+    if node is None or cut or files_unread(pr):
+        return bool(head) and node is None
+    fit = tables.fit(reading(node), (pr.get("files") or {}).get("nodes") or [], changed, gone)
+    return bool(fit.noted) and fit.same_files
+
+
+def local_cover(pr: dict, gone: frozenset[str] = frozenset()) -> bool:
     """Whether a recorded local pass stands in for a Copilot round on this head.
 
     It stands in only where all of these hold:
 
     - The review policy owes the head no Copilot round, by default off the default branch. Where it
-      owes one, a round covers the head and none covering it carries a file table, which stays first.
+      owes one, `head_tables_yield`, since a clean file table stays first.
     - The head is one its writer attests.
     - No round on record read part of a diff, and the whole review history is in view.
 
@@ -685,8 +687,8 @@ def local_cover(pr: dict) -> bool:
     since no round will follow it. A refusal on an earlier head is spent by the head moving. Where
     `copilot_settled` holds on a head owed no round, none is coming, so the first two alone apply.
     """
-    owed, head = promotion(pr), head_reviews(pr)
-    if not attested(pr) or (owed and not (head and all(reading(n).table is None for n in head))):
+    owed = promotion(pr)
+    if not attested(pr) or (owed and not head_tables_yield(pr, gone)):
         return False
     refusal = refusing_review(pr)
     return (copilot_settled(pr) and not owed) or (
