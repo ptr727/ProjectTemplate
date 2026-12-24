@@ -85,10 +85,11 @@ Whether a public API must have a docstring depends on whether the project is pub
 - **A third-party library with missing or partial types is handled in this order:**
   1. Use the library's own types, or a maintained stub package such as `types-PyYAML`.
   2. Write a thin typed wrapper, so the untyped call sits in one place. The wrapper binds the
-     untyped symbol to a name with a declared type, and calls it through that name. A
-     function binds to a `Callable`, and a class to a `Callable` returning a small `Protocol`. Only
-     where the checker still reports the binding line does that line carry the ignore step 3
-     describes, once per wrapped symbol. For example:
+     untyped symbol to a name with a declared type, and calls it through that name. The declared
+     type is a `Callable`, or a small `Protocol` where a call passes keywords. A class binds to a
+     `Callable` returning a small `Protocol`. The import line carries the ignore step 3 describes
+     only where the checker still reports it, once per library. The binding line does so on the
+     same terms, once per wrapped symbol. For example:
 
      ```python
      _scale: Callable[[float, float], float] = untyped.scale
