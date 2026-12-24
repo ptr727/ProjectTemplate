@@ -1,77 +1,75 @@
 # Audit: Utilities
 
-- **Audited branch:** main (`8de105fd101c6ce4b60447bc1d99b5e6ab08683e`)
-- **Types:** csharp, nuget (from registry)
+- **Audited branch:** main (`a6a4baf`)
+- **Run stamp:** `audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd`
+- **Types:** csharp, nuget (from registry), release workflow model
 - **Verdict:** operational
-- **Date:** 2026-07-04
+- **Date:** 2026-12-23
+
+Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch.
+
+The mechanical run:
+
+```text
+audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
+
+== Utilities (csharp, nuget; release) @ main@a6a4baf ==
+  clean (deterministic checks only; no project-type check in spec/project-types.json runs here, and the cross-cutting ones are covered only in part - AUDIT.md section 4)
+
+1 repo(s) audited; 0 defect/letter/error finding(s).
+```
+
+- `repo-config/configure.sh check` (release) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
+- The host gate passed over 12 declared tools, 2 of them layered from the repository's own `host-tools.json`.
+- Dependabot: github-actions present. The repository is public, so the self-hosted runner check is N/A.
+- The whole-tree prose gate reports 69 violations across 13 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
 
 ## Develop Drift
 
-`develop` vs `main`: ahead 0, behind 28 (`gh api repos/ptr727/Utilities/compare/main...develop` -> `status: behind, ahead_by: 0, behind_by: 28`). **Stale - a drift finding.** `develop` has none of `main`'s 28 commits, including the CI/CD rework that is the audited `main` state. Under the forward-only model (no `main -> develop` back-merge) `develop` must receive those changes directly; it has not, so `develop` does not reflect the released pipeline.
+`develop` vs `main`: ahead 0, behind 253. The two trees are identical, so this is not a drift finding.
 
 ## Dimensions
 
+Judged at `main@a6a4baf`.
+
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
-| csharp | pass | pass | pass | `.editorconfig:64` carries the shared `[*.cs]`+ReSharper block (verbatim vs template); analyzers enforced in `Directory.Build.props:6-9` (`AnalysisLevel=latest-all`, `AnalysisMode=All`, `EnableNETAnalyzers=true`, `TreatWarningsAsErrors=true`); suppressions narrow and documented per project (`Utilities/.editorconfig:9-27`, `UtilitiesTests/.editorconfig:12-32`), not a blanket relax |
-| nuget | pass | pass | pass | OIDC login (`NuGet/login`) `build-release-task.yml:131-136`, ephemeral key at `:145`, no stored `NUGET_API_KEY`; `dotnet nuget push --skip-duplicate` `:143-146`, gated `if: inputs.publish && !inputs.smoke` `:140` (push-gated, not existence-gated); `.snupkg` symbols pushed `Utilities/Utilities.csproj:29-30` |
-| pypi | - | - | N/A | no `pyproject.toml` / `gh-action-pypi-publish` |
-| python | - | - | N/A | no Python project |
-| console | - | - | N/A | shipped target is the packable library `Utilities/Utilities.csproj:10-11`; no `build-executable-task` / System.CommandLine app (`Sandbox` is a non-shipped scratch project) |
-| docker | - | - | N/A | no `Dockerfile` / docker build task |
-| branch-model | drift | pass | drift | both branches protected; the required-status-check `context` `Check pull request workflow status job` is the fleet canonical (adopted template-wide) and matches Utilities' own aggregator `test-pull-request.yml:45`, so the naming is **not** a drift; residual drift is the off-baseline `repo-config/ruleset-{develop,main}.json` filenames + committed files omitting `bypass_actors` (see Drift) |
-| repo-setup | pass | pass | pass | actions + dependabot stores hold `CODEGEN_APP_CLIENT_ID`, `CODEGEN_APP_PRIVATE_KEY`, `NUGET_USERNAME`; no forbidden `NUGET_API_KEY` (nuget-oidc) or `CODEGEN_APP_ID` (codegen-app); nuget-oidc needs no stored secret |
-| linter-parity | pass | pass | pass | one `.markdownlint-cli2.jsonc` + `cspell.json` drive editor + CLI + CI (`validate-task.yml:56-69`); editorconfig/csharpier shared (`.vscode/tasks.json`, `.config/dotnet-tools.json`); CI runs each linter |
-| recurring-violations | pass | pass | pass | comments concise; docs ASCII-clean (only non-ASCII is a deliberate warning emoji `Utilities/FileEx.cs:1090` and Unicode test fixtures `UtilitiesTests/ExtensionsTests.cs:231`); `cspell.json:3` sets `"language": "en-US"`; real endings compliant (CRLF docs/workflows, LF `.husky/pre-commit`). See Drift re `.editorconfig` global default |
-| readme-structure | drift | drift | drift | sections mostly present and ordered but omits `## Table of Contents` and `## Questions or Issues`, and uses `## Contributing` for the Development-Environment-Setup slot; minor: missing colon `README.md:9`, shields header `<!-- Shields links -->` vs canonical `<!-- Shields -->` `README.md:65` |
-| workflow (WORKFLOW.md 5A/5B) | drift | pass | drift | all applicable D-guarantees hold by **outcome**; divergences are structural (see below): continuous per-branch push-publish instead of two-phase scheduled matrix, no `changes` paths-filter, plain `release-asset` name + exact-name download, keys off `github.ref_name` instead of `inputs.branch` |
+| csharp | miss | pass | operational | .editorconfig:50 [*.cs] block equals the hub block (248 keys, none differ). Directory.Build.props:6-9 latest-all, All, TreatWarningsAsErrors. global.json:3,8 (11.0.100, MTP). Utilities.csproj:5-6 net10.0;net11.0. Coverage through validate-task.yml with CodeCoverage (Directory.Packages.props:8). Letter miss: ManagePackageVersionsCentrally sits in Directory.Build.props:12, not Directory.Packages.props |
+| nuget | pass | pass | operational | publish-release.yml: publish-nuget in the repo publisher, OIDC via NuGet/login :113-118, no stored API key. id-token and actions write 90-93. --skip-duplicate :125-128, gated through needs: :88. consume-then-delete :129-145. expect_release_assets left default |
+| pypi | N/A | N/A | N/A | no Python package and no pypi target in the publisher |
+| python | N/A | N/A | N/A | only the carried hook helper hub_fetch_run.py is tracked (AUDIT.md section 2 excludes it) |
+| dotnet-publish | N/A | N/A | N/A | enable_dotnet_publish false (publish-release.yml:79) |
+| hugo | N/A | N/A | N/A | no Hugo config |
+| docker | N/A | N/A | N/A | no Dockerfile |
+| branch-model | pass | pass | operational | config check: develop and main rulesets active and matching. main..develop tree diff empty (the branch comparison) |
+| carried-scope | pass | pass | operational | mechanical audit clean (the mechanical run), no hub-only path seen in the tracked tree |
+| repo-setup | pass | pass | operational | the config check: secrets ok in both stores. Only FAIL is the known blocked label |
+| runtime-secrets | N/A | N/A | N/A | no .secrets/ directory or secret file named |
+| file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
+| linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:56-66). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
+| recurring-violations | pass | pass | operational | .editorconfig:19-21 LF default, cspell en-US. whole-tree prose count (69) is the known backlog |
+| readme-structure | miss | pass | operational | sections, order, Releases sentence (README.md:19, matches bot-push), 3rd Party list and License are in shape. Letter miss: inline link [Release History](./HISTORY.md) at README.md:32, where the spec requires reference-style links |
+| workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
+| codegen | N/A | N/A | N/A | not a declared type |
 
-## WORKFLOW.md 5A Static Audit (applicable D-guarantees)
+**5A.** D1: changes filter with inclusion list, unconditional validate, smoke true, expression-named aggregator under always() (test-pull-request.yml:25-54,56-66,74-91,98-114). D2/D3: publish-plan and validate-release in the hub (ptr727/ProjectTemplate@aae843c:.github/workflows/publish-plan-task.yml, build-release-task.yml:142-176). version.json names main as the only public ref. D4: publisher gates on plan and validate (publish-release.yml:35-80). release-create, supersede step and latest decision in ptr727/ProjectTemplate@aae843c:.github/workflows/build-release-task.yml:525-640. D5: hub uploads retention-days 1 and deletes release-asset by pattern. The repo publisher deletes nuget-build after download (best-effort, by id). D6: branch passed as input, branch-named artifacts. D7: ref-scoped non-cancelling publisher group with run_id suffix for non-publishing pushes. id-token granted only on publish-nuget. D8: merge-bot caller under pull_request_target. Dependabot dual-target. D9: third-party and hub refs SHA-pinned with tag comments (gate sha-pin ok).
 
-- **D1.2 / D1.5 (validation + aggregator):** PASS - `validate` (unit-test + lint) runs unconditionally `test-pull-request.yml:25-28`; aggregator `needs: [validate, smoke-build]`, requires `success` `:44-60`; the ruleset-bound name is kept in lockstep `:45`.
-- **D1.1 / D1.4 (paths-filter):** DRIFT - no `changes` / `dorny/paths-filter` job; `smoke-build` runs on every push including docs/workflow-only `test-pull-request.yml:32-40`. Deliberate over-build; the "target slips unbuilt" failure mode cannot occur with a single always-built target.
-- **D1.3 (smoke uploads/pushes nothing):** PASS - every push/upload gated `if: inputs.publish && !inputs.smoke` `build-release-task.yml:132,140,150,163`.
-- **D2.1 / D2.2 (validate-at-entry):** PASS - `validate-release` asserts branch<->classification both directions, strips `+buildmetadata`, skips on smoke `build-release-task.yml:65-94`; downstream `needs:` it.
-- **D2.3 (dispatch guard):** DRIFT - the publish job `if:` silently skips a dispatch from a non-main/develop ref `publish-release.yml:47` (template fails fast with `::error::`; skip is safe but non-canonical).
-- **D3.1 / D3.2 (classification):** PASS by model - NBGV runs once on the triggering ref `build-release-task.yml:33-61`; config keys off `github.ref_name` `:120,213`, correct here because there is no cross-branch matrix building the other leg from a main-ref run. `version.json:4-6` `publicReleaseRefSpec ^refs/heads/main$`.
-- **D3.4 (registry version per classification):** PASS - build injects `-property:PackageVersion=SemVer2` `build-release-task.yml:127`; NuGet.org derives prerelease from the `-g<sha>` suffix.
-- **D4.1 (two-phase):** DRIFT - no schedule, no both-branch matrix; publishes on every push to main/develop touching shipped paths `publish-release.yml:16-24`. This is WORKFLOW.md's opt-in continuous-release mode used as the default (no `PUBLISH_ON_MERGE` variable exists).
-- **D4.2 / D4.3 / D4.4 (release):** PASS - `target_commitish=GitCommitId` `:212`, `prerelease = ref_name != 'main'` `:213`, create gated `exists == false || workflow_dispatch` `:207`, `--skip-duplicate` no-op re-push `:146`.
-- **D5 (cleanup):** PASS - asset delete at the consumer under the same gate as create, `continue-on-error`, filtered by name (not a blanket `.artifacts[].id`) `build-release-task.yml:223-238`; `retention-days: 1` on the one upload `:168`.
-- **D6.1 / D6.3 (seam):** DRIFT - single asset named `release-asset` (not `release-asset-<branch>-<target>`) `:166`, downloaded by exact `name:` (not `pattern:` / `merge-multiple:`) `:184-188`. Works for one target; forks the canonical verbatim handoff.
-- **D7.1 / D7.2 (concurrency/permissions):** PASS - publisher group ref-independent + `cancel-in-progress: false` `publish-release.yml:28-30`; reusable jobs inherit, caller grants `id-token` / `contents` / `actions: write` at the one entry point `:50-53`.
-- **D9.1 (SHA-pinning):** PASS - all actions SHA-pinned with version comments; `dotnet/nbgv@master` is the sanctioned lagging-tag exception `build-release-task.yml:61`.
-- **Wrapper / PyPI / Docker / console addenda:** N/A.
-
-## WORKFLOW.md 5B Trace (applicable scenarios)
-
-- **S1** (PR touches library): validate + smoke run, no push/upload, validate-release skipped (smoke), aggregator success, version prerelease. PASS.
-- **S2 / S3** (docs-only / workflow-only PR): smoke-build **runs** (no paths-filter) instead of skipping; aggregator success - safe but over-builds. DRIFT.
-- **S4** (PR base = main): smoke prerelease, validate-release skipped (smoke), promotion not blocked. PASS.
-- **S5** (push not touching shipped paths): publish-release not triggered. PASS.
-- **S6** (push to develop touching `Utilities/**`): publishes a develop **prerelease** by default, not opt-in. DRIFT (continuous release).
-- **S7** (both-branch matrix publish): N/A - no schedule/matrix; a dispatch publishes only its own branch.
-- **S8** (dispatch from a non-publishable ref): publish job skipped (template fails fast). DRIFT.
-- **S9** (re-run, version unchanged): release-create + asset-delete skipped, NuGet `--skip-duplicate` no-op. PASS.
-- **S10** (branch/version disagree): validate-release fails loud. PASS.
-- **S11** (wrapper bump): N/A.
+**5B.** S1 PR on Utilities/**: validate and smoke run, nothing uploaded, aggregator success. S2 docs-only and S3 workflow-only: smoke skipped, success. S4 PR to main: smoke, validate-release exits early. S5 bot push outside paths (publish-release.yml:15-20): no run. S6 bot push on a shipped path: plan publishes, stable release then NuGet push. Human push: nothing. S7 dispatch main stable, develop prerelease. S8 other ref: plan fails. S9 re-run at a released version: create skipped unless dispatch, push deduped, build artifact still deleted. S10 classification mismatch: validate-release fails. S14 hub supersede step. S15 hub default leaf consumes both frameworks (dotnet-versions 11.0 and 10.0). S11-S13, S16 N/A.
 
 ## Defects (most severe first)
 
-None. No applicable check fails both letter and intent.
+None.
 
 ## Drift Findings
 
-1. **Release model - continuous per-branch push-publish, not two-phase.** `publish-release.yml:16-24` triggers publish on every push to main/develop that touches shipped paths, with no weekly schedule and no both-branch matrix - WORKFLOW.md's opt-in continuous-release mode used as the default (no `PUBLISH_ON_MERGE` variable). Outcomes are correct (main -> stable, develop -> prerelease); the divergence is structural. `publish-release.yml:16-30`.
-2. **Seam handoff not canonical.** Single artifact `release-asset` with exact-name download instead of `release-asset-<branch>-<target>` + `pattern:` / `merge-multiple:`; forks the verbatim `github-release` carry and will not extend to a second target without rework. `build-release-task.yml:166,184-188`.
-3. **`.editorconfig` lacks the canonical global line-ending default.** `[*]` sets no `end_of_line`; CRLF is re-declared per file-type - the older per-extension form AGENTS.md warns against; any uncovered file type gets no CRLF default. Canonical form is `[*] end_of_line = crlf` + LF pins. `.editorconfig:1-22` (no `[*]` default), `:23-63`. (`.gitattributes:6,11-15` still enforces via `* -text` + LF pins, so real files are compliant.)
-4. **Stale hardcoded package versions in the csproj.** `Utilities/Utilities.csproj:17-19` hardcodes `<Version>1.1.1.1</Version>`, `<FileVersion>1.1.1.1</FileVersion>`, `<AssemblyVersion>1.1.1.0</AssemblyVersion>`, contradicting the `version.json:3` floor `3.6`. CI overrides these via `-property:Version=SemVer2` (`build-release-task.yml:123-127`), so published packages are correct, but a local `dotnet pack` produces a wrong `1.1.1.1` package (no Nerdbank.GitVersioning PackageReference; NBGV is workflow-only).
-5. **Ruleset naming matches the fleet canonical (not a drift).** The required-status-check `context` and the aggregator job `name:` are both `Check pull request workflow status job` (`test-pull-request.yml:45`) - the `<name> job` convention now adopted template-wide. This report predated that adoption; the naming is canonical, not a deviation.
-6. **repo-config filenames off-baseline.** Committed as `repo-config/ruleset-develop.json` / `ruleset-main.json` (baseline expects `develop.json` / `main.json` per `spec/files.json`); the committed files also omit `bypass_actors`, though the **live** rulesets do carry `RepositoryRole 5 always` (matching template).
-7. **README omissions.** No `## Table of Contents` heading, no `## Questions or Issues`; `## Contributing` occupies the Development-Environment-Setup slot; `README.md:9` missing colon; shields group header `<!-- Shields links -->` vs canonical `<!-- Shields -->`.
-8. **develop stale.** See Develop Drift (28 behind, 0 ahead).
+- csharp (letter): ManagePackageVersionsCentrally in Directory.Build.props:12.
+- readme-structure (letter): inline link at README.md:32.
+
+## Pending Adoption
+
+None.
 
 ## Proposed Registry / Spec Updates
 
-- Registry `Utilities` types `["csharp","nuget"]` and publish `nuget` via `oidc` are accurate; no change. Consider advancing `status` beyond `cataloged` once the drift findings are addressed.
-- **Spec signal (candidate machine checks):** the required-status-check context-name divergence (`...status job`) and the per-extension `.editorconfig` shape may recur across derived repos. If several share them, the fix belongs in a spec/lint check - assert the ruleset `context` equals the workflow aggregator `name:`, and assert a global `[*] end_of_line` default exists - rather than per-repo notes.
+None. The registry version.floor-agent note describes shipped moves and is accurate as an acknowledgement.
