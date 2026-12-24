@@ -102,8 +102,8 @@ Whether a public API must have a docstring depends on whether the project is pub
 - **A stale ignore fails the check.** mypy's strict flags include `warn_unused_ignores`, which
   does it. pyright's strict mode leaves the equivalent off, so its config sets
   `reportUnnecessaryTypeIgnoreComment` to `"error"`. Where mypy and pyright both run, the pyright
-  config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own `#
-  pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
+  config also sets `enableTypeIgnoreComments` to `false`. pyright then reads only its own
+  `# pyright: ignore` comments and never judges mypy's. A line both checkers report carries both
   comments, mypy's first.
 
 ## Naming
