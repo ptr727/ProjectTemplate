@@ -83,7 +83,6 @@ doc's authorship. Archived repos are not tracked.
       the Python half. `cpp` has no fleet linter declared today, out of scope here.
 - [ ] **HomeAssistant-Config** (`source-only`): doc-gate half only, no declared language.
 - [ ] **PhotoCleaner** (`csharp`, `dotnet-publish`, `docker`): Husky.Net + doc gates.
-- [ ] **MediaTools** (`csharp`, `nuget`): Husky.Net + doc gates.
 - [ ] **AudioCleaner** (`csharp`, `dotnet-publish`): Husky.Net + doc gates.
 - [ ] **Vantage-Config** (`source-only`, `python`): `pre-commit` framework + doc gates.
 - [ ] **HolidayLights** (`source-only`, `python`): `pre-commit` framework + doc gates.

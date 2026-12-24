@@ -250,6 +250,18 @@ Run [`AUDIT.md`][audit] end to end. Its report is a hub edit like the registry e
 
 The default reads see the standup only once a promotion carries it to `main`. A new repo's `main` holds only the empty root commit until then. Once the standup pull request has merged into `develop`, verify before that promotion with `uv run --no-project --script spec/audit.py --branch develop "<repo>"` and `repo-config/configure.sh check "<owner>/<repo>" release --ref develop`. A carried file that matches the hub's `develop` canonical but not its `main` is reported as an advisory rather than as drift. The advisory clears at the next hub promotion. A copy that also matches a past `main` revision stays stale drift. The standup's first `reports/<repo>/audit.md` may come from that `--branch develop` run. It quotes the run stamp, which names the override, and states that a re-audit at `main` is owed. That re-audit, run after the promotion with no override, replaces it. An issue tracks the owed re-audit until it lands, as one tracks any residual delta. [`AUDIT.md`][audit] section 8 states the same allowance. The repo is stood up only when it is **operational** (every applicable check passes) or a hub-committed `reports/<repo>/audit.md` plus an issue tracks its residual deltas. [`AUDIT.md`][audit] section 8 defines `<repo>` in that path. Converge any drift through a Copilot-reviewed target PR ([`AUDIT.md`][audit] section 10), and the maintainer merges. A repo left partially set up and unrecorded is the exact failure this procedure exists to prevent.
 
+## Retiring a Repository
+
+Retire a repository's hub records when the maintainer decides to delete it. The deletion itself is his step, as are the package and secret steps below. A repository that is only archived keeps its entry with `status: "archived"`, per [GOVERNANCE.md "Repository Onboarding and Conformance"][governance-repository-onboarding-and-conformance].
+
+1. Before the deletion, list what goes with it. Move an open issue or a finding another repository still needs. Ask the maintainer what happens to each published package, since a package outlives its repository.
+2. In one hub pull request, remove its [`registry/repos.json`][repos] entry, its `SHORT_NAME_PINS` line in [`spec/validate.py`][validate], and its `reports/<repo>/` directory. Remove its open items in `TODO.md` and `docs/`. A finished item, and a reason in [`spec/divergences.json`][divergences], is history and stays.
+3. Search the open issues of the hub and the fleet for its name, and correct each one that still plans work for it.
+4. Run `python3 spec/resolve_secrets.py scaffold --dry-run`. It lists the files the retired repository leaves in the secrets directory as unclaimed. The maintainer revokes each credential and deletes its file on every host. That comes before another repository takes the short name, since a leftover file would then read as claimed.
+5. Leave `reports/divergences.md` and `reports/workflow-reuse.md` to their next run, which drops the name. A run from the uncommitted change would stamp the report with a commit nobody can check out.
+
+A full `spec/audit.py` sweep reports a repository that is live on GitHub and absent from the registry as a `DEFECT`. So until the deletion happens, that finding is expected.
+
 ## Onboarding a New Repo Type
 
 When a repo matches no existing type, the work is onboarding a **type**, not just a repo:
