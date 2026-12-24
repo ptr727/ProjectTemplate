@@ -29,7 +29,7 @@
         // Every pip-form directory runs pytest as `.venv/bin/python -m pytest` (`.venv\Scripts\python.exe` on Windows), and the type checker against `.venv`, per the python-codestyle Skill "Local development loop".
         // A lint-only Scripts-profile subtree, with no [project], no [build-system], no `uv.lock`, and no `requirements*.txt`, installs no project and runs no project-scoped `uv run`.
         // Its ruff tasks run `uvx ruff@latest`.
-        // The type-checker swap composes with it: `uv run --no-project --isolated --with mypy mypy` for a mypy repo, `uv run --no-project --isolated --with pyright pyright` otherwise.
+        // Its "Python Types" task runs `uv run --no-project --isolated --with mypy mypy`, since mypy is that profile's type checker.
         // `uvx` ignores `.python-version` and takes the host's default Python, and this `uv run` form reads that file.
         // It omits "uv Sync" and "uv Upgrade", and "Python Test" runs the unittest command the repository's OPERATIONS.md gives rather than pytest, per the python-codestyle Skill "Two profiles".
         // A `python-directories` input naming several trees takes these tasks per tree, sequenced under "Python Format" and "Python Test".

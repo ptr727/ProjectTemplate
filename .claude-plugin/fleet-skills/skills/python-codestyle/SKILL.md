@@ -63,14 +63,15 @@ declaration, and versioning.
 | [mypy][mypy-link] | additional/alternate type checker (optional, the CI checker in a mypy-in-CI repo, required for Home Assistant) | `pyproject.toml` `[tool.mypy]` (or per home-assistant/core) |
 | [pytest][docs-link] | test runner (build profile only, lint-only uses `unittest`) | `pyproject.toml` `[tool.pytest.ini_options]` |
 
-**Type checking targets strongly typed, deterministic code.** Each checker CI runs is strict over all
-first-party code, tests included, in both profiles. pyright does that with
-`typeCheckingMode = "strict"`, and mypy with `strict = true` and `files` covering the tests. pyright
-is the default in a build-profile directory, and mypy is the checker in a lint-only one. A
-build-profile repo may instead run mypy in CI and keep pyright editor-only via Pylance, per the mypy
-paragraph below. Existing code that fails is drift or a defect by the existing grading until its
-tracked issue is done, which may take several pull requests. pyright is the anchor because Pylance
-embeds it, so where CI runs pyright, the editor and the CLI/CI run the same engine. A pyright the requirements pin can lag the one Pylance
+**Type checking targets strongly typed, deterministic code.** Each checker CI runs is strict over
+all first-party code, tests included, in both profiles. pyright does that with
+`typeCheckingMode = "strict"`, and mypy with `strict = true`. The tests are in pyright's `include`, where it is set,
+and in mypy's `files`. pyright is the default in a build-profile directory, and mypy is the
+checker in a lint-only one. A build-profile repo may instead run mypy in CI and keep pyright
+editor-only via Pylance, per the mypy paragraph below. Existing code that fails is drift or a
+defect by the existing grading until its tracked issue is done, which may take several pull
+requests. pyright is the anchor because Pylance embeds it, so where CI runs pyright, the editor
+and the CLI/CI run the same engine. A pyright the requirements pin can lag the one Pylance
 bundles, though. The CLI/CI form is `uv run pyright` in the uv form. In the pip form a declared
 directory runs the environment's own pyright, or `uvx pyright@latest` pointed at the environment
 where it installs none.
