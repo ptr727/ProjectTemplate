@@ -6,7 +6,7 @@
 # That file is gitignored and arrives with an npm install this repository does not have.
 # Sourcing it would therefore break the hook in a fresh clone.
 #
-# The language-formatting half the fleet convention names runs via uvx, as CI runs the lint-only profile (python-codestyle Skill "Two profiles").
+# The language-formatting half the fleet convention names runs through uv with no project install, as CI runs the lint-only profile (python-codestyle Skill "Two profiles").
 #
 # `repo_gate.py --check sha-pin` is absent for a different reason.
 # It resolves same-owner pins against the GitHub API, and a hook needing a network fails offline.
@@ -65,11 +65,12 @@ run_child() {
     return "$status"
 }
 
-# Ruff and mypy, via uvx per this repo's own CI invocation.
+# Ruff and mypy, with no project install, as this repo's own CI runs them.
 # Ruff runs the version CI pins, taking the manifest the validator reads as a requirement.
 uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff format --check .
 uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff check .
-uvx mypy@latest
+# Mypy runs as `uv run`, which reads .python-version, since uvx takes the host's default Python.
+uv run --no-project --isolated --with mypy mypy
 
 # The interpreter is chosen by running the probes spec/host-tools.json declares, in its order.
 # Running one rather than testing for a name is the point.

@@ -421,6 +421,27 @@ def subset(paths: list[str], table: list[str], attest: bool = True) -> dict:
     return fixtures.into(promotion_pr(paths, table=table), base="main", attest=attest)
 
 
+class TestNotedRowBesideBumps(unittest.TestCase):
+    def read(self, table: list[str], unread: str, attest: bool = True) -> tuple[str, str]:
+        body = fixtures.noted(table, unread)
+        pr = promotion_pr(["a.py", "uv.lock"])
+        pr["reviews"] = fixtures.payload([fixtures.review(body=body)])["reviews"]
+        pr = fixtures.into(pr, base="main", attest=attest)
+        pr[promotion.BUMPS_KEY] = promotion.Bumps(frozenset({"uv.lock"}), (11,))
+        return promotion.coverage(pr)
+
+    def test_a_noted_row_for_a_bumped_path_leaves_the_match(self) -> None:
+        self.assertEqual("dependabot", self.read(["a.py", "uv.lock"], "uv.lock", attest=False)[0])
+
+    def test_a_noted_row_beside_bumps_is_the_local_pass_s_to_cover(self) -> None:
+        for table in (["a.py"], ["a.py", "uv.lock"]):
+            with self.subTest(table=table):
+                self.assertEqual("local", self.read(table, "a.py")[0])
+                state, why = self.read(table, "a.py", attest=False)
+                self.assertEqual("none", state)
+                self.assertIn("possibly not reviewed (a.py)", why)
+
+
 class TestOmittedReads(fixtures.GqlCase):
     """A head table naming some changed files, with the rest read on their develop pull requests."""
 
@@ -452,6 +473,13 @@ class TestOmittedReads(fixtures.GqlCase):
     def test_a_table_row_on_the_merged_head_reads_local(self) -> None:
         pr, follow = self.two({12: develop(tabled(["b.py"]))})
         self.assertIn("coverage=local ", self.status(pr, follow))
+
+    def test_a_noted_row_on_the_merged_head_reads_none(self) -> None:
+        noted = fixtures.review(oid=TIP, body=fixtures.noted(["b.py"], "b.py"))
+        pr, follow = self.two({12: develop(noted)})
+        out = self.status(pr, follow)
+        self.assertIn("coverage=none ", out)
+        self.assertIn("#12, which last changed b.py, shows no read of it", out)
 
     def test_a_row_on_an_earlier_head_of_that_pull_request_reads_none(self) -> None:
         pr, follow = self.two({12: develop(tabled(["b.py"], oid=OTHER))})

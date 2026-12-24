@@ -20,15 +20,15 @@ export UV_CACHE_DIR="$PROJECTTEMPLATE_TOOL_CACHE/uv"
 export RUFF_CACHE_DIR="$PROJECTTEMPLATE_TOOL_CACHE/ruff"
 uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff check .
 uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff format --check .
-uvx mypy@latest
-uvx --with-requirements tests/requirements.txt coverage@latest run --source=scripts,spec,host-setup -m unittest discover -s tests
-uvx --with-requirements tests/requirements.txt coverage@latest run --source=scripts,spec,host-setup --append -m unittest discover -s tests -p test_audit_helpers.py
-uvx --with-requirements tests/requirements.txt coverage@latest run --source=scripts,spec,host-setup --append spec/workflow_reuse.py --selftest
-uvx coverage@latest run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/gh-write-guard.py --selftest
-uvx coverage@latest run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/test_install.py
-uvx coverage@latest run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/model-tier-guard.py --selftest
-uvx coverage@latest run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/test_model_tier_guard.py
-uvx coverage@latest report
+uv run --no-project --isolated --with mypy mypy
+uv run --no-project --isolated --with-requirements tests/requirements.txt --with coverage coverage run --source=scripts,spec,host-setup -m unittest discover -s tests
+uv run --no-project --isolated --with-requirements tests/requirements.txt --with coverage coverage run --source=scripts,spec,host-setup --append -m unittest discover -s tests -p test_audit_helpers.py
+uv run --no-project --isolated --with-requirements tests/requirements.txt --with coverage coverage run --source=scripts,spec,host-setup --append spec/workflow_reuse.py --selftest
+uv run --no-project --isolated --with coverage coverage run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/gh-write-guard.py --selftest
+uv run --no-project --isolated --with coverage coverage run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/test_install.py
+uv run --no-project --isolated --with coverage coverage run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/model-tier-guard.py --selftest
+uv run --no-project --isolated --with coverage coverage run --source=scripts,spec,host-setup --append host-setup/agent-safety/claude/test_model_tier_guard.py
+uv run --no-project --isolated --with coverage coverage report
 uv run --no-project --script scripts/build_dist.py --check
 uv run --no-project --script scripts/canonical_review.py status > /dev/null
 python3 scripts/repo_gate.py
@@ -41,7 +41,7 @@ python3 scripts/docker_lint.py
 
 `uv run --no-project --script scripts/canonical_review.py report` renders the coverage burn-down from the ledger to standard output, and CI writes the same rendering to the run's job summary. Neither refuses anything over what it shows. No command above turns a unit's coverage into a verdict. That is because that read is swept on a schedule rather than owed by a change, per [`GOVERNANCE.md`](./GOVERNANCE.md) "Verification Discipline". The CI step does still fail where the engine could not read what it needs at all, that being a boundary rather than a verdict. `status` is in the block above for that exit code rather than for its output, which is why the output goes nowhere. The local block above runs under `set -Eeuo pipefail`, so a failing gate stops it there and the gates below never run. Reaching a second verdict means fixing the first or running the later command on its own.
 
-The cache directory is unique to this verification run and remains outside the checkout. The operating system can reap it with other temporary data. A restricted executor may deny the first `uvx` network request, Docker socket access, or third-party image access to the repository. Record that denial as an execution boundary, then rerun the required command with scoped approval. Persist repository-exposure approval only when the executor constrains the read-only mount, disabled networking, and digest together. Only the rerun's tool output is a lint or test verdict. Provider-specific host configuration lives in [`docs/host-setup.md`](./docs/host-setup.md) "Agent Worktree Access".
+The cache directory is unique to this verification run and remains outside the checkout. The operating system can reap it with other temporary data. A restricted executor may deny the first `uv` network request, Docker socket access, or third-party image access to the repository. Record that denial as an execution boundary, then rerun the required command with scoped approval. Persist repository-exposure approval only when the executor constrains the read-only mount, disabled networking, and digest together. Only the rerun's tool output is a lint or test verdict. Provider-specific host configuration lives in [`docs/host-setup.md`](./docs/host-setup.md) "Agent Worktree Access".
 
 The `test_install.py` line behaves differently here than in CI, stated so its failure reads as the verdict it is. Its report cases install from this checkout and assert the machine then reads as current. An install from a checkout carrying uncommitted changes records a dirty stamp that reads as stale. So on a working tree mid-change those cases fail by design where CI's clean checkout passes. The remedy is to run them again once the change is committed, not to read the failure as a regression.
 

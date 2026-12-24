@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -127,6 +128,12 @@ class HookCase(unittest.TestCase):
         self.tmp = self.outside / "tmp"
         self.tmp.mkdir()
         write_executable(stubs / "uvx", "#!/bin/sh\nexit 0\n")
+        # The hub hook's mypy step runs as `uv run`, while its doc gate needs the real uv.
+        write_executable(
+            stubs / "uv",
+            '#!/bin/sh\ncase "$*" in *"--with mypy mypy") exit 0 ;; esac\n'
+            f'exec {shlex.quote(real_uv)} "$@"\n',
+        )
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.pop("PROSE_ALLOW_COMMENTS", None)
         self.env["GIT_CONFIG_GLOBAL"] = str(empty)
