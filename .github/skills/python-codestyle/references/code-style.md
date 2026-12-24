@@ -55,9 +55,8 @@ Whether a public API must have a docstring depends on whether the project is pub
 
 - **Types are explicit, the counterpart of the .NET rule against `var`.** Every first-party
   function annotates its parameters and its return, a private function and a test helper included.
-  `self` and `cls` stay bare. The repo's configured type checker runs on `src/` (pyright strict
-  via `[tool.pyright]` `strict = ["src"]`, or mypy's strict flags where mypy is the CI checker).
-  Tests run in the checker's looser/standard mode.
+  `self` and `cls` stay bare. Each type checker CI runs is strict over the code and its tests alike,
+  per `SKILL.md` "Toolchain".
 - **A generic names its element types**, `dict[str, int]` and never a bare `dict` or `list`.
 - **A value whose inferred type is `Any` or unknown is annotated where it enters our code**, as in
   `data: dict[str, Any] = json.loads(text)`. `Any` is for a value that really is mixed, such as
