@@ -37,7 +37,7 @@ Judged at `main@4abe1b0`.
 | csharp | N/A | N/A | N/A | type not declared, no C# tracked |
 | nuget | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_nuget: false |
 | pypi | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_pypi: false |
-| python | miss | pass | operational | one archived .py under an Archive directory sits outside the declared `scripts` (python.directories.declared). The registry driftNote explains it as verbatim source material. scripts/pyproject.toml: ruff and strict mypy, build profile with uv.lock, requires-python matching .python-version (3.13), mypy strict over the directory (`files = ["."]`), tests included (python.pyright.config). .github/workflows/test-pull-request.yml:27-33 declares scripts and passes CODECOV_TOKEN. The pull request run on the promotion head `f473e2f` succeeded |
+| python | miss | pass | operational | one archived .py under an Archive directory sits outside the declared `scripts` (python.directories.declared). The registry driftNote explains it as verbatim source material. scripts/pyproject.toml: ruff and strict mypy, build profile with uv.lock, requires-python matching .python-version (3.13), mypy strict over the directory (`files = ["."]`), tests included. Letter miss python.pyright.config: an `ignore_missing_imports` override covers the pywin32 modules although a maintained stub package exists (`scripts/pyproject.toml:42-44`). .github/workflows/test-pull-request.yml:27-33 declares scripts and passes CODECOV_TOKEN. The pull request run on the promotion head `f473e2f` succeeded |
 | dotnet-publish | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_dotnet_publish: false |
 | hugo | N/A | N/A | N/A | type not declared, no Hugo config tracked |
 | docker | N/A | N/A | N/A | type not declared, no image built or published |
@@ -65,6 +65,7 @@ None.
 
 - `.github/workflows/publish-release.yml:11`: the `concurrency:` key has no comment at all, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (2).
 - readme.sections: README.md:18-21 lacks the Releases sentence. Judged drift because the dimension's intent (structure and order) holds. The sentence itself is stated nowhere else in the README.
+- python.pyright.config: `scripts/pyproject.toml:42-44` sets `ignore_missing_imports` for `win32com`, `pythoncom` and `pywintypes`, and the dev group declares no `types-pywin32`. The same override names `docx`, whose package ships its own types. Expected: own types or a maintained stub first. Judged drift because first-party code is still checked strict.
 - python.directories.declared: the mechanical DRIFT on the one archived .py file stands, and is expected per the registry driftNote. ptr727/ProjectTemplate#5267 tracks letting the note clear it.
 
 ## Pending Adoption

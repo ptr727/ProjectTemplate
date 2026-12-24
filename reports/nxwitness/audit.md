@@ -63,7 +63,7 @@ Judged at `main@7cb061d`.
 
 1. D1.4 (S3): a workflow-only pull request is smoke-built. Expected: the paths-filter marks no target. Observed: `.github/workflows/test-pull-request.yml:74` includes `.github/workflows/`. The repository's own WORKFLOW.md states it as deliberate.
 2. D4.3 and S7: a `develop` publish cuts no GitHub prerelease. Expected: tag and prerelease. Observed: `.github/workflows/publish-release.yml:83-84` releases on the stable leg alone. ARCHITECTURE.md states it as deliberate.
-3. D1.1 and S1: a root `version.json` change marks no image smoke build. That file sets the version every image ships, as its `LABEL_VERSION` build argument (`ptr727/ProjectTemplate@aae843c:.github/workflows/build-docker-task.yml:253-301`), so it is an input of the images. Expected: the filter marks the images. Observed: `.github/workflows/test-pull-request.yml:74` matches `Make/Version.json` and not the root `version.json`.
+3. D1.1 and S1: a root `version.json` change marks no image smoke build. That file sets the version each product image ships, as its `LABEL_VERSION` build argument (`ptr727/ProjectTemplate@aae843c:.github/workflows/build-docker-task.yml:253-301`), so it is an input of those images. Expected: the filter marks the images. Observed: `.github/workflows/test-pull-request.yml:74` matches `Make/Version.json` and not the root `version.json`.
 
 The maintainer decided on 2026-12-23 that the repository follows the hub on the first two, so no registry driftNote is owed for them.
 

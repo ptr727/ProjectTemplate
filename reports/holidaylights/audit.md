@@ -74,4 +74,4 @@ None.
 
 ## Proposed Registry / Spec Updates
 
-None.
+- Registry driftNote on provisioning says ptr727/HolidayLights#79 is open for the rest of it. That issue closed on 2026-12-07, so trim the clause. ptr727/ProjectTemplate#5262 does not list this one.
