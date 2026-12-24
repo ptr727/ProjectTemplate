@@ -51,7 +51,7 @@ Judged at `main@fe7b66d`.
 | verbatim-tree | pass | pass | operational | Mechanical audit clean against hub main (the gate note against develop is expected). |
 | linter-parity | pass | pass | operational | `cspell.json:3`, root `.markdownlint-cli2.jsonc`, `.editorconfig:21`. CI reaches them through hub validate-task. Hook calls match the fleet form at `.pre-commit-config.yaml:263,268`. |
 | recurring-violations | miss | pass | operational | `.editorconfig:21,49`, `.gitattributes:5,8-9`, `cspell.json:3` (en-US). Whole-tree prose backlog remains (accepted, fixed as files are edited). |
-| readme-structure | miss | pass | operational | `README.md:1590-1634`: 3rd Party Tools omits Pester (run at `.github/actions/validate/action.yml:21`) and GoAccess (`VPS/vps-traffic-report:34`). Release-cadence sentence present (`:16-18`). |
+| readme-structure | miss | pass | operational | `README.md:1590-1634`: 3rd Party Tools omits Pester (run at `.github/actions/validate/action.yml:21`), GoAccess (`VPS/vps-traffic-report:34`) and rsync (`host-install/services/test-install-guards.sh:162`). Release-cadence sentence present (`:16-18`). |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | See 5A and 5B below. |
 | source-only | pass | pass | operational | `publish-release.yml:58-76` (`expect_release_assets: false`). `version.json` retained. |
 | host-secrets | pass | pass | operational | Carried library sourced through `scripts/paths.sh:16-21`. Single reads go through `require_secret` (`scripts/paths.sh:134-137`). |
