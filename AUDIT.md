@@ -43,7 +43,7 @@ Pass `--repo`, since the gate reads the target's own `host-tools.json` relative 
 
 ## 1. Scope and Ground-Truth Branch
 
-Audit one repository at a time. Read the target's **`main` branch** as ground truth: `main` is the released, authoritative state. Read `develop` only to detect divergence. A stale or diverged `develop` (behind `main`, or diverged) is reported as a **drift finding**, never audited as the truth. Do not treat a `develop`-only file as present if it is absent on `main`. A standup's first report is the one exception, per section 8.
+Audit one repository at a time. Read the target's **`main` branch** as ground truth: `main` is the released, authoritative state. Read `develop` only to detect divergence. Judge that by content rather than commit count, since each promotion's merge commit leaves `main` ahead with an identical tree. Content on `main` that `develop` lacks is reported as a **drift finding**. A `develop` is never audited as the truth. Do not treat a `develop`-only file as present if it is absent on `main`. A standup's first report is the one exception, per section 8.
 
 This holds for **both workflow models**. An `operational` repo commits directly to `develop`, but its ground truth is still `main`, the promoted and gated snapshot the promotion PR blesses. `develop` there is mid-flight by design (ungated direct pushes), so auditing it would measure work in progress. Conformance scaffolding that has landed on `develop` but is not yet promoted is *un-promoted work*, not a conformance defect. It counts when it reaches `main`. A registry `groundTruthBranch` naming `develop` therefore contradicts this section, for either model.
 

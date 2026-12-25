@@ -146,7 +146,7 @@
   "hub_canonical": {
     "hub_fetch_run.py": {
       "canonical": "catalog/snippets/hub_fetch_run.py",
-      "sha256": "764f9bc4832fc83d317727bd7bec2a2f44a48eea106eff3ca7f8f9dfd3c10373"
+      "sha256": "45829a0e8055bde95487b69068f72452e6c015de0d456ed6b0181d14cb9e8744"
     },
     ".husky/pre-commit": {
       "canonical": "catalog/snippets/husky/pre-commit",

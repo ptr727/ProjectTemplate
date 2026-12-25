@@ -51,6 +51,8 @@ COMPANIONS = {
     "scripts/docker_lint.py": ("scripts/docker-lint-pins/Dockerfile",),
 }
 LOOKUP_TIMEOUT = 5
+REQUEST_TIMEOUT = 30.0
+LAST_TRY_TIMEOUT = 5.0
 RETRY_SECONDS = 60.0
 RETRY_FIRST_DELAY = 1.0
 # The statuses `curl --retry` counts as transient, so the shell downloaders and this one agree.
@@ -162,12 +164,14 @@ def fetch(url: str, budget: Budget) -> bytes:
     """Fetch `url`, retrying a transient failure while `budget` lasts, else raising the last one.
 
     A `Retry-After` past what is left raises at once. A signal during a wait ends it at once.
+    A stalled retry gets what is left of `budget`, or `LAST_TRY_TIMEOUT` where that is longer.
     """
     delay = RETRY_FIRST_DELAY
+    timeout = REQUEST_TIMEOUT
     while True:
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(url, timeout=30) as response:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
                 body: bytes = response.read()
                 return body
         except (http.client.HTTPException, OSError) as exc:
@@ -179,6 +183,7 @@ def fetch(url: str, budget: Budget) -> bytes:
         time.sleep(wait)
         budget.left -= wait
         delay *= 2
+        timeout = min(REQUEST_TIMEOUT, max(budget.left, LAST_TRY_TIMEOUT))
 
 
 def fetch_all(ref: str, paths: tuple[str, ...], budget: Budget) -> dict[str, bytes]:
