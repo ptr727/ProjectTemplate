@@ -66,6 +66,7 @@ if [[ -f $STUB_DIR/installer.sh ]]; then
 else
     printf '#!/bin/bash\nexit 0\n' >"${@: -1}"
 fi
+printf 200
 exit 0
 """
 

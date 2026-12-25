@@ -207,9 +207,24 @@ confirm() {
 
 # A minimal install carries no curl.
 # Without this guard the caller sees "command not found" from inside a command substitution, which reads as an answer rather than as a failure.
+# The retries wait out a server that refuses for up to a minute, and the limit also bounds a Retry-After it asks for.
+# The exit status of curl can be 0 with no download when that Retry-After is past the limit, so the HTTP status decides.
+# Once a server has outlasted the retries, a later download from it gets one try, so its outage costs that minute once.
+# The address is the last argument.
 fetch() {
     command -v curl >/dev/null || return 1
-    curl -fsSL --retry 2 --connect-timeout 10 "$@"
+    local answer started=$SECONDS server="${!#}"
+    server=${server#*://}
+    local spent="$TMP_DIR/retries-spent.${server%%/*}"
+    local -a retry=(--retry 6 --retry-max-time 60)
+    [[ ! -e $spent ]] || retry=()
+    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
+        [[ ${answer##*$'\n'} == 2?? ]]; then
+        printf '%s' "${answer%$'\n'*}"
+        return 0
+    fi
+    ((SECONDS - started < 30)) || : >"$spent"
+    return 1
 }
 
 # --- Packages ---
@@ -391,25 +406,28 @@ debian_suite_codename() {
 # Returns:
 #   - 0 and prints the next release.
 #   - 1 when the host is already on the newest.
-#   - 2 when the index could not be read at all.
+#   - 2 when a suite the answer depends on could not be read.
 # The last two are not the same answer.
 # A host that cannot reach the index is not a host with nothing to upgrade to.
 # Reporting it as one is the dangerous reading.
 debian_next_codename() {
-    local current="$1" suite previous="" codename read_any=false
+    local current="$1" suite codename found=false unread=false
 
     for suite in oldoldstable oldstable stable; do
         codename=$(debian_suite_codename "$suite") || codename=""
-        [[ -z $codename ]] && continue
-        read_any=true
-        if [[ $previous == "$current" ]]; then
+        if [[ -z $codename ]]; then
+            [[ $found == false ]] || return 2
+            unread=true
+        elif [[ $found == true ]]; then
             printf '%s' "$codename"
             return 0
+        elif [[ $codename == "$current" ]]; then
+            found=true
         fi
-        previous="$codename"
     done
 
-    [[ $read_any == true ]] || return 2
+    # A release found last is the newest, and one not found is unplaced where a suite went unread.
+    [[ $found == true || $unread == false ]] || return 2
     return 1
 }
 
