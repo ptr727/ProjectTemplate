@@ -33,7 +33,7 @@ on:
         default: ''
       # Read by the test-matrix job's Validate dotnet-test-exclude input step, which refuses a path naming no tracked test project.
       dotnet-test-exclude:
-        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring netX.Y-windows or another platform form of the line counts as a declarer, and so does one whose evaluation fails on the runner.
+        description: Repository-relative paths of tracked *Tests*.csproj projects, one per line, that the .NET unit-test legs skip and name, such as a Windows-only suite. The lint job and every other check still cover them, and the caller's own validator job beside this call runs them wherever that job runs. A path naming no tracked test project fails the run with an error naming it. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring netX.Y-windows or another platform form of the line counts as a declarer, and so does one whose evaluation fails on the runner.
         required: false
         type: string
         default: ''
@@ -1169,10 +1169,10 @@ jobs:
               echo "Skipping $project, which does not declare net$DOTNET_VERSION."
             fi
           done
-          # The caller's own validator job runs each excluded project, so a leg the list leaves nothing to run is covered there.
+          # The caller's own validator job tests each excluded project wherever it runs, so a leg the list leaves nothing to run passes.
           # A fully excluded tree passes too, whatever lines its projects declare.
           if [ "${#selected[@]}" -eq 0 ] && { [ "$excluded" -gt 0 ] || { [ "$listed" -gt 0 ] && [ "$listed" -eq "$total" ]; }; }; then
-            echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run, so the caller's own validator job runs the excluded ones."
+            echo "::notice::The dotnet-test-exclude input leaves the .NET $DOTNET_VERSION leg no test project to run. The caller's own validator job tests the excluded ones, wherever that job runs."
             exit 0
           fi
           # Outside the exclusion above, a declared line must never pass by running nothing.
