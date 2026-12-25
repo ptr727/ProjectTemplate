@@ -357,6 +357,16 @@ class TestBootstrap(DownloadCase):
         self.assertEqual((result.returncode, result.stdout), (0, "."), result.stderr)
         self.assertIn("(HTTP 503)", result.stderr)
 
+    def test_a_server_that_never_answers_is_not_named_as_a_status(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as closed:
+            port = closed.getsockname()[1]
+        result = self.bootstrap(
+            f"RETRY_SECONDS=1; BASE=http://127.0.0.1:{port}; REF=main; resolve_ref; download_tree"
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr.count("(no HTTP answer)"), 2, result.stderr)
+        self.assertNotIn("HTTP 000", result.stderr)
+
     def test_the_downloads_of_a_run_share_one_limit(self) -> None:
         result = self.bootstrap(
             'RETRY_SECONDS=3\nfetch -o "$OUT/file" "$BASE/down" || :\nfetch -o "$OUT/file" "$BASE/burst"'
@@ -454,6 +464,37 @@ class TestHubFetchRun(ServerCase):
         # The time the refused attempts took comes out of the limit beside the waits.
         self.assertLessEqual(sum(self.waits), hub.RETRY_SECONDS)
         self.assertGreater(sum(self.waits), hub.RETRY_SECONDS - 5)
+
+    def test_a_stall_once_the_limit_is_spent_gets_the_short_timeout(self) -> None:
+        for name, last_try_succeeds in (("the last try", False), ("the next file", True)):
+            with self.subTest(stalls=name):
+                self.assertEqual(self.stalled_run(last_try_succeeds), (30, 5, 65))
+
+    def stalled_run(self, last_try_succeeds: bool) -> tuple[float, float, float]:
+        """The first and last timeouts, and the length, of a run refused until its limit is spent."""
+        clock = [0.0]
+        timeouts: list[float] = []
+
+        def answer(url: str, timeout: float) -> io.BytesIO:
+            timeouts.append(timeout)
+            if clock[0] < hub.RETRY_SECONDS:
+                raise urllib.error.HTTPError(url, 503, "busy", Message(), None)
+            if last_try_succeeds and url.endswith("/first"):
+                return io.BytesIO(BODY)
+            clock[0] += timeout
+            raise TimeoutError
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(hub.urllib.request, "urlopen", answer),
+            mock.patch.object(hub.time, "monotonic", lambda: clock[0]),
+            mock.patch.object(hub.time, "sleep", sleep),
+            self.assertRaises(hub.FetchError),
+        ):
+            self.fetch("first", "second")
+        return timeouts[0], timeouts[-1], clock[0]
 
     def test_a_wait_the_server_asks_for_is_taken_while_it_fits(self) -> None:
         with self.assertRaises(hub.FetchError):
