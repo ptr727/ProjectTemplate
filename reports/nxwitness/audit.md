@@ -46,7 +46,7 @@ Judged at `main@37af041`.
 | hugo | N/A | N/A | N/A | no site config |
 | docker | pass | pass | operational | cache: docker-build-base/action.yml:63-68,78-83 and hub@438acec4:build-docker-task.yml:297-300. docker-prepare/action.yml:41-51. Docker/README.md pushed by publish-release.yml:95-109 |
 | branch-model | pass | pass | operational | config check: no ruleset failure. test-pull-request.yml:135 |
-| carried-scope | pass | pass | operational | mechanical audit clean |
+| carried-scope | pass | pass | operational | the mechanical run reports no hub-only path |
 | repo-setup | pass | pass | operational | the config check reports these. Only the known label FAIL  |
 | runtime-secrets | N/A | N/A | N/A | no secrets directory or env file tracked |
 | file-naming | pass | pass | operational | Docker/*.sh and Make/*.sh are lowercase-hyphenated |
