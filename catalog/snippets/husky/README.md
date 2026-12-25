@@ -14,7 +14,8 @@ the backstop for a change that lands broken on `main` before it does real damage
 `api.github.com` commit lookup to its fetch, with a `git ls-remote` against `github.com`
 where that fails. An allow-list permitting only
 `raw.githubusercontent.com` gets an unresolved-commit fallback. These are network calls
-alongside the Docker pulls the Lint tasks below already do. A fetch failure fails the commit
+alongside the Docker pulls the Lint tasks below already do. A transient fetch failure is retried first, as
+`../pre-commit/README.md` states. A fetch failure fails the commit
 rather than silently skipping the gate.
 The unresolved-commit fallback reads the prose gate and its data from `main` twice.
 When the two reads differ, it refuses to run a mixed pair, and a re-run is the remedy.

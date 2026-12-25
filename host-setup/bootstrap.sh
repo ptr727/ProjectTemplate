@@ -147,7 +147,8 @@ fetch() {
 resolve_ref() {
     local sha="" answer
     answer=$(response_path)
-    mkdir -p "$DIR"
+    # The lookup only names the run, so it takes half the retry limit and leaves the download the rest.
+    local RETRY_SECONDS=$((RETRY_SECONDS / 2))
     # A redirect of this call's stderr would also swallow the line an interrupt prints, so curl is quieted by option.
     if fetch -o "$answer" --no-show-error -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/$REF"; then
         sha=$(<"$answer")

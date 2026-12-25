@@ -359,11 +359,18 @@ class TestBootstrap(DownloadCase):
 
     def test_the_downloads_of_a_run_share_one_limit(self) -> None:
         result = self.bootstrap(
-            'RETRY_SECONDS=3; REF=down; resolve_ref\nfetch -o "$OUT/file" "$BASE/burst"'
+            'RETRY_SECONDS=3\nfetch -o "$OUT/file" "$BASE/down" || :\nfetch -o "$OUT/file" "$BASE/burst"'
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertGreater(self.requests("down"), 1)
         self.assertEqual(self.requests("burst"), 1)
+
+    def test_a_lookup_that_outlasts_its_share_leaves_the_download_its_retries(self) -> None:
+        result = self.bootstrap(
+            'RETRY_SECONDS=6; REF=down; resolve_ref\nfetch -o "$OUT/file" "$BASE/burst"'
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertGreater(self.requests("burst"), 1)
 
     def test_a_signal_during_a_retry_wait_ends_the_run_and_removes_its_files(self) -> None:
         stubs, directory = self.dir / "bin", self.dir / "dir"
