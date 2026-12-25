@@ -427,9 +427,12 @@ def coverage(pr: dict) -> tuple[str, str]:
     an attested local pass under `local_cover`. That pass decides first on a head owed no round
     where `copilot_settled` holds, since the policy then waits on no Copilot reading.
     """
-    if copilot_settled(pr) and not promotion(pr) and local_cover(pr):
-        return "local", f"an attested local pass recorded {attestation(pr)} finding(s)"
     rounds = head_reviews(pr)
+    state, why = table_cover(pr) if rounds else ("", "")
+    said = f"an attested local pass recorded {attestation(pr)} finding(s)"
+    local = "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
+    if copilot_settled(pr) and not promotion(pr) and local_cover(pr):
+        return local
     rank = ("full", "unknown", "partial")
     stated = [(r.coverage, r.coverage_line) for n in rounds if (r := reading(n)).coverage != "none"]
     worst = max(stated, key=lambda s: rank.index(s[0])) if stated else None
@@ -444,15 +447,9 @@ def coverage(pr: dict) -> tuple[str, str]:
         return "partial", f"{CARRIED_PARTIAL}, and {none}"
     if worst:
         return worst
-    why = ""
-    if rounds:
-        state, why = table_cover(pr)
-        if state:
-            return state, why
-    if local_cover(pr):
-        said = f"an attested local pass recorded {attestation(pr)} finding(s)"
-        return "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
-    return "none", why
+    if state:
+        return state, why
+    return local if local_cover(pr) else ("none", why)
 
 
 def uncounted_verdict(pr: dict, kind: str = "flagging") -> tuple[str, str] | None:

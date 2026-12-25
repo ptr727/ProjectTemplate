@@ -2735,6 +2735,31 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertIn("coverage=none ", out)
         self.assertIn("reads 1 of its rows as possibly not reviewed (b.md)", out)
 
+    def test_a_noted_row_is_named_where_no_copilot_round_can_settle_the_head(self) -> None:
+        """The attested pass covers such a head, and the line still names the noted file."""
+        for label, copilot in (
+            ("off", {"trigger": "off"}),
+            ("ungated", {"gate": False}),
+            ("cap spent", {"maxRounds": 1}),
+        ):
+            data = json.loads(pr_review.review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
+            data["review"]["bots"]["copilot"].update(copilot)
+            policy = pr_review.review_policy.parse(data, "test")
+            for body, named in (
+                (noted(["a.py", "b.md"], "b.md"), True),
+                (summarized(["a.py", "b.md"], covers=""), False),
+            ):
+                with self.subTest(policy=label, named=named):
+                    self.out.seek(0)
+                    self.out.truncate()
+                    pr = into(payload([review(body=body)], files=["a.py", "b.md"]), attest=True)
+                    self.assertEqual(0, self.status({**pr, pr_review.POLICY_KEY: policy}))
+                    out = self.out.getvalue()
+                    self.assertIn("coverage=local ", out)
+                    self.assertIn("COVERAGE IS LOCAL: an attested local pass", out)
+                    said = "reads 1 of its rows as possibly not reviewed (b.md)"
+                    (self.assertIn if named else self.assertNotIn)(said, out)
+
     def test_a_carried_table_with_a_noted_row_covers_nothing(self) -> None:
         rounds = [
             review(oid=OLD, body=noted(["a.py"], "a.py"), rid="A"),
