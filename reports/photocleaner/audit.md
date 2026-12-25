@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-25
 
-Re-audit after the fleet resync to hub release 2.0.1940. The measuring hub checkout is `develop` at `0808156f`. Canonicals are read from `main` at `9efb478b`. The dimensions were judged by hand from a clone of the audited branch. A hub file a caller pins was read at `438acec4`, the release commit.
+Re-audit after the fleet resync to hub release 2.0.1940. The measuring hub checkout is `develop` at `0808156f`. Canonicals are read from `main` at `9efb478b`. The dimensions were judged by hand from a clone of the audited branch. A hub file a caller pins was read at `438acec4`, the release commit. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5272.
 
 The mechanical run:
 
@@ -60,7 +60,7 @@ Judged at `main@99c5cdc`.
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | see 5A and 5B |
 | codegen | N/A | N/A | N/A | not a declared type |
 
-**5A.** D1: filter (test-pull-request.yml:35-50), unconditional validate (:52-59), smoke true with dockerhub false (:64-86), expression-named aggregator under always() (:91-107). D2/D3: hub plan and validate-release. version.json names main as public. D4: weekly schedule plus dispatch, no push trigger (publish-release.yml:18-22), publish gated on plan and validate (:62-67). D5/D6: hub tasks, release-asset by pattern, branch passed as input (:79). D7: ref-scoped non-cancelling group (:26-28), actions write only where cleanup needs it. D8: merge-bot caller with delete-branch. Dependabot lists nuget and github-actions for main and develop. D9: SHA pins pass the sha-pin gate. Docker cache is registry (D9.4).
+**5A.** D1.1: one filter entry covers two targets, a letter miss under Drift Findings. D1: filter (test-pull-request.yml:35-50), unconditional validate (:52-59), smoke true with dockerhub false (:64-86), expression-named aggregator under always() (:91-107). D2/D3: hub plan and validate-release. D2.4: the readme caller passes `repositories` alone (publish-release.yml:104), and the hub task fails a conflicting mix (`ptr727/ProjectTemplate@438acec4:.github/workflows/publish-docker-readme-task.yml:74-81`). version.json names main as public. D4: weekly schedule plus dispatch, no push trigger (publish-release.yml:18-22), publish gated on plan and validate (:62-67). D5/D6: hub tasks, release-asset by pattern, branch passed as input (:79). D7: ref-scoped non-cancelling group (:26-28), actions write only where cleanup needs it. D8: merge-bot caller with delete-branch. Dependabot lists nuget and github-actions for main and develop. D9: SHA pins pass the sha-pin gate. Docker cache is registry (D9.4).
 
 **5B.** S1 PR on PhotoCleaner/** or the Dockerfile: validate and smoke (two runtimes, amd64 image, no push or upload), success. S2/S3: smoke skipped, success. S4 passes. S5, S6 N/A (no push trigger, publish-release.yml:18-22). S7 schedule on main: stable release with 7z, multi-arch image, Docker Hub readme. Develop dispatch: prerelease, develop tag, readme no-op. S8 other ref: plan fails. S9 unchanged version on schedule: create and asset delete skipped, image re-pushed. S10, S14 per hub tasks. S11-S13, S15, S16 N/A.
 
@@ -74,6 +74,7 @@ None.
 - `README.md:1188`: MKVToolNix is described as "MKV remuxer and tag editor.", where the fleet uses "Matroska container toolset."
 - `README.md:1254-1255`: `mkvtoolnix-link` sits ahead of `markdownlint-link`, so the `External` group is not sorted.
 - readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries.
+- `.github/workflows/test-pull-request.yml:39-50`: one `release` filter entry covers both the Docker and the dotnet-publish target, where D1.1 asks for an entry per target. A pull request changing only `Docker/Dockerfile` therefore smoke-builds both. No changed target goes unbuilt, so the intent holds.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - `.github/workflows/publish-release.yml:26`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 
