@@ -38,6 +38,8 @@ Each script is LF with a shebang, and its executable bit is tracked in git. A fr
 
 `curl` is not a requirement, it is a managed prerequisite. A minimal image carries none, so every upstream read is guarded. An install run puts `ca-certificates`, `curl`, `gnupg`, and `gpgv` in place before the first tool.
 
+**A download waits out a short outage of its server.** Each script here that downloads with `curl` retries for up to about a minute. It retries a timeout, a failed name lookup, and an error answer such as 503. Past that the download fails, and a file cut off part way is never installed. A server that outlasts the minute gets one try for each later download, so its outage costs that minute once. An installed `jq`, `uv`, or `git-restore-mtime` is left alone with a warning where its available version cannot be read. The run does not fail for that. [`tests/test_download_retry.py`][test-download-retry] drives the downloads against a local server that refuses.
+
 ## Why There Are Three Kinds of Source
 
 The Windows registry has one source because `winget` tracks upstream. Here the distro package trails upstream on `gh`, on `node`, and on `uv`, so a tool comes from whichever source keeps up:
@@ -214,6 +216,7 @@ CI checks the scripts with `shellcheck` and `shfmt`. It runs both over every `.s
 [setup-github]: ./setup-github.sh
 [skills-install]: ../../scripts/skills_install.py
 [test-bootstrap]: ../../tests/test_bootstrap.py
+[test-download-retry]: ../../tests/test_download_retry.py
 [test-install-tools]: ../../tests/test_install_tools.py
 [test-upgrade-host-linux]: ../../tests/test_upgrade_host_linux.py
 [upgrade-host]: ./upgrade-host.sh
