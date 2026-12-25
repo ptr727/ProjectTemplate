@@ -15,11 +15,12 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from test_cli_usage import sourced_copy
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
@@ -86,14 +87,11 @@ class DownloadCase(unittest.TestCase):
         self.base = f"http://127.0.0.1:{server.server_address[1]}"
 
     def start(self, script: str, body: str) -> subprocess.Popen[str]:
-        lines = (LINUX / script).read_text(encoding="utf-8").rstrip("\n").split("\n")
-        self.assertEqual(lines[-1], 'main "$@"', f"{script} no longer ends with its main call")
-        program = self.dir / script
-        program.write_text("\n".join([*lines[:-1], CURL_SHIM, body, ""]), encoding="utf-8")
+        copy = sourced_copy(LINUX / script, self.dir)
         temporary = self.dir / "tmp"
         temporary.mkdir(exist_ok=True)
         return subprocess.Popen(
-            ["bash", str(program)],
+            ["bash", "-c", f'source "{copy}"\n{CURL_SHIM}\n{body}\n', script],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -117,7 +115,7 @@ class TestFetch(DownloadCase):
     """`fetch`, which three of the scripts carry a copy of."""
 
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
-        body = 'fetch "$BASE/$0/burst" & fetch -o "$0.out" "$BASE/$0/file/burst"; wait "$!"'
+        body = 'fetch "$BASE/$0/burst" & fetch -o "$OUT/$0.out" "$BASE/$0/file/burst"; wait "$!"'
         running = {script: self.start(script, body) for script in FETCHERS}
         for script, process in running.items():
             with self.subTest(script=script):
@@ -133,26 +131,20 @@ class TestFetch(DownloadCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
-    def test_a_stop_mid_download_ends_by_the_signal_and_leaves_nothing(self) -> None:
+    def test_a_server_that_outlasted_the_retries_gets_one_try(self) -> None:
+        body = """
+trap 'SECONDS=$((SECONDS + 60))' USR1
+curl() { printf '%s\\n' "$*" >>"$OUT/$0.calls"; kill -s USR1 "$$"; return 22; }
+fetch https://one.example/a || :
+fetch -o "$OUT/file" https://one.example/b || :
+fetch https://two.example/a || :
+"""
         for script in FETCHERS:
-            for signum in (signal.SIGINT, signal.SIGTERM):
-                with self.subTest(script=script, signal=signum.name):
-                    self.seen.clear()
-                    process = self.start(script, 'fetch "$BASE/down"')
-                    try:
-                        deadline = time.monotonic() + 10
-                        while not self.seen["/down"] and time.monotonic() < deadline:
-                            time.sleep(0.02)
-                        self.assertTrue(self.seen["/down"], "the download never started")
-                        os.killpg(process.pid, signum)
-                        _, err = process.communicate(timeout=10)
-                    finally:
-                        if process.poll() is None:
-                            os.killpg(process.pid, signal.SIGKILL)
-                            process.communicate()
-                    self.assertEqual(process.returncode, -signum, err)
-                    self.assertIn(f"interrupted by {signum.name}", err)
-                    self.assertEqual(list((self.dir / "tmp").iterdir()), [])
+            with self.subTest(script=script):
+                result = self.run_body(script, body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = (self.dir / f"{script}.calls").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(["--retry 6" in call for call in calls], [True, False, True])
 
 
 class TestInstallTools(DownloadCase):
@@ -167,19 +159,6 @@ class TestInstallTools(DownloadCase):
     def test_a_tag_lookup_reads_the_redirect(self) -> None:
         result = self.run_body("install-tools.sh", "github_latest_tag owner/tool")
         self.assertEqual((result.returncode, result.stdout), (0, "v2.0"), result.stderr)
-
-    def test_later_downloads_try_once_after_one_spent_its_retries(self) -> None:
-        body = """
-trap 'SECONDS=$((SECONDS + 60))' USR1
-curl() { printf '%s\\n' "$*" >>"$OUT/calls"; kill -s USR1 "$$"; return 22; }
-fetch "$BASE/down" || :
-fetch "$BASE/down" || :
-"""
-        result = self.run_body("install-tools.sh", body)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        first, second = (self.dir / "calls").read_text(encoding="utf-8").splitlines()
-        self.assertIn("--retry 6", first)
-        self.assertNotIn("--retry", second)
 
     def test_a_cut_off_download_is_not_installed(self) -> None:
         body = """

@@ -209,12 +209,22 @@ confirm() {
 # Without this guard the caller sees "command not found" from inside a command substitution, which reads as an answer rather than as a failure.
 # The retries wait out a server that refuses for up to a minute, and the limit also bounds a Retry-After it asks for.
 # The exit status of curl can be 0 with no download when that Retry-After is past the limit, so the HTTP status decides.
+# Once a server has outlasted the retries, a later download from it gets one try, so its outage costs that minute once.
+# The address is the last argument.
 fetch() {
     command -v curl >/dev/null || return 1
-    local answer
-    answer=$(curl -fsSL --retry 6 --retry-max-time 60 --connect-timeout 10 -w '\n%{http_code}' "$@") || return 1
-    [[ ${answer##*$'\n'} == 2?? ]] || return 1
-    printf '%s' "${answer%$'\n'*}"
+    local answer started=$SECONDS server="${!#}"
+    server=${server#*://}
+    local spent="$TMP_DIR/retries-spent.${server%%/*}"
+    local -a retry=(--retry 6 --retry-max-time 60)
+    [[ ! -e $spent ]] || retry=()
+    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
+        [[ ${answer##*$'\n'} == 2?? ]]; then
+        printf '%s' "${answer%$'\n'*}"
+        return 0
+    fi
+    ((SECONDS - started < 30)) || : >"$spent"
+    return 1
 }
 
 # --- Packages ---

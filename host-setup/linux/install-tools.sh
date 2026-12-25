@@ -325,10 +325,13 @@ confirm() {
 # Without this guard the caller sees "command not found" from inside a command substitution, which reads as an answer rather than as a failure.
 # The retries wait out a server that refuses for up to a minute, and the limit also bounds a Retry-After it asks for.
 # The exit status of curl can be 0 with no download when that Retry-After is past the limit, so the HTTP status decides.
-# A download that spent its retries leaves the later ones one try each, so an outage does not cost a minute per tool.
+# Once a server has outlasted the retries, a later download from it gets one try, so its outage costs that minute once.
+# The address is the last argument.
 fetch() {
     command -v curl >/dev/null || return 1
-    local answer started=$SECONDS spent="$TMP_DIR/retries-spent"
+    local answer started=$SECONDS server="${!#}"
+    server=${server#*://}
+    local spent="$TMP_DIR/retries-spent.${server%%/*}"
     local -a retry=(--retry 6 --retry-max-time 60)
     [[ ! -e $spent ]] || retry=()
     if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
@@ -771,10 +774,7 @@ node_target() { apt_candidate_version nodejs; }
 # Upstream's index is newest first, so the first entry naming an LTS codename belongs to the current LTS line.
 node_lts_major() {
     local index="$TMP_DIR/node-index.json" version
-    [[ -s $index ]] || fetch -o "$index" "https://nodejs.org/dist/index.json" || {
-        rm -f "$index"
-        return 1
-    }
+    [[ -s $index ]] || fetch -o "$index" "https://nodejs.org/dist/index.json" || return 1
 
     if command -v jq >/dev/null; then
         version=$(jq -r 'first(.[] | select(.lts != false)) | .version' "$index")
