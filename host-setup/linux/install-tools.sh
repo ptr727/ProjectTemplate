@@ -323,9 +323,21 @@ confirm() {
 
 # A minimal install carries no curl.
 # Without this guard the caller sees "command not found" from inside a command substitution, which reads as an answer rather than as a failure.
+# The retries wait out a server that refuses for up to a minute, and the limit also bounds a Retry-After it asks for.
+# The exit status of curl can be 0 with no download when that Retry-After is past the limit, so the HTTP status decides.
+# A download that spent its retries leaves the later ones one try each, so an outage does not cost a minute per tool.
 fetch() {
     command -v curl >/dev/null || return 1
-    curl -fsSL --retry 2 --connect-timeout 10 "$@"
+    local answer started=$SECONDS spent="$TMP_DIR/retries-spent"
+    local -a retry=(--retry 6 --retry-max-time 60)
+    [[ ! -e $spent ]] || retry=()
+    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
+        [[ ${answer##*$'\n'} == 2?? ]]; then
+        printf '%s' "${answer%$'\n'*}"
+        return 0
+    fi
+    ((SECONDS - started < 30)) || : >"$spent"
+    return 1
 }
 
 # --- apt ---
@@ -553,9 +565,9 @@ install_keyring() {
     staged="$TMP_DIR/$(basename "$path")"
 
     if [[ $armored == true ]]; then
-        fetch "$url" | gpg --dearmor >"$staged"
+        fetch "$url" | gpg --dearmor >"$staged" || die "Cannot download the key at $url"
     else
-        fetch -o "$staged" "$url"
+        fetch -o "$staged" "$url" || die "Cannot download the key at $url"
     fi
 
     # The check is the reason to trust the key at all, so a host without gpgv stops here rather than installing the key unverified.
@@ -639,8 +651,8 @@ ensure_prerequisites() {
 # GitHub's "latest" slug redirects to it, which costs no API quota and needs no token.
 github_latest_tag() {
     local repo="$1" url
-    url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' --retry 2 --connect-timeout 10 \
-        "https://github.com/$repo/releases/latest") || return 1
+    # The last line fetch reads is the status, so the address the redirect ended at comes before it.
+    url=$(fetch -I -o /dev/null -w '%{url_effective}\n%{http_code}' "https://github.com/$repo/releases/latest") || return 1
     printf '%s' "${url##*/}"
 }
 
@@ -696,8 +708,8 @@ jq_target() {
 # The distro package stays installed and stays shadowed: /usr/local/bin precedes /usr/bin, so the upstream binary wins without removing a package another package may depend on.
 jq_install() {
     local asset="jq-linux-$ARCH"
-    fetch -o "$TMP_DIR/$asset" "https://github.com/jqlang/jq/releases/latest/download/$asset"
-    fetch -o "$TMP_DIR/jq-sha256sum.txt" "https://github.com/jqlang/jq/releases/latest/download/sha256sum.txt"
+    fetch -o "$TMP_DIR/$asset" "https://github.com/jqlang/jq/releases/latest/download/$asset" || return 1
+    fetch -o "$TMP_DIR/jq-sha256sum.txt" "https://github.com/jqlang/jq/releases/latest/download/sha256sum.txt" || return 1
     verify_sha256 "$TMP_DIR/$asset" "$asset" "$TMP_DIR/jq-sha256sum.txt"
     run_root install -m 0755 "$TMP_DIR/$asset" "$BIN_DIR/jq"
 }
@@ -728,7 +740,11 @@ git_restore_mtime_fetch() {
     [[ -s $staged ]] && return 0
 
     tag=$(github_latest_tag "MestreLion/git-tools") || return 1
-    fetch -o "$staged" "https://raw.githubusercontent.com/MestreLion/git-tools/$tag/git-restore-mtime"
+    # A transfer cut off part way leaves a file the check above would take as whole.
+    fetch -o "$staged" "https://raw.githubusercontent.com/MestreLion/git-tools/$tag/git-restore-mtime" || {
+        rm -f "$staged"
+        return 1
+    }
 }
 
 git_restore_mtime_target() {
@@ -741,7 +757,7 @@ git_restore_mtime_install() {
     # Upstream ships a python3 script, and a minimal server image carries no python at all.
     apt_install python3 || return 1
 
-    git_restore_mtime_fetch
+    git_restore_mtime_fetch || return 1
     run_root install -m 0755 "$TMP_DIR/git-restore-mtime" "$BIN_DIR/git-restore-mtime"
 }
 
@@ -755,7 +771,10 @@ node_target() { apt_candidate_version nodejs; }
 # Upstream's index is newest first, so the first entry naming an LTS codename belongs to the current LTS line.
 node_lts_major() {
     local index="$TMP_DIR/node-index.json" version
-    [[ -s $index ]] || fetch -o "$index" "https://nodejs.org/dist/index.json" || return 1
+    [[ -s $index ]] || fetch -o "$index" "https://nodejs.org/dist/index.json" || {
+        rm -f "$index"
+        return 1
+    }
 
     if command -v jq >/dev/null; then
         version=$(jq -r 'first(.[] | select(.lts != false)) | .version' "$index")
@@ -859,8 +878,8 @@ uv_install() {
     triple=$(uv_triple) || die "Upstream publishes no uv build for $ARCH"
     asset="uv-$triple.tar.gz"
 
-    fetch -o "$TMP_DIR/$asset" "https://github.com/astral-sh/uv/releases/latest/download/$asset"
-    fetch -o "$TMP_DIR/$asset.sha256" "https://github.com/astral-sh/uv/releases/latest/download/$asset.sha256"
+    fetch -o "$TMP_DIR/$asset" "https://github.com/astral-sh/uv/releases/latest/download/$asset" || return 1
+    fetch -o "$TMP_DIR/$asset.sha256" "https://github.com/astral-sh/uv/releases/latest/download/$asset.sha256" || return 1
     verify_sha256 "$TMP_DIR/$asset" "$asset" "$TMP_DIR/$asset.sha256"
 
     tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR"
@@ -1708,7 +1727,7 @@ tool_unshadow() {
 # An unverifiable keyring, a checksum mismatch, or a declined prompt stops everything rather than being collected.
 # This is because continuing past one would install something nobody vouched for.
 # A failed keyring, sources, or Microsoft feed write stops everything too, since the next step removes a working source or copy.
-# Some upstream lookups also end the run today where collecting them would match the intent above, which TODO.md records rather than changes here.
+# Some upstream lookups also end the run today where collecting them would match the intent above.
 apply_tool() {
     local tool="$1" installed target status
 
@@ -1757,6 +1776,11 @@ apply_tool() {
         fi
         if [[ $MODE == "install" && $status == "outdated" ]]; then
             log "$tool: at ${installed}, upstream carries ${target}, --upgrade moves it"
+            return 0
+        fi
+        # An apt tool goes on, since its version can be unread only because the install registers its repository.
+        if [[ $status == "unknown" && $(tool_mechanism "$tool") == "binary" ]]; then
+            warn "$tool: at ${installed}, leaving it alone, since the version upstream carries could not be read"
             return 0
         fi
     fi

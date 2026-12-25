@@ -266,7 +266,10 @@ run_installer() {
         warn "curl is not installed, so $url cannot be fetched"
         return 1
     }
-    curl -fsSL --proto '=https' --tlsv1.2 --retry 2 --connect-timeout 15 --max-time "$STEP_TIMEOUT" --retry-max-time "$STEP_TIMEOUT" "$url" -o "$file" || return 1
+    # The exit status of curl can be 0 with no download when the server's Retry-After is past the limit, so the HTTP status decides.
+    local code
+    code=$(curl -fsSL --proto '=https' --tlsv1.2 --retry 6 --retry-max-time 60 --connect-timeout 15 --max-time "$STEP_TIMEOUT" -w '%{http_code}' "$url" -o "$file") || return 1
+    [[ $code == 2?? ]] || return 1
     timeout "$STEP_TIMEOUT" "$shell" "$file" </dev/null
 }
 

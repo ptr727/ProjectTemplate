@@ -180,9 +180,14 @@ confirm() {
     [[ $reply == [yY] || $reply == [yY][eE][sS] ]]
 }
 
+# The retries wait out a server that refuses for up to a minute, and the limit also bounds a Retry-After it asks for.
+# The exit status of curl can be 0 with no download when that Retry-After is past the limit, so the HTTP status decides.
 fetch() {
     command -v curl >/dev/null || return 1
-    curl -fsSL --retry 2 --connect-timeout 10 "$@"
+    local answer
+    answer=$(curl -fsSL --retry 6 --retry-max-time 60 --connect-timeout 10 -w '\n%{http_code}' "$@") || return 1
+    [[ ${answer##*$'\n'} == 2?? ]] || return 1
+    printf '%s' "${answer%$'\n'*}"
 }
 
 # --- Prerequisites ---
