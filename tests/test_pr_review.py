@@ -2743,15 +2743,18 @@ class TestReadingsThroughTheAdapter(GqlCase):
             ("cap spent", {"maxRounds": 1}),
         ):
             part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=3 -->"
+            full = f"{OVERVIEW}\n<!-- fleet-review: reviewed=2 changed=2 -->"
             data = json.loads(pr_review.review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
             data["review"]["bots"]["copilot"].update(copilot)
             policy = pr_review.review_policy.parse(data, "test")
+            row = noted(["a.py", "b.md"], "b.md")
             for body, named, earlier in (
-                (noted(["a.py", "b.md"], "b.md"), True, []),
-                (noted(["a.py", "b.md"], "b.md"), True, [review(oid=OLD, body=part, rid="A")]),
+                (row, True, []),
+                (row, True, [review(oid=OLD, body=part, rid="A")]),
                 (summarized(["a.py", "b.md"], covers=""), False, []),
+                (full, False, [review(oid=OLD, body=row, rid="A")]),
             ):
-                with self.subTest(policy=label, named=named, partial=bool(earlier)):
+                with self.subTest(policy=label, named=named, earlier=len(earlier)):
                     self.out.seek(0)
                     self.out.truncate()
                     rounds = [*earlier, review(body=body, rid="B")]

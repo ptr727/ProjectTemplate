@@ -396,7 +396,7 @@ def table_cover(
     coverage. A file the table may leave out under `adapter.left_out` is left out of that match.
     A row naming a path in `gone` leaves the match too, for a caller that took that file out.
     A row for a changed file noted as possibly not reviewed leaves it standing in for nothing.
-    Unset, `barred` reads the table past a partial round or a cut history, to name its noted rows.
+    `barred=False` reads the table past a partial round or a cut history, to name its noted rows.
     """
     if barred and partial_on_record(pr):
         return "", "a round on this pull request states partial coverage, so no table stands in"
@@ -432,14 +432,14 @@ def coverage(pr: dict) -> tuple[str, str]:
     """
     rounds = head_reviews(pr)
     settled = copilot_settled(pr) and not promotion(pr) and local_cover(pr)
-    state, why = table_cover(pr, barred=not settled) if rounds else ("", "")
+    rank = ("full", "unknown", "partial")
+    stated = [(r.coverage, r.coverage_line) for n in rounds if (r := reading(n)).coverage != "none"]
+    worst = max(stated, key=lambda s: rank.index(s[0])) if stated else None
+    state, why = table_cover(pr, barred=not settled) if rounds and not worst else ("", "")
     said = f"an attested local pass recorded {attestation(pr)} finding(s)"
     local = "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
     if settled:
         return local
-    rank = ("full", "unknown", "partial")
-    stated = [(r.coverage, r.coverage_line) for n in rounds if (r := reading(n)).coverage != "none"]
-    worst = max(stated, key=lambda s: rank.index(s[0])) if stated else None
     if worst and worst[0] != "unknown":
         return worst
     if rounds and partial_on_record(pr):
