@@ -164,11 +164,11 @@ def fetch(url: str, budget: Budget) -> bytes:
     """Fetch `url`, retrying a transient failure while `budget` lasts, else raising the last one.
 
     A `Retry-After` past what is left raises at once. A signal during a wait ends it at once.
-    A stalled retry gets what is left of `budget`, or `LAST_TRY_TIMEOUT` where that is longer.
+    Each try's socket timeout is what is left of `budget`, between `LAST_TRY_TIMEOUT` and `REQUEST_TIMEOUT`.
     """
     delay = RETRY_FIRST_DELAY
-    timeout = REQUEST_TIMEOUT
     while True:
+        timeout = min(REQUEST_TIMEOUT, max(budget.left, LAST_TRY_TIMEOUT))
         started = time.monotonic()
         try:
             with urllib.request.urlopen(url, timeout=timeout) as response:
@@ -183,7 +183,6 @@ def fetch(url: str, budget: Budget) -> bytes:
         time.sleep(wait)
         budget.left -= wait
         delay *= 2
-        timeout = min(REQUEST_TIMEOUT, max(budget.left, LAST_TRY_TIMEOUT))
 
 
 def fetch_all(ref: str, paths: tuple[str, ...], budget: Budget) -> dict[str, bytes]:

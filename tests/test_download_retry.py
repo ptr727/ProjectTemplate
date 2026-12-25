@@ -465,14 +465,22 @@ class TestHubFetchRun(ServerCase):
         self.assertLessEqual(sum(self.waits), hub.RETRY_SECONDS)
         self.assertGreater(sum(self.waits), hub.RETRY_SECONDS - 5)
 
-    def test_a_stall_on_the_last_try_holds_a_run_little_past_the_limit(self) -> None:
+    def test_a_stall_once_the_limit_is_spent_gets_the_short_timeout(self) -> None:
+        for name, last_try_succeeds in (("the last try", False), ("the next file", True)):
+            with self.subTest(stalls=name):
+                self.assertEqual(self.stalled_run(last_try_succeeds), (30, 5, 65))
+
+    def stalled_run(self, last_try_succeeds: bool) -> tuple[float, float, float]:
+        """The first and last timeouts, and the length, of a run refused until its limit is spent."""
         clock = [0.0]
         timeouts: list[float] = []
 
-        def refuse_then_stall(url: str, timeout: float) -> None:
+        def answer(url: str, timeout: float) -> io.BytesIO:
             timeouts.append(timeout)
             if clock[0] < hub.RETRY_SECONDS:
                 raise urllib.error.HTTPError(url, 503, "busy", Message(), None)
+            if last_try_succeeds and url.endswith("/first"):
+                return io.BytesIO(BODY)
             clock[0] += timeout
             raise TimeoutError
 
@@ -480,14 +488,13 @@ class TestHubFetchRun(ServerCase):
             clock[0] += seconds
 
         with (
-            mock.patch.object(hub.urllib.request, "urlopen", refuse_then_stall),
+            mock.patch.object(hub.urllib.request, "urlopen", answer),
             mock.patch.object(hub.time, "monotonic", lambda: clock[0]),
             mock.patch.object(hub.time, "sleep", sleep),
             self.assertRaises(hub.FetchError),
         ):
-            self.fetch("a/stalled")
-        self.assertEqual((timeouts[0], timeouts[-1]), (hub.REQUEST_TIMEOUT, hub.LAST_TRY_TIMEOUT))
-        self.assertEqual(clock[0], hub.RETRY_SECONDS + hub.LAST_TRY_TIMEOUT)
+            self.fetch("first", "second")
+        return timeouts[0], timeouts[-1], clock[0]
 
     def test_a_wait_the_server_asks_for_is_taken_while_it_fits(self) -> None:
         with self.assertRaises(hub.FetchError):
