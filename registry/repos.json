@@ -259,7 +259,7 @@
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "pythonDirectories": ["CloudInit", "Cloudflare", "Docker/stacks/immich/rotation", "Docker/stacks/search/api", "MutationSweep", "Notify", "PhotoCleaner/one-off-source", "SourceReader", "Trackers", "USBDev", "VPS", "scripts"],
+            "pythonDirectories": ["CloudInit", "Cloudflare", "Docker/stacks/immich/rotation", "Docker/stacks/search/api", "MutationSweep", "Notify", "PhotoCleaner", "PhotoCleaner/one-off-source", "SourceReader", "Trackers", "USBDev", "VPS", "scripts"],
             "agentPolicy": {
                 "review": {
                     "bots": {
@@ -465,7 +465,7 @@
                 "content/ is an imported WordPress archive, so the prose, spelling, and style gates are scoped to exclude it.",
                 "Deploy credentials are per-environment GitHub Environment secrets and variables, declared on each environments entry, where the audit checks them. requiredSecrets leaves them out, since listing them there would make the audit demand them in the repository secrets stores.",
                 "Neither deployment environment carries a branch policy, deliberately: the ref gate that admits production from the default branch only runs as a job in the deploy workflow, before anything is installed or written (WORKFLOW.md D2.1). branchPolicy none records that, so a policy appearing later reads as a change rather than as the gate arriving.",
-                "(python.directories.coverage) `capture/` is one-shot WordPress migration tooling that has already run, so the maintainer kept it out of pythonDirectories (Blog #356, 2026-10-01), forgoing the lint, format, type-check, test, and coverage obligations every Python directory owes.",
+                "(python.directories.coverage) `capture/` is one-shot WordPress migration tooling that has already run, and what this exempts there is neither run nor maintained any more, so the maintainer kept it outside pythonDirectories (Blog #356, 2026-10-01, and again on 2026-12-24). It owes no lint, format, type check, test, or coverage. The redirect map generator is live code, so it left that directory for the typed and tested scripts directory (Blog #695).",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion."
             ]
         },
