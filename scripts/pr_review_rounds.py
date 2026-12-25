@@ -386,7 +386,9 @@ def partial_on_record(pr: dict) -> bool:
     )
 
 
-def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]:
+def table_cover(
+    pr: dict, gone: frozenset[str] = frozenset(), barred: bool = True
+) -> tuple[str, str]:
     """Whether a Copilot file table stands in for a missing statement, and the reason either way.
 
     The head's own table is read first, else the newest round's that carries one (`carried:table`).
@@ -394,10 +396,11 @@ def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]
     coverage. A file the table may leave out under `adapter.left_out` is left out of that match.
     A row naming a path in `gone` leaves the match too, for a caller that took that file out.
     A row for a changed file noted as possibly not reviewed leaves it standing in for nothing.
+    Unset, `barred` reads the table past a partial round or a cut history, to name its noted rows.
     """
-    if partial_on_record(pr):
+    if barred and partial_on_record(pr):
         return "", "a round on this pull request states partial coverage, so no table stands in"
-    if reviews_truncated(pr):
+    if barred and reviews_truncated(pr):
         return "", "the review history runs past the window, so a partial round could sit unseen"
     tabled = [
         n
@@ -428,10 +431,11 @@ def coverage(pr: dict) -> tuple[str, str]:
     where `copilot_settled` holds, since the policy then waits on no Copilot reading.
     """
     rounds = head_reviews(pr)
-    state, why = table_cover(pr) if rounds else ("", "")
+    settled = copilot_settled(pr) and not promotion(pr) and local_cover(pr)
+    state, why = table_cover(pr, barred=not settled) if rounds else ("", "")
     said = f"an attested local pass recorded {attestation(pr)} finding(s)"
     local = "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
-    if copilot_settled(pr) and not promotion(pr) and local_cover(pr):
+    if settled:
         return local
     rank = ("full", "unknown", "partial")
     stated = [(r.coverage, r.coverage_line) for n in rounds if (r := reading(n)).coverage != "none"]

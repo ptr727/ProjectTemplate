@@ -2742,17 +2742,20 @@ class TestReadingsThroughTheAdapter(GqlCase):
             ("ungated", {"gate": False}),
             ("cap spent", {"maxRounds": 1}),
         ):
+            part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=3 -->"
             data = json.loads(pr_review.review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
             data["review"]["bots"]["copilot"].update(copilot)
             policy = pr_review.review_policy.parse(data, "test")
-            for body, named in (
-                (noted(["a.py", "b.md"], "b.md"), True),
-                (summarized(["a.py", "b.md"], covers=""), False),
+            for body, named, earlier in (
+                (noted(["a.py", "b.md"], "b.md"), True, []),
+                (noted(["a.py", "b.md"], "b.md"), True, [review(oid=OLD, body=part, rid="A")]),
+                (summarized(["a.py", "b.md"], covers=""), False, []),
             ):
-                with self.subTest(policy=label, named=named):
+                with self.subTest(policy=label, named=named, partial=bool(earlier)):
                     self.out.seek(0)
                     self.out.truncate()
-                    pr = into(payload([review(body=body)], files=["a.py", "b.md"]), attest=True)
+                    rounds = [*earlier, review(body=body, rid="B")]
+                    pr = into(payload(rounds, files=["a.py", "b.md"]), attest=True)
                     self.assertEqual(0, self.status({**pr, pr_review.POLICY_KEY: policy}))
                     out = self.out.getvalue()
                     self.assertIn("coverage=local ", out)
