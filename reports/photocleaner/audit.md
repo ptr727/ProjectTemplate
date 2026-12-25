@@ -3,7 +3,7 @@
 - **Audited branch:** main (`99c5cdc`)
 - **Run stamp:** `audit run 2026-12-25T14:44:34Z | hub 0808156f | main 9efb478b`
 - **Types:** csharp, dotnet-publish, docker (from registry), release workflow model
-- **Verdict:** not-operational
+- **Verdict:** not operational
 - **Date:** 2026-12-25
 
 Re-audit after the fleet resync to hub release 2.0.1940. The measuring hub checkout is `develop` at `0808156f`. Canonicals are read from `main` at `9efb478b`. The dimensions were judged by hand from a clone of the audited branch. A hub file a caller pins was read at `438acec4`, the release commit. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5272 and the review of ptr727/ProjectTemplate#5284.

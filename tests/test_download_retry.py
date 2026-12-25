@@ -8,10 +8,8 @@ Run as `python3 tests/test_download_retry.py`, or under `python3 -m unittest dis
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -22,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from test_cli_usage import sourced_copy
+from test_pre_commit_hook import end_group
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
@@ -100,17 +99,8 @@ class DownloadCase(unittest.TestCase):
             env={**os.environ, "BASE": self.base, "OUT": str(self.dir), "TMPDIR": str(temporary)},
             start_new_session=True,
         )
-        self.addCleanup(self.reap, process)
+        self.addCleanup(end_group, process)
         return process
-
-    @staticmethod
-    def reap(process: subprocess.Popen[str]) -> None:
-        """End a script the case stopped waiting for, with the downloads it started."""
-        if process.stdout is None or process.stdout.closed:
-            return
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
 
     def run_body(self, script: str, body: str) -> subprocess.CompletedProcess[str]:
         process = self.start(script, body)
