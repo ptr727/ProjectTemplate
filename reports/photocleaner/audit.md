@@ -53,7 +53,7 @@ Judged at `main@99c5cdc`.
 | repo-setup | pass | pass | operational | the config check: Docker Hub, Codecov and codegen secrets ok in both stores |
 | runtime-secrets | pass | pass | operational | .secrets/README.md:7 catalogs immich_api_key (no extension), .secrets/immich_api_key.example tracked, .gitignore:23-25 ignores real files |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | the only two differing files match the resynced release, and the hub changed them after it (ptr727/ProjectTemplate#5275) |
+| verbatim-tree | miss | pass | operational | the only two differing files match the resynced release, and the hub changed them after it. See Drift Findings |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:52-59). .husky/pre-commit:70-101 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
 | recurring-violations | pass | pass | operational | .editorconfig:19-21, cspell en-US. whole-tree prose count (63) is backlog |
 | readme-structure | miss | pass | operational | Letter miss: Releases sub-section has no sentence saying when a release ships (README.md:18-23. ReleaseTrigger scheduled, publish-release.yml:19-22) and no other README line says it. 3rd Party Tools (README.md:1165-1197) omits uv, which the hook runs (.husky/pre-commit:99), and Microsoft.Testing.Platform (global.json:8), both listed by sibling repos. The mechanical run adds the stale Table of Contents (:39), the MKVToolNix description (:1188) and the unsorted `External` group (:1254-1255) |
@@ -75,6 +75,7 @@ None.
 - `README.md:1254-1255`: `mkvtoolnix-link` sits ahead of `markdownlint-link`, so the `External` group is not sorted.
 - readme-structure (letter): missing release-cadence sentence, uv and Microsoft.Testing.Platform entries.
 - `.github/workflows/test-pull-request.yml:39-50`: one `release` filter entry covers both the Docker and the dotnet-publish target, where D1.1 asks for an entry per target. A pull request changing only `Docker/Dockerfile` therefore smoke-builds both. No changed target goes unbuilt, so the intent holds.
+- `.github/skills/python-codestyle/SKILL.md` and its `references/code-style.md` trail the hub, which changed both after release 2.0.1940. ptr727/ProjectTemplate#5275 tracks the resync they owe.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - `.github/workflows/publish-release.yml:26`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 

@@ -50,7 +50,7 @@ Judged at `main@37af041`.
 | repo-setup | pass | pass | operational | the config check reports these. Only the known label FAIL  |
 | runtime-secrets | N/A | N/A | N/A | no secrets directory or env file tracked |
 | file-naming | pass | pass | operational | Docker/*.sh and Make/*.sh are lowercase-hyphenated |
-| verbatim-tree | pass | pass | operational | the only two differing files match the resynced release, and the hub changed them after it (ptr727/ProjectTemplate#5275) |
+| verbatim-tree | miss | pass | operational | the only two differing files match the resynced release, and the hub changed them after it. See Drift Findings |
 | linter-parity | pass | pass | operational | .husky/pre-commit:70,95-101. .husky/task-runner.json:4-31. .vscode/tasks.json Lint group |
 | recurring-violations | pass | pass | operational | no recurring violation found. The whole-tree prose count is backlog |
 | readme-structure | miss | pass | operational | README.md:19-22: `Releases` has no sentence saying when a release ships |
@@ -74,6 +74,7 @@ None. ptr727/NxWitness#770 fixed the three the previous report listed.
 - `.github/dependabot.yml:59,69` name `/` alone for github-actions, so the pins in `.github/actions/docker-build-base/action.yml` never get an update pull request. The hub snippet adds `/.github/actions/*`. Graded drift because the ecosystem the audit requires is declared.
 - `.github/workflows/test-pull-request.yml:70`: the filter subtracts `Docker/README.md` with a git exclusion, where D1.1 asks for listed paths rather than a negated one. The outcome holds, since the rest of the filter is a list.
 - `.github/workflows/test-pull-request.yml:106`: `smoke-build` needs `validate` as well as `changes`, where D1.2 describes a need for `changes` alone. The outcome holds, since the aggregator needs all three jobs and fails on a failed `validate`.
+- `.github/skills/python-codestyle/SKILL.md` and its `references/code-style.md` trail the hub, which changed both after release 2.0.1940. ptr727/ProjectTemplate#5275 tracks the resync they owe.
 - `.github/workflows/merge-bot-pull-request.yml:11`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
 - upstream-wrapper: no tracker or state-file caller, since the upstream pins arrive by codegen (ARCHITECTURE.md:67).

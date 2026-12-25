@@ -6,7 +6,7 @@
 - **Verdict:** operational
 - **Date:** 2026-12-25
 
-Re-audit after ptr727/ESPHome-NonRoot#494 reached `main`, together with the ESPHome 2026.12.2 pin. The measuring hub checkout is `main` at `9efb478b`. The dimensions were judged by hand from a clone of the audited branch, and a hub file a caller pins was read at `438acec4`. Since the last report at `47c55e7`, four files changed. They are the pull request filter, the `validate` hook's compile gate, the repository's own section of `WORKFLOW.md`, and the two pins. The other dimensions' evidence carries over unchanged.
+Re-audit after ptr727/ESPHome-NonRoot#495, the fix for ptr727/ESPHome-NonRoot#494, reached `main`, together with the ESPHome 2026.12.2 pin. The measuring hub checkout is `main` at `9efb478b`. The dimensions were judged by hand from a clone of the audited branch, and a hub file a caller pins was read at `438acec4`. Since the last report at `47c55e7`, four files changed. They are the pull request filter, the `validate` hook's compile gate, the repository's own section of `WORKFLOW.md`, and the two pins. The other dimensions' evidence carries over unchanged.
 
 The mechanical run:
 
@@ -50,7 +50,7 @@ Judged at `main@ffb8b15`.
 | repo-setup | pass | pass | operational | the config check reports these. Only the known label FAIL  |
 | runtime-secrets | N/A | N/A | N/A | no secrets directory or env file tracked |
 | file-naming | pass | pass | operational | Docker/entrypoint/{cache,dashboard,entrypoint}.sh |
-| verbatim-tree | pass | pass | operational | the only two differing files match the resynced release, and the hub changed them after it (ptr727/ProjectTemplate#5275) |
+| verbatim-tree | miss | pass | operational | the only two differing files match the resynced release, and the hub changed them after it. See Drift Findings |
 | linter-parity | pass | pass | operational | .pre-commit-config.yaml:6-16. .vscode/tasks.json:12-118 |
 | recurring-violations | pass | pass | operational | prose gate backlog only. The README.md:81 warning marker is an admitted callout |
 | readme-structure | miss | pass | operational | Drift: README.md:240 and :317 cross-repo reference. README.md:11, Docker/README.md:13 and :17-19 accuracy |
@@ -69,15 +69,15 @@ Judged at `main@ffb8b15`.
 - D4.1: dispatch, weekly, and a push of `upstream-version.json` alone (publish-release.yml:15-22). D4.2 and D4.3: `ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:618-619`, with `expect_release_assets: false` (publish-release.yml:80). D4.4: `ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:506-507,613`. D4.5: `ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:470`. D4.6: N/A, no deploy destination. D4.7: the caller grants `actions: write` for the hub task's supersede step (publish-release.yml:64).
 - D5.1 to D5.3 and D5.5: the hub release task holds the `release-asset-*` delete (`ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:627-653`). It is gated on `expect_release_assets` and the release create condition (:633), so it is skipped on this caller. It is best-effort (:637-652) and deletes by the branch-scoped name prefix alone (:645). D5.4: each `upload-artifact` in the task and its default leaves sets `retention-days: 1`. D5.6: N/A, no deploy destination.
 - D6.1: the download is by `pattern:` with `merge-multiple:` (:496-501). D6.2 to D6.4: both callers pass `branch` and enable the Docker target alone.
-- D7.1: publish-release.yml:26-28, with the per-run suffix a push-carrying publisher needs. D7.2: permissions deny by default (:31), and each job grants its own.
+- D7.1: publish-release.yml:26-28, with the per-run suffix a push-carrying publisher needs. D7.2: permissions deny by default (:31), and each job grants its own. D7.3: N/A, no workflow reads `github.event.inputs`. D7.4: the aggregator runs under `always()` and allowlists a skipped smoke build (test-pull-request.yml:84-101). The hub release job guards its optional needs with `!failure() && !cancelled()` (`ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:470`).
 - D8.1: merge-bot-pull-request.yml:6-28. D8.2: each ecosystem targets main and develop (`.github/dependabot.yml:7-85`). D8.3: check-upstream-version.yml:7-28 takes the default prefix and branches. D8.4: the plan warns on an unrecognized actor pushing to main (`ptr727/ProjectTemplate@438acec4:.github/workflows/publish-plan-task.yml:85-91`).
 - The dependency watcher's head `upstream-dependency-develop` (check-upstream-dependency.yml:127) matches no merge rule, so it waits for a human.
-- D9: SHA pins at check-upstream-dependency.yml:34,40,123 and validate/action.yml:76,83.
+- D9.1: SHA pins at check-upstream-dependency.yml:34,40,123, test-pull-request.yml:29,34 and validate/action.yml:76,83. D9.2: every job and step name carries its suffix, and the ruleset-bound name is at test-pull-request.yml:81. D9.3: each bash block opens with `set -Eeuo pipefail`, and no `if:` spans lines. D9.4: the compile build only reads the registry cache, from both branches (validate/action.yml:91-93). The hub task writes it. D9.5: every workflow file is LF, as `.editorconfig` sets.
 
 **5B.**
 
 - S1 (PR on the Dockerfile, an entrypoint script, a build hook or either version file): validate and smoke run, with no push. The compile test runs too, unless only `version.json` or the `resolve-upstream` hook changed (validate/action.yml:41).
-- S2 (docs only, `Docker/README.md` and `Docker/Compose.yml` included): the filter marks nothing, so smoke is skipped. Validate runs without the compile test, and the aggregator passes. The last report had a mismatch here, which ptr727/ESPHome-NonRoot#494 fixed.
+- S2 (docs only, `Docker/README.md` and `Docker/Compose.yml` included): the filter marks nothing, so smoke is skipped. Validate runs without the compile test, and the aggregator passes. The last report had a mismatch here, which ptr727/ESPHome-NonRoot#495 fixed.
 - S3 (workflows only): smoke is skipped. A change to the two caller stubs still compile-tests (validate/action.yml:41).
 - S4 (PR into main): the smoke build exits the validate-release check early (D2.2).
 - S5 (a bot push to main such as an Actions bump): the publisher's paths name `upstream-version.json` alone (publish-release.yml:20-22), so nothing runs.
@@ -102,6 +102,7 @@ None.
 4. README.md:240 (link at :317) points readers to another repository, against spec/readme-structure.md:58 (no cross-repo references).
 5. check-upstream-dependency.yml:25-27 grants the `GITHUB_TOKEN` `contents: write` and `pull-requests: write`, while every write and the checkout use the App token (:43, :103, :125). The grant looks unused. Not tied to a specific D-guarantee.
 
+- `.github/skills/python-codestyle/SKILL.md` and its `references/code-style.md` trail the hub, which changed both after release 2.0.1940. ptr727/ProjectTemplate#5275 tracks the resync they owe.
 - readme-structure: the README `Releases` sub-section holds shields with no sentence saying when a release happens (spec/readme-structure.md item 2). The README says so elsewhere.
 - `.github/workflows/check-upstream-version.yml:13` and `check-upstream-dependency.yml:15`: neither has a comment above its `concurrency:` key, so nothing cites GOVERNANCE.md "Workflow YAML Conventions" exception (5).
 
