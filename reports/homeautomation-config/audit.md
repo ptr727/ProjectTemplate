@@ -37,7 +37,7 @@ Judged at `main@0cf7043`.
 | csharp | N/A | N/A | N/A | Not a declared type. |
 | nuget | N/A | N/A | N/A | Not a declared type. |
 | pypi | N/A | N/A | N/A | Not a declared type. |
-| python | miss | miss | not-operational | python.pyright.config: CI type-checks `VPS` with mypy without `strict` (`VPS/pyproject.toml:19-30`), and type-checks the `CloudInit` and `USBDev` tests in pyright's standard mode (`CloudInit/pyproject.toml:29-31`, `USBDev/pyproject.toml:33-35`). Neither pyright table sets `reportUnnecessaryTypeIgnoreComment`. The repository tracks the strict half at ptr727/HomeAutomation-Config#2441, open. Otherwise pass: ruff, profiles, every `.py` file and Python shebang script under a declared directory, strict mypy in the other mypy directories, coverage. |
+| python | miss | miss | not-operational | python.pyright.config: CI type-checks `VPS` with mypy without `strict` (`VPS/pyproject.toml:19-30`), and type-checks the `CloudInit` and `USBDev` tests in pyright's standard mode (`CloudInit/pyproject.toml:29-31`, `USBDev/pyproject.toml:33-35`). Neither pyright table sets `reportUnnecessaryTypeIgnoreComment`. ptr727/HomeAutomation-Config#2441, open, tracks the strict half. python.version.consistent is a letter miss, per Drift Findings. Otherwise pass: ruff, profiles, strict mypy in the other mypy directories, coverage. Every `.py` file and Python shebang script sits under a declared directory, apart from the exempt `hub_fetch_run.py`. |
 | dotnet-publish | N/A | N/A | N/A | Not a declared type. |
 | hugo | N/A | N/A | N/A | Not a declared type. |
 | docker | N/A | N/A | N/A | Not a declared type. |
@@ -61,13 +61,13 @@ Judged at `main@0cf7043`.
 ## Defects (most severe first)
 
 1. python.pyright.config: CI type-checks `VPS` with non-strict mypy (`VPS/pyproject.toml:19-30`). It checks the `CloudInit` and `USBDev` tests in pyright's standard mode, since each sets `strict = ["src"]` (`CloudInit/pyproject.toml:31`, `USBDev/pyproject.toml:35`). Expected: each CI checker runs strict over all live first-party code, tests included. Tracked at ptr727/HomeAutomation-Config#2441.
+2. python.pyright.config: neither pyright table sets `reportUnnecessaryTypeIgnoreComment` (`CloudInit/pyproject.toml:29-37`, `USBDev/pyproject.toml:33-38`), so a stale ignore passes. Expected: a stale ignore fails the check. ptr727/HomeAutomation-Config#2441 does not name this.
 
 ## Drift Findings
 
-- python.pyright.config: the `CloudInit` and `USBDev` pyright tables set no `reportUnnecessaryTypeIgnoreComment`, so a stale ignore passes.
 - python.pyright.config: some ignore comments carry no reason on the line, such as `CloudInit/tests/test_windows_answerfile.py:24`.
 - python.version.consistent: VPS targets 3.12 (deliberate, system interpreter) with no registry record (`VPS/pyproject.toml:7,27`).
-- python.version.consistent: the CloudInit and USBDev `[project]` pyprojects set target and checker versions. The values agree with each `requires-python`. A registry driftNote records the Notify case.
+- python.version.consistent: the CloudInit and USBDev `[project]` pyprojects set target and checker versions (`CloudInit/pyproject.toml:24,34`, `USBDev/pyproject.toml:28,36`). The values agree with each `requires-python`. A registry driftNote records the Notify case.
 - readme-structure: Pester, GoAccess and rsync (`host-install/services/test-install-guards.sh:162`) absent from 3rd Party Tools.
 - readme-structure: the `Repo` link group is not sorted by reference name, the mechanical run's finding (ptr727/HomeAutomation-Config#2091).
 - recurring-violations: letter miss from the accepted whole-tree prose backlog only. No action beyond fixing files as edited.
