@@ -396,25 +396,28 @@ debian_suite_codename() {
 # Returns:
 #   - 0 and prints the next release.
 #   - 1 when the host is already on the newest.
-#   - 2 when the index could not be read at all.
+#   - 2 when a suite the answer depends on could not be read.
 # The last two are not the same answer.
 # A host that cannot reach the index is not a host with nothing to upgrade to.
 # Reporting it as one is the dangerous reading.
 debian_next_codename() {
-    local current="$1" suite previous="" codename read_any=false
+    local current="$1" suite codename found=false unread=false
 
     for suite in oldoldstable oldstable stable; do
         codename=$(debian_suite_codename "$suite") || codename=""
-        [[ -z $codename ]] && continue
-        read_any=true
-        if [[ $previous == "$current" ]]; then
+        if [[ -z $codename ]]; then
+            [[ $found == false ]] || return 2
+            unread=true
+        elif [[ $found == true ]]; then
             printf '%s' "$codename"
             return 0
+        elif [[ $codename == "$current" ]]; then
+            found=true
         fi
-        previous="$codename"
     done
 
-    [[ $read_any == true ]] || return 2
+    # A release found last is the newest, and one not found is unplaced where a suite went unread.
+    [[ $found == true || $unread == false ]] || return 2
     return 1
 }
 

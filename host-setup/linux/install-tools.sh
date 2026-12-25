@@ -1748,6 +1748,17 @@ apply_tool() {
         return 0
     fi
 
+    # A download that cannot be read replaces nothing, so an installed copy stays, a shadowing one included.
+    # An apt tool goes on, since its version can be unread only because the install registers its repository.
+    target=$("$(tool_function "$tool" target)" 2>/dev/null || true)
+    if [[ -z $target && $(tool_mechanism "$tool") == "binary" ]]; then
+        installed=$("$(tool_function "$tool" version)" 2>/dev/null || true)
+        if [[ -n $installed ]]; then
+            warn "$tool: at ${installed}, leaving it alone, since the version upstream carries could not be read"
+            return 0
+        fi
+    fi
+
     # Unshadowing first is safe only when nothing at $BIN_DIR could be made worse by it.
     # --upgrade brings $BIN_DIR current regardless, and --install with nothing there yet has nothing to protect.
     # --install with a managed copy already in place leaves it at its version by design.
@@ -1759,7 +1770,6 @@ apply_tool() {
     fi
 
     installed=$("$(tool_function "$tool" version)" 2>/dev/null || true)
-    target=$("$(tool_function "$tool" target)" 2>/dev/null || true)
     status=$(tool_effective_status "$tool" "$installed" "$target")
 
     # A package set can be part installed while the tool that names it reads as current.
@@ -1776,11 +1786,6 @@ apply_tool() {
         fi
         if [[ $MODE == "install" && $status == "outdated" ]]; then
             log "$tool: at ${installed}, upstream carries ${target}, --upgrade moves it"
-            return 0
-        fi
-        # An apt tool goes on, since its version can be unread only because the install registers its repository.
-        if [[ $status == "unknown" && $(tool_mechanism "$tool") == "binary" ]]; then
-            warn "$tool: at ${installed}, leaving it alone, since the version upstream carries could not be read"
             return 0
         fi
     fi

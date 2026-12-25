@@ -208,7 +208,7 @@ done
     def test_an_installed_download_is_left_alone_when_upstream_cannot_be_read(self) -> None:
         body = """
 MODE=upgrade
-tool_unshadow() { :; }
+tool_unshadow() { printf 'unshadowed %s\\n' "$1"; }
 for tool in jq uv git-restore-mtime docker; do
     name=${tool//-/_}
     eval "${name}_version() { printf '1.0'; }; ${name}_target() { return 1; }"
@@ -221,21 +221,56 @@ printf 'failed: %s\\n' "${FAILED[*]}"
         result = self.run_body("install-tools.sh", body)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            [line for line in result.stdout.splitlines() if line.startswith("installed")],
-            ["installed docker"],
+            [line for line in result.stdout.splitlines() if line.startswith(("installed", "unsh"))],
+            ["unshadowed docker", "installed docker"],
         )
         self.assertIn("failed: \n", result.stdout)
         for tool in ("jq", "uv", "git-restore-mtime"):
             self.assertIn(f"{tool}: at 1.0", result.stderr)
 
 
+class TestDebianNextRelease(DownloadCase):
+    """`debian_next_codename` in `upgrade-host.sh`, over suites that could not all be read."""
+
+    def test_an_unread_suite_never_skips_a_release_or_reads_as_current(self) -> None:
+        body = """
+debian_suite_codename() {
+    [[ $1 != "$refused" && $refused != all ]] || return 1
+    case $1 in oldoldstable) printf one ;; oldstable) printf two ;; stable) printf three ;; esac
+}
+for refused in none oldoldstable oldstable stable all; do
+    for current in one two three; do
+        status=0
+        next=$(debian_next_codename "$current") || status=$?
+        printf '%s %s %s\\n' "$refused" "$current" "${next:-$status}"
+    done
+done
+"""
+        result = self.run_body("upgrade-host.sh", body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        answers: dict[str, list[str]] = {}
+        for line in result.stdout.splitlines():
+            refused, _, answer = line.split()
+            answers.setdefault(refused, []).append(answer)
+        self.assertEqual(
+            answers,
+            {
+                "none": ["two", "three", "1"],
+                "oldoldstable": ["2", "three", "1"],
+                "oldstable": ["2", "2", "1"],
+                "stable": ["two", "2", "2"],
+                "all": ["2", "2", "2"],
+            },
+        )
+
+
 class TestInstallAgents(DownloadCase):
     """The installer download in `install-agents.sh`, which runs what it fetched."""
 
     def test_a_refused_installer_is_never_run(self) -> None:
-        body = 'bash() { printf "ran %s" "$1"; }\nrun_installer "https://example.com/later" bash'
-        result = self.run_body("install-agents.sh", body)
+        result = self.run_body("install-agents.sh", 'run_installer "https://example.com/later" cat')
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
         self.assertNotIn("No such file", result.stderr)
 
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
