@@ -126,9 +126,9 @@ EOF
 # The curl exit status can be 0 with no file when Retry-After passes the limit, so the HTTP status and file decide.
 # The download runs in the background, so a signal during a retry wait reaches this shell at once.
 fetch() {
-    local out="$2" started=$SECONDS left status=0
+    local out="$2" started=$SECONDS left code status=0
     local -a retry=()
-    FETCH_STATUS=""
+    FETCH_STATUS="no HTTP answer"
     command -v curl >/dev/null || return 1
     left=$((RETRY_SECONDS - RETRY_SPENT))
     # A --retry-max-time of 0 sets no limit, so a spent budget gets one try instead.
@@ -137,9 +137,10 @@ fetch() {
     curl -fsSL "${retry[@]}" --connect-timeout 15 -w '%{http_code}' "$@" >"$(status_path)" &
     wait "$!" || status=$?
     RETRY_SPENT=$((RETRY_SPENT + SECONDS - started))
-    FETCH_STATUS=$(<"$(status_path)")
+    code=$(<"$(status_path)")
     rm -f "$(status_path)"
-    [[ $status -eq 0 && $FETCH_STATUS == 2?? && -s $out ]]
+    [[ $code != [1-5]?? ]] || FETCH_STATUS="HTTP $code"
+    [[ $status -eq 0 && $code == 2?? && -s $out ]]
 }
 
 # Resolve the ref to the commit it names, so the run reports a revision rather than a moving name.
@@ -165,7 +166,7 @@ resolve_ref() {
     # This fallback is deliberate and gates no mutation.
     # The download_tree function falls back to fetching $REF by name when RESOLVED is empty, exactly as it would if resolve_ref did not exist.
     # The download_tree function also has its own die on a real download failure.
-    warn "Could not resolve $REF to a commit (HTTP $FETCH_STATUS), so this run cannot be attributed to one"
+    warn "Could not resolve $REF to a commit ($FETCH_STATUS), so this run cannot be attributed to one"
     RESOLVED=""
     return 0
 }
@@ -260,7 +261,7 @@ download_tree() {
 
     mkdir -p "$DIR"
     fetch -o "$archive" "https://codeload.github.com/$REPO/tar.gz/$want" ||
-        die "Could not download $REPO at $REF (HTTP $FETCH_STATUS). Check the ref exists and that this host reaches codeload.github.com."
+        die "Could not download $REPO at $REF ($FETCH_STATUS). Check the ref exists and that this host reaches codeload.github.com."
 
     # The archive holds one top-level directory named for the repository and the revision.
     # It is extracted beside the tree rather than over it.

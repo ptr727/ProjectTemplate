@@ -86,7 +86,7 @@ Judged at `main@1df08074`.
 | S7, dispatch of `develop` | as above | `X.Y.Z-g<sha>` | prerelease, with README and LICENSE | none |
 | S8, dispatch of another ref | the ref assertion fails, and every later job skips | none | none | none |
 | S10, classification mismatch | `validate-release` fails, and the release job skips | mismatched | none | none |
-| S14, branch workflows moved on | bot updates only: the publisher is dispatched and this run is cancelled. Any other update: the step fails | superseded | none from this run | none |
+| S14, branch workflows moved on before a new tag | bot updates only: the publisher is dispatched and this run is cancelled. Any other update: the step fails | superseded | none from this run | none |
 
 Each row equals the expected output. S1 and S4 are N/A, no build target. S5, S6 and S9 are N/A, no push or schedule trigger. S11 is N/A, no upstream tracker. S12 and S13 are N/A, no deploy workflow. S15 and S16 are N/A, no NuGet or PyPI job.
 

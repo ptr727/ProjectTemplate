@@ -97,7 +97,7 @@ Judged at `main@847c098`.
 - S8 (dispatch from another ref): the plan job fails, and nothing else runs.
 - S9 (weekly schedule at an unchanged version): the release create and the asset delete are skipped, and the image is pushed again.
 - S10 (branch and version disagree): the validate-release job fails, and every build and publish is skipped.
-- S14 (workflow files moved during a publish): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch.
+- S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch. A dispatch that refreshes an existing release skips that step, since its tag is already there.
 - S11, S12, S13, S15 and S16 are N/A: no upstream tracker, no deploy workflow, and no NuGet or PyPI job.
 
 **5C.** Read-only. Release 1.1.224, dispatched on `main` at `46ae31f8`, holds the 7z, LICENSE and README, and its run left no transfer artifact. `main` at `847c098` has not been released yet. No writing probe was run.
