@@ -53,7 +53,7 @@
         { "name": "pypi-link", "match": "^https://pypi\\.org/project/", "perTarget": true }
     ],
     "deprecatedShields": [
-        { "match": "byob.yarr.is", "label": "the byob.yarr.is last-build badge", "reason": "The service is deprecated, and two of the three repositories carrying it already render a broken badge, since the endpoint returns 404. No shield class requires a last-build badge, so the fix is to delete the shield and its reference definition rather than to replace it." }
+        { "match": "byob.yarr.is", "label": "the byob.yarr.is last-build badge", "reason": "The service is deprecated, so its badge renders broken once the endpoint returns 404. No shield class requires a last-build badge, so the fix is to delete the shield and its reference definition rather than to replace it." }
     ],
     "shieldClasses": [
         {

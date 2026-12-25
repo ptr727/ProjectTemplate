@@ -55,16 +55,15 @@ One pull request measuring the remaining carried surface against the carry-versu
 
 The spec rework and its audit check shipped. What remains is the per-repo conformance the check now reports, and one section the fleet carries that the model does not name.
 
-**State** `decision`, on where `## Build Artifacts` belongs, which is the only thing here a hub pull request settles. The four conformance entries above it are not selectable as hub work at all. Each lands on a repo's own next visit, in the sense "Fleet Sweeps" below gives that phrase. They sit here rather than there because the finding counts are what the shipped check measures. **Touches** each repo's `README.md` on its next visit, plus [`spec/readme-structure.md`][readme-structure] and [`spec/readme-sections.json`][readme-sections] if `Build Artifacts` is adopted. **Cost** one edit per repo, driven by the finding rather than by a sweep.
+**State** `decision`, on where `## Build Artifacts` belongs, which is the only thing here a hub pull request settles. The conformance entries above it are not selectable as hub work at all. Each lands on a repo's own next visit, in the sense "Fleet Sweeps" below gives that phrase. They sit here rather than there because the finding counts are what the shipped check measures. **Touches** each repo's `README.md` on its next visit, plus [`spec/readme-structure.md`][readme-structure] and [`spec/readme-sections.json`][readme-sections] if `Build Artifacts` is adopted. **Cost** one edit per repo, driven by the finding rather than by a sweep.
 
-- **Work off the conformance backlog the `readme-structure` dimension now reports.** Measured across all 22 cataloged repos on 2026-08-08, against the shipped checks. The count is 73 findings, 71 on sections and 2 on shields, plus the 3 retired-badge findings the entry below carries.
+- **Work off the conformance backlog the `readme-structure` dimension now reports.** Measured across all 22 cataloged repos on 2026-08-08, against the shipped checks. The count is 73 findings, 71 on sections and 2 on shields.
   - **Blocked by** - Nothing, and no repo is edited by the hub. Each lands on its own next visit.
   - **Issue** - None filed.
   - **Checked** - Every repo's default branch on 2026-08-08, with the hub read at its own `develop`.
   - **Settled** - The shape of the work: 17 repos owe `3rd Party Tools` and 10 owe the `Overview` rename. Nine repos owe a Table of Contents, seven owe a License section, and five public repos owe `Questions or Issues`.
   - **Settled** - Three order findings are genuine and each is one move. LanguageTags places Installation after Usage, and aiopurpleair places Getting Started after Installation. PlexCleaner places Questions or Issues immediately after the Table of Contents where the order now puts it ninth.
   - **Settled** - Two placement findings are genuine. KiCadLibrary carries a `## TODO` after `## License`, which the "TODO.md" rule already forbids. HomeAutomation-Config renders the license shield twice, once outside the License section.
-  - **Settled** - MediaTools carries a `NuGet Pre-Release` shield that renders the same version as its `NuGet Release` shield, and it is dropped on that repo's next visit. The check does not report it, because a shield class is a floor and an extra shield is never a finding.
   - **Settled** - The section is a bullet list fleet-wide, and the audit reports a table outright. So a repo carrying one converts it rather than repairing its columns. Blog, whose table carried a License column, converts with the rest.
 
 - **Bring each repo's `3rd Party Tools` entries onto the shared catalog.** First measured on 2026-08-09 at 57 findings across four repos, under the earlier check that read tables and bullets alike. The findings are a link, a description, or an ordering that disagrees with [`spec/third-party-tools.json`][third-party-tools], plus Blog's one License column. A re-measure under the bullet-only check also counts any table, out-of-shape entry, or prose section [`spec/readme-structure.md`][readme-structure] now forbids.
@@ -74,7 +73,6 @@ The spec rework and its audit check shipped. What remains is the per-repo confor
   - **Settled** - The bulk is absent descriptions rather than wrong ones. Of the 57, 48 are a tool listed with no description at all, across LanguageTags, MediaTools and PlexCleaner. PlexCleaner alone accounts for 25 of those and 27 findings overall. Of the remaining nine, three describe a tool differently from the catalog and four link it differently. Of those nine, one is Blog listing Hugo, PaperMod, Caddy out of alphabetical order, and one is Blog's License column.
   - **Settled** - Twelve tools already appear in more than one repo. That is what makes the catalog worth having before the 17 repos owing the section write their own wording for each.
   - **Settled** - Four tools are already linked by two different URLs across the fleet, and the catalog picks one each. GitHub Actions takes `github.com/actions`, and Dependabot takes `github.com/dependabot`. Nerdbank.GitVersioning takes the project repo rather than its marketplace action, and uv takes `docs.astral.sh/uv/` to match ruff. The hub was the outlier on the first two and is fixed.
-  - **Settled** - PlexCleaner lists Bring Your Own Badge as a tool, so the retired badge service has a fourth touchpoint beyond the three rendering it. That entry goes with the same deletion.
   - **Settled** - The catalog is a standard set and not a complete one. So a tool the catalog does not name is checked for its shape and order alone. On 2026-08-09, 24 of the 36 tools the fleet listed were used by exactly one repo. Those were declared only so the second adopter copies rather than invents.
 
 - **Work off the reference-link naming and grouping backlog.** Measured across all 22 repos on 2026-08-08: 55 letter findings on naming and 27 drift findings on grouping.
@@ -85,14 +83,6 @@ The spec rework and its audit check shipped. What remains is the per-repo confor
   - **Settled** - The two real naming inconsistencies are the repository root and `./LICENSE`. The repository root is called `github-link` by 10 of 20 repos and named for the project by the rest. `./LICENSE` is called `license-link` by 9 repos, where a repo-local path is a bare reference.
   - **Settled** - The grouping half is drift rather than letter because it is not met. The fleet carries seventeen distinct group-header names. Two repos, NxWitness with 116 definitions and ESPHome-NonRoot with 45, carry no group headers at all.
   - **Settled** - KiCadLibrary is the largest single block at 22 naming findings, almost all of them repo-local paths named `-link`.
-
-- **Delete the retired `byob.yarr.is` last-build badge from the three repos still carrying it.** The service is deprecated and the badge is not required by any shield class, so the fix is a deletion rather than a replacement.
-  - **Blocked by** - Nothing, and each repo's fix is deleting one shield line and one reference definition.
-  - **Issue** - None filed.
-  - **Checked** - Each repo's default branch on 2026-08-08, with the endpoints requested the same day. MediaTools and KiCadLibrary both return **HTTP 404**, so they already render a broken badge. ESPHome-NonRoot still returns 200.
-  - **Settled** - The audit reports it, so this does not rely on anyone remembering. `deprecatedShields` in [`spec/readme-sections.json`][readme-sections] carries the retired service, and the check fires on exactly those three repos.
-  - **Settled** - A dead badge is worse than an absent one. That is because it renders broken rather than missing, and a visitor cannot tell a retired service from a failing build.
-  - **Settled** - All three repos are already non-conformant on other grounds, so this rides their next visit rather than earning a pass of its own.
 
 - **Decide where `## Build Artifacts` belongs.** LanguageTags and aiopurpleair both carry it, opening with the same `**Build process and artifacts**:` line and covering package, versioning, and publishing.
   - **Blocked by** - Nothing.

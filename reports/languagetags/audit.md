@@ -1,21 +1,19 @@
 # Audit: LanguageTags
 
-- **Audited branch:** main (`8c74457`)
-- **Run stamp:** `audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd`
+- **Audited branch:** main (`6e9b281`)
+- **Run stamp:** `audit run 2026-12-24T22:19:24Z | hub 309485c4 | main 438acec4`
 - **Types:** csharp, nuget, codegen (from registry), release workflow model
 - **Verdict:** operational
-- **Date:** 2026-12-23
+- **Date:** 2026-12-24
 
-Re-audit after the fleet resync to hub release 2.0.1930. The measuring hub checkout is `develop` at `1753ab2d`. That commit holds the registry corrections and the review gate fix. Canonicals are read from `main` at `274ca2fd`. The dimensions were judged by hand from a clone of the audited branch. This report was later corrected against the same audited commit, per ptr727/ProjectTemplate#5250.
-
-`main` moved during the run. The mechanical run read `8c74457` and the hand-judged checks read `a109497`, which differ by generated language data alone.
+Re-audit after the fleet resync to hub release 2.0.1940. The measuring hub checkout is `develop` at `309485c4`. Canonicals are read from `main` at `438acec4`, the release commit. The dimensions were judged by hand from a clone of the audited branch, and a hub file a caller pins was read at `438acec4`. The workflows changed only in their hub pins and one comment.
 
 The mechanical run:
 
 ```text
-audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
+audit run 2026-12-24T22:19:24Z | hub 309485c4 | main 438acec4
 
-== LanguageTags (csharp, nuget, codegen; release) @ main@8c74457 ==
+== LanguageTags (csharp, nuget, codegen; release) @ main@6e9b281 ==
   clean (deterministic checks only; no project-type check in spec/project-types.json runs here, and the cross-cutting ones are covered only in part - AUDIT.md section 4)
 
 1 repo(s) audited; 0 defect/letter/error finding(s).
@@ -24,15 +22,15 @@ audit run 2026-12-24T04:14:30Z | hub 1753ab2d | main 274ca2fd
 - `repo-config/configure.sh check` (release) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
 - The host gate passed over 12 declared tools, 2 of them layered from the repository's own `host-tools.json`.
 - Dependabot: github-actions present. The repository is public, so the self-hosted runner check is N/A.
-- The whole-tree prose gate reports 133 violations across 23 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
+- The whole-tree prose gate reports 131 violations across 23 files. The fleet rule fixes each as its file is next edited, so the count is not a finding.
 
 ## Develop Drift
 
-`develop` vs `main`: ahead 1, behind 339. The two trees are identical, so this is not a drift finding.
+`develop` vs `main`: ahead 0, behind 340. The two trees are identical, so this is not a drift finding.
 
 ## Dimensions
 
-Judged at `main@a109497`, per the note above.
+Judged at `main@6e9b281`.
 
 | Dimension | Letter | Intent | Verdict | Evidence (file:line) |
 | --- | --- | --- | --- | --- |
@@ -48,14 +46,14 @@ Judged at `main@a109497`, per the note above.
 | repo-setup | pass | pass | operational | the config check: secrets ok in both stores |
 | runtime-secrets | N/A | N/A | N/A | no .secrets/ directory or secret file named |
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
-| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. .github/skills differs from hub develop only, clean against hub main per the audit |
-| linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:60-71). .husky/pre-commit:86-117 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
-| recurring-violations | pass | pass | operational | .editorconfig:19-21, LanguageData/** unset by design. Cspell en-US. whole-tree prose count (133) is backlog, generated data excluded by .github/prose-gate-excludes |
+| verbatim-tree | pass | pass | operational | the repository gate reports carried-trees 0 issues. The mechanical audit reports the carried trees clean against hub main |
+| linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:59-70). .husky/pre-commit:86-117 runs husky formatters, the prose gate with --skip-generated --diff-commit and the eol check through hub_fetch_run.py |
+| recurring-violations | pass | pass | operational | .editorconfig:19-21, LanguageData/** unset by design. Cspell en-US. whole-tree prose count (131) is backlog, generated data excluded by .github/prose-gate-excludes |
 | readme-structure | miss | pass | operational | order and shields in shape, Releases sentence README.md:19. Letter miss: direct test dependency Microsoft.CodeAnalysis.CSharp (LanguageTagsTests.csproj:11, used by UnM49Tests.cs:2) has no 3rd Party Tools entry (README.md:546-579) |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | operational | see 5A and 5B |
 | codegen | pass | pass | operational | run-periodic-codegen-pull-request.yml:23-28 calls the hub task, which runs a main and develop matrix. .github/actions/codegen/action.yml:13-18. Offline drift guard .github/actions/validate/action.yml:17-44 asserts regeneration is byte-stable. No timestamp or GUID source found in the generator grep |
 
-**5A.** D1: changes filter with inclusion list, unconditional validate, smoke true, expression-named aggregator under always() (test-pull-request.yml:26-58,60-71,79-96,102-122). D2/D3: publish-plan and validate-release in the hub (ptr727/ProjectTemplate@aae843c:.github/workflows/publish-plan-task.yml, build-release-task.yml:142-176). version.json names main as the only public ref. D4: publisher gates on plan and validate (publish-release.yml:44-89). release-create, supersede step and latest decision in ptr727/ProjectTemplate@aae843c:.github/workflows/build-release-task.yml:525-640. D5: hub uploads retention-days 1 and deletes release-asset by pattern. The repo publisher deletes nuget-build after download (best-effort, by id). D6: branch passed as input, branch-named artifacts. D7: ref-scoped non-cancelling publisher group with run_id suffix for non-publishing pushes. id-token granted only on publish-nuget. D8: merge-bot caller under pull_request_target. Dependabot dual-target. D9: third-party and hub refs SHA-pinned with tag comments (gate sha-pin ok). README.md and LanguageData/** are in both the publisher paths (:19-29) and the PR filter (:50-58), matching what is packed. The README entries are correct, per the maintainer's decision of 2026-12-23, since the package packs that file (`LanguageTags/LanguageTags.csproj:26,48`). `WORKFLOW.md` D1.1 states the decision: a file a target ships is an input of that target. Codegen: cron plus dispatch, App token in the hub task (D8.2).
+**5A.** D1: changes filter with inclusion list, unconditional validate, smoke true, expression-named aggregator under always() (test-pull-request.yml:26-57,59-70,78-95,101-121). D2/D3: publish-plan and validate-release in the hub (ptr727/ProjectTemplate@438acec4:.github/workflows/publish-plan-task.yml, build-release-task.yml:142-176). version.json names main as the only public ref. D4: publisher gates on plan and validate (publish-release.yml:44-89). release-create, supersede step and latest decision in ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:525-640. D5: hub uploads retention-days 1 and deletes release-asset by pattern. The repo publisher deletes nuget-build after download (best-effort, by id). D6: branch passed as input, branch-named artifacts. D7: ref-scoped non-cancelling publisher group with run_id suffix for non-publishing pushes. id-token granted only on publish-nuget. D8: merge-bot caller under pull_request_target. Dependabot dual-target. D9: third-party and hub refs SHA-pinned with tag comments (gate sha-pin ok). README.md and LanguageData/** are in both the publisher paths (publish-release.yml:19-29) and the PR filter (test-pull-request.yml:49-57), matching what is packed. The README entries are correct, per the maintainer's decision of 2026-12-23, since the package packs that file (`LanguageTags/LanguageTags.csproj:26,48`). `WORKFLOW.md` D1.1 states the decision: a file a target ships is an input of that target. Codegen: cron plus dispatch, App token in the hub task (D8.2).
 
 **5B.** S1 PR on a shipped input: validate and smoke run, no upload. A README-only pull request is such a change and runs both. S2 docs no target ships and S3 workflow-only: smoke skipped, aggregator success. S4 passes. S5 bot push outside paths: nothing. S6 bot push of codegen data to main: release plus NuGet push. Develop codegen PR merge publishes nothing. S7/S8/S9/S10/S14/S15 as the hub tasks and publish-release.yml:97-157 give: stable on main, prerelease on develop dispatch, other ref fails, re-run dedupes. S11-S13, S16 N/A.
 
@@ -75,4 +73,4 @@ None.
 
 ## Proposed Registry / Spec Updates
 
-- Registry driftNote "No get-version-task, relying on validate-task instead." describes nothing current: the release runs the hub build-release-task get-version job. Propose removing it.
+- Registry driftNote "No get-version-task, relying on validate-task instead." describes nothing current: the release runs the hub build-release-task get-version job. Propose removing it. ptr727/ProjectTemplate#5262 tracks this.
