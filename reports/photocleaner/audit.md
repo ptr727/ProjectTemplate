@@ -51,7 +51,7 @@ Judged at `main@847c098`.
 | file-naming | pass | pass | operational | only scripts: hub_fetch_run.py (snake_case) and .husky/pre-commit (extensionless hook) |
 | verbatim-tree | miss | pass | operational | the only two differing files match the resynced release, and the hub changed them after it. See Drift Findings |
 | linter-parity | pass | pass | operational | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:60-67). .husky/pre-commit:70-101 equals the catalog hook without its Python block, which a non-Python repository drops |
-| recurring-violations | pass | pass | operational | .editorconfig:19-21 and .gitattributes:5 agree on LF. cspell.json:3 en-US. The prose gate finds no charset, dash or spelling violation, and its other counts are backlog |
+| recurring-violations | miss | pass | operational | Letter miss recurring.spelling, under Drift Findings. .editorconfig:19-21 and .gitattributes:5 agree on LF. cspell.json:3 en-US. The prose gate finds no charset or dash violation, and its other counts are backlog |
 | readme-structure | miss | pass | operational | README.md:18-23 has no sentence saying when a release ships, and no other README line says it. README.md:1275-1308 omits uv and Microsoft.Testing.Platform. The Table of Contents (:40-63), the MKVToolNix entry (:1298) and the `External` group are now right |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | operational | every applicable guarantee and scenario passes. The letter miss is the two concurrency comments under Drift Findings |
 | codegen | N/A | N/A | N/A | not a declared type |
@@ -83,7 +83,7 @@ Judged at `main@847c098`.
 - D4.1: a weekly schedule and a dispatch, with no push trigger (publish-release.yml:18-22). D4.2 and D4.3: `ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:612-625`. D4.4: the same file at :506-527 and :613. D4.5: the same file at :444-445 and :470-472. D4.6: N/A, no deploy destination. D4.7: the same file at :530-569, with `actions: write` granted at publish-release.yml:71.
 - D5.1 to D5.3 and D5.5: the asset delete follows the release create, is best-effort, and matches the branch-scoped name alone (`ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:627-653`). D5.4: `retention-days: 1` (`ptr727/ProjectTemplate@438acec4:.github/actions/dotnet-publish-default/action.yml:115`). D5.6: N/A, no deploy destination.
 - D6.1: the download is by `pattern:` with `merge-multiple:` (`ptr727/ProjectTemplate@438acec4:.github/workflows/build-release-task.yml:496-502`). D6.2 and D6.3: both callers pass `branch` (test-pull-request.yml:94, publish-release.yml:79), which names every artifact. D6.4: both targets are enabled in the publisher (publish-release.yml:83-84) and have a filter entry, an output and an enable-forward in the pull request workflow.
-- D7.1: a ref-scoped group that never cancels (publish-release.yml:26-28). D7.2: permissions deny by default (:30), and each job grants its own. D7.3: N/A, no workflow reads `github.event.inputs`. D7.4: test-pull-request.yml:103-115, and the hub jobs guard optional needs with `!failure() && !cancelled()`.
+- D7.1: a ref-scoped group that never cancels (publish-release.yml:26-28). D7.2: permissions deny by default (:30), and each job grants its own. D7.3: no workflow reads `github.event.inputs`, and each output is compared to `'true'` (publish-release.yml:50,66, test-pull-request.yml:75,86-87). D7.4: test-pull-request.yml:103-115, and the hub jobs guard optional needs with `!failure() && !cancelled()`.
 - D8.1: merge-bot-pull-request.yml:5-29. D8.2: .github/dependabot.yml:5-43, with no codegen. D8.3: N/A, no upstream tracker. D8.4: `ptr727/ProjectTemplate@438acec4:.github/workflows/publish-plan-task.yml:85-91`.
 - D9.1: SHA pins with tag comments at test-pull-request.yml:32,39,62,76, publish-release.yml:39,51,67,97 and merge-bot-pull-request.yml:22. D9.2: every job and step name carries its suffix, and the ruleset-bound name is at test-pull-request.yml:100. D9.3: test-pull-request.yml:107 and .github/actions/pre-test/action.yml:11 open with `set -Eeuo pipefail`, and publish-release.yml:65 uses `>-`. D9.4: `ptr727/ProjectTemplate@438acec4:.github/workflows/build-docker-task.yml:297-300`. D9.5: the `eol` check passes.
 
@@ -113,6 +113,7 @@ None.
 3. `.github/skills/python-codestyle/SKILL.md` and its `references/code-style.md` trail the hub, which changed both after release 2.0.1940. ptr727/ProjectTemplate#5275 tracks the resync they owe.
 4. .github/workflows/merge-bot-pull-request.yml:9-11: the concurrency comment restates the reason and does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 5. .github/workflows/publish-release.yml:24-26: the concurrency comment restates the reason and does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
+6. recurring.spelling: "cataloguing" at ARCHITECTURE.md:114 and PhotoCleaner/MediaUtilities.cs:180. The prose gate has no entry for that form, so it passes both.
 
 ## Pending Adoption
 

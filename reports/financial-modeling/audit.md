@@ -109,7 +109,7 @@ One live observation is outside the verdict. The newest publisher run, a dispatc
 - `README.md:23-25`: the Release Notes sub-section gives no current version or summary.
 - `README.md:424-473`: 3rd Party Tools omits the direct dependencies fonttools (`pyproject.toml:22`) and onnxruntime (`:29`), and the host tools Tesseract (`host-tools.json:171`) and jpegtran (`:241`). The repository's findings ledger, ptr727/Financial-Modeling#3077, lists onnxruntime.
 - `WORKFLOW.md:244-245` records D2.4 as N/A because no workflow here declares an input. The validator both callers reach holds an either/or pair, `test-matrix` and `test-matrix-file`, and the file's own rule (`:27-31`) counts a called construct as contained.
-- British spellings: `OPERATIONS.md:382`, `src/finmodel/models/catalog.py:777`, and `tests/test_catalog.py:302,339`.
+- recurring.spelling: British spellings run across the authored source and docs. Examples are `OPERATIONS.md:382`, `src/finmodel/acquire/amazon.py:23`, `src/finmodel/models/catalog.py:777`, and `tests/test_catalog.py:302,339`.
 - `.github/workflows/merge-bot-pull-request.yml:9-11`: the comment above `concurrency:` restates its reason and does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 - `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 
