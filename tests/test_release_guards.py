@@ -942,8 +942,8 @@ class ReleaseGuardCase(unittest.TestCase):
         files_spec = (REPO / "spec/files.json").read_text(encoding="utf-8")
 
         self.assertIn(
-            "      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'\n"
-            "      && (needs.windows-test.result == 'success' || (needs.windows-test.result == 'skipped' && github.ref_name != 'main')) }}\n",
+            "      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'\n"
+            "      && needs.windows-test.result == 'success' }}\n",
             workflow,
         )
         self.assertIn("\"needs.validate.result == 'success'\"", files_spec)

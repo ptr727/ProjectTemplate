@@ -60,7 +60,7 @@ jobs:
   windows-test:
     name: Windows unit test job
     needs: [ plan ]
-    if: ${{ needs.plan.outputs.publish == 'true' && github.ref_name == 'main' }}
+    if: ${{ needs.plan.outputs.publish == 'true' }}
     uses: ./.github/workflows/test-windows-task.yml
     permissions:
       contents: read
@@ -71,8 +71,8 @@ jobs:
     name: Publish project release job
     needs: [ plan, validate, windows-test ]
     if: >-
-      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
-      && (needs.windows-test.result == 'success' || (needs.windows-test.result == 'skipped' && github.ref_name != 'main')) }}
+      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
+      && needs.windows-test.result == 'success' }}
     uses: ./.github/workflows/build-release-task.yml
     permissions:
       contents: write

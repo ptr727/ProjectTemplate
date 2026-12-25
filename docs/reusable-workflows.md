@@ -461,13 +461,13 @@ The aggregator adds the job to its `needs:`, and accepts a skip only where the c
           fi
 ```
 
-In `publish-release.yml` the same job is gated on the plan and on `main`. The publish job then requires it on `main` alone (D7.4):
+In `publish-release.yml` the same job runs on every publish, and the publish job requires it beside `validate`:
 
 ```yaml
   test-platforms:
     name: Test platforms job
     needs: [plan]
-    if: ${{ needs.plan.outputs.publish == 'true' && github.ref_name == 'main' }}
+    if: ${{ needs.plan.outputs.publish == 'true' }}
     uses: ./.github/workflows/test-platforms-task.yml
     permissions:
       contents: read
@@ -476,11 +476,11 @@ In `publish-release.yml` the same job is gated on the plan and on `main`. The pu
     name: Publish project release job
     needs: [plan, validate, test-platforms]
     if: >-
-      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
-      && (needs.test-platforms.result == 'success' || (needs.test-platforms.result == 'skipped' && github.ref_name != 'main')) }}
+      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
+      && needs.test-platforms.result == 'success' }}
 ```
 
-A job that `needs:` the publish job opens its own condition with `!cancelled()` and checks `needs.publish.result == 'success'`. Without that, the skip on a `develop` publish reaches it and it never runs.
+D1.2 also lets a publish from `develop` leave the job out. The conditions then have to carry the skip through every later job, per D7.4. The form above avoids that, at the cost of running the job for a prerelease.
 
 The task expects three things of the repository it gates, and each one fails quietly where it is missing:
 
@@ -571,7 +571,7 @@ A repo whose .NET suite passes only on a platform the hub's Ubuntu legs do not r
         WindowsTests/WindowsTests.csproj
 ```
 
-The `Build test matrix job` fails the run on a path naming no tracked test project, with an error naming it. Each .NET leg then skips and names each listed project. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring a platform form of the line, such as `net10.0-windows`, counts as a declarer. So does one whose evaluation fails on Ubuntu, rather than failing the leg. The `lint` job and every other check still cover the listed projects. The `lint` job sets `EnableWindowsTargeting`, so a Windows desktop or Windows SDK project restores on its Ubuntu runner. The repo runs the listed projects, with their coverage upload, in its own validator job beside the call. The aggregator requires that job to succeed (WORKFLOW.md D1.2). That job renames each Cobertura report to `coverage-<guid>.cobertura.xml`, since `codecov-cli`'s finder does not match the default name. It also fails its test step when its run wrote no report, since the best-effort upload passes a missing report too (WORKFLOW.md D1.6).
+The `Build test matrix job` fails the run on a path naming no tracked test project, with an error naming it. Each .NET leg then skips and names each listed project. A leg passes with a notice where the list holds every test project, or its line has declarers and the list holds them all. A listed project declaring a platform form of the line, such as `net10.0-windows`, counts as a declarer. So does one whose evaluation fails on Ubuntu, rather than failing the leg. The `lint` job and every other check still cover the listed projects. The `lint` job sets `EnableWindowsTargeting`, so a Windows desktop or Windows SDK project restores on its Ubuntu runner. The repo runs the listed projects, with their coverage upload, in its own validator job beside the call. The aggregator requires that job to succeed wherever it runs (WORKFLOW.md D1.2). That job renames each Cobertura report to `coverage-<guid>.cobertura.xml`, since `codecov-cli`'s finder does not match the default name. It also fails its test step when its run wrote no report, since the best-effort upload passes a missing report too (WORKFLOW.md D1.6).
 
 A PyPI repo names the lines its built package must work under in the `python-versions` input of `build-release-task.yml`, as it does for `validate-task.yml`. The two inputs hold the same value. The input is validated like the unit-test one. Empty consumes under the one line the root `.python-version` selects. With none the default `build-pypi` leaf fails before it builds, and the `lint` job also fails the caller where it detects the Python directory. A caller's own `build-pypi` hook skips that step. After the hub default builds, the `build-pypi` job installs the wheel and, separately, the sdist into a fresh environment per line, outside the checkout. It then installs the project's locked dependency groups without the project. It asserts the installed version and that the package imports from site-packages. It runs the caller's `tests/` folder against the installed copy, from outside the project. The suite must read no path relative to the project root, and no tool setting from the working directory. It must import a sibling helper as part of a package. The project directory must hold its own `uv.lock`. A smoke run runs it unchanged and uploads nothing, and a caller's own `build-pypi` hook is outside it. WORKFLOW.md D1.8 states the guarantee.
 
