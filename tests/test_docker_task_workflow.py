@@ -338,6 +338,12 @@ class DockerTaskWorkflowCase(unittest.TestCase):
         }
         self.assertTrue({"build-docker", "docker-build-base"} <= pushing)
 
+    def test_every_publish_is_multi_arch_and_a_smoke_build_is_not(self) -> None:
+        self.assertIn(
+            "\n  PLATFORMS: ${{ inputs.smoke && 'linux/amd64' || 'linux/amd64,linux/arm64' }}\n",
+            WORKFLOW.read_text(encoding="utf-8"),
+        )
+
     def test_dropped_login_is_caught(self) -> None:
         mutated = drop_step(self.workflow, "Login to Docker Hub step")
         self.assertNotEqual(self.workflow, mutated)
