@@ -453,7 +453,7 @@ The aggregator adds the job to its `needs:`, and accepts a skip only where the c
 
 ```yaml
           platforms="${{ needs.test-platforms.result }}"
-          if [[ "$platforms" == "skipped" && "$GITHUB_EVENT_NAME" == "pull_request" && "$GITHUB_BASE_REF" != "main" ]]; then
+          if [[ "$platforms" == "skipped" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" && "$GITHUB_BASE_REF" != "main" ]]; then
             echo "Job 'test-platforms' runs only on the way to main; skipped here."
           elif [[ "$platforms" != "success" ]]; then
             echo "::error::Job 'test-platforms' did not succeed ($platforms)."

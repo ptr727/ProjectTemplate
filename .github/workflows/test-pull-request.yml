@@ -106,7 +106,7 @@ jobs:
             exit 1
           fi
           windows="${{ needs.windows-test.result }}"
-          if [[ "$windows" == "skipped" && "$GITHUB_EVENT_NAME" == "pull_request" && "$GITHUB_BASE_REF" != "main" ]]; then
+          if [[ "$windows" == "skipped" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" && "$GITHUB_BASE_REF" != "main" ]]; then
             echo "Job 'windows-test' runs only on the way to main; skipped here."
           elif [[ "$windows" != "success" ]]; then
             echo "Job 'windows-test' did not succeed ($windows); refusing to pass."

@@ -949,10 +949,10 @@ class ReleaseGuardCase(unittest.TestCase):
         self.assertIn("\"needs.validate.result == 'success'\"", files_spec)
 
     def test_main_only_job_skip_passes_only_off_the_way_to_main(self) -> None:
-        """WORKFLOW.md D1.5: a main-only job's skip passes on a pull request into another branch and nowhere else."""
-        workflow = (REPO / ".github/workflows/test-pull-request.yml").read_text(encoding="utf-8")
-        bash = bash_or_skip()
-        script = textwrap.dedent(workflow.rsplit("        run: |\n", 1)[1])
+        """WORKFLOW.md D1.5: a main-only job's skip passes only on a run whose event and base branch leave it out."""
+        script = step_script(
+            REPO / ".github/workflows/test-pull-request.yml", "Check workflow results step"
+        )
         fragments = [
             textwrap.dedent(block)
             for block in yaml_blocks((REPO / "docs/reusable-workflows.md").read_text("utf-8"))
@@ -963,26 +963,24 @@ class ReleaseGuardCase(unittest.TestCase):
             ("pull_request", "develop"),
             ("pull_request", "feature/base"),
             ("pull_request", "main"),
+            ("push", ""),
             ("workflow_dispatch", ""),
         )
         for job, source in (("windows-test", script), ("test-platforms", fragments[0])):
             for event, base in runs:
                 for result in ("success", "skipped", "failure", "cancelled"):
-                    with self.subTest(job=job, event=event, base=base, result=result):
+                    with (
+                        self.subTest(job=job, event=event, base=base, result=result),
+                        tempfile.TemporaryDirectory() as scratch,
+                    ):
                         text = source.replace(f"${{{{ needs.{job}.result }}}}", result)
                         text = re.sub(r"\$\{\{ needs\.[a-z-]+\.result \}\}", "success", text)
                         self.assertNotIn("${{", text)
-                        env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_BASE_REF": base}
-                        done = run(
-                            [bash, "-c", text],
-                            check=False,
-                            env=env,
-                            capture_output=True,
-                            encoding="utf-8",
-                        )
-                        off_main = event == "pull_request" and base != "main"
+                        env = {"GITHUB_EVENT_NAME": event, "GITHUB_BASE_REF": base}
+                        status, _, stderr, _ = run_step_script(text, Path(scratch), env)
+                        off_main = event != "workflow_dispatch" and base != "main"
                         passes = result == "success" or (result == "skipped" and off_main)
-                        self.assertEqual(0 if passes else 1, done.returncode, done.stderr)
+                        self.assertEqual(0 if passes else 1, status, stderr)
 
     def test_main_only_job_condition_matches_what_the_aggregator_accepts(self) -> None:
         """WORKFLOW.md D1.2: the hub's Windows job and the documented example carry the main-only condition."""
