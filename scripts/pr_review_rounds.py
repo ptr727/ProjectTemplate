@@ -386,7 +386,9 @@ def partial_on_record(pr: dict) -> bool:
     )
 
 
-def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]:
+def table_cover(
+    pr: dict, gone: frozenset[str] = frozenset(), barred: bool = True
+) -> tuple[str, str]:
     """Whether a Copilot file table stands in for a missing statement, and the reason either way.
 
     The head's own table is read first, else the newest round's that carries one (`carried:table`).
@@ -394,10 +396,11 @@ def table_cover(pr: dict, gone: frozenset[str] = frozenset()) -> tuple[str, str]
     coverage. A file the table may leave out under `adapter.left_out` is left out of that match.
     A row naming a path in `gone` leaves the match too, for a caller that took that file out.
     A row for a changed file noted as possibly not reviewed leaves it standing in for nothing.
+    `barred=False` reads the table past a partial round or a cut history, to name its noted rows.
     """
-    if partial_on_record(pr):
+    if barred and partial_on_record(pr):
         return "", "a round on this pull request states partial coverage, so no table stands in"
-    if reviews_truncated(pr):
+    if barred and reviews_truncated(pr):
         return "", "the review history runs past the window, so a partial round could sit unseen"
     tabled = [
         n
@@ -427,12 +430,16 @@ def coverage(pr: dict) -> tuple[str, str]:
     an attested local pass under `local_cover`. That pass decides first on a head owed no round
     where `copilot_settled` holds, since the policy then waits on no Copilot reading.
     """
-    if copilot_settled(pr) and not promotion(pr) and local_cover(pr):
-        return "local", f"an attested local pass recorded {attestation(pr)} finding(s)"
     rounds = head_reviews(pr)
+    settled = copilot_settled(pr) and not promotion(pr) and local_cover(pr)
     rank = ("full", "unknown", "partial")
     stated = [(r.coverage, r.coverage_line) for n in rounds if (r := reading(n)).coverage != "none"]
     worst = max(stated, key=lambda s: rank.index(s[0])) if stated else None
+    state, why = table_cover(pr, barred=not settled) if rounds and not worst else ("", "")
+    said = f"an attested local pass recorded {attestation(pr)} finding(s)"
+    local = "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
+    if settled:
+        return local
     if worst and worst[0] != "unknown":
         return worst
     if rounds and partial_on_record(pr):
@@ -444,15 +451,9 @@ def coverage(pr: dict) -> tuple[str, str]:
         return "partial", f"{CARRIED_PARTIAL}, and {none}"
     if worst:
         return worst
-    why = ""
-    if rounds:
-        state, why = table_cover(pr)
-        if state:
-            return state, why
-    if local_cover(pr):
-        said = f"an attested local pass recorded {attestation(pr)} finding(s)"
-        return "local", f"{said}, and {why}" if "possibly not reviewed" in why else said
-    return "none", why
+    if state:
+        return state, why
+    return local if local_cover(pr) else ("none", why)
 
 
 def uncounted_verdict(pr: dict, kind: str = "flagging") -> tuple[str, str] | None:
