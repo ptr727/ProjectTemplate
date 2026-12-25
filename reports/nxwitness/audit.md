@@ -22,7 +22,7 @@ audit run 2026-12-25T14:47:46Z | hub 0808156f | main 9efb478b
 ```
 
 - The two `python-codestyle` tree lines are the hub's own change after release 2.0.1940, not a failed resync. ptr727/ProjectTemplate#5275 tracks the resync they owe.
-- The mechanical `intent` line on `GOVERNANCE.md` names hub commit `309485c4`. That commit adds one sentence to "Repository Onboarding and Conformance", a hub-only section no repository carries. There is nothing to adopt, so it is not graded as drift.
+- The mechanical `intent` line on `GOVERNANCE.md` names hub commit `309485c4`. That commit adds one sentence to "Repository Onboarding and Conformance", a hub-only section no repository carries. There is nothing to adopt, so it is not graded as drift, and the registry now records that.
 - `repo-config/configure.sh check` (release) reports one mismatch, the `blocked` label description, which is owed fleet-wide per ptr727/ProjectTemplate#5198. Every other checked setting matches.
 - The host gate passed over 10 declared tools, 0 of them layered from the repository's own `host-tools.json`.
 - Dependabot: nuget, github-actions, and docker present. The repository is public, so the self-hosted runner check is N/A.
@@ -85,4 +85,4 @@ None.
 
 ## Proposed Registry / Spec Updates
 
-None. The `(files.intent)` driftNote the previous report proposed is no longer needed, since the audit does not raise that advisory any more.
+The registry gains a `(files.intent)` driftNote naming `GOVERNANCE.md@309485c`, which clears the advisory above. The note the previous report proposed for `WORKFLOW.md` is no longer needed, since the audit does not raise that advisory any more.
