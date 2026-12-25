@@ -168,7 +168,8 @@ def fetch(url: str, budget: Budget) -> bytes:
         started = time.monotonic()
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
-                return response.read()
+                body: bytes = response.read()
+                return body
         except (http.client.HTTPException, OSError) as exc:
             budget.left -= time.monotonic() - started
             asked = retry_after(exc)
