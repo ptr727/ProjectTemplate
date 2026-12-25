@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from test_cli_usage import sourced_copy
+from test_pre_commit_hook import end_group
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
@@ -90,7 +90,7 @@ class DownloadCase(unittest.TestCase):
         copy = sourced_copy(LINUX / script, self.dir)
         temporary = self.dir / "tmp"
         temporary.mkdir(exist_ok=True)
-        return subprocess.Popen(
+        process = subprocess.Popen(
             ["bash", "-c", f'source "{copy}"\n{CURL_SHIM}\n{body}\n', script],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -99,15 +99,12 @@ class DownloadCase(unittest.TestCase):
             env={**os.environ, "BASE": self.base, "OUT": str(self.dir), "TMPDIR": str(temporary)},
             start_new_session=True,
         )
+        self.addCleanup(end_group, process)
+        return process
 
     def run_body(self, script: str, body: str) -> subprocess.CompletedProcess[str]:
         process = self.start(script, body)
-        try:
-            out, err = process.communicate(timeout=40)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise
+        out, err = process.communicate(timeout=40)
         return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
 
