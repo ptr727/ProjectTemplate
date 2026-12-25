@@ -35,6 +35,10 @@ RESOLVED=""
 TREE=""
 # Global rather than local, since the lock it holds lasts until this process ends.
 LOCK_FD=""
+# The time every download of a run shares for retries, and the part of it already spent.
+RETRY_SECONDS=60
+RETRY_SPENT=0
+FETCH_STATUS=""
 
 # --- Output ---
 
@@ -117,16 +121,38 @@ EOF
 
 # --- Fetch ---
 
+# Called as fetch -o <file> [curl options] <url>.
+# The retries wait out a server that refuses, and their limit also bounds a Retry-After it asks for.
+# The curl exit status can be 0 with no file when Retry-After passes the limit, so the HTTP status and file decide.
+# The download runs in the background, so a signal during a retry wait reaches this shell at once.
 fetch() {
+    local out="$2" started=$SECONDS left status=0
+    local -a retry=()
+    FETCH_STATUS=""
     command -v curl >/dev/null || return 1
-    curl -fsSL --retry 2 --connect-timeout 15 "$@"
+    left=$((RETRY_SECONDS - RETRY_SPENT))
+    # A --retry-max-time of 0 sets no limit, so a spent budget gets one try instead.
+    ((left <= 0)) || retry=(--retry 6 --retry-max-time "$left")
+    rm -f "$out"
+    curl -fsSL "${retry[@]}" --connect-timeout 15 -w '%{http_code}' "$@" >"$(status_path)" &
+    wait "$!" || status=$?
+    RETRY_SPENT=$((RETRY_SPENT + SECONDS - started))
+    FETCH_STATUS=$(<"$(status_path)")
+    rm -f "$(status_path)"
+    [[ $status -eq 0 && $FETCH_STATUS == 2?? && -s $out ]]
 }
 
 # Resolve the ref to the commit it names, so the run reports a revision rather than a moving name.
 # The plain-text accept header returns the commit alone, which keeps this free of a JSON parser on a host that has none.
 resolve_ref() {
-    local sha
-    sha=$(fetch -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/$REF" 2>/dev/null) || sha=""
+    local sha="" answer
+    answer=$(response_path)
+    mkdir -p "$DIR"
+    # A redirect of this call's stderr would also swallow the line an interrupt prints, so curl is quieted by option.
+    if fetch -o "$answer" --no-show-error -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/$REF"; then
+        sha=$(<"$answer")
+    fi
+    rm -f "$answer"
 
     if [[ -n $sha ]]; then
         RESOLVED="$sha"
@@ -138,7 +164,7 @@ resolve_ref() {
     # This fallback is deliberate and gates no mutation.
     # The download_tree function falls back to fetching $REF by name when RESOLVED is empty, exactly as it would if resolve_ref did not exist.
     # The download_tree function also has its own die on a real download failure.
-    warn "Could not resolve $REF to a commit, so this run cannot be attributed to one"
+    warn "Could not resolve $REF to a commit (HTTP $FETCH_STATUS), so this run cannot be attributed to one"
     RESOLVED=""
     return 0
 }
@@ -170,6 +196,8 @@ tree_path() { printf '%s\n' "$DIR/$(tree_name)"; }
 staging_path() { printf '%s\n' "$DIR/$(tree_name).new"; }
 retired_path() { printf '%s\n' "$DIR/$(tree_name).old"; }
 archive_path() { printf '%s\n' "$DIR/$(tree_name).tar.gz"; }
+response_path() { printf '%s\n' "$DIR/$(tree_name).response"; }
+status_path() { printf '%s\n' "$DIR/$(tree_name).status"; }
 lock_path() { printf '%s\n' "$DIR/$(tree_name).lock"; }
 
 # Two runs sharing a --dir use the same fixed names.
@@ -231,7 +259,7 @@ download_tree() {
 
     mkdir -p "$DIR"
     fetch -o "$archive" "https://codeload.github.com/$REPO/tar.gz/$want" ||
-        die "Could not download $REPO at $REF. Check the ref exists and that this host reaches codeload.github.com."
+        die "Could not download $REPO at $REF (HTTP $FETCH_STATUS). Check the ref exists and that this host reaches codeload.github.com."
 
     # The archive holds one top-level directory named for the repository and the revision.
     # It is extracted beside the tree rather than over it.
@@ -284,7 +312,7 @@ swap_in() {
 cleanup() {
     # Removes each path this run can create by its fixed name.
     # It does not go through TREE, since a failed extract leaves an archive and a part-written staging tree before TREE names anything.
-    rm -f "$(archive_path)"
+    rm -f "$(archive_path)" "$(response_path)" "$(status_path)"
     # A path that is not ours was already refused where it mattered, at the download.
     # Refusing again from the exit trap would print the same error a second time, after the one that actually stopped the run.
     # A swap stopped between its two renames leaves the old tree aside and nothing at the name.
@@ -307,6 +335,32 @@ cleanup() {
         remove_tree "$(tree_path)" || warn "Could not remove the fetched tree at $(tree_path)"
     fi
     return 0
+}
+
+# --- Interrupts ---
+
+# Stops the download in flight, names the signal, and re-raises it, per CODESTYLE.md "Interrupts in Shell".
+# The tools run in the foreground, so a signal to this shell alone takes effect once the running one returns.
+# shellcheck disable=SC2317,SC2329  # The INT and TERM traps run it.
+interrupted() {
+    trap '' INT TERM
+    local -a pids=() stuck=()
+    mapfile -t pids < <(jobs -pr)
+    if ((${#pids[@]} > 0)); then
+        kill "${pids[@]}" 2>/dev/null || :
+        local deadline=$((SECONDS + 10))
+        while kill -0 "${pids[@]}" 2>/dev/null && ((SECONDS < deadline)); do
+            sleep 0.1 || :
+        done
+        if kill -0 "${pids[@]}" 2>/dev/null; then
+            mapfile -t stuck < <(jobs -pr)
+            ((${#stuck[@]} == 0)) || kill -s KILL "${stuck[@]}" 2>/dev/null || :
+        fi
+        wait "${pids[@]}" || :
+    fi
+    printf 'bootstrap.sh: interrupted by SIG%s.\n' "$1" >&2
+    trap - "$1"
+    kill -s "$1" "$$"
 }
 
 # --- Handoff ---
@@ -666,6 +720,11 @@ run_mode() {
 }
 
 main() {
+    # The EXIT trap is set ahead of the signal traps.
+    # Bash otherwise skips the one set after the lock below when the TERM trap re-sends its signal.
+    trap : EXIT
+    trap 'interrupted INT; exit 130' INT
+    trap 'interrupted TERM; exit 143' TERM
     parse_args "$@"
 
     # A run with no action and no terminal reports rather than guessing, which is what a pipe into a shell is.

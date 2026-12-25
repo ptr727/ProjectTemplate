@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
-"""Tests for how the Linux host scripts ride out a short outage of the server they download from.
+"""Tests for how the hub's downloads ride out a short outage of the server they download from.
 
-Each script's own functions run against a real curl and a local server that refuses on purpose.
+The Linux host scripts, the Linux bootstrap, and hub_fetch_run.py face a server that refuses.
+The server is local, and the shell scripts reach it through a real curl.
 
 Run as `python3 tests/test_download_retry.py`, or under `python3 -m unittest discover -s tests`.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
 from collections import Counter
+from email.message import Message
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from test_cli_usage import sourced_copy
-from test_pre_commit_hook import end_group
+from test_hub_fetch_run import SNIPPET, hub
+from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
+BOOTSTRAP = LINUX.parent / "bootstrap.sh"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
 BODY = b"first\nsecond\n"
 MTIME_SCRIPT = b'#!/usr/bin/env python3\n__version__ = "2.0"\n'
@@ -35,9 +47,32 @@ curl() {
 }
 """
 
+# A run of a whole script takes this curl on PATH, which reaches the local server and nothing over https.
+CURL_STUB = """#!/usr/bin/env bash
+args=("${@/#https:\\/\\/*.com\\//$BASE/}")
+exec "$REAL_CURL" --proto =http "${args[@]}"
+"""
+
+# Runs hub_fetch_run.py as `__main__`, its downloads sent to the local server.
+FETCH_LAUNCHER = """
+import runpy, sys, urllib.request
+
+real, base = urllib.request.urlopen, sys.argv[2]
+
+def urlopen(url, timeout=None):
+    return real(url.replace("https://raw.githubusercontent.com", base), timeout=timeout)
+
+urllib.request.urlopen = urlopen
+sys.argv = [sys.argv[1], *sys.argv[3:]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
 
 class Handler(BaseHTTPRequestHandler):
-    """Answers by path: `burst` refuses three times first, and `down`, `later`, and `cut` never succeed."""
+    """Answers by the path's last part.
+
+    `burst` refuses three times first. `down`, `later`, `wait`, `missing`, and `cut` never succeed.
+    """
 
     seen: Counter[str]
 
@@ -55,11 +90,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(BODY)
             return
-        refused = name in ("down", "later") or (name == "burst" and self.seen[self.path] <= 3)
+        asked = {"later": "600", "wait": "30"}.get(name)
+        refused = asked or name == "down" or (name == "burst" and self.seen[self.path] <= 3)
         body = b"refused" if refused else MTIME_SCRIPT if name == "git-restore-mtime" else BODY
-        self.send_response(503 if refused else 200)
-        if name == "later":
-            self.send_header("Retry-After", "600")
+        self.send_response(404 if name == "missing" else 503 if refused else 200)
+        if asked:
+            self.send_header("Retry-After", asked)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command == "GET":
@@ -71,9 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(sys.platform == "linux", "drives the Linux scripts' own functions")
-@unittest.skipUnless(shutil.which("curl"), "needs curl")
-class DownloadCase(unittest.TestCase):
+class ServerCase(unittest.TestCase):
     """A case with a local server and a directory to download into."""
 
     def setUp(self) -> None:
@@ -85,6 +119,34 @@ class DownloadCase(unittest.TestCase):
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def requests(self, name: str) -> int:
+        return sum(count for path, count in self.seen.items() if path.rsplit("/", 1)[-1] == name)
+
+    def wait_for_request(self, process: subprocess.Popen[str], name: str) -> None:
+        deadline = time.monotonic() + WAIT_SECONDS
+        while not self.requests(name):
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError(f"no request for {name} arrived")
+            time.sleep(0.05)
+
+    def assert_stopped_by(
+        self, process: subprocess.Popen[str], sig: signal.Signals, group: bool, script: str
+    ) -> None:
+        """Signal a script waiting to retry, and hold it to ending by that signal well inside the wait."""
+        self.wait_for_request(process, "wait")
+        (os.killpg if group else os.kill)(process.pid, sig)
+        _, err = process.communicate(timeout=15)
+        assert_group_ended(process.pid)
+        self.assertEqual(process.returncode, -sig, err)
+        self.assertIn(f"{script}: interrupted by {sig.name}.", err)
+        self.assertNotIn("Traceback", err)
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux scripts' own functions")
+@unittest.skipUnless(shutil.which("curl"), "needs curl")
+class DownloadCase(ServerCase):
+    """A case that runs a shell script's own functions against the server."""
 
     def start(self, script: str, body: str) -> subprocess.Popen[str]:
         copy = sourced_copy(LINUX / script, self.dir)
@@ -252,6 +314,191 @@ class TestInstallAgents(DownloadCase):
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
         result = self.run_body("install-agents.sh", 'run_installer "https://example.com/burst" cat')
         self.assertEqual((result.returncode, result.stdout), (0, BODY.decode()), result.stderr)
+
+
+class TestBootstrap(DownloadCase):
+    """The commit lookup and the tree download in `bootstrap.sh`."""
+
+    PREAMBLE = 'MODE=report DIR="$OUT/dir"; mkdir -p "$DIR"; tar() { :; }\n'
+
+    def bootstrap(self, body: str) -> subprocess.CompletedProcess[str]:
+        return self.run_body("../bootstrap.sh", self.PREAMBLE + body)
+
+    def test_a_burst_of_refusals_is_ridden_out(self) -> None:
+        bodies = {
+            "lookup": 'REF=burst; resolve_ref; printf "%s" "$RESOLVED"',
+            "download": 'REF=burst; download_tree >/dev/null; printf "%s" "$TREE"',
+        }
+        running = {
+            name: self.start("../bootstrap.sh", self.PREAMBLE.replace("/dir", f"/{name}") + body)
+            for name, body in bodies.items()
+        }
+        answers: dict[str, str] = {}
+        for name, process in running.items():
+            out, err = process.communicate(timeout=40)
+            self.assertEqual(process.returncode, 0, err)
+            answers[name] = out
+        self.assertEqual(
+            answers,
+            {"lookup": BODY.decode().rstrip("\n"), "download": f"{self.dir}/download/tree"},
+        )
+        self.assertEqual(self.requests("burst"), 8)
+
+    def test_a_refusal_no_retry_can_fix_fails_the_download_at_once(self) -> None:
+        for ref, status in (("later", "503"), ("missing", "404")):
+            with self.subTest(ref=ref):
+                result = self.bootstrap(f"REF={ref}; download_tree")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"(HTTP {status})", result.stderr)
+                self.assertEqual(self.requests(ref), 1)
+
+    def test_a_lookup_that_fails_names_the_status_and_runs_on(self) -> None:
+        result = self.bootstrap('REF=later; resolve_ref; printf "%s." "$RESOLVED"')
+        self.assertEqual((result.returncode, result.stdout), (0, "."), result.stderr)
+        self.assertIn("(HTTP 503)", result.stderr)
+
+    def test_the_downloads_of_a_run_share_one_limit(self) -> None:
+        result = self.bootstrap(
+            'RETRY_SECONDS=3; REF=down; resolve_ref\nfetch -o "$OUT/file" "$BASE/burst"'
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertGreater(self.requests("down"), 1)
+        self.assertEqual(self.requests("burst"), 1)
+
+    def test_a_signal_during_a_retry_wait_ends_the_run_and_removes_its_files(self) -> None:
+        stubs, directory = self.dir / "bin", self.dir / "dir"
+        stubs.mkdir()
+        curl = stubs / "curl"
+        curl.write_text(CURL_STUB, encoding="utf-8")
+        curl.chmod(0o755)
+        real_curl = shutil.which("curl")
+        assert real_curl is not None
+        env = {
+            **os.environ,
+            "BASE": self.base,
+            "REAL_CURL": real_curl,
+            "HOME": str(self.dir),
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        }
+        command = ["bash", str(BOOTSTRAP), "--report", "--ref", "wait", "--dir", str(directory)]
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            for group in (False, True):
+                with self.subTest(signal=sig.name, group=group):
+                    self.seen.clear()
+                    process = subprocess.Popen(
+                        command,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        encoding="utf-8",
+                        env=env,
+                        start_new_session=True,
+                    )
+                    self.addCleanup(end_group, process)
+                    self.assert_stopped_by(process, sig, group, "bootstrap.sh")
+                    self.assertEqual([p.name for p in directory.iterdir()], ["tree.lock"])
+
+
+class TestHubFetchRun(ServerCase):
+    """The downloads in `hub_fetch_run.py`, with its waits recorded rather than slept."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.waits: list[float] = []
+        for patched in (
+            mock.patch.object(hub, "HUB_RAW_BASE", self.base),
+            mock.patch.object(hub.time, "sleep", self.waits.append),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def fetch(self, *paths: str) -> dict[str, bytes]:
+        return hub.fetch_all("main", paths, hub.Budget())
+
+    def test_a_burst_of_refusals_is_ridden_out(self) -> None:
+        self.assertEqual(self.fetch("a/burst", "b/burst"), {"a/burst": BODY, "b/burst": BODY})
+        self.assertEqual(self.waits, [1, 2, 4, 1, 2, 4])
+
+    def test_a_refusal_no_retry_can_fix_fails_the_download_at_once(self) -> None:
+        for name, cause in (
+            ("later", "HTTP Error 503"),
+            ("missing", "HTTP Error 404"),
+            ("cut", "IncompleteRead"),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaises(hub.FetchError) as caught:
+                    self.fetch(f"a/{name}")
+                self.assertIn(cause, repr(caught.exception.cause) + str(caught.exception.cause))
+                self.assertEqual((self.requests(name), self.waits), (1, []))
+
+    def test_the_status_reaches_the_message_of_a_run(self) -> None:
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(hub.shutil, "which", return_value="uv"),
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertEqual(hub.main(["scripts/later"]), 1)
+        self.assertIn("HTTP Error 503", stderr.getvalue())
+
+    def test_the_files_of_a_run_share_one_limit(self) -> None:
+        with self.assertRaises(hub.FetchError) as caught:
+            self.fetch("a/burst", "b/down")
+        self.assertTrue(caught.exception.url.endswith("/b/down"))
+        # The time the refused attempts took comes out of the limit beside the waits.
+        self.assertLessEqual(sum(self.waits), hub.RETRY_SECONDS)
+        self.assertGreater(sum(self.waits), hub.RETRY_SECONDS - 5)
+
+    def test_a_wait_the_server_asks_for_is_taken_while_it_fits(self) -> None:
+        with self.assertRaises(hub.FetchError):
+            self.fetch("a/wait")
+        self.assertEqual((self.waits, self.requests("wait")), ([30], 2))
+
+    def test_a_retry_after_date_is_read(self) -> None:
+        headers = Message()
+        headers["Retry-After"] = formatdate(time.time() + 120, usegmt=True)
+        asked = hub.retry_after(urllib.error.HTTPError("u", 503, "busy", headers, None))
+        self.assertTrue(100 < asked <= 120, asked)
+
+    def test_a_timeout_and_a_failed_lookup_are_transient(self) -> None:
+        for exc, transient in (
+            (TimeoutError(), True),
+            (urllib.error.URLError(TimeoutError()), True),
+            (urllib.error.URLError(socket.gaierror()), True),
+            (urllib.error.URLError(ConnectionRefusedError()), False),
+        ):
+            with self.subTest(exc=repr(exc)):
+                self.assertIs(hub.is_transient(exc), transient)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
+    def test_a_signal_during_a_retry_wait_ends_the_run_and_removes_the_tree(self) -> None:
+        stubs, scratch = self.dir / "bin", self.dir / "tmp"
+        stubs.mkdir()
+        scratch.mkdir()
+        uv = stubs / "uv"
+        uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        uv.chmod(0o755)
+        command = [sys.executable, "-c", FETCH_LAUNCHER, str(SNIPPET), self.base, "scripts/wait"]
+        env = {
+            **os.environ,
+            "TMPDIR": str(scratch),
+            "PYTHONIOENCODING": "utf-8",
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        }
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                self.seen.clear()
+                process = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                    start_new_session=True,
+                )
+                self.addCleanup(end_group, process)
+                self.assert_stopped_by(process, sig, False, "hub_fetch_run")
+                self.assertEqual(list(scratch.iterdir()), [])
 
 
 if __name__ == "__main__":

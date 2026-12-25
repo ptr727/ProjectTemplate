@@ -1619,17 +1619,18 @@ out="" url=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
     -o) out="$2"; shift ;;
-    -H | --retry | --connect-timeout) shift ;;
+    -H | -w | --retry | --retry-max-time | --connect-timeout) shift ;;
     -*) ;;
     *) url="$1" ;;
     esac
     shift
 done
 case "$url" in
-https://api.github.com/*) printf '%s' "$STUB_COMMIT" ;;
+https://api.github.com/*) printf '%s' "$STUB_COMMIT" >"$out" ;;
 https://codeload.github.com/*) cp "$STUB_TARBALL" "$out" ;;
 *) echo "stub curl refuses $url" >&2; exit 22 ;;
 esac
+printf '200'
 """
 
 STUB_MV = """\

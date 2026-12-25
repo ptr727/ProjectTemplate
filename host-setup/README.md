@@ -131,6 +131,8 @@ Reaching `spec/audit.py` and `scripts/carry.py` from outside a hub checkout mean
 
 `bootstrap.sh` resolves the ref it was given to the commit it names, prints that commit, and downloads that exact revision. A run therefore says which revision of the tooling it used, and a second run of the same ref cannot silently be a different tree. Where the resolve fails, which an unauthenticated rate limit can cause, the run says it cannot attribute itself and continues. This is because the download itself is unaffected.
 
+**A download waits out a short outage of its server.** `bootstrap.sh` retries a timeout, a failed name lookup, and an error answer such as 503. The commit lookup and the tree download share a limit of about a minute for that. A `Retry-After` longer than what is left of it fails that request at once. `bootstrap.ps1` does not retry.
+
 `--ref` takes a branch, a tag, a pull request ref, or a commit. It is not only for testing an unmerged change. [`AUDIT.md`][audit] and the sync procedure both tell an agent to fetch this repository immediately before reading it. A loader that could only reach `main` could not support a repository testing a change before it promotes.
 
 ## Where the Tree Lives
