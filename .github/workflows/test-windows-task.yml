@@ -1,0 +1,41 @@
+name: Test Windows task
+
+# Windows is a supported fleet host, so the suite passes there before a change reaches main or a release.
+# The suite runs from Git Bash, the shell a Windows host runs it from, and without coverage, since the Linux leg owns the report.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+
+  unit-test:
+    name: Run unit tests job
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup python step
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      # The repo gate's action reader falls back to uvx, a declared host tool, where PyYAML does not import.
+      - name: Setup uv step
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          ignore-nothing-to-cache: true
+
+      - name: Run Python tests step
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python -m pip install --requirement tests/requirements.txt
+          python -m unittest discover -s tests

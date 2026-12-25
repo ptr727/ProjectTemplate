@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import textwrap
 import unittest
 import zipfile
 from collections.abc import Callable
@@ -941,10 +942,57 @@ class ReleaseGuardCase(unittest.TestCase):
         files_spec = (REPO / "spec/files.json").read_text(encoding="utf-8")
 
         self.assertIn(
-            "if: ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' }}",
+            "      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'\n"
+            "      && (needs.windows-test.result == 'success' || (needs.windows-test.result == 'skipped' && github.ref_name != 'main')) }}\n",
             workflow,
         )
         self.assertIn("\"needs.validate.result == 'success'\"", files_spec)
+
+    def test_main_only_job_skip_passes_only_off_the_way_to_main(self) -> None:
+        """WORKFLOW.md D1.5: a main-only job's skip passes on a pull request into another branch and nowhere else."""
+        workflow = (REPO / ".github/workflows/test-pull-request.yml").read_text(encoding="utf-8")
+        bash = bash_or_skip()
+        script = textwrap.dedent(workflow.rsplit("        run: |\n", 1)[1])
+        fragments = [
+            textwrap.dedent(block)
+            for block in yaml_blocks((REPO / "docs/reusable-workflows.md").read_text("utf-8"))
+            if "needs.test-platforms.result }}" in block and "GITHUB_BASE_REF" in block
+        ]
+        self.assertEqual(1, len(fragments))
+        runs = (
+            ("pull_request", "develop"),
+            ("pull_request", "feature/base"),
+            ("pull_request", "main"),
+            ("workflow_dispatch", ""),
+        )
+        for job, source in (("windows-test", script), ("test-platforms", fragments[0])):
+            for event, base in runs:
+                for result in ("success", "skipped", "failure", "cancelled"):
+                    with self.subTest(job=job, event=event, base=base, result=result):
+                        text = source.replace(f"${{{{ needs.{job}.result }}}}", result)
+                        text = re.sub(r"\$\{\{ needs\.[a-z-]+\.result \}\}", "success", text)
+                        self.assertNotIn("${{", text)
+                        env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_BASE_REF": base}
+                        done = run(
+                            [bash, "-c", text],
+                            check=False,
+                            env=env,
+                            capture_output=True,
+                            encoding="utf-8",
+                        )
+                        off_main = event == "pull_request" and base != "main"
+                        passes = result == "success" or (result == "skipped" and off_main)
+                        self.assertEqual(0 if passes else 1, done.returncode, done.stderr)
+
+    def test_main_only_job_condition_matches_what_the_aggregator_accepts(self) -> None:
+        """WORKFLOW.md D1.2: the hub's Windows job and the documented example carry the main-only condition."""
+        condition = (
+            "    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'\n"
+        )
+        workflow = (REPO / ".github/workflows/test-pull-request.yml").read_text(encoding="utf-8")
+        self.assertIn(f"  windows-test:\n    name: Windows unit test job\n{condition}", workflow)
+        doc = (REPO / "docs/reusable-workflows.md").read_text(encoding="utf-8")
+        self.assertIn(f"  test-platforms:\n    name: Test platforms job\n{condition}", doc)
 
     def test_no_bare_whitespace_predicate_in_the_block_scanner(self) -> None:
         r"""The block scanner names the characters it calls whitespace, everywhere.

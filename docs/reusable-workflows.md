@@ -437,6 +437,51 @@ jobs:
 
 Both stub shapes share two trigger rules. The `pull_request` trigger names no base branch. A base filter starts no run for a stacked pull request, one opened against another feature branch. Once retargeted onto `develop`, it waits at "Expected, waiting for status to be reported". The trigger keeps the default activity types, so a retarget starts no run. The head keeps the check its last run posted against the old base. So a retargeted pull request is pushed to, or closed and reopened, before it merges, which validates it against its new base. The aggregator's `name:` is an expression yielding the ruleset-bound name only on a `pull_request` run, per [WORKFLOW.md][workflow] D1.5. A `workflow_dispatch` run, and the no-build shape's push to `develop`, report `Check workflow status job` instead. So a run on a pull request's head that skipped that pull request's gates cannot post its required check. The audit's `interface` check reports a literal aggregator name in a stub that any other event also triggers.
 
+**A repo with a check too slow for every pull request** may run it only on the way to `main`, per [WORKFLOW.md][workflow] D1.2. The job sits beside `validate` in the repo's own `test-pull-request.yml`, and its body in a local task the publisher calls too. The example covers a repo that ships builds for platforms other than the Linux x64 the hub's legs test on:
+
+```yaml
+  # Main-only (D1.2), so a pull request into develop tests on Linux x64 alone.
+  test-platforms:
+    name: Test platforms job
+    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
+    uses: ./.github/workflows/test-platforms-task.yml
+    permissions:
+      contents: read
+```
+
+The aggregator adds the job to its `needs:`, and accepts a skip only where the condition leaves the job out (D1.5):
+
+```yaml
+          platforms="${{ needs.test-platforms.result }}"
+          if [[ "$platforms" == "skipped" && "$GITHUB_EVENT_NAME" == "pull_request" && "$GITHUB_BASE_REF" != "main" ]]; then
+            echo "Job 'test-platforms' runs only on the way to main; skipped here."
+          elif [[ "$platforms" != "success" ]]; then
+            echo "::error::Job 'test-platforms' did not succeed ($platforms)."
+            exit 1
+          fi
+```
+
+In `publish-release.yml` the same job is gated on the plan and on `main`. The publish job then requires it on `main` alone (D7.4):
+
+```yaml
+  test-platforms:
+    name: Test platforms job
+    needs: [plan]
+    if: ${{ needs.plan.outputs.publish == 'true' && github.ref_name == 'main' }}
+    uses: ./.github/workflows/test-platforms-task.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish project release job
+    needs: [plan, validate, test-platforms]
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
+      && (needs.test-platforms.result == 'success' || (needs.test-platforms.result == 'skipped' && github.ref_name != 'main')) }}
+```
+
+A job that `needs:` the publish job opens its own condition with `!cancelled()` and checks `needs.publish.result == 'success'`. Without that, the skip on a `develop` publish reaches it and it never runs.
+
 The task expects three things of the repository it gates, and each one fails quietly where it is missing:
 
 - **A mypy target.** The `Type check Python step` passes mypy no path where the config it reads sits in the directory it checks. So that config declares `files`, `packages`, or `modules`, whether it is a `[tool.mypy]` section or a `mypy.ini`, `.mypy.ini`, or `setup.cfg` `[mypy]` section. Without one mypy exits 2 with "Missing target module, package, files, or command", which reads as a broken task rather than a missing declaration. A project usually names `files = ["src", "tests"]`, and a lint-only directory `files = ["."]`.
