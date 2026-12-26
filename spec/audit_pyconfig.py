@@ -4,7 +4,8 @@ ruff_findings holds the root ruff config to the carried hook helper's exclusion 
 catalog/snippets/pre-commit/README.md sets. Of the root configs, ruff reads the first of
 RUFF_CONFIGS present, and a pyproject.toml only where it has [tool.ruff]. A config that sets
 `extend` is judged on its own keys rather than followed. What only the file it extends can settle
-is reported for a hand check. platform_findings holds each Python directory's `[tool.mypy]` and
+is reported for a hand check. ruff_excluded lists the tracked files the same config keeps out of lint, as
+spec/audit.py's directory coverage check reads them. platform_findings holds each Python directory's `[tool.mypy]` and
 `[tool.pyright]` to the python-codestyle rule that a tree running on one OS names that platform. A
 section is skipped where a file its checker reads first sits in the same directory. Whether a tree
 runs on one OS is not in its config. So an unset platform is a decision the finding hands to the
@@ -12,10 +13,12 @@ reader. A driftNote records the answer for a tree running on several. spec/audit
 own helpers, since importing it here would be circular.
 """
 
+import fnmatch
 import posixpath
 import re
 import tomllib
 from collections.abc import Callable, Iterable
+from pathlib import PurePosixPath
 from typing import Any
 
 from audit_dependabot import stale_exemptions
@@ -148,6 +151,20 @@ def _exclusion_findings(name: str, where: str, table: dict[str, Any]) -> list[Fi
     return findings
 
 
+def _root_ruff(run: Any, what: str) -> tuple[str, dict[str, Any] | None, list[Finding]]:
+    """`(name, table, findings)` for the root config ruff reads, `table` None where there is none or `what` could not be read from it."""
+    for name in (n for n in RUFF_CONFIGS if n in run.tree):
+        text = run.read_text(name)
+        if text is None:
+            return name, None, [run.unread("ruff", name, f"check {what}")]
+        doc = _parse(text)
+        if doc is None:
+            return name, None, [_unparsed("ruff", name, what)]
+        table, bad = (doc, None) if name != "pyproject.toml" else _table(doc, "tool", "ruff")
+        return name, table, [_not_table("ruff", name, bad)] if bad else []
+    return "", None, []
+
+
 def ruff_findings(run: Any) -> list[Finding]:
     """DRIFT where a repo carrying the root helper has a root ruff config that does not exclude it as the snippet sets.
 
@@ -155,21 +172,36 @@ def ruff_findings(run: Any) -> list[Finding]:
     """
     if run.tree is None or HELPER not in run.tree:
         return []
-    for name in (n for n in RUFF_CONFIGS if n in run.tree):
-        text = run.read_text(name)
-        if text is None:
-            return [run.unread("ruff", name, f"check that it excludes {HELPER}")]
-        doc = _parse(text)
-        if doc is None:
-            return [_unparsed("ruff", name, f"whether it excludes {HELPER}")]
-        table, bad = (doc, None) if name != "pyproject.toml" else _table(doc, "tool", "ruff")
-        if bad:
-            return [_not_table("ruff", name, bad)]
-        if table is None:
-            return []
-        where = name if table is doc else f"{name} [tool.ruff]"
-        return _exclusion_findings(name, where, table)
-    return []
+    name, table, findings = _root_ruff(run, f"whether it excludes {HELPER}")
+    if table is None:
+        return findings
+    where = name if name != "pyproject.toml" else f"{name} [tool.ruff]"
+    return _exclusion_findings(name, where, table)
+
+
+def _excludes(entry: str, folder: str) -> bool:
+    """Whether a root ruff config's exclusion `entry` matches `folder`, a slash-free entry matching that name at any depth.
+
+    A `**` in the middle of an entry stands for one folder or more here, where ruff also lets it stand for none.
+    """
+    if "/" not in entry:
+        return fnmatch.fnmatchcase(posixpath.basename(folder), entry)
+    rooted = "/" + posixpath.normpath(entry.removesuffix("/*").removesuffix("/**"))
+    return fnmatch.fnmatchcase("/" + folder, re.sub(r"^/\*\*/", "*/", rooted))
+
+
+def ruff_excluded(run: Any, paths: Iterable[str]) -> tuple[set[str], list[Finding]]:
+    """`(excluded, findings)`: each of `paths` in a folder the root ruff config excludes, and what kept the config from being read.
+
+    A file excluded by its own name is left out, and so is an exclusion only a file named by `extend` holds.
+    """
+    _, table, findings = _root_ruff(run, "which folders it excludes")
+    lists = [(table or {}).get(key) for key in ("extend-exclude", "exclude")]
+    entries = [e for each in lists if isinstance(each, list) for e in each if isinstance(e, str)]
+    folders = {p: [str(d) for d in PurePosixPath(p).parents[:-1]] for p in paths}
+    return {
+        p for p, ds in folders.items() if any(_excludes(e, d) for e in entries for d in ds)
+    }, findings
 
 
 def _flat(spans: Iterable[list[str]]) -> list[str]:

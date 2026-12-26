@@ -67,7 +67,7 @@ def caller_run(path: str, text: str, entry: Any = None, hub: bool = True) -> tup
 
 
 def tree_run(entry: Any, tree: Any) -> Any:
-    return run_of(entry=entry, tree=tree)
+    return run_of(entry=entry, tree=tree, read_text=lambda path: "")
 
 
 def naming_run(entry: Any, modes: Any, read_text: Any) -> Any:
@@ -3753,7 +3753,8 @@ OLD_COMMIT = [{"commit": {"committer": {"date": "2019-01-01T00:00:00+00:00"}}}]
 
 def intent_run(baseline: dict[str, Any], content: dict[str, str], notes: list[str]) -> Any:
     """A non-hub Run holding `content` as read, for check_files_intent."""
-    run = audit.Run({"name": "Widget", "driftNotes": notes}, {}, "o/r", "main", {}, None, None)
+    spec: dict[str, Any] = {"files": {"baseline": []}}
+    run = audit.Run({"name": "Widget", "driftNotes": notes}, spec, "o/r", "main", {}, None, None)
     run.head = {"commit": {"sha": "c0ffee"}}
     run.__dict__["baseline"] = {p: (item, set(), set()) for p, item in baseline.items()}
     run.content.update(content)
@@ -3769,13 +3770,14 @@ class IntentAdvisoryCase(unittest.TestCase):
             mock.patch.object(audit, "hub_last_change", lambda rel, anchor=None: HUB_CHANGE)
         )
         stack.enter_context(mock.patch.object(audit, "canonical_current_text", texts.get))
+        stack.enter_context(mock.patch.object(audit, "_git_revisions", lambda rel: []))
         stack.enter_context(mock.patch.object(audit, "gh", lambda ep, ok404=False: commit))
         return stack
 
     def test_a_copy_matching_the_hub_file_at_path_is_current(self) -> None:
         unit = {"path": "widget.json", "fidelity": "intent", "intentRef": "DOC.md#widget"}
         texts = {"DOC.md": "the doc", "widget.json": "same"}
-        trailing = ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None)
+        trailing: tuple[Any, ...] = ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None, [])
         for down, want in (("same", None), ("x", trailing)):
             with self.subTest(down=down), self.patched(texts):
                 got = audit.intent_trail("o/r", "main", "widget.json", unit, down)
@@ -3790,8 +3792,8 @@ class IntentAdvisoryCase(unittest.TestCase):
         }
         canon = '{"sdk": {"version": "10.0.100", "rollForward": "latestFeature"}}'
         dates = ("2019-01-01T00:00:00+00:00", *HUB_CHANGE)
-        trailing = ("snip/global.json", dates, None)
-        rolled = ("snip/global.json", dates, ["sdk.rollForward"])
+        trailing: tuple[Any, ...] = ("snip/global.json", dates, None, [])
+        rolled: tuple[Any, ...] = ("snip/global.json", dates, ["sdk.rollForward"], [])
         cases = [
             (
                 "another line",
@@ -3812,7 +3814,7 @@ class IntentAdvisoryCase(unittest.TestCase):
             (
                 "a leaf added inside a canonical block",
                 '{"sdk": {"version": "11.0.100", "rollForward": "latestFeature", "paths": ["x"]}}',
-                ("snip/global.json", dates, ["sdk.paths"]),
+                ("snip/global.json", dates, ["sdk.paths"], []),
             ),
             (
                 "a byte-order mark",
@@ -3823,7 +3825,7 @@ class IntentAdvisoryCase(unittest.TestCase):
             (
                 "not an object",
                 "[]",
-                ("snip/global.json", dates, ["sdk.version", "sdk.rollForward"]),
+                ("snip/global.json", dates, ["sdk.version", "sdk.rollForward"], []),
             ),
         ]
         for label, down, want in cases:
@@ -3934,7 +3936,9 @@ class IntentAdvisoryCase(unittest.TestCase):
 
     def test_a_trailing_fleet_owned_leaf_is_named(self) -> None:
         dates = ("2021-01-01T00:00:00+00:00", *HUB_CHANGE)
-        trails = {"global.json": ("snip/global.json", dates, ["sdk.rollForward"])}
+        trails: dict[str, Any] = {
+            "global.json": ("snip/global.json", dates, ["sdk.rollForward"], [])
+        }
         [(level, text)] = audit.intent_findings({}, "main", trails)
         self.assertEqual(level, "DRIFT")
         self.assertIn("differs from the intent canonical snip/global.json at sdk.rollForward", text)
@@ -4006,13 +4010,17 @@ class IntentAdvisoryCase(unittest.TestCase):
             self.assertIsNone(audit.intent_trail("o/r", "main", "w.json", unit, "x"))
 
     def test_the_finding_names_the_intent_canonical(self) -> None:
-        trails = {"w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None)}
+        trails: dict[str, Any] = {
+            "w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None, [])
+        }
         findings = audit.intent_findings({}, "main", trails)
         self.assertEqual(len(findings), 1)
         self.assertIn("the intent canonical DOC.md changed later at 2020-01-01", findings[0][1])
 
     def test_an_acknowledgement_clears_the_change_it_names_and_no_other(self) -> None:
-        trails = {"w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None)}
+        trails: dict[str, Any] = {
+            "w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None, [])
+        }
         cases = [
             ("the cited sha", "Verified `w.json@abc1234`, nothing to adopt (files.intent).", 0, 0),
             ("a full sha", "Verified `w.json@abc1234" + "0" * 33 + "` (files.intent).", 0, 0),
@@ -4044,7 +4052,9 @@ class IntentAdvisoryCase(unittest.TestCase):
         self.assertTrue(got[1].endswith("x.json@def5678"), got[1])
 
     def test_a_short_and_a_full_sha_of_one_change_are_both_used(self) -> None:
-        trails = {"w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None)}
+        trails: dict[str, Any] = {
+            "w.json": ("DOC.md", ("2019-01-01T00:00:00+00:00", *HUB_CHANGE), None, [])
+        }
         note = f"`w.json@abc1234` `w.json@abc1234{'0' * 33}` (files.intent)"
         self.assertEqual(audit.intent_findings({"driftNotes": [note]}, "main", trails), [])
 
@@ -5604,6 +5614,49 @@ class PythonDirectoriesCase(unittest.TestCase):
         self.assertEqual(len(got), 2, got)
         self.assertIn("names no path or directory as a code span", got[0])
         self.assertTrue(got[1].endswith(": old/a.py"), got[1])
+
+    def root_texts(self, exclude: str | None, notes: list[str], **fields: Any) -> list[str]:
+        """The findings where the root pyproject.toml is the only gate, `exclude` its extend-exclude or None where unread."""
+        tree = {"pyproject.toml", "src/a.py", "attic/old.py", "attic/sub/older.py"}
+        run = audit.Run(
+            {"types": ["python"], "driftNotes": notes, **fields}, {}, "o/r", "main", {}, None, None
+        )
+        run.__dict__["tree"] = tree
+        text = None if exclude is None else f"[tool.ruff]\nextend-exclude = {exclude}\n"
+        run.__dict__["read_text"] = lambda path: text
+        return [t for _, t in audit.python_directory_coverage_findings(run)]
+
+    def test_a_folder_the_root_config_excludes_is_reported_until_a_note_names_it(self) -> None:
+        note = "Retired (python.directories.coverage): `attic`"
+        for fields in ({}, {"pythonDirectories": ["."]}):
+            with self.subTest(fields=fields):
+                got = self.root_texts('["attic", "./hub_fetch_run.py"]', [], **fields)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("2 tracked .py file(s) sit in a folder the root ruff config", got[0])
+                self.assertTrue(got[0].endswith(": attic/old.py, attic/sub/older.py"), got[0])
+                self.assertEqual(self.root_texts('["attic"]', [note], **fields), [])
+
+    def test_an_excluded_folder_another_declared_directory_covers_is_not_reported(self) -> None:
+        declared = {"pythonDirectories": [".", "attic/sub"]}
+        got = self.root_texts('["attic"]', [], **declared)
+        self.assertEqual(len(got), 1, got)
+        self.assertTrue(got[0].endswith(": attic/old.py"), got[0])
+        declared = {"pythonDirectories": ["attic", "."]}
+        self.assertEqual(self.root_texts('["attic"]', [], **declared), [])
+
+    def test_a_note_for_a_folder_the_root_config_no_longer_excludes_is_stale(self) -> None:
+        note = "Retired (python.directories.coverage): `attic`"
+        got = self.root_texts("[]", [note])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("exempts 1 path(s)", got[0])
+
+    def test_an_unread_root_config_is_reported_and_calls_no_note_stale(self) -> None:
+        note = "Retired (python.directories.coverage): `attic`"
+        for exclude, says in ((None, "could not read"), ("[", "could not be read as TOML")):
+            with self.subTest(exclude=exclude):
+                got = self.root_texts(exclude, [note])
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(says, got[0])
 
     def test_the_freshness_check_leaves_a_coverage_note_to_the_check(self) -> None:
         note = "Run once and kept (python.directories.coverage): `old`"
