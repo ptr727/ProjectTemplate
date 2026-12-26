@@ -197,7 +197,7 @@ fetch() {
     if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 --speed-limit 1 --speed-time 30 -w '\n%{http_code}' "${body_to[@]}" "$@") &&
         [[ ${answer##*$'\n'} == 2?? ]]; then
         if [[ ${#body_to[@]} -gt 0 ]]; then
-            cat "$TMP_DIR/body"
+            cat "$TMP_DIR/body" || return 1
         else
             printf '%s' "${answer%$'\n'*}"
         fi

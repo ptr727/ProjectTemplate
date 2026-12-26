@@ -1721,8 +1721,11 @@ fetch() {
         [[ $1 != -o ]] || out=$2
         shift
     done
-    [[ -z $REFUSED || $url != *$REFUSED* ]] || return 1
-    printf '{"version":"v24.1.0","lts":"Name"}\\n' >"$out"
+    if [[ -n $REFUSED && $url == *$REFUSED* ]]; then
+        printf 'REFUSED %s\\n' "$url" >&2
+        return 1
+    fi
+    printf '[{"version":"v24.1.0","lts":"Name"}]\\n' >"$out"
 }
 gpg() { cat; }
 gpgv() { return 0; }
@@ -1753,6 +1756,7 @@ if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
                     result = self.run_bash(body, refused)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.splitlines(), ["STATUS 1"], result.stderr)
+                    self.assertIn("REFUSED ", result.stderr)
 
     def test_the_run_goes_on_past_a_failed_tool_and_names_it(self) -> None:
         body = f"""{self.STUBS}
