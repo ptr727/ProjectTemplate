@@ -265,6 +265,60 @@ function Test-GitHubKnownHost {
     return ($LASTEXITCODE -eq 0)
 }
 
+# One download or read, tried again after a timeout, a failed connection or name lookup, or a status below.
+# -OutFile names the file the request writes, removed after a failed try so part of a file is never taken for the whole.
+# Each script that downloads is fetched or run alone, so each carries this function, and a test holds the copies identical.
+function Invoke-WithRetry {
+    param(
+        [Parameter(Mandatory)][scriptblock]$Request,
+        [string]$OutFile,
+        [int]$Budget = 60,
+        [scriptblock]$Wait = { param($Seconds) Start-Sleep -Seconds $Seconds }
+    )
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $delay = 1
+    for ($retry = 0; ; $retry++) {
+        try {
+            & $Request
+            return
+        } catch {
+            if ($OutFile) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+            $transient = $false
+            $after = 0
+            $property = $_.Exception.PSObject.Properties['Response']
+            $response = if ($property) { $property.Value } else { $null }
+            if ($response -and [int]$response.StatusCode -ge 300) {
+                $transient = [int]$response.StatusCode -in 408, 429, 500, 502, 503, 504
+                $header = [string]$response.Headers.RetryAfter
+                $date = [DateTimeOffset]::MinValue
+                if ($header -match '^\d+$') {
+                    $after = [double]$header
+                } elseif ([DateTimeOffset]::TryParse($header, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$date)) {
+                    $after = ($date - [DateTimeOffset]::UtcNow).TotalSeconds
+                }
+            } else {
+                $outer = $null
+                for ($cause = $_.Exception; $cause; $cause = $cause.InnerException) {
+                    if ($cause -is [Net.Sockets.SocketException]) {
+                        $transient = $transient -or "$($cause.SocketErrorCode)" -in 'ConnectionRefused', 'ConnectionReset', 'ConnectionAborted', 'TimedOut', 'HostNotFound', 'TryAgain'
+                    } elseif ($cause -is [TimeoutException] -or $cause -is [OperationCanceledException] -or $cause.GetType().Name -eq 'HttpIOException') {
+                        $transient = $true
+                    } elseif ($cause -is [IO.IOException] -and $outer -is [Net.Http.HttpRequestException]) {
+                        # A cut TLS handshake is a plain IOException here, and one outside a request is a local failure such as a full disk.
+                        $transient = $true
+                    }
+                    $outer = $cause
+                }
+            }
+            $left = $Budget - $clock.Elapsed.TotalSeconds
+            if (-not $transient -or $retry -ge 6 -or $left -le 0 -or $after -gt $left) { throw }
+            if ($response -is [IDisposable]) { $response.Dispose() }
+            & $Wait ([int][Math]::Max($delay, [Math]::Ceiling($after)))
+            $delay *= 2
+        }
+    }
+}
+
 function Add-KnownHost {
     step 'Checking that github.com is a known host'
     $known = Join-Path $HOME '.ssh\known_hosts'
@@ -300,7 +354,7 @@ function Add-KnownHost {
 
     $published = @()
     try {
-        $meta = Invoke-RestMethod -Uri 'https://api.github.com/meta' -TimeoutSec 10
+        $meta = Invoke-WithRetry -Request { Invoke-RestMethod -Uri 'https://api.github.com/meta' -TimeoutSec 10 }
         $published = @($meta.ssh_key_fingerprints.PSObject.Properties |
                 Where-Object { $_.Name -like 'SHA256*' } | ForEach-Object { $_.Value })
     } catch {
@@ -394,9 +448,9 @@ function Test-KeyRegistered {
     $wanted = (($body -split '\s+') | Select-Object -First 2) -join ' '
     try {
         if ($Kind -eq 'auth') {
-            $keys = (Invoke-RestMethod -Uri "https://github.com/$($script:GITHUB_USER).keys" -TimeoutSec 10) -split "`n"
+            $keys = (Invoke-WithRetry -Request { Invoke-RestMethod -Uri "https://github.com/$($script:GITHUB_USER).keys" -TimeoutSec 10 }) -split "`n"
         } else {
-            $keys = @((Invoke-RestMethod -Uri "https://api.github.com/users/$($script:GITHUB_USER)/ssh_signing_keys" -TimeoutSec 10) | ForEach-Object { $_.key })
+            $keys = @((Invoke-WithRetry -Request { Invoke-RestMethod -Uri "https://api.github.com/users/$($script:GITHUB_USER)/ssh_signing_keys" -TimeoutSec 10 }) | ForEach-Object { $_.key })
         }
     } catch {
         return 'unknown'
@@ -1022,6 +1076,9 @@ function Invoke-WithUtf8Console {
 
 function main {
     if ($script:WANT_HELP) { usage; exit 0 }
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        die "This script needs PowerShell 7 or later, and this is $($PSVersionTable.PSVersion). Install it with: winget install --id Microsoft.PowerShell --exact --source winget"
+    }
     $script:MODE = Resolve-Mode
     Test-Prerequisite
 

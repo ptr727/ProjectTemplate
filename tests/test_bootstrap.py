@@ -24,17 +24,21 @@ Run as `python3 tests/test_bootstrap.py`, or under `python3 -m unittest discover
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import io
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -42,6 +46,7 @@ from typing import TextIO, cast
 from unittest import mock
 
 import no_live_gh
+import test_download_retry
 from host_capability import bash_or_skip, requires_unprivileged_root
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1075,7 +1080,7 @@ $wanted = @(
     'log', 'info', 'step', 'warn', 'die',
     'Test-KeepsTree', 'Get-TreeName', 'Get-TreePath', 'Get-StagingPath', 'Get-RetiredPath', 'Get-ArchivePath',
     'Get-LockPath', 'Lock-Directory', 'Test-Ownership', 'Remove-Owned', 'Get-Tree', 'Remove-Tree', 'Move-Tree', 'Invoke-SwapIn', 'Invoke-Cleanup',
-    'Resolve-Directory', 'Invoke-Tool', 'Invoke-SkillsInstall',
+    'Resolve-Directory', 'Invoke-Tool', 'Invoke-SkillsInstall', 'Invoke-WithRetry', 'Resolve-Ref',
     'Show-Report', 'Test-Elevated', 'Test-AgentsUser', 'Invoke-Upgrade', 'Invoke-AgentsInstall', 'Unlock-Directory', 'main',
     'Invoke-AgentSetup', 'Invoke-AgentStatus', 'Resolve-Mode', 'Save-SourceCommitEnv', 'Restore-SourceCommitEnv',
     'Invoke-SecretRestore', 'Invoke-StandUp', 'Invoke-Mode'
@@ -1095,6 +1100,7 @@ $script:PWSH_PATH = (Get-Process -Id $PID).Path
 $script:REPO = 'ptr727/ProjectTemplate'
 $script:REF = 'main'
 $script:RESOLVED = ''
+$script:RETRY_SPENT = 0
 $script:TREE = ''
 $script:LOCK = $null
 $script:HELD = [Collections.Generic.List[object]]::new()
@@ -1157,6 +1163,295 @@ def powershell_harness_command(work: Path, directory: Path, body: str) -> list[s
         "-BodyFile",
         str(body_file),
     ]
+
+
+RETRY_SCRIPTS = (
+    BOOTSTRAP_PS,
+    WINDOWS / "install-agents.ps1",
+    WINDOWS / "setup-github.ps1",
+)
+RETRY_BODY = r"""
+$waits = [Collections.Generic.List[int]]::new()
+$record = { param($Seconds) $waits.Add($Seconds) }
+$url = $env:RETRY_URL
+$out = $env:RETRY_OUT
+$thrown = ''
+$status = 0
+$value = ''
+try {
+    switch ($env:RETRY_CASE) {
+        'file' { Invoke-WithRetry -Wait $record -OutFile $out -Request { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $out -TimeoutSec 2 } }
+        'keys' { $value = @((Invoke-WithRetry -Wait $record -Request { Invoke-RestMethod -Uri $url -TimeoutSec 10 }) | ForEach-Object { $_.key }) -join ',' }
+        'spent' { $null = Invoke-WithRetry -Wait $record -Budget 0 -Request { Invoke-RestMethod -Uri $url -TimeoutSec 10 } }
+        'slept' { $value = Invoke-WithRetry -Request { Invoke-RestMethod -Uri $url -TimeoutSec 10 } }
+        default { $value = Invoke-WithRetry -Wait $record -Request { Invoke-RestMethod -Uri $url -TimeoutSec 2 } }
+    }
+} catch {
+    $thrown = $_.Exception.GetType().Name
+    $property = $_.Exception.PSObject.Properties['Response']
+    if ($property -and $property.Value) { $status = [int]$property.Value.StatusCode }
+}
+ConvertTo-Json -Compress @{ waits = @($waits); thrown = $thrown; status = $status; value = "$value" }
+"""
+
+
+class RetryHandler(test_download_retry.Handler):
+    """Adds the replies these cases need to the download tests' server."""
+
+    def do_GET(self) -> None:
+        name = self.path.rsplit("/", 1)[-1]
+        first = not self.seen[self.path]
+        if name == "keys":
+            self.reply(200, b'[{"key": "a"}, {"key": "b"}]', {"Content-Type": "application/json"})
+        elif name == "dated":
+            self.reply(503, b"", {"Retry-After": "Fri, 01 Jan 2100 00:00:00 GMT"})
+        elif name == "once" and first:
+            self.reply(503, b"", {})
+        elif name == "limited" and first:
+            self.reply(429, b"", {"Retry-After": "7"})
+        elif name == "stall" and first:
+            self.seen[self.path] += 1
+            time.sleep(4)
+        elif name == "trickle":
+            self.seen[self.path] += 1
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            for byte in b"abcd":
+                time.sleep(1)
+                self.wfile.write(bytes([byte]))
+        else:
+            super().do_GET()
+
+    def reply(self, status: int, body: bytes, headers: dict[str, str]) -> None:
+        self.seen[self.path] += 1
+        self.send_response(status)
+        for header, value in {"Content-Length": str(len(body)), **headers}.items():
+            self.send_header(header, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class TestPowerShellDownloadRetryCopies(unittest.TestCase):
+    """Each script that downloads is fetched or run alone, so each carries its own copy of the retry function."""
+
+    def test_the_copies_are_identical(self) -> None:
+        copies = {}
+        for script in RETRY_SCRIPTS:
+            text = script.read_text(encoding="utf-8")
+            found = re.search(
+                r"(?:^#[^\n]*\n)+function Invoke-WithRetry \{\n.*?^\}$",
+                text,
+                re.MULTILINE | re.DOTALL,
+            )
+            assert found, f"{script.name} carries no Invoke-WithRetry"
+            copies[script.name] = found.group(0)
+        self.assertEqual(len(set(copies.values())), 1, sorted(copies))
+
+    def test_every_download_goes_through_it(self) -> None:
+        calls = 0
+        for script in sorted((ROOT / "host-setup").rglob("*.ps1")):
+            for line in script.read_text(encoding="utf-8").splitlines():
+                code = line.strip()
+                # A line printing a command for the reader downloads nothing.
+                if code.startswith(("#", 'info "')):
+                    continue
+                if re.search(r"Invoke-(WebRequest|RestMethod)\b", code):
+                    calls += 1
+                    self.assertIn("Invoke-WithRetry", code, f"{script.name}: {code}")
+        self.assertEqual(calls, 6)
+
+
+# Runs the installer download with its time limit cut to a tenth, and its request sent to the local server.
+INSTALLER_BODY = r"""
+$script:DRY_RUN = $false
+$script:TMP_DIR = $env:RETRY_OUT
+function warn { param([string]$Message) Write-Host "warned: $Message" }
+function Invoke-Step { param([string]$Command, [string[]]$Arguments) return 0 }
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile, [int]$TimeoutSec)
+    Microsoft.PowerShell.Utility\Invoke-WebRequest -UseBasicParsing -Uri $env:RETRY_URL -OutFile $OutFile -TimeoutSec ($TimeoutSec / 10)
+}
+"status=$(Invoke-Installer -Url 'https://installer.invalid/install.ps1')"
+"""
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the retry function")
+class TestPowerShellDownloadRetry(test_download_retry.ServerCase):
+    """The retry function itself, against a real loopback server."""
+
+    def setUp(self) -> None:
+        with mock.patch.object(test_download_retry, "Handler", RetryHandler):
+            super().setUp()
+
+    def run_case(self, url: str, case: str = "text", out: str = "") -> dict[str, object]:
+        env = {"RETRY_URL": url, "RETRY_CASE": case, "RETRY_OUT": out, "NO_PROXY": "127.0.0.1"}
+        output = run_powershell_functions(
+            self.dir, BOOTSTRAP_PS, ["Invoke-WithRetry"], RETRY_BODY, env, timeout=120
+        )
+        return cast(dict[str, object], json.loads(output.splitlines()[-1]))
+
+    def check(
+        self,
+        name: str,
+        case: str = "text",
+        *,
+        requests: int,
+        waits: list[int],
+        status: int = 0,
+        failed: bool = False,
+        value: str | None = None,
+    ) -> None:
+        seen = self.run_case(f"{self.base}/{name}", case)
+        self.assertEqual(seen["waits"], waits, seen)
+        self.assertEqual(self.requests(name), requests, seen)
+        self.assertEqual(bool(seen["thrown"]), failed, seen)
+        self.assertEqual(seen["status"], status, seen)
+        if value is not None:
+            self.assertEqual(seen["value"], value, seen)
+
+    def assert_given_up_on(self, url: str) -> None:
+        seen = self.run_case(url)
+        self.assertEqual(seen["waits"], [1, 2, 4, 8, 16, 32], seen)
+        self.assertTrue(seen["thrown"], seen)
+
+    def listener(self, context: ssl.SSLContext | None = None) -> tuple[str, list[int]]:
+        """An https URL whose server cuts each handshake, or with a context completes it, and counts them."""
+        server = socket.create_server(("127.0.0.1", 0))
+        accepted: list[int] = []
+
+        def serve() -> None:
+            while True:
+                try:
+                    connection, _ = server.accept()
+                except OSError:
+                    return
+                accepted.append(1)
+                with connection, contextlib.suppress(OSError):
+                    if context:
+                        context.wrap_socket(connection, server_side=True).close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        self.addCleanup(server.close)
+        return f"https://127.0.0.1:{server.getsockname()[1]}/", accepted
+
+    def test_a_503_then_200_succeeds_on_the_second_request(self) -> None:
+        self.check("once", requests=2, waits=[1], value=test_download_retry.BODY.decode())
+
+    def test_the_default_wait_sleeps_and_retries(self) -> None:
+        self.check("once", "slept", requests=2, waits=[])
+
+    def test_a_404_fails_at_once(self) -> None:
+        self.check("missing", requests=1, waits=[], status=404, failed=True)
+
+    def test_a_server_that_never_recovers_is_given_up_on(self) -> None:
+        self.check("down", requests=7, waits=[1, 2, 4, 8, 16, 32], status=503, failed=True)
+
+    def test_a_spent_budget_gets_one_try(self) -> None:
+        self.check("down", "spent", requests=1, waits=[], status=503, failed=True)
+
+    def test_a_retry_after_inside_the_budget_is_waited_out(self) -> None:
+        self.check("limited", requests=2, waits=[7])
+
+    def test_a_retry_after_past_the_budget_ends_the_retries(self) -> None:
+        for name in ("later", "dated"):
+            with self.subTest(name=name):
+                self.check(name, requests=1, waits=[], status=503, failed=True)
+
+    def test_a_request_that_times_out_is_tried_again(self) -> None:
+        self.check("stall", requests=2, waits=[1])
+
+    def test_the_installer_download_gets_a_second_try_and_waits_out_a_slow_body(self) -> None:
+        for name, requests, expected in (
+            ("stall", 2, test_download_retry.BODY),
+            ("trickle", 1, b"abcd"),
+        ):
+            with self.subTest(name=name):
+                out = self.dir / name
+                out.mkdir()
+                env = {
+                    "RETRY_URL": f"{self.base}/{name}",
+                    "RETRY_OUT": str(out),
+                    "NO_PROXY": "127.0.0.1",
+                }
+                output = run_powershell_functions(
+                    self.dir,
+                    WINDOWS / "install-agents.ps1",
+                    ["Invoke-WithRetry", "Invoke-Installer"],
+                    INSTALLER_BODY,
+                    env,
+                )
+                self.assertEqual(output.splitlines()[-1], "status=0", output)
+                self.assertEqual(self.requests(name), requests, output)
+                self.assertEqual((out / "installer.invalid.installer.ps1").read_bytes(), expected)
+
+    def test_a_list_of_keys_comes_through_as_a_list(self) -> None:
+        self.check("keys", "keys", requests=1, waits=[], value="a,b")
+
+    def test_a_cut_download_is_tried_again_and_leaves_no_part_of_a_file(self) -> None:
+        for name, requests, expected in (("short", 2, test_download_retry.BODY), ("cut", 7, None)):
+            with self.subTest(name=name):
+                out = self.dir / name
+                seen = self.run_case(f"{self.base}/{name}", "file", str(out))
+                self.assertEqual(self.requests(name), requests, seen)
+                self.assertEqual(out.read_bytes() if out.exists() else None, expected, seen)
+
+    def test_a_file_that_cannot_be_written_fails_at_once(self) -> None:
+        seen = self.run_case(f"{self.base}/whole", "file", str(self.dir / "absent" / "out"))
+        self.assertEqual(self.requests("whole"), 1, seen)
+        self.assertEqual(seen["waits"], [], seen)
+        self.assertTrue(seen["thrown"], seen)
+
+    def test_a_failed_name_lookup_is_tried_again(self) -> None:
+        self.assert_given_up_on("http://host.invalid/")
+
+    def test_a_refused_connection_is_tried_again(self) -> None:
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            port = closed.getsockname()[1]
+        self.assert_given_up_on(f"http://127.0.0.1:{port}/")
+
+    def test_a_connection_cut_during_the_tls_handshake_is_tried_again(self) -> None:
+        url, accepted = self.listener()
+        self.assert_given_up_on(url)
+        self.assertEqual(len(accepted), 7)
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a certificate")
+    def test_a_certificate_that_does_not_verify_is_not_tried_again(self) -> None:
+        key, certificate = self.dir / "key.pem", self.dir / "certificate.pem"
+        command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"]
+        command += ["-subj", "/CN=127.0.0.1", "-keyout", str(key), "-out", str(certificate)]
+        subprocess.run(command, check=True, capture_output=True, timeout=60)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        url, accepted = self.listener(context)
+        seen = self.run_case(url)
+        self.assertEqual(seen["waits"], [], seen)
+        self.assertEqual(len(accepted), 1, seen)
+        self.assertTrue(seen["thrown"], seen)
+
+
+@unittest.skipUnless(
+    sys.platform == "win32" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
+)
+class TestWindowsPowerShellLoadsTheLoader(unittest.TestCase):
+    """A fresh host starts `bootstrap.ps1` under 5.1, which parses the whole file before it hands off to pwsh."""
+
+    def test_the_loader_parses_and_prints_its_help(self) -> None:
+        # A 5.1 child inheriting pwsh's module path loads pwsh's modules and fails.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+        result = subprocess.run(
+            [*command, "-File", str(BOOTSTRAP_PS), "-Help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            env=env,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bootstrap.ps1", result.stdout)
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the Windows loader's own functions")
@@ -1416,6 +1711,44 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         self.assertEqual(registered, (self.dir / "skills-tree").resolve())
         self.assertTrue((registered / "scripts" / "skills_install.py").is_file())
         self.assertEqual(sorted(path.name for path in self.dir.iterdir()), ["skills-tree"])
+
+    def test_the_lookup_and_the_download_share_one_retry_limit(self) -> None:
+        result = self.run_loader(
+            "function Invoke-WithRetry { param([scriptblock]$Request, [string]$OutFile, [int]$Budget = 60)\n"
+            '    Write-Host "budget=$Budget"\n'
+            "    if ($OutFile) { throw 'constructed failure' }\n"
+            "    Start-Sleep -Seconds 2\n"
+            "    'abc'\n"
+            "}\n"
+            "Resolve-Ref\n"
+            "Get-Tree"
+        )
+        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
+        self.assertEqual(len(budgets), 2, result.stdout + result.stderr)
+        self.assertEqual(budgets[0], 30)
+        self.assertIn(budgets[1], range(55, 59))
+
+    def test_each_request_limit_leaves_its_budget_room_for_a_second_try(self) -> None:
+        result = self.run_loader(
+            "function Invoke-WithRetry { param([scriptblock]$Request, [string]$OutFile, [int]$Budget = 60)\n"
+            '    Write-Host "budget=$Budget"\n'
+            "    & $Request\n"
+            "}\n"
+            "function Invoke-RestMethod { param($Uri, $Headers, [int]$TimeoutSec) Write-Host \"limit=$TimeoutSec\"; 'abc' }\n"
+            "function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile, [int]$TimeoutSec)\n"
+            '    Write-Host "limit=$TimeoutSec"\n'
+            "    throw 'constructed failure'\n"
+            "}\n"
+            "Resolve-Ref\n"
+            # The most a lookup takes: two tries at its limit and the wait between them.
+            "$script:RETRY_SPENT = 31\n"
+            "Get-Tree"
+        )
+        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
+        limits = [int(found) for found in re.findall(r"limit=(\d+)", result.stdout)]
+        self.assertEqual((len(budgets), len(limits)), (2, 2), result.stdout + result.stderr)
+        for budget, limit in zip(budgets, limits, strict=True):
+            self.assertLess(limit, budget, result.stdout)
 
     def test_a_failed_extract_leaves_the_kept_tree_as_it_was(self) -> None:
         self.owned_tree("skills-tree", "live")
@@ -3835,7 +4168,12 @@ foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management
 
 
 def run_powershell_functions(
-    work: Path, script: Path, functions: list[str], body: str, env: dict[str, str] | None = None
+    work: Path,
+    script: Path,
+    functions: list[str],
+    body: str,
+    env: dict[str, str] | None = None,
+    timeout: int = 60,
 ) -> str:
     """The trimmed output of `body`, run in pwsh after `script`'s named functions are loaded on their own."""
     harness = work / "harness.ps1"
@@ -3861,7 +4199,7 @@ def run_powershell_functions(
         encoding="utf-8",
         check=False,
         env={**os.environ, **(env or {})},
-        timeout=60,
+        timeout=timeout,
     )
     if result.returncode != 0:
         raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")

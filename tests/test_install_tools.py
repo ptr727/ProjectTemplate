@@ -1706,6 +1706,95 @@ if ($Mode) {
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
+class TestLinuxFailedDownloads(LinuxFunctionsCase):
+    """A download that never arrives fails its tool, and a key that does not verify ends the run."""
+
+    STUBS = """
+MODE=upgrade
+ASSUME_YES=true
+CODENAME=trixie
+DISTRO_ID=debian
+REFUSED=$1
+fetch() {
+    local out="" url="${!#}"
+    while [[ $# -gt 1 ]]; do
+        [[ $1 != -o ]] || out=$2
+        shift
+    done
+    if [[ -n $REFUSED && $url == *$REFUSED* ]]; then
+        printf 'REFUSED %s\\n' "$url" >&2
+        return 1
+    fi
+    printf '[{"version":"v24.1.0","lts":"Name"}]\\n' >"$out"
+}
+gpg() { cat; }
+gpgv() { return 0; }
+ensure_prerequisites() { :; }
+package_installed() { return 1; }
+op_arch_supported() { return 0; }
+op_version() { :; }
+run_root() { printf 'ROOT %s\\n' "$*"; }
+write_sources() { printf 'SOURCE %s\\n' "$1"; }
+remove_stale() { printf 'REMOVE %s\\n' "$*"; }
+apt_install() { printf 'APT %s\\n' "$*"; }
+apt_install_displacing() { printf 'APT %s\\n' "$1"; }
+"""
+
+    def test_each_failed_download_fails_the_tool_and_changes_nothing(self) -> None:
+        cases = {
+            "gh": ("githubcli-archive-keyring.gpg", "/InRelease"),
+            "node": ("nodejs.org", "nodesource-repo.gpg.key", "/InRelease"),
+            "docker": ("/gpg", "/InRelease"),
+            "op": ("1password.asc", "/InRelease"),
+        }
+        for tool, refusals in cases.items():
+            for refused in refusals:
+                with self.subTest(tool=tool, refused=refused):
+                    # An installer runs with errexit off under apply_tool, as under the `if` here.
+                    body = f"""{self.STUBS}
+if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+                    result = self.run_bash(body, refused)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), ["STATUS 1"], result.stderr)
+                    self.assertIn("REFUSED ", result.stderr)
+
+    def test_the_run_goes_on_past_a_failed_tool_and_names_it(self) -> None:
+        body = f"""{self.STUBS}
+SELECTED=(node after)
+REPO_PACKAGES[after]=after-package
+confirm() {{ :; }}
+node_version() {{ :; }}
+node_target() {{ :; }}
+tool_unshadow() {{ :; }}
+tool_effective_status() {{ printf 'missing'; }}
+apt_installed_version() {{ :; }}
+apt_candidate_version() {{ printf '1.0'; }}
+apply"""
+        result = self.run_bash(body, "nodejs.org")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("APT after-package", result.stdout)
+        self.assertIn("Failed: node\n", result.stderr)
+
+    def test_a_key_that_does_not_sign_its_repository_ends_the_run(self) -> None:
+        body = f"""{self.STUBS}
+gpgv() {{ return 1; }}
+if gh_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        result = self.run_bash(body)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("does not sign the repository", result.stderr)
+
+    def test_a_downloaded_key_that_will_not_dearmor_ends_the_run(self) -> None:
+        body = f"""{self.STUBS}
+gpg() {{ return 2; }}
+if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
+        result = self.run_bash(body)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Cannot dearmor the key", result.stderr)
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
 class TestLinuxInstallRefusals(LinuxFunctionsCase):
     """A refusal ends the run and a missing Microsoft feed fails only its tool."""
 

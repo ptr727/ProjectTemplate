@@ -134,7 +134,7 @@ fetch() {
     # A --retry-max-time of 0 sets no limit, so a spent budget gets one try instead.
     ((left <= 0)) || retry=(--retry 6 --retry-max-time "$left")
     rm -f "$out"
-    curl -fsSL "${retry[@]}" --connect-timeout 15 -w '%{http_code}' "$@" >"$(status_path)" &
+    curl -fsSL "${retry[@]}" --connect-timeout 15 --speed-limit 1 --speed-time 30 -w '%{http_code}' "$@" >"$(status_path)" &
     wait "$!" || status=$?
     RETRY_SPENT=$((RETRY_SPENT + SECONDS - started))
     code=$(<"$(status_path)")

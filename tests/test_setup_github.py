@@ -12,6 +12,7 @@ Run as `python3 tests/test_setup_github.py`, or under `python3 -m unittest disco
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -538,7 +539,14 @@ class TestWindowsKnownHost(unittest.TestCase):
             harness = Path(directory, "harness.ps1")
             text = windows_harness(
                 "[int]$Code, [string]$Output",
-                ["log", "info", "step", "Test-GitHubKnownHost", "Add-KnownHost"],
+                [
+                    "log",
+                    "info",
+                    "step",
+                    "Invoke-WithRetry",
+                    "Test-GitHubKnownHost",
+                    "Add-KnownHost",
+                ],
                 KNOWN_HOST_BODY,
             )
             harness.write_text(text, encoding="utf-8")
@@ -1365,6 +1373,7 @@ WINDOWS_REGISTER_FUNCTIONS = [
     "Resolve-GitHubUser",
     "Invoke-GhOnGitHubCom",
     "Get-GhKeyState",
+    "Invoke-WithRetry",
     "Test-KeyRegistered",
     "Get-SigningRegistrationState",
     "Register-KeyThroughGh",
@@ -2312,6 +2321,34 @@ class TestWindowsKeyRegistration(unittest.TestCase):
         )
         self.assertIn("\n    Register-KeysThroughGh\n", body)
         self.assertLess(body.index("Register-KeysThroughGh"), body.index("Test-Authentication"))
+
+
+class TestWindowsVersionCheck(unittest.TestCase):
+    def test_main_refuses_an_older_powershell_before_it_reads_the_mode(self) -> None:
+        body = function_body(WINDOWS_SCRIPT.read_text(encoding="utf-8"), "\nfunction main {")
+        self.assertIn("This script needs PowerShell 7 or later", body)
+        self.assertLess(
+            body.index("$PSVersionTable.PSVersion.Major -lt 7"), body.index("Resolve-Mode")
+        )
+
+    @unittest.skipUnless(
+        sys.platform == "win32" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"
+    )
+    def test_windows_powershell_is_refused_with_the_remedy(self) -> None:
+        # A 5.1 child inheriting pwsh's module path loads pwsh's modules and fails.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+        result = subprocess.run(
+            [*command, "-File", str(WINDOWS_SCRIPT), "-Status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            env=env,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("This script needs PowerShell 7 or later", result.stderr)
 
 
 def function_body(text: str, opener: str) -> str:

@@ -233,6 +233,60 @@ function confirm {
     return ((Read-Host "$Question [y/N]") -match '^(y|yes)$')
 }
 
+# One download or read, tried again after a timeout, a failed connection or name lookup, or a status below.
+# -OutFile names the file the request writes, removed after a failed try so part of a file is never taken for the whole.
+# Each script that downloads is fetched or run alone, so each carries this function, and a test holds the copies identical.
+function Invoke-WithRetry {
+    param(
+        [Parameter(Mandatory)][scriptblock]$Request,
+        [string]$OutFile,
+        [int]$Budget = 60,
+        [scriptblock]$Wait = { param($Seconds) Start-Sleep -Seconds $Seconds }
+    )
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $delay = 1
+    for ($retry = 0; ; $retry++) {
+        try {
+            & $Request
+            return
+        } catch {
+            if ($OutFile) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue }
+            $transient = $false
+            $after = 0
+            $property = $_.Exception.PSObject.Properties['Response']
+            $response = if ($property) { $property.Value } else { $null }
+            if ($response -and [int]$response.StatusCode -ge 300) {
+                $transient = [int]$response.StatusCode -in 408, 429, 500, 502, 503, 504
+                $header = [string]$response.Headers.RetryAfter
+                $date = [DateTimeOffset]::MinValue
+                if ($header -match '^\d+$') {
+                    $after = [double]$header
+                } elseif ([DateTimeOffset]::TryParse($header, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$date)) {
+                    $after = ($date - [DateTimeOffset]::UtcNow).TotalSeconds
+                }
+            } else {
+                $outer = $null
+                for ($cause = $_.Exception; $cause; $cause = $cause.InnerException) {
+                    if ($cause -is [Net.Sockets.SocketException]) {
+                        $transient = $transient -or "$($cause.SocketErrorCode)" -in 'ConnectionRefused', 'ConnectionReset', 'ConnectionAborted', 'TimedOut', 'HostNotFound', 'TryAgain'
+                    } elseif ($cause -is [TimeoutException] -or $cause -is [OperationCanceledException] -or $cause.GetType().Name -eq 'HttpIOException') {
+                        $transient = $true
+                    } elseif ($cause -is [IO.IOException] -and $outer -is [Net.Http.HttpRequestException]) {
+                        # A cut TLS handshake is a plain IOException here, and one outside a request is a local failure such as a full disk.
+                        $transient = $true
+                    }
+                    $outer = $cause
+                }
+            }
+            $left = $Budget - $clock.Elapsed.TotalSeconds
+            if (-not $transient -or $retry -ge 6 -or $left -le 0 -or $after -gt $left) { throw }
+            if ($response -is [IDisposable]) { $response.Dispose() }
+            & $Wait ([int][Math]::Max($delay, [Math]::Ceiling($after)))
+            $delay *= 2
+        }
+    }
+}
+
 # Fetches an installer to a file and runs it from there rather than piping it into a shell.
 # A truncated download then fails before it runs rather than part way through.
 function Invoke-Installer {
@@ -244,7 +298,8 @@ function Invoke-Installer {
     }
     $file = Join-Path $script:TMP_DIR (([Uri]$Url).Host + '.installer.ps1')
     try {
-        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $file -TimeoutSec $script:STEP_TIMEOUT
+        # -TimeoutSec bounds the wait for an answer to start and not the body, so it is short enough for a second try.
+        Invoke-WithRetry -OutFile $file -Request { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $file -TimeoutSec 20 }
     } catch {
         warn "Could not fetch ${Url}: $($_.Exception.Message)"
         return 1
