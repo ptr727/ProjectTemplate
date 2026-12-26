@@ -665,7 +665,7 @@ class GhReaderCase(unittest.TestCase):
         answered = subprocess.CompletedProcess(["gh"], 0, "widget", "")
         with (
             mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
-            mock.patch("subprocess.run", return_value=answered) as run,
+            mock.patch("gh_graphql.run_with_deadline", return_value=answered) as run,
         ):
             self.assertEqual(agent_policy.gh_rest("repos/acme/widget", ".name").stdout, "widget")
         self.assertEqual(run.call_args.kwargs["env"]["GH_HOST"], "github.com")
@@ -674,7 +674,7 @@ class GhReaderCase(unittest.TestCase):
         reset = subprocess.CompletedProcess(["gh"], 1, "", "stream error: stream ID 1; CANCEL")
         answered = subprocess.CompletedProcess(["gh"], 0, "widget", "")
         with (
-            mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            mock.patch("gh_graphql.run_with_deadline", side_effect=[reset, answered]) as run,
             mock.patch("time.sleep") as sleep,
         ):
             self.assertEqual(agent_policy.gh_rest("repos/acme/widget", ".name").stdout, "widget")

@@ -2573,7 +2573,7 @@ class TestDigestReportsChecks(GqlCase):
         body = {"data": {"repository": {"pullRequest": pr_in}}, "errors": errors}
         done = subprocess.CompletedProcess([], 1, json.dumps(body), "")
         with (
-            mock.patch.object(pr_review.subprocess, "run", return_value=done),
+            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done),
             contextlib.redirect_stderr(io.StringIO()) as warned,
         ):
             pr = pr_review.gql(pr_review.Q_FULL, "o", "r", 7)
@@ -3413,7 +3413,7 @@ class TestGqlTransport(unittest.TestCase):
         """Returning nothing on failure would read as a PR with no reviews and no threads."""
         failed = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
         with (
-            mock.patch.object(pr_review.subprocess, "run", return_value=failed),
+            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=failed),
             contextlib.redirect_stderr(io.StringIO()) as err,
             self.assertRaises(SystemExit),
         ):
@@ -3423,7 +3423,7 @@ class TestGqlTransport(unittest.TestCase):
     def test_a_successful_call_unwraps_to_the_pull_request(self) -> None:
         body = json.dumps({"data": {"repository": {"pullRequest": {"headRefOid": HEAD}}}})
         done = subprocess.CompletedProcess(args=[], returncode=0, stdout=body, stderr="")
-        with mock.patch.object(pr_review.subprocess, "run", return_value=done) as run:
+        with mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done) as run:
             self.assertEqual({"headRefOid": HEAD}, pr_review.gql("query", "o", "r", 1))
         # Read-only: the transport shells out to `gh api graphql` and nothing else.
         self.assertEqual(["gh", "api", "graphql"], run.call_args.args[0][:3])
@@ -3452,7 +3452,7 @@ class TestNullNodes(unittest.TestCase):
         clean = payload([review()], comments=[comment(at=EARLY)])
         reads = [self.body(self.holding_null()), self.body(clean)]
         with (
-            mock.patch.object(pr_review.subprocess, "run", side_effect=reads) as run,
+            mock.patch.object(pr_review.shared, "run_with_deadline", side_effect=reads) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0,)),
             mock.patch.object(pr_review.time, "sleep"),
         ):
@@ -3465,7 +3465,9 @@ class TestNullNodes(unittest.TestCase):
         """The reported crash's shape, a null in `comments`, now ends on a named unread read."""
         with (
             mock.patch.object(
-                pr_review.subprocess, "run", return_value=self.body(self.holding_null())
+                pr_review.shared,
+                "run_with_deadline",
+                return_value=self.body(self.holding_null()),
             ) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0, 0)),
             mock.patch.object(pr_review.time, "sleep"),
@@ -3479,7 +3481,9 @@ class TestNullNodes(unittest.TestCase):
     def test_a_mutation_answered_with_a_null_node_is_never_sent_again(self) -> None:
         with (
             mock.patch.object(
-                pr_review.subprocess, "run", return_value=self.body(self.holding_null())
+                pr_review.shared,
+                "run_with_deadline",
+                return_value=self.body(self.holding_null()),
             ) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0, 0)),
             mock.patch.object(pr_review.time, "sleep"),
@@ -9425,7 +9429,7 @@ class TestWorkflowRunErrorTolerance(unittest.TestCase):
     def read(self, payload_in: dict, code: int = 1) -> dict:
         """Run `gh_graphql` against a constructed response, as `gh api graphql` emits it."""
         done = subprocess.CompletedProcess([], code, json.dumps(payload_in), "")
-        with mock.patch.object(pr_review.subprocess, "run", return_value=done):
+        with mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done):
             return pr_review.gh_graphql("query{ x }")
 
     def test_a_workflow_run_only_error_is_tolerated_with_the_data_kept(self) -> None:
@@ -9466,7 +9470,7 @@ class TestWorkflowRunErrorTolerance(unittest.TestCase):
         """A 502 is read again on the transport's delays, then aborts as any failed read does."""
         done = subprocess.CompletedProcess([], 1, "", "HTTP 502")
         with (
-            mock.patch.object(pr_review.subprocess, "run", return_value=done) as run,
+            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done) as run,
             mock.patch.object(pr_review.shared.time, "sleep") as sleep,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit),

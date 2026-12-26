@@ -10,11 +10,13 @@ Run as `python3 tests/test_download_retry.py`, or under `python3 -m unittest dis
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import os
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,7 +33,12 @@ from unittest import mock
 
 from test_cli_usage import sourced_copy
 from test_hub_fetch_run import SNIPPET, hub
-from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group
+from test_pre_commit_hook import (
+    WAIT_SECONDS,
+    assert_group_ended,
+    end_group,
+    wait_until_started,
+)
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
 BOOTSTRAP = LINUX.parent / "bootstrap.sh"
@@ -55,7 +62,15 @@ exec "$REAL_CURL" --proto =http "${args[@]}"
 
 # Runs hub_fetch_run.py as `__main__`, its downloads sent to the local server.
 FETCH_LAUNCHER = """
-import runpy, sys, urllib.request
+import os, pathlib, runpy, sys, time, urllib.request
+
+real_sleep = time.sleep
+
+def sleep(seconds):
+    pathlib.Path(os.environ["SLEEPING"]).touch()
+    real_sleep(seconds)
+
+time.sleep = sleep
 
 real, base = urllib.request.urlopen, sys.argv[2]
 
@@ -71,7 +86,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 class Handler(BaseHTTPRequestHandler):
     """Answers by the path's last part.
 
-    `burst` refuses three times first. `down`, `later`, `wait`, `missing`, and `cut` never succeed.
+    `burst` refuses three times first. `reset` resets its first connection, and `short` cuts its first
+    body off. `down`, `later`, `wait`, `missing`, and `cut` never succeed.
     """
 
     seen: Counter[str]
@@ -84,7 +100,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", f"{self.path.removesuffix('latest')}tag/v2.0")
             self.end_headers()
             return
-        if name == "cut":
+        if name == "reset" and self.seen[self.path] == 1:
+            # A linger of zero makes the close send a reset in place of an orderly end.
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.connection.close()
+            return
+        if name == "cut" or (name == "short" and self.seen[self.path] == 1):
             self.send_response(200)
             self.send_header("Content-Length", "1000")
             self.end_headers()
@@ -131,10 +152,22 @@ class ServerCase(unittest.TestCase):
             time.sleep(0.05)
 
     def assert_stopped_by(
-        self, process: subprocess.Popen[str], sig: signal.Signals, group: bool, script: str
+        self,
+        process: subprocess.Popen[str],
+        sig: signal.Signals,
+        group: bool,
+        script: str,
+        sleeping: Path | None = None,
     ) -> None:
-        """Signal a script waiting to retry, and hold it to ending by that signal well inside the wait."""
-        self.wait_for_request(process, "wait")
+        """Signal a script waiting to retry, and hold it to ending by that signal well inside the wait.
+
+        `sleeping` is the file a script writes as its wait starts. Without one, the signal follows the
+        refused request.
+        """
+        if sleeping is None:
+            self.wait_for_request(process, "wait")
+        else:
+            wait_until_started(process, sleeping)
         (os.killpg if group else os.kill)(process.pid, sig)
         _, err = process.communicate(timeout=15)
         assert_group_ended(process.pid)
@@ -440,13 +473,36 @@ class TestHubFetchRun(ServerCase):
         for name, cause in (
             ("later", "HTTP Error 503"),
             ("missing", "HTTP Error 404"),
-            ("cut", "IncompleteRead"),
         ):
             with self.subTest(name=name):
                 with self.assertRaises(hub.FetchError) as caught:
                     self.fetch(f"a/{name}")
                 self.assertIn(cause, repr(caught.exception.cause) + str(caught.exception.cause))
                 self.assertEqual((self.requests(name), self.waits), (1, []))
+
+    def test_a_reset_or_cut_off_download_is_fetched_again(self) -> None:
+        for name in ("reset", "short"):
+            with self.subTest(name=name):
+                self.waits.clear()
+                self.assertEqual(self.fetch(f"a/{name}"), {f"a/{name}": BODY})
+                self.assertEqual((self.requests(name), self.waits), (2, [1]))
+
+    def test_a_download_cut_off_every_time_ends_with_the_limit(self) -> None:
+        with self.assertRaises(hub.FetchError) as caught:
+            self.fetch("a/cut")
+        self.assertIsInstance(caught.exception.cause, http.client.IncompleteRead)
+        self.assertGreater(self.requests("cut"), 1)
+        self.assertLessEqual(sum(self.waits), hub.RETRY_SECONDS)
+
+    def test_a_refused_connection_is_tried_again(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            # Bound but not listening, so the port refuses and no other process can take it.
+            with self.assertRaises(urllib.error.URLError) as caught:
+                hub.fetch(f"http://127.0.0.1:{port}/a", hub.Budget())
+        self.assertIsInstance(caught.exception.reason, ConnectionRefusedError)
+        self.assertEqual(self.waits[:3], [1, 2, 4])
 
     def test_the_status_reaches_the_message_of_a_run(self) -> None:
         stderr = io.StringIO()
@@ -507,34 +563,42 @@ class TestHubFetchRun(ServerCase):
         asked = hub.retry_after(urllib.error.HTTPError("u", 503, "busy", headers, None))
         self.assertTrue(100 < asked <= 120, asked)
 
-    def test_a_timeout_and_a_failed_lookup_are_transient(self) -> None:
+    def test_only_a_failure_a_later_try_can_get_past_is_transient(self) -> None:
         for exc, transient in (
             (TimeoutError(), True),
             (urllib.error.URLError(TimeoutError()), True),
             (urllib.error.URLError(socket.gaierror()), True),
-            (urllib.error.URLError(ConnectionRefusedError()), False),
+            (urllib.error.URLError(ConnectionRefusedError()), True),
+            (ConnectionResetError(), True),
+            (http.client.RemoteDisconnected(""), True),
+            (http.client.IncompleteRead(b""), True),
+            (http.client.BadStatusLine(""), False),
+            (urllib.error.URLError(OSError()), False),
         ):
             with self.subTest(exc=repr(exc)):
                 self.assertIs(hub.is_transient(exc), transient)
 
     @unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
     def test_a_signal_during_a_retry_wait_ends_the_run_and_removes_the_tree(self) -> None:
-        stubs, scratch = self.dir / "bin", self.dir / "tmp"
+        stubs = self.dir / "bin"
         stubs.mkdir()
-        scratch.mkdir()
         uv = stubs / "uv"
         uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         uv.chmod(0o755)
         command = [sys.executable, "-c", FETCH_LAUNCHER, str(SNIPPET), self.base, "scripts/wait"]
-        env = {
-            **os.environ,
-            "TMPDIR": str(scratch),
-            "PYTHONIOENCODING": "utf-8",
-            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-        }
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig.name):
                 self.seen.clear()
+                # Each signal has its own, so one run's failure cannot fail the next.
+                scratch, sleeping = self.dir / f"tmp-{sig.name}", self.dir / f"sleeping-{sig.name}"
+                scratch.mkdir()
+                env = {
+                    **os.environ,
+                    "TMPDIR": str(scratch),
+                    "SLEEPING": str(sleeping),
+                    "PYTHONIOENCODING": "utf-8",
+                    "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                }
                 process = subprocess.Popen(
                     command,
                     stdout=subprocess.PIPE,
@@ -545,7 +609,7 @@ class TestHubFetchRun(ServerCase):
                     start_new_session=True,
                 )
                 self.addCleanup(end_group, process)
-                self.assert_stopped_by(process, sig, False, "hub_fetch_run")
+                self.assert_stopped_by(process, sig, False, "hub_fetch_run", sleeping)
                 self.assertEqual(list(scratch.iterdir()), [])
 
 
