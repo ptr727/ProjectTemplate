@@ -17,12 +17,12 @@ import no_live_gh
 from host_capability import bash_or_skip
 
 TESTS = Path(__file__).resolve().parent
-# A `PATH` written out with a system directory in it, which is where a real `gh` is installed.
+# A `PATH` or a bare directory written out with a system directory, which is where a real `gh` is.
 SYSTEM_PATH = re.compile(
-    r"""PATH.*[:="'{}]/(usr/)?(local/)?bin\b|["']/usr/bin["'],\s*["']/bin["']"""
+    r"""(?i:path\b).*[:="'{}]/(usr/)?(local/)?bin\b|["']/(usr/)?(local/)?bin["']"""
 )
-# Each is a string a case hands to a shell function or expects back from it, and no `gh` runs under them.
-INERT_PATHS = {"test_bootstrap.py": 3, "test_install_tools.py": 4}
+# Each is a string a case hands to a function or expects back from it, and no `gh` runs under them.
+INERT_PATHS = {"test_bootstrap.py": 5, "test_install_agents.py": 1, "test_install_tools.py": 6}
 
 
 def imports_the_guard(source: str) -> bool:
@@ -122,7 +122,9 @@ class RefusalTests(unittest.TestCase):
     def test_the_login_is_withheld_from_a_real_gh(self) -> None:
         self.assertEqual(no_live_gh.TOKEN, os.environ["GH_TOKEN"])
         self.assertEqual(os.devnull, os.environ["GH_CONFIG_DIR"])
-        self.assertEqual("gh", Path(shutil.which("gh") or "").stem)
+        found = shutil.which("gh")
+        assert found is not None
+        self.assertTrue(os.path.samefile(Path(found).parent, no_live_gh.STUB_DIR), found)
 
 
 if __name__ == "__main__":
