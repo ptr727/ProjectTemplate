@@ -24,6 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from fake_child import FakeChild, deliver, signal_as_called
 from test_hub_fetch_run import InterruptExitCases
 from test_pre_commit_hook import (

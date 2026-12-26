@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "spec"))

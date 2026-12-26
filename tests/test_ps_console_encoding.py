@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 HOST_SETUP = ROOT / "host-setup"
 AGENTS = HOST_SETUP / "windows" / "install-agents.ps1"

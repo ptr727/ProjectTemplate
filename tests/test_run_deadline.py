@@ -22,6 +22,8 @@ from pathlib import Path
 from types import FrameType
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import interrupt

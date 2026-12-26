@@ -22,6 +22,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "spec"))
 import audit

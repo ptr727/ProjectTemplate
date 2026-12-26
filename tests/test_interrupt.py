@@ -20,6 +20,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from test_hub_fetch_run import InterruptExitCases
 from test_signal_guard import ROOT
 

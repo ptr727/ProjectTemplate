@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 UPGRADER = ROOT / "host-setup" / "linux" / "upgrade-host.sh"
 

@@ -16,6 +16,7 @@ import os
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -31,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from test_cli_usage import sourced_copy
 from test_hub_fetch_run import SNIPPET, hub
 from test_pre_commit_hook import (
@@ -572,7 +574,15 @@ class TestHubFetchRun(ServerCase):
             (ConnectionResetError(), True),
             (http.client.RemoteDisconnected(""), True),
             (http.client.IncompleteRead(b""), True),
+            (ssl.SSLEOFError(), True),
+            (urllib.error.URLError(ssl.SSLEOFError()), True),
+            (ssl.SSLZeroReturnError(), True),
+            (urllib.error.URLError(ssl.SSLZeroReturnError()), True),
             (http.client.BadStatusLine(""), False),
+            (ssl.SSLError(), False),
+            (urllib.error.URLError(ssl.SSLError()), False),
+            (ssl.SSLCertVerificationError(), False),
+            (urllib.error.URLError(ssl.SSLCertVerificationError()), False),
             (urllib.error.URLError(OSError()), False),
         ):
             with self.subTest(exc=repr(exc)):

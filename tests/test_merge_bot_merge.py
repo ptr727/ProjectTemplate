@@ -12,6 +12,7 @@ from pathlib import Path
 from subprocess import CompletedProcess, run
 from typing import Any
 
+import no_live_gh  # noqa: F401
 import yaml
 from host_capability import bash_or_skip
 

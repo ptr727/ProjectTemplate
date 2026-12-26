@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_symlink
 from test_configure_environments import JQR, REPORTERS, lift, require
 

@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
 from test_configure_interaction import HELPERS, function
 

@@ -14,6 +14,8 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+import no_live_gh  # noqa: F401
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "spec"))
 import audit

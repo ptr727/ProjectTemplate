@@ -22,6 +22,8 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import no_live_gh
+
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_SAFETY = ROOT / "host-setup" / "agent-safety"
 SCRIPT = AGENT_SAFETY / "global_rules.py"
@@ -276,7 +278,9 @@ echo "ran-{name}"
 
     def run_wrapper(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         env = dict(self.env)
-        env["PATH"] = f"{self.empty_bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+        env["PATH"] = os.pathsep.join(
+            [str(self.empty_bin), no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        )
         env.pop("SUDO_USER", None)
         return subprocess.run(
             command,

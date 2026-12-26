@@ -6,6 +6,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 SPEC = Path(__file__).resolve().parents[1] / "spec"
 CEILINGS = {
     "audit.py": 3000,

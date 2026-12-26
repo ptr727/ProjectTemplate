@@ -28,6 +28,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip, requires_symlink
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "local_review.py"
