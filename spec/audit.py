@@ -39,6 +39,7 @@ import audit_develop
 import audit_hooks
 import audit_pyconfig
 import audit_python_lines
+import audit_replaced
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
 from audit_markdown import (
@@ -1747,7 +1748,7 @@ def git_blob_in_file_history(rel_path, blob_sha, rev=None):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-def _anchored_revisions(rel_path, anchor):
+def _anchored_revisions(rel_path, anchor=None):
     """`_git_revisions(rel_path)`, each narrowed to the region `anchor` names, a text of None where a revision lacks it.
 
     An absent anchor, or one naming no heading in the current canonical, leaves each revision whole.
@@ -1771,45 +1772,6 @@ def hub_last_change(rel_path, anchor=None):
         return None
     date, sha = change
     return date, sha[:7]
-
-
-REPLACED_LINE_WORDS = 5
-_LINE_MARKERS = re.compile(r"^\s*(?:(?://|[-*+#>]+|\d+\.)\s+)+")
-_LINK_DEFINITION = re.compile(r"\[[^\]]+\]:\s")
-
-
-def _comparable_lines(text):
-    """Each non-blank line of `text`, normalized, without its list or comment marker and with whitespace folded."""
-    lines = (" ".join(_LINE_MARKERS.sub("", ln).split()) for ln in normalize(text).split("\n"))
-    return [ln for ln in lines if ln]
-
-
-@functools.cache
-def _past_lines(rel_path, anchor=None):
-    """Each substantive line a past revision of rel_path held, a revision narrowed to the region `anchor` names.
-
-    A line under REPLACED_LINE_WORDS is a heading, a setting, or a list entry a repository can hold on its own account.
-    """
-    past = (t for _, _, t in _anchored_revisions(rel_path, anchor)[1:] if t is not None)
-    return frozenset(
-        ln
-        for ln in {ln for t in past for ln in _comparable_lines(t)}
-        if len(re.findall(r"[A-Za-z]{2,}", ln)) >= REPLACED_LINE_WORDS
-        and not _LINK_DEFINITION.match(ln)
-    )
-
-
-def held_replaced_lines(text, canonicals, verbatim=()):
-    """The lines of `text`, outside its `verbatim` sections, that a `(path, anchor)` of `canonicals` once held and none now does.
-
-    A line the hub only moved, re-indented, or rewrapped is still in the current text, so it is not replaced.
-    """
-    past = frozenset().union(*(_past_lines(*c) for c in canonicals))
-    current = [
-        " ".join(_comparable_lines(canonical_current_text(rel) or "")) for rel, _ in canonicals
-    ]
-    lines = dict.fromkeys(_comparable_lines(strip_sections(text, verbatim)))
-    return [ln for ln in lines if ln in past and not any(ln in c for c in current)]
 
 
 def intent_ref(item, path):
@@ -1887,7 +1849,8 @@ def intent_trail(slug, ref, path, item, down_text, verbatim=()):
             return None
     replaced = []
     if down_text is not None and not item.get("repoOwnedKeys"):
-        replaced = held_replaced_lines(down_text, [(canonical_rel, anchor)], verbatim)
+        canonicals = [(canonical_rel, anchor)]
+        replaced = audit_replaced.held_lines(down_text, canonicals, _anchored_revisions, verbatim)
     commits = gh(f"repos/{slug}/commits?path={path}&sha={ref}&per_page=1")
     if not commits:
         return None
@@ -1897,16 +1860,6 @@ def intent_trail(slug, ref, path, item, down_text, verbatim=()):
     if differences is None and current and not replaced:
         return None
     return canonical_rel, (None if current else repo_date, hub_date, hub_sha), differences, replaced
-
-
-def reference_trail(references, down_text):
-    """An `intent_trail()` answer for a presence file its units give `references`, judged by the lines they replaced alone."""
-    replaced = held_replaced_lines(down_text, [(rel, None) for rel in references])
-    if not replaced:
-        return None
-    changes = [hub_last_change(rel) for rel in references]
-    hub_date, hub_sha = max(changes, key=lambda c: datetime.fromisoformat(c[0]))
-    return " and ".join(references), (None, hub_date, hub_sha), None, replaced
 
 
 INTENT_ID = "files.intent"
@@ -2108,16 +2061,6 @@ class Run:
             verbatim |= set(verbatim_sections(item, self.sel))
             fidelity = item.get("fidelity") in ("interface", "verbatim", "intent")
             out[path] = (item if fidelity else prior, needed, verbatim)
-        return out
-
-    @functools.cached_property
-    def references(self):
-        """`{path: [reference]}` for each presence file applying here whose units name a hub `reference`."""
-        out = {}
-        for item in self.spec["files"]["baseline"]:
-            presence = item.get("fidelity", "presence") == "presence"
-            if presence and item.get("reference") and applies(item.get("appliesTo", "*"), self.sel):
-                out.setdefault(item["path"], []).append(item["reference"])
         return out
 
     @property
@@ -2373,10 +2316,7 @@ def check_files_presence(run, path):
 
 
 def check_files_intent(run):
-    trails = {}
-    for path, references in run.references.items():
-        if run.content.get(path) and (trail := reference_trail(references, run.content[path])):
-            trails[path] = trail
+    trails = audit_replaced.reference_trails(run, applies, _anchored_revisions, hub_last_change)
     for path, (item, _, verbatim) in run.baseline.items():
         if path not in run.content or (item or {}).get("fidelity") != "intent":
             continue

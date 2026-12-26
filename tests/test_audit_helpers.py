@@ -18,7 +18,7 @@ import tempfile
 import time
 import types as types_module
 import unittest
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
@@ -3753,10 +3753,10 @@ OLD_COMMIT = [{"commit": {"committer": {"date": "2019-01-01T00:00:00+00:00"}}}]
 
 def intent_run(baseline: dict[str, Any], content: dict[str, str], notes: list[str]) -> Any:
     """A non-hub Run holding `content` as read, for check_files_intent."""
-    run = audit.Run({"name": "Widget", "driftNotes": notes}, {}, "o/r", "main", {}, None, None)
+    spec: dict[str, Any] = {"files": {"baseline": []}}
+    run = audit.Run({"name": "Widget", "driftNotes": notes}, spec, "o/r", "main", {}, None, None)
     run.head = {"commit": {"sha": "c0ffee"}}
     run.__dict__["baseline"] = {p: (item, set(), set()) for p, item in baseline.items()}
-    run.__dict__["references"] = {}
     run.content.update(content)
     return run
 
@@ -3764,21 +3764,14 @@ def intent_run(baseline: dict[str, Any], content: dict[str, str], notes: list[st
 class IntentAdvisoryCase(unittest.TestCase):
     """The files.intent advisory: when a copy reads as trailing, and how a driftNote acknowledges it."""
 
-    def patched(
-        self,
-        texts: dict[str, str],
-        commit: Any = OLD_COMMIT,
-        past: Mapping[str, frozenset[str]] = {},
-    ) -> contextlib.ExitStack:
+    def patched(self, texts: dict[str, str], commit: Any = OLD_COMMIT) -> contextlib.ExitStack:
         stack = contextlib.ExitStack()
         stack.enter_context(
             mock.patch.object(audit, "hub_last_change", lambda rel, anchor=None: HUB_CHANGE)
         )
         stack.enter_context(mock.patch.object(audit, "canonical_current_text", texts.get))
         stack.enter_context(
-            mock.patch.object(
-                audit, "_past_lines", lambda rel, anchor=None: past.get(rel, frozenset())
-            )
+            mock.patch.object(audit, "_anchored_revisions", lambda rel, anchor=None: [])
         )
         stack.enter_context(mock.patch.object(audit, "gh", lambda ep, ok404=False: commit))
         return stack
@@ -4112,150 +4105,6 @@ class IntentAdvisoryCase(unittest.TestCase):
         for item, want in cases:
             with self.subTest(item=item):
                 self.assertEqual(audit.intent_ref(item, "w.json")[1], want)
-
-
-OLD_RULE = "The hub states this rule in its first wording."
-
-
-class ReplacedLineCase(unittest.TestCase):
-    """files.intent also reports a copy holding text the hub has since replaced, however recent its last commit."""
-
-    def setUp(self) -> None:
-        for cached in (audit._past_lines, audit.hub_last_change):
-            cached.cache_clear()
-            self.addCleanup(cached.cache_clear)
-
-    def history(self, **texts: list[str]) -> Any:
-        """Each hub file's revisions, newest text first, keyed by its name without the `.md`."""
-        table = {
-            f"{name}.md": [
-                (f"20{29 - i}-01-01T00:00:00+00:00", f"{9 - i}" * 40, t)
-                for i, t in enumerate(revisions)
-            ]
-            for name, revisions in texts.items()
-        }
-        return mock.patch.object(audit, "_git_revisions", lambda rel: table[rel])
-
-    def held(self, now: str, before: str, copy: str, verbatim: Any = ()) -> list[str]:
-        audit._past_lines.cache_clear()
-        with self.history(DOC=[now, before]):
-            return audit.held_replaced_lines(copy, [("DOC.md", None)], verbatim)
-
-    def test_a_replaced_line_the_copy_still_holds_is_listed(self) -> None:
-        new = "The hub states this rule in its second wording."
-        self.assertEqual(self.held(new, OLD_RULE, f"# {OLD_RULE}\nlocal\n"), [OLD_RULE])
-        self.assertEqual(self.held(new, OLD_RULE, f"{new}\n"), [])
-        self.assertEqual(self.held(new, new, f"{OLD_RULE}\n"), [], "a line the hub never held")
-
-    def test_a_line_the_hub_still_holds_in_another_shape_is_not_replaced(self) -> None:
-        for label, now in (
-            ("re-indented", f"  - {OLD_RULE}"),
-            ("renumbered", f"7. {OLD_RULE}"),
-            ("rewrapped", "# The hub states this rule\n# in its first wording."),
-            ("extended", f"{OLD_RULE} It now says more."),
-            ("moved", f"## Other\n\n{OLD_RULE}"),
-        ):
-            with self.subTest(label):
-                self.assertEqual(self.held(now, f"1. {OLD_RULE}", f"1. {OLD_RULE}"), [])
-
-    def test_a_line_a_repository_can_hold_on_its_own_account_is_not_listed(self) -> None:
-        for line in (
-            "",
-            "```",
-            '"someword",',
-            "## Branching Model",
-            "[a-long-label-here]: https://example.com/some/docs/page.html",
-        ):
-            with self.subTest(line=line):
-                self.assertEqual(self.held("Now empty.", line, line), [])
-
-    def test_a_verbatim_section_is_left_to_its_own_check(self) -> None:
-        copy = f"# Doc\n\n## Pinned\n\n{OLD_RULE}\n"
-        self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Pinned"}), [])
-        self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Other"}), [OLD_RULE])
-
-    def test_a_reworded_line_outside_the_anchored_section_is_ignored(self) -> None:
-        before = f"## Rules\n\nkept\n\n## Other\n\n{OLD_RULE}\n"
-        with self.history(DOC=[before.replace(OLD_RULE, "gone"), before]):
-            for anchor, want in (("rules", []), ("other", [OLD_RULE]), (None, [OLD_RULE])):
-                with self.subTest(anchor=anchor):
-                    got = audit.held_replaced_lines(OLD_RULE, [("DOC.md", anchor)])
-                    self.assertEqual(got, want)
-
-    def trail(self, item: dict[str, Any], copy: str, committed: str) -> Any:
-        commit = [{"commit": {"committer": {"date": committed}}}]
-        with (
-            self.history(DOC=["The current text.", OLD_RULE]),
-            mock.patch.object(audit, "gh", lambda ep, ok404=False: commit),
-        ):
-            return audit.intent_trail("o/r", "main", "DOC.md", {"path": "DOC.md", **item}, copy)
-
-    def test_a_later_commit_does_not_clear_a_copy_holding_replaced_text(self) -> None:
-        newer, older = "2030-01-01T00:00:00+00:00", "2020-01-01T00:00:00+00:00"
-        change = ("2029-01-01T00:00:00+00:00", "9999999")
-        for label, copy, committed, want in (
-            ("held, newer", OLD_RULE, newer, ("DOC.md", (None, *change), None, [OLD_RULE])),
-            ("held, older", OLD_RULE, older, ("DOC.md", (older, *change), None, [OLD_RULE])),
-            ("reconciled, newer", "Local text.", newer, None),
-            ("reconciled, older", "Local text.", older, ("DOC.md", (older, *change), None, [])),
-        ):
-            with self.subTest(label):
-                self.assertEqual(self.trail({}, copy, committed), want)
-
-    def test_a_repo_owned_unit_keeps_its_own_judgment(self) -> None:
-        got = self.trail({"repoOwnedKeys": ["a"]}, OLD_RULE, "2030-01-01T00:00:00+00:00")
-        self.assertIsNone(got)
-
-    def test_the_finding_names_a_capped_number_of_lines_and_an_acknowledgement_clears_it(
-        self,
-    ) -> None:
-        lines = [f"Replaced line number {n} of the older text." for n in range(5)]
-        for repo_date, says in (
-            (None, "on main holds text the hub replaced in DOC.md, which last changed at 2020"),
-            ("2019-01-01T00:00:00+00:00", "DOC.md changed later at 2020"),
-        ):
-            with self.subTest(repo_date=repo_date):
-                trails: dict[str, Any] = {
-                    "DOC.md": ("DOC.md", (repo_date, *HUB_CHANGE), None, lines)
-                }
-                [(level, text)] = audit.intent_findings({}, "main", trails)
-                self.assertEqual(level, "DRIFT")
-                self.assertIn(says, text)
-                self.assertIn('It holds 5 line(s) the hub has since replaced: "Replaced', text)
-                self.assertTrue(text.endswith(f'"{lines[2]}" and 2 more'), text)
-                note = {"driftNotes": ["`DOC.md@abc1234` (files.intent)"]}
-                self.assertEqual(audit.intent_findings(note, "main", trails), [])
-
-    def test_a_presence_file_is_judged_by_the_references_it_names_together(self) -> None:
-        other = "Another line that only one of the references dropped."
-        with self.history(A=[other, OLD_RULE], B=["The current text.", "x", other]):
-            refs = ["A.md", "B.md"]
-            self.assertIsNone(audit.reference_trail(refs, f"{other}\nlocal\n"))
-            got = audit.reference_trail(refs, f"{other}\n{OLD_RULE}\n")
-        change = (None, "2029-01-01T00:00:00+00:00", "9999999")
-        self.assertEqual(got, ("A.md and B.md", change, None, [OLD_RULE]))
-
-    def test_check_files_intent_reads_each_presence_file_naming_a_reference(self) -> None:
-        run = audit.Run({"name": "Widget"}, {}, "o/r", "main", {}, None, None)
-        run.spec["files"] = {
-            "baseline": [
-                {"path": "tasks.json", "reference": "DOC.md", "appliesTo": "*"},
-                {"path": "plain.json", "appliesTo": "*"},
-                {"path": "unread.json", "reference": "DOC.md", "appliesTo": "*"},
-            ]
-        }
-        run.__dict__["sel"] = set()
-        run.content.update({"tasks.json": f"// {OLD_RULE}", "plain.json": OLD_RULE})
-        with self.history(DOC=["The current text.", OLD_RULE]):
-            got = [t for _, t in audit.check_files_intent(run)]
-        self.assertEqual(len(got), 1, got)
-        self.assertIn("intent: tasks.json on main holds text the hub replaced in DOC.md", got[0])
-
-    def test_the_manifest_gives_the_task_file_a_reference_and_no_fidelity(self) -> None:
-        self.assertEqual(
-            manifest_unit(".vscode/tasks.json").get("fidelity", "presence"), "presence"
-        )
-        self.assertIn("reference", manifest_unit(".vscode/tasks.json"))
 
 
 class AnchoredLastChangeCase(unittest.TestCase):
