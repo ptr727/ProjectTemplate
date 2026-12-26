@@ -15,11 +15,13 @@ The repository selects the .NET 11 line, since `ProcessStartInfo.StartDetached` 
 
 ## The Lifetime Owner
 
-`Exit` is the one exit decision for every run that does not end on an unhandled exception. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no fault and no signal recorded, a later signal is not cancelled, so it takes its default action. Every counted signal checks that decision first, so no repeat signal escapes it. After a fault, a later signal is recorded and the fault still decides the exit. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
+`Exit` is the one exit decision for a run that `Main` finishes, unless an unhandled exception has taken it. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no fault and no signal recorded, a later signal is not cancelled, so it takes its default action. Every counted signal checks that decision first, so no repeat signal escapes it. After a fault, a later signal is recorded and the fault still decides the exit. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
 
 After an unhandled exception the runtime's abort is what ends the process. The handler sets a flag first, and `Exit` waits forever once the flag is set. Without that wait, the kill ends the tools and lets the main path finish. Its own exit code then ends the process while the handler is still flushing the log. The handler cancels the kill token through `CancelAsync` and waits at most 3 seconds. A plain `Cancel` can run the main path on the handler's own thread, which would then wait in `Exit` for itself.
 
-To test the handler with no test code in the app, name a startup hook assembly in `DOTNET_STARTUP_HOOKS`. The hook throws on a second thread while a tool runs. Just before it throws, it subscribes a second `UnhandledException` handler that sleeps for one second. That handler then runs after the app's own and holds the abort open. A main path that does not wait then has time to end the process first.
+To test the handler with no test code in the app, name a startup hook assembly in `DOTNET_STARTUP_HOOKS`. The hook throws on a second thread while a tool runs. Just before it throws, it subscribes a second `UnhandledException` handler that sleeps for one second. That handler then runs after the app's own and holds the abort open. A main path that does not wait then has time to end the process first. An app that sets `PublishTrimmed` or `PublishAot` has startup hooks off, so its test build sets `StartupHookSupport` to true. A native AOT binary cannot load a hook.
+
+A buffered or asynchronous log sink can lose its last lines in an unhandled exception. The handler's `CloseAndFlush` does nothing once `Main`'s own flush has started. The console sink as printed loses nothing, and the handler writes the exception to standard error itself.
 
 SIGHUP is registered like the other stop signals, with no check for a run started under `nohup`. System.Native installs no handler for a signal that is ignored when it is registered. So the signal stays ignored and the handler never runs. This is measured on Linux with glibc and musl, on .NET 10 and .NET 11. macOS was not run, and the runtime's code for it is the same. A launcher that catches SIGHUP itself, such as GNU `timeout`, starts the app with SIGHUP at its default, so a hangup then stops the app.
 
@@ -313,7 +315,8 @@ internal static class Program
         {
             foreach (string file in files)
             {
-                if (stopToken.IsCancellationRequested)
+                // An unhandled exception cancels only the kill token, and no further tool may start.
+                if (stopToken.IsCancellationRequested || killToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -442,4 +445,4 @@ The table holds results measured with a prototype of this design. The prototype 
 
 No run covers Windows, so its console close, shutdown, Ctrl-C, and job object handling come from the .NET sources alone. macOS has no `KillOnParentExit`, so a child there outlives an app that is killed.
 
-The skeleton as printed was also run on the .NET 11.0.101 SDK on Linux x64. A startup hook threw on a second thread while the tool ran, and held the abort open for one second. The app died by SIGABRT. A normal finish exited 0, and one SIGINT to the app ended it by SIGINT.
+The skeleton as printed was also run on the .NET 11.0.101 SDK on Linux x64. A startup hook threw on a second thread while the tool ran, and held the abort open for one second. The app died by SIGABRT and started no tool for the files left. A normal finish exited 0, and one SIGINT to the app ended it by SIGINT.
