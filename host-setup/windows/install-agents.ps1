@@ -298,7 +298,8 @@ function Invoke-Installer {
     }
     $file = Join-Path $script:TMP_DIR (([Uri]$Url).Host + '.installer.ps1')
     try {
-        Invoke-WithRetry -OutFile $file -Request { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $file -TimeoutSec $script:STEP_TIMEOUT }
+        # -TimeoutSec bounds the wait for an answer to start and not the body, so it is short enough for a second try.
+        Invoke-WithRetry -OutFile $file -Request { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $file -TimeoutSec 20 }
     } catch {
         warn "Could not fetch ${Url}: $($_.Exception.Message)"
         return 1

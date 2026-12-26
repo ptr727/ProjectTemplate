@@ -1212,6 +1212,14 @@ class RetryHandler(test_download_retry.Handler):
         elif name == "stall" and first:
             self.seen[self.path] += 1
             time.sleep(4)
+        elif name == "trickle":
+            self.seen[self.path] += 1
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            for byte in b"abcd":
+                time.sleep(1)
+                self.wfile.write(bytes([byte]))
         else:
             super().do_GET()
 
@@ -1252,6 +1260,20 @@ class TestPowerShellDownloadRetryCopies(unittest.TestCase):
                     calls += 1
                     self.assertIn("Invoke-WithRetry", code, f"{script.name}: {code}")
         self.assertEqual(calls, 6)
+
+
+# Runs the installer download with its time limit cut to a tenth, and its request sent to the local server.
+INSTALLER_BODY = r"""
+$script:DRY_RUN = $false
+$script:TMP_DIR = $env:RETRY_OUT
+function warn { param([string]$Message) Write-Host "warned: $Message" }
+function Invoke-Step { param([string]$Command, [string[]]$Arguments) return 0 }
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile, [int]$TimeoutSec)
+    Microsoft.PowerShell.Utility\Invoke-WebRequest -UseBasicParsing -Uri $env:RETRY_URL -OutFile $OutFile -TimeoutSec ($TimeoutSec / 10)
+}
+"status=$(Invoke-Installer -Url 'https://installer.invalid/install.ps1')"
+"""
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to drive the retry function")
@@ -1338,6 +1360,30 @@ class TestPowerShellDownloadRetry(test_download_retry.ServerCase):
 
     def test_a_request_that_times_out_is_tried_again(self) -> None:
         self.check("stall", requests=2, waits=[1])
+
+    def test_the_installer_download_gets_a_second_try_and_waits_out_a_slow_body(self) -> None:
+        for name, requests, expected in (
+            ("stall", 2, test_download_retry.BODY),
+            ("trickle", 1, b"abcd"),
+        ):
+            with self.subTest(name=name):
+                out = self.dir / name
+                out.mkdir()
+                env = {
+                    "RETRY_URL": f"{self.base}/{name}",
+                    "RETRY_OUT": str(out),
+                    "NO_PROXY": "127.0.0.1",
+                }
+                output = run_powershell_functions(
+                    self.dir,
+                    WINDOWS / "install-agents.ps1",
+                    ["Invoke-WithRetry", "Invoke-Installer"],
+                    INSTALLER_BODY,
+                    env,
+                )
+                self.assertEqual(output.splitlines()[-1], "status=0", output)
+                self.assertEqual(self.requests(name), requests, output)
+                self.assertEqual((out / "installer.invalid.installer.ps1").read_bytes(), expected)
 
     def test_a_list_of_keys_comes_through_as_a_list(self) -> None:
         self.check("keys", "keys", requests=1, waits=[], value="a,b")
@@ -1681,6 +1727,28 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         self.assertEqual(len(budgets), 2, result.stdout + result.stderr)
         self.assertEqual(budgets[0], 30)
         self.assertIn(budgets[1], range(55, 59))
+
+    def test_each_request_limit_leaves_its_budget_room_for_a_second_try(self) -> None:
+        result = self.run_loader(
+            "function Invoke-WithRetry { param([scriptblock]$Request, [string]$OutFile, [int]$Budget = 60)\n"
+            '    Write-Host "budget=$Budget"\n'
+            "    & $Request\n"
+            "}\n"
+            "function Invoke-RestMethod { param($Uri, $Headers, [int]$TimeoutSec) Write-Host \"limit=$TimeoutSec\"; 'abc' }\n"
+            "function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile, [int]$TimeoutSec)\n"
+            '    Write-Host "limit=$TimeoutSec"\n'
+            "    throw 'constructed failure'\n"
+            "}\n"
+            "Resolve-Ref\n"
+            # The most a lookup takes: two tries at its limit and the wait between them.
+            "$script:RETRY_SPENT = 31\n"
+            "Get-Tree"
+        )
+        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
+        limits = [int(found) for found in re.findall(r"limit=(\d+)", result.stdout)]
+        self.assertEqual((len(budgets), len(limits)), (2, 2), result.stdout + result.stderr)
+        for budget, limit in zip(budgets, limits, strict=True):
+            self.assertLess(limit, budget, result.stdout)
 
     def test_a_failed_extract_leaves_the_kept_tree_as_it_was(self) -> None:
         self.owned_tree("skills-tree", "live")

@@ -471,7 +471,8 @@ function Get-Tree {
 
     New-Item -ItemType Directory -Path $script:DIR -Force | Out-Null
     try {
-        Invoke-WithRetry -OutFile $archive -Budget (60 - $script:RETRY_SPENT) -Request { Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$script:REPO/tar.gz/$want" -OutFile $archive -TimeoutSec 120 }
+        # -TimeoutSec bounds the wait for an answer to start and not the body, so it is short enough for a second try.
+        Invoke-WithRetry -OutFile $archive -Budget (60 - $script:RETRY_SPENT) -Request { Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$script:REPO/tar.gz/$want" -OutFile $archive -TimeoutSec 20 }
     } catch {
         die "Could not download $script:REPO at $script:REF. Check the ref exists and that this host reaches codeload.github.com."
     }
