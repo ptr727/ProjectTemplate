@@ -379,7 +379,7 @@
             "consumerModel": "pull",
             "releaseTrigger": "scheduled",
             "driftNotes": [
-                "Multi-arch Docker (linux/amd64,linux/arm64 on main) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z.",
+                "Multi-arch Docker (linux/amd64,linux/arm64) pushed to Docker Hub via the static DOCKER_HUB_USERNAME/DOCKER_HUB_ACCESS_TOKEN secret, plus a GitHub release attaching the multi-runtime .NET publish output as a 7z.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
                 "(files.intent) `GOVERNANCE.md@309485c` verified 2026-12-25 against the hub's GOVERNANCE.md on main at 9efb478b, with nothing to adopt. That change adds one sentence to \"Repository Onboarding and Conformance\", a hub-only section no repository carries.",
                 "(version.floor-agent) `3d6ad1d` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped.",

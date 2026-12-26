@@ -2,7 +2,7 @@ name: Build Docker image task
 
 # The Docker core, hosted once: QEMU/Buildx, a Docker Hub login on every build for the higher rate limit, and docker/build-push-action with a type=registry buildcache-<branch> cache.
 # Every image carries the moving tag (latest/develop) plus a :SemVer2 tag and a LABEL_VERSION build-arg.
-# Multi-arch (amd64+arm64) applies only to a non-smoke main build, and every other build is amd64 only.
+# Every publish is multi-arch (amd64+arm64), and a smoke build is amd64 only.
 # The cache policy and the platform selection are decided once here, per docs/reusable-workflows.md "The Docker Family", never per caller.
 #
 # The in-job Docker Hub description push that earlier per-repo copies carried is dropped here in favor of publish-docker-readme-task.yml, per docs/reusable-workflows.md "The Docker Family" (stage 5).
@@ -82,7 +82,7 @@ on:
         required: true
 
 env:
-  PLATFORMS: ${{ (!inputs.smoke && inputs.branch == 'main') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+  PLATFORMS: ${{ inputs.smoke && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
 
 jobs:
 
