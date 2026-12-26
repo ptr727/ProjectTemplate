@@ -65,14 +65,32 @@ jobs:
     permissions:
       contents: read
 
+  # Both package consume self-tests, which a pull request runs too (D1.2).
+  nuget-consume-test:
+    name: NuGet package consume self-test job
+    needs: [ plan ]
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    uses: ./.github/workflows/test-nuget-consume-task.yml
+    permissions:
+      contents: read
+
+  pypi-consume-test:
+    name: PyPI package consume self-test job
+    needs: [ plan ]
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    uses: ./.github/workflows/test-pypi-consume-task.yml
+    permissions:
+      contents: read
+
   # Publish the dispatched branch, where main gives a release and develop a prerelease.
   # Pin to the dispatch-time commit so a push landing after dispatch does not release unvalidated.
   publish:
     name: Publish project release job
-    needs: [ plan, validate, windows-test ]
+    needs: [ plan, validate, windows-test, nuget-consume-test, pypi-consume-test ]
     if: >-
       ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
-      && needs.windows-test.result == 'success' }}
+      && needs.windows-test.result == 'success' && needs.nuget-consume-test.result == 'success'
+      && needs.pypi-consume-test.result == 'success' }}
     uses: ./.github/workflows/build-release-task.yml
     permissions:
       contents: write

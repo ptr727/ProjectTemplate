@@ -943,10 +943,22 @@ class ReleaseGuardCase(unittest.TestCase):
 
         self.assertIn(
             "      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'\n"
-            "      && needs.windows-test.result == 'success' }}\n",
+            "      && needs.windows-test.result == 'success' && needs.nuget-consume-test.result == 'success'\n"
+            "      && needs.pypi-consume-test.result == 'success' }}\n",
             workflow,
         )
         self.assertIn("\"needs.validate.result == 'success'\"", files_spec)
+
+        # WORKFLOW.md D1.2: the pull request and the publisher reach each package consume self-test.
+        pull_request = (REPO / ".github/workflows/test-pull-request.yml").read_text("utf-8")
+        for job, task in (
+            ("nuget-consume-test", "test-nuget-consume-task.yml"),
+            ("pypi-consume-test", "test-pypi-consume-task.yml"),
+        ):
+            for caller in (workflow, pull_request):
+                with self.subTest(job=job):
+                    body = job_texts(caller)[job]
+                    self.assertIn(f"    uses: ./.github/workflows/{task}\n", body)
 
     def test_main_only_job_skip_passes_only_off_the_way_to_main(self) -> None:
         """WORKFLOW.md D1.5: a main-only job's skip passes only on a run whose event and base branch leave it out."""
