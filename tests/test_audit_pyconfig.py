@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""spec/audit_pyconfig.py's two checks over constructed trees, called as spec/checks.json registers them."""
+"""spec/audit_pyconfig.py's checks and exclusion read over constructed trees, called as spec/checks.json registers them."""
 
 from __future__ import annotations
 
@@ -196,6 +196,44 @@ class RuffHelperExclusionCase(unittest.TestCase):
 
     def test_an_unreadable_config_is_reported_for_a_hand_check(self) -> None:
         self.assert_one(ruff({"ruff.toml": None}), "ruff: could not read ruff.toml")
+
+
+class RuffExcludedCase(unittest.TestCase):
+    """ruff_excluded lists the files in each folder the root config excludes, matched as ruff matches an entry."""
+
+    PATHS = ("a.py", "src/a.py", "attic/old.py", "src/attic/old.py", "src/attic/sub/old.py")
+
+    def excluded(self, text: str, name: str = "ruff.toml") -> list[str]:
+        got, findings = audit_pyconfig.ruff_excluded(run_of({name: text}), self.PATHS)
+        self.assertEqual(findings, [])
+        return sorted(got)
+
+    def test_an_entry_matches_by_name_at_any_depth_or_by_path_from_the_root(self) -> None:
+        nested = ["src/attic/old.py", "src/attic/sub/old.py"]
+        for entry, want in (
+            ("attic", ["attic/old.py", *nested]),
+            ("att*", ["attic/old.py", *nested]),
+            ("**/attic", ["attic/old.py", *nested]),
+            ("./attic", ["attic/old.py"]),
+            ("attic/", ["attic/old.py"]),
+            ("attic/*", ["attic/old.py"]),
+            ("attic/**", ["attic/old.py"]),
+            ("**/attic/**", ["attic/old.py", *nested]),
+            ("src/attic", nested),
+            ("src/attic/sub", ["src/attic/sub/old.py"]),
+            ("a.py", []),
+            ("*.md", []),
+            ("./hub_fetch_run.py", []),
+        ):
+            with self.subTest(entry):
+                self.assertEqual(self.excluded(f"extend-exclude = ['{entry}']"), want)
+
+    def test_both_keys_are_read_and_a_malformed_one_is_left_to_the_ruff_check(self) -> None:
+        self.assertEqual(self.excluded("exclude = ['./attic']"), ["attic/old.py"])
+        self.assertEqual(self.excluded("exclude = 'attic'\nextend-exclude = [1]"), [])
+
+    def test_a_root_with_no_ruff_config_excludes_nothing(self) -> None:
+        self.assertEqual(self.excluded("[tool.mypy]\nexclude = ['attic']", "pyproject.toml"), [])
 
 
 class TypeCheckerPlatformCase(unittest.TestCase):

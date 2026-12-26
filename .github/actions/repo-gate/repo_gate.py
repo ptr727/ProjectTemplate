@@ -116,6 +116,8 @@ def gh_read(path: str, *flags: str) -> tuple[bool | None, str]:
     the gate stays usable on a machine with no network instead of failing a correct tree.
     """
     try:
+        # A signal arriving inside Popen can leave this gh running after the gate ends.
+        # That is accepted, since it is one read that writes nothing and ends by itself, and the gate is fetched alone.
         r = subprocess.run(
             ["gh", "api", path, *flags],
             capture_output=True,

@@ -37,6 +37,7 @@ import audit_contract
 import audit_dependabot
 import audit_develop
 import audit_hooks
+import audit_pyconfig
 import audit_python_lines
 import validate  # sibling, import-safe (its main is guarded)
 import yaml
@@ -260,7 +261,7 @@ def notes_naming(entry, cid):
 
 
 def quote_note(note):
-    """A driftNote quoted for a finding, cut at 70 characters."""
+    """A driftNote, or a line of a copy, quoted for a finding and cut at 70 characters."""
     return f'"{note[:70]}{"..." if len(note) > 70 else ""}"'
 
 
@@ -355,21 +356,27 @@ PYTHON_COVERAGE_ID = "python.directories.coverage"
 
 
 def python_directory_coverage_findings(run):
-    """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects.
+    """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects, or that the root ruff config excludes.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
+    The root ruff config is read only where the root is an expected directory, since every file is then inside one.
     A driftNote naming (python.directories.coverage) exempts each file or directory it names as a code span.
     """
     entry, tree = run.entry, run.tree
     if tree is None:
         return []
     directories = expected_python_directories(entry, tree)
+    typed = "python" in declared_types(entry)
+    python = [p for p in sorted(tree) if typed and is_repo_python(p)]
+    excluded = set()
+    if python and "." in directories:
+        excluded, unread = audit_pyconfig.ruff_excluded(run, python)
+        if unread:
+            return unread
     exempting_names = {
         p: {p, *(str(d) for d in PurePosixPath(p).parents[:-1])}
-        for p in sorted(tree)
-        if "python" in declared_types(entry)
-        and is_repo_python(p)
-        and not any(python_directory_covers(d, p) for d in directories)
+        for p in python
+        if p in excluded or not any(python_directory_covers(d, p) for d in directories)
     }
     findings, spanned = spanned_notes(entry, PYTHON_COVERAGE_ID, CODE_SPAN, "path or directory")
     stale, exempt = audit_dependabot.stale_exemptions(
@@ -382,17 +389,18 @@ def python_directory_coverage_findings(run):
     findings.extend(stale)
     open_paths = [p for p, names in exempting_names.items() if not names & exempt]
     if open_paths:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"python-directories: {len(open_paths)} tracked .py file(s) sit outside every expected "
-                    f"directory ({', '.join(directories) or 'none'}). Declare the directory, or where one "
-                    f"stays undeclared by design, record a driftNote naming ({PYTHON_COVERAGE_ID}) with the "
-                    f"path or directory as a code span and the reason: {audit_dependabot.capped_paths(open_paths)}"
-                ),
-            )
+        why = (
+            "in a folder the root ruff config excludes. Lint and type-check them, or where the code is retired"
+            if excluded
+            else f"outside every expected directory ({', '.join(directories) or 'none'}). "
+            "Declare the directory, or where one stays undeclared by design"
         )
+        text = (
+            f"python-directories: {len(open_paths)} tracked .py file(s) sit {why}, record a driftNote "
+            f"naming ({PYTHON_COVERAGE_ID}) with the path or directory as a code span and the reason: "
+            f"{audit_dependabot.capped_paths(open_paths)}"
+        )
+        findings.append(("DRIFT", text))
     return findings
 
 
@@ -1739,26 +1747,69 @@ def git_blob_in_file_history(rel_path, blob_sha, rev=None):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-@functools.cache
-def hub_last_change(rel_path, anchor=None):
-    """The hub's most recent EFFECTIVE change to rel_path, as (iso_date, short_sha), or None if untracked.
+def _anchored_revisions(rel_path, anchor):
+    """`_git_revisions(rel_path)`, each narrowed to the region `anchor` names, a text of None where a revision lacks it.
 
-    With `anchor`, each revision is narrowed to the region that anchor names, so an edit elsewhere
-    in the file does not date it. A revision lacking the region counts as a change, so the region
-    dates from when it appeared. An anchor naming no heading in the current canonical dates the
-    whole file.
+    An absent anchor, or one naming no heading in the current canonical, leaves each revision whole.
     """
     revisions = _git_revisions(rel_path)
     current = revisions[0][2] if revisions else None
     if anchor and current is not None and extract_anchored(current, anchor) is not None:
-        revisions = [
-            (d, s, None if t is None else extract_anchored(t, anchor)) for d, s, t in revisions
-        ]
-    change = _last_effective_change(revisions)
+        return [(d, s, None if t is None else extract_anchored(t, anchor)) for d, s, t in revisions]
+    return revisions
+
+
+@functools.cache
+def hub_last_change(rel_path, anchor=None):
+    """The hub's most recent EFFECTIVE change to rel_path, as (iso_date, short_sha), or None if untracked.
+
+    With `anchor`, an edit elsewhere in the file does not date it. A revision lacking the region
+    counts as a change, so the region dates from when it appeared.
+    """
+    change = _last_effective_change(_anchored_revisions(rel_path, anchor))
     if change is None:
         return None
     date, sha = change
     return date, sha[:7]
+
+
+REPLACED_LINE_WORDS = 5
+_LINE_MARKERS = re.compile(r"^\s*(?:(?://|[-*+#>]+|\d+\.)\s+)+")
+_LINK_DEFINITION = re.compile(r"\[[^\]]+\]:\s")
+
+
+def _comparable_lines(text):
+    """Each non-blank line of `text`, normalized, without its list or comment marker and with whitespace folded."""
+    lines = (" ".join(_LINE_MARKERS.sub("", ln).split()) for ln in normalize(text).split("\n"))
+    return [ln for ln in lines if ln]
+
+
+@functools.cache
+def _past_lines(rel_path, anchor=None):
+    """Each substantive line a past revision of rel_path held, a revision narrowed to the region `anchor` names.
+
+    A line under REPLACED_LINE_WORDS is a heading, a setting, or a list entry a repository can hold on its own account.
+    """
+    past = (t for _, _, t in _anchored_revisions(rel_path, anchor)[1:] if t is not None)
+    return frozenset(
+        ln
+        for ln in {ln for t in past for ln in _comparable_lines(t)}
+        if len(re.findall(r"[A-Za-z]{2,}", ln)) >= REPLACED_LINE_WORDS
+        and not _LINK_DEFINITION.match(ln)
+    )
+
+
+def held_replaced_lines(text, canonicals, verbatim=()):
+    """The lines of `text`, outside its `verbatim` sections, that a `(path, anchor)` of `canonicals` once held and none now does.
+
+    A line the hub only moved, re-indented, or rewrapped is still in the current text, so it is not replaced.
+    """
+    past = frozenset().union(*(_past_lines(*c) for c in canonicals))
+    current = [
+        " ".join(_comparable_lines(canonical_current_text(rel) or "")) for rel, _ in canonicals
+    ]
+    lines = dict.fromkeys(_comparable_lines(strip_sections(text, verbatim)))
+    return [ln for ln in lines if ln in past and not any(ln in c for c in current)]
 
 
 def intent_ref(item, path):
@@ -1807,11 +1858,13 @@ def baseline_file_findings(slug, ground, path, item, ref=None):
 fleet_owned_differences = validate.fleet_owned_differences
 
 
-def intent_trail(slug, ref, path, item, down_text):
-    """`(canonical, (repo_date, hub_date, hub_sha), differences)` where a copy possibly trails its intent canonical, else None.
+def intent_trail(slug, ref, path, item, down_text, verbatim=()):
+    """`(canonical, (repo_date, hub_date, hub_sha), differences, replaced)` where a copy possibly trails its intent canonical, else None.
 
-    A last-modified comparison, since intent has no content check. A copy content-identical to the
-    canonical, or to the hub's own file at `path` where the unit names no `reference`, is current.
+    A copy trails where its last change is older than the canonical's, or where it holds lines the
+    canonical has since replaced, which `replaced` lists. Its `verbatim` sections are left to their
+    own check. A copy content-identical to the canonical, or to the hub's own file at `path` where
+    the unit names no `reference`, is current.
     A `repoOwnedKeys` unit's copy is judged by its fleet-owned values instead, whatever the dates read.
     `differences` names each leaf that copy differs at, an added leaf inside a canonical object included.
     It is None for a copy judged by date.
@@ -1832,16 +1885,28 @@ def intent_trail(slug, ref, path, item, down_text):
         )
         if differences == []:
             return None
+    replaced = []
+    if down_text is not None and not item.get("repoOwnedKeys"):
+        replaced = held_replaced_lines(down_text, [(canonical_rel, anchor)], verbatim)
     commits = gh(f"repos/{slug}/commits?path={path}&sha={ref}&per_page=1")
     if not commits:
         return None
     repo_date = commits[0]["commit"]["committer"]["date"]
     hub_date, hub_sha = hub_change
-    if differences is None and datetime.fromisoformat(hub_date) <= datetime.fromisoformat(
-        repo_date
-    ):
+    current = datetime.fromisoformat(hub_date) <= datetime.fromisoformat(repo_date)
+    if differences is None and current and not replaced:
         return None
-    return canonical_rel, (repo_date, hub_date, hub_sha), differences
+    return canonical_rel, (None if current else repo_date, hub_date, hub_sha), differences, replaced
+
+
+def reference_trail(references, down_text):
+    """An `intent_trail()` answer for a presence file its units give `references`, judged by the lines they replaced alone."""
+    replaced = held_replaced_lines(down_text, [(rel, None) for rel in references])
+    if not replaced:
+        return None
+    changes = [hub_last_change(rel) for rel in references]
+    hub_date, hub_sha = max(changes, key=lambda c: datetime.fromisoformat(c[0]))
+    return " and ".join(references), (None, hub_date, hub_sha), None, replaced
 
 
 INTENT_ID = "files.intent"
@@ -1849,7 +1914,7 @@ INTENT_ACK = re.compile(r"`([^`@]+)@([0-9a-f]{7,40})`")
 
 
 def intent_findings(entry, ground, trails):
-    """The intent advisory over `trails`, `{path: (canonical, (repo_date, hub_date, hub_sha), differences)}`.
+    """The intent advisory over `trails`, `{path: (canonical, (repo_date, hub_date, hub_sha), differences, replaced)}`.
 
     A driftNote naming (files.intent) acknowledges a copy verified against the canonical change the
     advisory cites, as `` `<path>@<sha>` ``. It clears that copy until the canonical changes again.
@@ -1862,29 +1927,27 @@ def intent_findings(entry, ground, trails):
 
     stale, acked = audit_dependabot.stale_exemptions(
         [[f"{path}@{sha}" for path, sha in pairs] for pairs in spanned],
-        {f"{path}@{change[2]}" for path, (_, change, _) in trails.items()},
+        {f"{path}@{change[2]}" for path, (_, change, *_) in trails.items()},
         INTENT_ID,
         "copy(ies) the advisory",
         cited,
         ack="does not report at that sha. Re-verify each against the change it now cites, or drop it",
     )
-    for path, (canonical_rel, (repo_date, hub_date, hub_sha), differences) in sorted(
-        trails.items()
-    ):
+    for path, trail in sorted(trails.items()):
+        canonical_rel, (repo_date, hub_date, hub_sha), differences, replaced = trail
         if f"{path}@{hub_sha}" in acked:
             continue
+        since = f"{hub_date} ({hub_sha})"
         if differences:
-            text = (
-                f"intent: {path} on {ground} differs from the intent canonical {canonical_rel} at "
-                f"{', '.join(differences)}, which last changed at {hub_date} ({hub_sha}), "
-                f"verify intent per AUDIT.md section 7"
-            )
+            why = f"on {ground} differs from the intent canonical {canonical_rel} at {', '.join(differences)}, which last changed at {since}"
+        elif repo_date is None:
+            why = f"on {ground} holds text the hub replaced in {canonical_rel}, which last changed at {since}"
         else:
-            text = (
-                f"intent: {path} last changed {repo_date} on {ground}, and the intent canonical "
-                f"{canonical_rel} changed later at {hub_date} ({hub_sha}) - the copy possibly trails the hub, "
-                f"verify intent per AUDIT.md section 7"
-            )
+            why = f"last changed {repo_date} on {ground}, and the intent canonical {canonical_rel} changed later at {since} - the copy possibly trails the hub"
+        text = f"intent: {path} {why}, verify intent per AUDIT.md section 7"
+        if replaced:
+            held = audit_dependabot.capped_paths([quote_note(ln) for ln in replaced], 3)
+            text += f". It holds {len(replaced)} line(s) the hub has since replaced: {held}"
         out.append(("DRIFT", text))
     return out + stale
 
@@ -2045,6 +2108,16 @@ class Run:
             verbatim |= set(verbatim_sections(item, self.sel))
             fidelity = item.get("fidelity") in ("interface", "verbatim", "intent")
             out[path] = (item if fidelity else prior, needed, verbatim)
+        return out
+
+    @functools.cached_property
+    def references(self):
+        """`{path: [reference]}` for each presence file applying here whose units name a hub `reference`."""
+        out = {}
+        for item in self.spec["files"]["baseline"]:
+            presence = item.get("fidelity", "presence") == "presence"
+            if presence and item.get("reference") and applies(item.get("appliesTo", "*"), self.sel):
+                out.setdefault(item["path"], []).append(item["reference"])
         return out
 
     @property
@@ -2301,10 +2374,13 @@ def check_files_presence(run, path):
 
 def check_files_intent(run):
     trails = {}
-    for path, (item, _, _) in run.baseline.items():
+    for path, references in run.references.items():
+        if run.content.get(path) and (trail := reference_trail(references, run.content[path])):
+            trails[path] = trail
+    for path, (item, _, verbatim) in run.baseline.items():
         if path not in run.content or (item or {}).get("fidelity") != "intent":
             continue
-        trail = intent_trail(run.slug, run.ref, path, item, run.content[path])
+        trail = intent_trail(run.slug, run.ref, path, item, run.content[path], verbatim)
         if trail is not None:
             trails[path] = trail
     return intent_findings(run.entry, run.ground, trails)

@@ -110,9 +110,18 @@ flowchart LR
 
 ## 5. What a Resync Cannot Detect
 
-State this rather than letting a clean run imply more than it earned. A carried file at `intent` fidelity is checked for **presence plus a staleness advisory**, per [`spec/fidelity-model.md`][fidelity-model]. Content only ever clears such a copy, since one hashing equal to the hub's file for it is current however old its last commit. That covers every unit `spec/files.json` declares at `intent` fidelity, such as `CODESTYLE.md`, `.editorconfig`, and `global.json`. A plain-JSON copy of a `repoOwnedKeys` unit is the exception. It is judged by the leaves it does not own, by an owned array's entries, and by each owned scalar's presence. A differing copy is reported whatever the dates read. The prose checks that [`spec/fidelity-model.md`][fidelity-model] "What a Local Edit Looks Like" lists also read some of that content.
+State this rather than letting a clean run imply more than it earned. A carried file at `intent` fidelity is checked for **presence plus a staleness advisory**, per [`spec/fidelity-model.md`][fidelity-model]. A copy hashing equal to the hub's file for it is current however old its last commit. A copy still holding a line the hub has since replaced is reported however new its last commit. That covers every unit `spec/files.json` declares at `intent` fidelity, such as `CODESTYLE.md`, `.editorconfig`, and `global.json`. A plain-JSON copy of a `repoOwnedKeys` unit is the exception. It is judged by the leaves it does not own, by an owned array's entries, and by each owned scalar's presence. A differing copy is reported whatever the dates read. The prose checks that [`spec/fidelity-model.md`][fidelity-model] "What a Local Edit Looks Like" lists also read some of that content.
 
-The advisory is a hint rather than proof, since a copy touched after its canonical changed, without actually reconciling, still reads current. Two things follow. Read the hub's own history for those files when a resync is meant to be thorough, rather than trusting the advisory to raise them. And treat `spec/fidelity_honesty.py`'s promotion candidates as the structural fix. An `intent` unit that is content-identical fleet-wide can become `verbatim` and gain drift detection for free. That is the class that hid the `configure.sh` drift for as long as it did.
+The advisory is a hint rather than proof. It finds text the hub replaced and never text the copy lacks. So a copy touched after its canonical changed still reads current while it misses what the hub added. Two things follow. Read the hub's own history for those files when a resync is meant to be thorough, rather than trusting the advisory to raise them. And treat `spec/fidelity_honesty.py`'s promotion candidates as the structural fix. An `intent` unit that is content-identical fleet-wide can become `verbatim` and gain drift detection for free. That is the class that hid the `configure.sh` drift for as long as it did.
+
+Read for each of these by hand while the intent files are open, since the audit reports none of them:
+
+- `.github/dependabot.yml` lacks the `exclude-patterns` that [`catalog/snippets/configs/dependabot.yml`][dependabot-snippet] sets, or lacks the directory of a composite action the repository holds.
+- `.husky/pre-commit` trails its snippet under `catalog/snippets/husky/`.
+- The README tool list misses a tool or a service the tree uses.
+- A `pull_request` trigger still filters base branches.
+- A link leads to a Discussions tab the repository has closed.
+- `.github/copilot-instructions.md` still holds the hub's own "Disproved Claims" entries, about files the repository does not have.
 
 The other half is section 4 of [`AUDIT.md`][audit]: no check belonging to a project type in [`spec/project-types.json`][project-types] is mechanized at all. A clean tool run is evidence for the deterministic subset, no evidence for a type's checks, and partial evidence across the cross-cutting dimensions.
 
@@ -136,6 +145,7 @@ One further gap is checked by hand, because `spec/audit.py` does not report it. 
 
 [audit]: ./AUDIT.md
 [copilot-runbook]: ./.github/copilot-instructions.md
+[dependabot-snippet]: ./catalog/snippets/configs/dependabot.yml
 [divergences]: ./spec/divergences.json
 [eol-lf-rollout]: ./docs/eol-lf-rollout.md
 [fidelity-model]: ./spec/fidelity-model.md
