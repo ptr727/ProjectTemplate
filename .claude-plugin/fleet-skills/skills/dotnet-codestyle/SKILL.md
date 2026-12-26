@@ -357,7 +357,7 @@ banned above, since it raises hidden rules. A specific `dotnet_diagnostic` line 
    runner. That boundary catches it only `when` a stop or kill token from the lifetime owner is
    cancelled. It returns a domain result such as a cancelled outcome. A cancellation the filter does
    not match still propagates. A caller of such a boundary stops on a cancelled outcome or checks
-   the stop token before its next call. A stop then starts no further work. A catch at the last
+   the stop and kill tokens before its next call. A stop then starts no further work. A catch at the last
    frame an exception can reach logs or reports a failure and does not rethrow. Each such frame has
    its own reason. The entry point's catches turn an exception into the error exit status. A signal
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
