@@ -228,6 +228,25 @@ class RuffExcludedCase(unittest.TestCase):
             with self.subTest(entry):
                 self.assertEqual(self.excluded(f"extend-exclude = ['{entry}']"), want)
 
+    def test_a_lint_table_entry_covers_a_folder_only_where_it_reaches_the_files(self) -> None:
+        """ruff tests this list against each file alone, so a bare folder name there leaves the folder linted."""
+        nested = ["src/attic/old.py", "src/attic/sub/old.py"]
+        for entry, want in (
+            ("attic", []),
+            ("**/attic", []),
+            ("attic/", []),
+            ("attic/*", ["attic/old.py"]),
+            ("**/attic/**", ["attic/old.py", *nested]),
+            ("src/attic/*", nested),
+        ):
+            with self.subTest(entry):
+                self.assertEqual(self.excluded(f"[lint]\nexclude = ['{entry}']"), want)
+        text = "[tool.ruff.lint]\nexclude = ['attic/**']"
+        self.assertEqual(self.excluded(text, "pyproject.toml"), ["attic/old.py"])
+        for value in ("lint = 1", "lint.exclude = 'attic/*'", "lint.exclude = [1]"):
+            with self.subTest(value):
+                self.assertEqual(self.excluded(value), [])
+
     def test_both_keys_are_read_and_a_malformed_one_is_left_to_the_ruff_check(self) -> None:
         self.assertEqual(self.excluded("exclude = ['./attic']"), ["attic/old.py"])
         self.assertEqual(self.excluded("exclude = 'attic'\nextend-exclude = [1]"), [])
