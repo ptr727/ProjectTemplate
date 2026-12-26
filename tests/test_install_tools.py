@@ -1709,7 +1709,6 @@ if ($Mode) {
 class TestLinuxFailedDownloads(LinuxFunctionsCase):
     """A download that never arrives fails its tool, and a key that does not verify ends the run."""
 
-    # The stub fetch fails for an address holding $1, and writes a stand-in file for every other.
     STUBS = """
 MODE=upgrade
 ASSUME_YES=true

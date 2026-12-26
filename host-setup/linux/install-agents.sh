@@ -268,7 +268,7 @@ run_installer() {
     }
     # The exit status of curl can be 0 with no download when the server's Retry-After is past the limit, so the HTTP status decides.
     local code
-    code=$(curl -fsSL --proto '=https' --tlsv1.2 --retry 6 --retry-max-time 60 --connect-timeout 15 --max-time "$STEP_TIMEOUT" -w '%{http_code}' "$url" -o "$file") || return 1
+    code=$(curl -fsSL --proto '=https' --tlsv1.2 --retry 6 --retry-max-time 60 --connect-timeout 15 --speed-limit 1 --speed-time 30 --max-time "$STEP_TIMEOUT" -w '%{http_code}' "$url" -o "$file") || return 1
     [[ $code == 2?? ]] || return 1
     timeout "$STEP_TIMEOUT" "$shell" "$file" </dev/null
 }
