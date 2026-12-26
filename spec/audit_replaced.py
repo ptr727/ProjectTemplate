@@ -60,7 +60,7 @@ def reference_trails(
     run: Any,
     applies: Callable[[Any, Any], bool],
     revisions: Revisions,
-    last_change: Callable[[str], tuple[str, str]],
+    last_change: Callable[[str], tuple[str, str] | None],
 ) -> dict[str, tuple[Any, ...]]:
     """`{path: trail}`, each as spec/audit.py's intent_trail() answers, for the presence files read whose units name a hub `reference`.
 
@@ -75,7 +75,7 @@ def reference_trails(
     for path, references in named.items():
         held = held_lines(run.content.get(path) or "", references, revisions)
         if held:
-            changes = [last_change(r) for r in references]
+            changes = [change for r in references if (change := last_change(r))]
             date, sha = max(changes, key=lambda change: datetime.fromisoformat(change[0]))
             trails[path] = (" and ".join(references), (None, date, sha), None, held)
     return trails

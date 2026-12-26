@@ -571,6 +571,38 @@ class PythonVersionUnitCase(unittest.TestCase):
         )
 
 
+class ReferenceExistsCase(unittest.TestCase):
+    """A files.json unit's reference has to be a file in this checkout, whatever the unit's fidelity."""
+
+    def test_a_reference_that_is_no_file_is_refused_at_every_fidelity(self) -> None:
+        load = validate.load
+        units = {"absent.json": "presence", "absent.md": "intent", "spec": "verbatim"}
+        files = load("spec/files.json")
+        files["baseline"] += [
+            {"path": f"fixture-{fidelity}", "reference": ref, "fidelity": fidelity}
+            for ref, fidelity in units.items()
+        ]
+        files["baseline"].append({"path": "fixture-default", "reference": "absent.json"})
+        out = io.StringIO()
+        with (
+            unittest.mock.patch.object(
+                validate, "load", lambda rel: files if rel == "spec/files.json" else load(rel)
+            ),
+            contextlib.redirect_stdout(out),
+        ):
+            status = validate.main([])
+        self.assertEqual(status, 1)
+        for path, ref in [
+            *((f"fixture-{fidelity}", ref) for ref, fidelity in units.items()),
+            ("fixture-default", "absent.json"),
+        ]:
+            with self.subTest(path=path):
+                self.assertIn(
+                    f"files.json: {path} reference '{ref}' is not a file in this checkout",
+                    out.getvalue(),
+                )
+
+
 class RepoOwnedKeysCase(unittest.TestCase):
     """A files.json unit's repoOwnedKeys name leaves of a JSON intent reference, and nothing else."""
 

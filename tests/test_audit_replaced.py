@@ -144,6 +144,13 @@ class ReplacedLineCase(unittest.TestCase):
         self.assertIn("replaced in A.md and B.md, which last changed at 2029", got[0])
         self.assertTrue(got[0].endswith(f'replaced: "{OLD_RULE}"'), got[0])
 
+    def test_a_reference_with_no_history_leaves_the_others_judged(self) -> None:
+        units = [{"path": "t.json", "reference": ref} for ref in ("NEW.md", "DOC.md")]
+        with self.history(NEW=[], DOC=["The current text.", OLD_RULE]):
+            got = self.presence_texts(units, {"t.json": f"{OLD_RULE}\n"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("which last changed at 2029", got[0])
+
     def test_only_a_presence_file_read_and_naming_a_reference_is_judged(self) -> None:
         baseline = [
             {"path": "tasks.json", "reference": "DOC.md"},

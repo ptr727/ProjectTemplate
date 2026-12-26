@@ -2370,9 +2370,9 @@ def main(argv=()):
         elif isinstance(ref, str):
             if escapes_repo_root(ref):
                 errors.append(f"files.json: {path} reference '{ref}' must be a repo-relative path")
-            elif fid == "intent" and not canonical_file_in_root(ref):
-                # This field outranks intentRef in the audit engine's canonical resolution.
-                # An intent unit's reference needs the same existing-file check intentRef gets below.
+            elif not canonical_file_in_root(ref):
+                # The audit engine reads this file for a presence, intent, or verbatim unit, ahead of any intentRef.
+                # So it needs the same existing-file check intentRef gets below.
                 errors.append(
                     f"files.json: {path} reference '{ref}' is not a file in this checkout"
                 )

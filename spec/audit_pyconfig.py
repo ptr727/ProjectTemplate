@@ -180,7 +180,10 @@ def ruff_findings(run: Any) -> list[Finding]:
 
 
 def _excludes(entry: str, folder: str) -> bool:
-    """Whether a root ruff config's exclusion `entry` matches `folder`, a slash-free entry matching that name at any depth."""
+    """Whether a root ruff config's exclusion `entry` matches `folder`, a slash-free entry matching that name at any depth.
+
+    A `**` in the middle of an entry stands for one folder or more here, where ruff also lets it stand for none.
+    """
     if "/" not in entry:
         return fnmatch.fnmatchcase(posixpath.basename(folder), entry)
     rooted = "/" + posixpath.normpath(entry.removesuffix("/*").removesuffix("/**"))
