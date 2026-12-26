@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for how the hub's downloads ride out a short outage of the server they download from.
 
-The Linux host scripts, the Linux bootstrap, and hub_fetch_run.py face a server that refuses.
+The Linux host scripts, the Linux bootstrap, and hub_fetch_run.py face a server that refuses or stalls.
 The server is local, and the shell scripts reach it through a real curl.
 
 Run as `python3 tests/test_download_retry.py`, or under `python3 -m unittest discover -s tests`.
@@ -44,6 +44,7 @@ from test_pre_commit_hook import (
 
 LINUX = Path(__file__).resolve().parent.parent / "host-setup" / "linux"
 BOOTSTRAP = LINUX.parent / "bootstrap.sh"
+STALL_LIMIT = "--speed-limit 1 --speed-time 30"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
 BODY = b"first\nsecond\n"
 MTIME_SCRIPT = b'#!/usr/bin/env python3\n__version__ = "2.0"\n'
@@ -53,6 +54,18 @@ CURL_SHIM = """
 curl() {
     local -a args=("${@/#https:\\/\\/*.com\\//$BASE/}")
     command curl "${args[@]/#=https/=http}"
+}
+"""
+
+# A curl speed check averages over a few seconds, so even a two second limit takes several to trip.
+SHORT_STALL = """
+curl() {
+    local -a args=("$@")
+    local i
+    for i in "${!args[@]}"; do
+        [[ ${args[i]} != --speed-time ]] || args[i + 1]=2
+    done
+    command curl "${args[@]}"
 }
 """
 
@@ -89,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
     """Answers by the path's last part.
 
     `burst` refuses three times first. `reset` resets its first connection, and `short` cuts its first
-    body off. `down`, `later`, `wait`, `missing`, and `cut` never succeed.
+    body off, and `stall` stops moving part way through its first body. `down`, `later`, `wait`, `missing`, and `cut` never succeed.
     """
 
     seen: Counter[str]
@@ -106,6 +119,14 @@ class Handler(BaseHTTPRequestHandler):
             # A linger of zero makes the close send a reset in place of an orderly end.
             self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             self.connection.close()
+            return
+        if name == "stall" and self.seen[self.path] == 1:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(BODY)))
+            self.end_headers()
+            self.wfile.write(BODY[:6])
+            self.wfile.flush()
+            time.sleep(30)
             return
         if name == "cut" or (name == "short" and self.seen[self.path] == 1):
             self.send_response(200)
@@ -205,6 +226,17 @@ class DownloadCase(ServerCase):
         return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
 
+class TestEveryDownloadBoundsAStall(unittest.TestCase):
+    def test_each_scripts_curl_call_passes_the_stall_limit(self) -> None:
+        linux = (LINUX / name for name in (*FETCHERS, "install-agents.sh"))
+        for script in (BOOTSTRAP, *linux):
+            with self.subTest(script=script.name):
+                lines = script.read_text(encoding="utf-8").splitlines()
+                calls = [li for li in lines if "curl -fsSL" in li and "--connect-timeout" in li]
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn(STALL_LIMIT, calls[0])
+
+
 class TestFetch(DownloadCase):
     """`fetch`, which three of the scripts carry a copy of."""
 
@@ -215,6 +247,18 @@ class TestFetch(DownloadCase):
             with self.subTest(script=script):
                 out, err = process.communicate(timeout=40)
                 self.assertEqual((process.returncode, out), (0, BODY.decode()), err)
+                self.assertEqual((self.dir / f"{script}.out").read_bytes(), BODY)
+
+    def test_a_stall_is_cut_off_and_the_retry_yields_the_body_once(self) -> None:
+        body = f"""{SHORT_STALL}
+fetch "$BASE/$0/stall" && fetch -o "$OUT/$0.out" "$BASE/$0/file/stall"
+"""
+        running = {script: self.start(script, body) for script in FETCHERS}
+        for script, process in running.items():
+            with self.subTest(script=script):
+                out, err = process.communicate(timeout=60)
+                self.assertEqual((process.returncode, out), (0, BODY.decode()), err)
+                self.assertIn("Operation too slow", err)
                 self.assertEqual((self.dir / f"{script}.out").read_bytes(), BODY)
 
     def test_a_wait_past_the_limit_fails_the_download(self) -> None:
