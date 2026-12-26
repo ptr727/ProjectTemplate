@@ -28,7 +28,7 @@ host-setup\windows\install-agents.ps1 -Upgrade
 
 ## Requirements
 
-**PowerShell 7 or later**, which is `pwsh` rather than the `powershell.exe` that ships with Windows. Each script refuses an older one and prints `winget install --id Microsoft.PowerShell --exact --source winget` as the remedy. `pwsh` is deliberately not a managed tool: a host that cannot run these scripts cannot be repaired by them.
+**PowerShell 7 or later**, which is `pwsh` rather than the `powershell.exe` that ships with Windows. Every script here requires it. `install-tools.ps1`, `install-agents.ps1`, `restore-secrets.ps1`, `setup-github.ps1`, and `upgrade-host.ps1` refuse an older one and print `winget install --id Microsoft.PowerShell --exact --source winget` as the remedy. `pwsh` is deliberately not a managed tool: a host that cannot run these scripts cannot be repaired by them.
 
 **winget**, which arrives with App Installer from the Microsoft Store.
 
@@ -131,7 +131,7 @@ Each of those runs as a pinned container image or through `uvx`, which is what k
 
 [`bootstrap.ps1`][bootstrap-ps1] is a fifth script, and the odd one out. It sits beside [`bootstrap.sh`][bootstrap] at the top of [`host-setup/`][host-setup-readme] rather than here. This is because it is the same concern as that file rather than a fifth member of this registry. It exists to stand up a host that has no git and no checkout, the same problem `bootstrap.sh` solves on Linux.
 
-An unverified loader is worse than none, and that is why this one does more than fetch a tarball. It runs under Windows PowerShell 5.1, the one shell a fresh Windows host guarantees. It hands off to `pwsh` only once it has found or installed it through `winget`. That is because every script in this directory refuses to run under anything older. It pins TLS 1.2 itself rather than assume a fresh console's default reaches GitHub. And it checks a fetched tree for the marker it wrote before removing anything under `-Dir`, the same rule `bootstrap.sh` follows on Linux. None of that verifies the tooling it goes on to run, which stays exactly as unverified against a genuinely fresh host as it always was. It verifies the one step earlier this loader adds, standing up the interpreter everything past it depends on.
+An unverified loader is worse than none, and that is why this one does more than fetch a tarball. It runs under Windows PowerShell 5.1, the one shell a fresh Windows host guarantees. It hands off to `pwsh` only once it has found or installed it through `winget`. That is because every script in this directory requires PowerShell 7. It pins TLS 1.2 itself rather than assume a fresh console's default reaches GitHub. And it checks a fetched tree for the marker it wrote before removing anything under `-Dir`, the same rule `bootstrap.sh` follows on Linux. None of that verifies the tooling it goes on to run, which stays exactly as unverified against a genuinely fresh host as it always was. It verifies the one step earlier this loader adds, standing up the interpreter everything past it depends on.
 
 ```powershell
 pwsh -NoProfile -File ..\bootstrap.ps1 -Help
