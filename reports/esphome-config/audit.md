@@ -78,7 +78,7 @@ Judged at `main@b021406`.
 
 **5A.**
 
-- D1.1, D1.3 and D1.4: N/A, no build target or smoke build. The compile matrix is the repository's own validation rather than a smoke build. A change to either workflow that holds it also runs it (.github/workflows/test-pull-request.yml:81-87).
+- D1.1, D1.3 and D1.4: N/A, no build target or smoke build. The compile matrix is the repository's own validation rather than a smoke build. A change to the pull request workflow or the compile task also runs it (.github/workflows/test-pull-request.yml:81-87).
 - D1.2: `validate` has no `if:` (.github/workflows/test-pull-request.yml:30-39), and the aggregator needs it. The repository also adds a validator job of its own, `compile-configs` (:94-101). The publisher runs both and its publish job gates on both (.github/workflows/publish-release.yml:39-67), as traced above.
 - D1.5: one `always()` aggregator needs all three jobs and requires `success` from each (.github/workflows/test-pull-request.yml:108-129). Where the `changes` output is not `'true'`, the compile legs are skipped inside the call (.github/workflows/compile-configs-task.yml:80). The config list still runs there, so the call succeeds and the aggregator accepts no skip. It takes the ruleset name only on a pull request (.github/workflows/test-pull-request.yml:109).
 - D1.6: the token is mapped (.github/workflows/test-pull-request.yml:38-39, .github/workflows/publish-release.yml:47-48). The statuses are informational (.codecov.yml:8-13). The packages measured are named at `pyproject.toml:45`.
@@ -103,7 +103,7 @@ Judged at `main@b021406`.
 - S10 (classification mismatch): the pinned hub validate-release job fails. A re-dispatch at the same version refreshes the release per D4.4.
 - S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch. A dispatch that refreshes an existing release skips that step.
 - S17: N/A, no main-only validator job. The compile job is narrowed by changed paths, not by the base branch.
-- Repository compile gate: a PR touching a compile input or a workflow that holds the check compiles the matrix (.github/workflows/test-pull-request.yml:81-87). The inputs are templates/, test/, easystart/components/, tools/compile-lint/, a top-level device YAML and `secrets._yaml`. A docs-only PR runs the config list alone, and the aggregator passes.
+- Repository compile gate: a PR touching a compile input, the PR workflow or the compile task compiles the matrix (.github/workflows/test-pull-request.yml:81-87). The inputs are templates/, test/, easystart/components/, tools/compile-lint/, a top-level device YAML and `secrets._yaml`. A docs-only PR runs the config list alone, and the aggregator passes.
 
 **5C.** Read-only. The newest release is still 2.5.12, dispatched on `main` at `6239eeb` before the fix. It holds LICENSE and README beside its source archive, and its run left no transfer artifact. `main` at `b021406` has not been released yet. No writing probe was run.
 
