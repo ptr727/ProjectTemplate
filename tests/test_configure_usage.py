@@ -36,6 +36,7 @@ class UsageCase(unittest.TestCase):
                 "scripts/agent_policy.py",
                 "scripts/gh_graphql.py",
                 "scripts/pr_review_policy.py",
+                "scripts/run_deadline.py",
                 "spec/agent-policy.default.json",
                 "repo-config/main.json",
                 "repo-config/develop.json",

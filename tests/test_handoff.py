@@ -2055,7 +2055,8 @@ class GhBoundaryCase(unittest.TestCase):
         err = io.StringIO()
         with (
             unittest.mock.patch(
-                "subprocess.run", return_value=self.completed(1, "", "gh: bad credentials")
+                "gh_graphql.run_with_deadline",
+                return_value=self.completed(1, "", "gh: bad credentials"),
             ),
             contextlib.redirect_stderr(err),
             self.assertRaises(handoff.Execution),
@@ -2067,7 +2068,9 @@ class GhBoundaryCase(unittest.TestCase):
         long = "x" * (handoff.STDERR_CAP + 50)
         err = io.StringIO()
         with (
-            unittest.mock.patch("subprocess.run", return_value=self.completed(1, "", long)),
+            unittest.mock.patch(
+                "gh_graphql.run_with_deadline", return_value=self.completed(1, "", long)
+            ),
             contextlib.redirect_stderr(err),
             self.assertRaises(handoff.Execution),
         ):
@@ -2079,13 +2082,17 @@ class GhBoundaryCase(unittest.TestCase):
         reset = self.completed(1, "", "stream error: stream ID 1; CANCEL")
         answered = self.completed(0, "[]", "")
         with (
-            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch(
+                "gh_graphql.run_with_deadline", side_effect=[reset, answered]
+            ) as run,
             unittest.mock.patch("time.sleep") as sleep,
         ):
             self.assertEqual(handoff.run_gh(["label", "list"]), "[]")
         self.assertEqual((run.call_count, sleep.call_count), (2, 1))
         with (
-            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch(
+                "gh_graphql.run_with_deadline", side_effect=[reset, answered]
+            ) as run,
             unittest.mock.patch("time.sleep") as sleep,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(handoff.Execution),
@@ -2112,7 +2119,9 @@ class GhBoundaryCase(unittest.TestCase):
         reset = self.completed(1, "", "connection reset by peer")
         answered = self.completed(0, "{}", "")
         with (
-            unittest.mock.patch("subprocess.run", side_effect=[reset, answered]) as run,
+            unittest.mock.patch(
+                "gh_graphql.run_with_deadline", side_effect=[reset, answered]
+            ) as run,
             unittest.mock.patch("time.sleep"),
         ):
             self.assertEqual(
@@ -2123,7 +2132,7 @@ class GhBoundaryCase(unittest.TestCase):
 
     def test_gh_missing_from_the_path_is_an_execution_failure(self) -> None:
         with (
-            unittest.mock.patch("subprocess.run", side_effect=OSError("no gh")),
+            unittest.mock.patch("gh_graphql.run_with_deadline", side_effect=OSError("no gh")),
             self.assertRaises(handoff.Execution) as caught,
         ):
             handoff.run_gh(["issue", "list"])
@@ -2235,7 +2244,9 @@ class GhBoundaryCase(unittest.TestCase):
         long = "x" * (handoff.STDERR_CAP + 50)
         err = io.StringIO()
         with (
-            unittest.mock.patch("subprocess.run", return_value=self.completed(1, "", long)),
+            unittest.mock.patch(
+                "gh_graphql.run_with_deadline", return_value=self.completed(1, "", long)
+            ),
             contextlib.redirect_stderr(err),
             self.assertRaises(handoff.Execution),
         ):
@@ -2246,7 +2257,7 @@ class GhBoundaryCase(unittest.TestCase):
         """GH_HOST would move a read or a write to a host the registry never named."""
         with (
             unittest.mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
-            unittest.mock.patch("subprocess.run") as ran,
+            unittest.mock.patch("gh_graphql.run_with_deadline") as ran,
         ):
             ran.return_value = self.completed(0, "ok")
             handoff.run_gh(["issue", "list", "--repo", "o/r"])
@@ -2254,7 +2265,7 @@ class GhBoundaryCase(unittest.TestCase):
 
     def test_gh_output_is_decoded_as_utf8_rather_than_the_platform_locale(self) -> None:
         """A Windows console locale is cp1252, and `gh` emits UTF-8 on every platform."""
-        with unittest.mock.patch("subprocess.run") as ran:
+        with unittest.mock.patch("gh_graphql.run_with_deadline") as ran:
             ran.return_value = self.completed(0, "ok")
             handoff.run_gh(["issue", "list", "--repo", "o/r"])
         self.assertEqual(ran.call_args.kwargs["encoding"], "utf-8")

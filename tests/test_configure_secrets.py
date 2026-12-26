@@ -672,6 +672,7 @@ class PrologueCase(unittest.TestCase):
                 "scripts/agent_policy.py",
                 "scripts/gh_graphql.py",
                 "scripts/pr_review_policy.py",
+                "scripts/run_deadline.py",
                 "spec/agent-policy.default.json",
                 "spec/resolve_description.py",
                 "spec/resolve_secrets.py",
