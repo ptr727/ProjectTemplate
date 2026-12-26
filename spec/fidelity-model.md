@@ -36,7 +36,7 @@ Once a workflow's job graph moves into the hub, the carried unit is a caller stu
 
 A downstream repo editing carried content is a different question from a copy trailing the hub, and the answer differs by tier. [`GOVERNANCE.md`][governance] "Durable Knowledge and Self-Improvement" sends a change to carried rule text upstream rather than into the local copy. What follows is why a local patch there is so easy to miss.
 
-The unit decides, never the file. `GOVERNANCE.md` is `intent` as a file while 18 of its 20 declared sections are `verbatim`. An edit inside one of those is caught, and an edit to the prose around them is not.
+The unit decides, never the file. `GOVERNANCE.md` is `intent` as a file while most of its declared sections are `verbatim`. An edit inside one of those is caught, and an edit to the prose around them is not.
 
 - **verbatim** - detected. The content hash is compared against the canonical and every past revision, and "Stale Versus Modified" below reads the result. An edit matching no revision reports as modified fixed content, and one restoring an earlier revision reports as stale. That is because the hash cannot say how the bytes got there.
 - **verbatim-tree** - detected, by git blob identity rather than by that content hash. A tree entry is compared against the canonical blob and, on a mismatch, against that path's blob history, which gives the same stale-or-modified split. It also fails structurally, on a missing included path or an extra one under a pruned root.

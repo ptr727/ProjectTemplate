@@ -194,10 +194,14 @@ def ruff_excluded(run: Any, paths: Iterable[str]) -> tuple[set[str], list[Findin
     """`(excluded, findings)`: each of `paths` in a folder the root ruff config excludes, and what kept the config from being read.
 
     A file excluded by its own name is left out, and so is an exclusion only a file named by `extend` holds.
+    ruff tests a `lint` table entry against each file alone. Only one ending in `/*` or `/**` is read here, and any other goes unread.
     """
     _, table, findings = _root_ruff(run, "which folders it excludes")
     lists = [(table or {}).get(key) for key in ("extend-exclude", "exclude")]
     entries = [e for each in lists if isinstance(each, list) for e in each if isinstance(e, str)]
+    lint = (_table(table or {}, "lint")[0] or {}).get("exclude")
+    if isinstance(lint, list):
+        entries += [e for e in lint if isinstance(e, str) and e.endswith(("/*", "/**"))]
     folders = {p: [str(d) for d in PurePosixPath(p).parents[:-1]] for p in paths}
     return {
         p for p, ds in folders.items() if any(_excludes(e, d) for e in entries for d in ds)
