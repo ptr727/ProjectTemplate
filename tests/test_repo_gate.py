@@ -375,7 +375,8 @@ class TestGitHubRead(unittest.TestCase):
             self.assertEqual("other.example", os.environ["GH_HOST"])
 
     def test_the_gate_s_own_pin_names_the_host_gh_graphql_names(self) -> None:
-        gh_graphql = repo_gate.hub_script(REPO, "gh_graphql")
+        with mock.patch.object(sys, "path", [*sys.path, str(REPO / "scripts")]):
+            gh_graphql = repo_gate.hub_script(REPO, "gh_graphql")
         self.assertEqual(gh_graphql.HOST, repo_gate.GITHUB_HOST)
 
     def test_the_read_is_a_get_and_carries_no_state_changing_verb(self) -> None:
