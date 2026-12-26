@@ -334,9 +334,16 @@ fetch() {
     local spent="$TMP_DIR/retries-spent.${server%%/*}"
     local -a retry=(--retry 6 --retry-max-time 60)
     [[ ! -e $spent ]] || retry=()
-    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
+    # A retry cannot take back what a pipe already got, so a body with no -o goes through a file, which curl truncates.
+    local -a body_to=()
+    [[ " $* " == *" -o "* ]] || body_to=(-o "$TMP_DIR/body")
+    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 --speed-limit 1 --speed-time 30 -w '\n%{http_code}' "${body_to[@]}" "$@") &&
         [[ ${answer##*$'\n'} == 2?? ]]; then
-        printf '%s' "${answer%$'\n'*}"
+        if [[ ${#body_to[@]} -gt 0 ]]; then
+            cat "$TMP_DIR/body"
+        else
+            printf '%s' "${answer%$'\n'*}"
+        fi
         return 0
     fi
     ((SECONDS - started < 30)) || : >"$spent"
@@ -561,24 +568,33 @@ apt_install_displacing() {
 
 # Install an apt signing keyring, and prove it is the key that signs the repository metadata rather than trusting the download on its own.
 # An upstream that rotates or adds a signing key breaks a pinned fingerprint list but not this check.
-# Returns 0 when the keyring changed.
+# Returns 0 when the keyring changed, 1 when it did not, and 2 when the key or the metadata could not be downloaded.
 install_keyring() {
     local url="$1" path="$2" release_url="$3" armored="$4"
     local staged
     staged="$TMP_DIR/$(basename "$path")"
 
     if [[ $armored == true ]]; then
-        fetch "$url" | gpg --dearmor >"$staged" || die "Cannot download the key at $url"
+        fetch -o "$staged.asc" "$url" || {
+            warn "Cannot download the key at $url"
+            return 2
+        }
+        gpg --dearmor <"$staged.asc" >"$staged" || die "Cannot dearmor the key at $url"
     else
-        fetch -o "$staged" "$url" || die "Cannot download the key at $url"
+        fetch -o "$staged" "$url" || {
+            warn "Cannot download the key at $url"
+            return 2
+        }
     fi
 
     # The check is the reason to trust the key at all, so a host without gpgv stops here rather than installing the key unverified.
     # Prerequisites install it before any of this runs.
     command -v gpgv >/dev/null ||
         die "gpgv is not installed, so the key at $url cannot be checked against the repository it signs"
-    fetch -o "$TMP_DIR/InRelease" "$release_url" ||
-        die "Cannot read the repository metadata at $release_url"
+    fetch -o "$TMP_DIR/InRelease" "$release_url" || {
+        warn "Cannot read the repository metadata at $release_url"
+        return 2
+    }
     gpgv --keyring "$staged" "$TMP_DIR/InRelease" >/dev/null 2>&1 ||
         die "The key at $url does not sign the repository at $release_url, refusing to trust it"
 
@@ -630,9 +646,13 @@ remove_stale() {
 register_apt_source() {
     local name="$1" key_url="$2" keyring="$3" release_url="$4" armored="$5" uris="$6" suites="$7" components="$8"
     shift 8
-    if install_keyring "$key_url" "$keyring" "$release_url" "$armored"; then
-        APT_DIRTY=true
-    fi
+    local keyring_status=0
+    install_keyring "$key_url" "$keyring" "$release_url" "$armored" || keyring_status=$?
+    case "$keyring_status" in
+    0) APT_DIRTY=true ;;
+    1) ;;
+    *) return 1 ;;
+    esac
     if write_sources "$name" "$uris" "$suites" "$components" "$keyring"; then
         APT_DIRTY=true
     fi
@@ -688,7 +708,7 @@ gh_install() {
     register_apt_source "github-cli" "$uri/githubcli-archive-keyring.gpg" \
         "$KEYRING_DIR/githubcli-archive-keyring.gpg" "$uri/dists/stable/InRelease" false \
         "$uri" "stable" "main" \
-        "$SOURCES_DIR/github-cli.list" "/usr/share/keyrings/githubcli-archive-keyring.gpg"
+        "$SOURCES_DIR/github-cli.list" "/usr/share/keyrings/githubcli-archive-keyring.gpg" || return 1
 
     apt_install --from "$uri" gh
 }
@@ -774,7 +794,7 @@ node_target() { apt_candidate_version nodejs; }
 # Upstream's index is newest first, so the first entry naming an LTS codename belongs to the current LTS line.
 node_lts_major() {
     local index="$TMP_DIR/node-index.json" version
-    [[ -s $index ]] || fetch -o "$index" "https://nodejs.org/dist/index.json" || return 1
+    fetch -o "$index" "https://nodejs.org/dist/index.json" || return 1
 
     if command -v jq >/dev/null; then
         version=$(jq -r 'first(.[] | select(.lts != false)) | .version' "$index")
@@ -804,12 +824,15 @@ node_install() {
     ensure_prerequisites
 
     local major
-    major=$(node_lts_major) || die "Cannot read the current LTS line from the upstream release index"
+    major=$(node_lts_major) || {
+        warn "Cannot read the current LTS line from the upstream release index"
+        return 1
+    }
 
     local uri="https://deb.nodesource.com/node_$major.x"
     register_apt_source "nodesource" "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
         "$KEYRING_DIR/nodesource.gpg" "$uri/dists/nodistro/InRelease" true \
-        "$uri" "nodistro" "main"
+        "$uri" "nodistro" "main" || return 1
 
     # The upstream package carries npm itself and conflicts with the distro npm and nodejs-doc, so installing it displaces them.
     apt_install_displacing nodejs "$uri"
@@ -970,7 +993,7 @@ docker_install() {
     register_apt_source "docker" "$uri/gpg" \
         "$KEYRING_DIR/docker.gpg" "$uri/dists/$CODENAME/InRelease" true \
         "$uri" "$CODENAME" "stable" \
-        "$SOURCES_DIR/docker.list"
+        "$SOURCES_DIR/docker.list" || return 1
 
     if [[ ${#present[@]} -gt 0 ]]; then
         # Checked before the removal, so an unread repository leaves the distro's packages in place.
@@ -1338,7 +1361,7 @@ op_install() {
         "$KEYRING_DIR/1password-archive-keyring.gpg" \
         "$uri/dists/stable/InRelease" true \
         "$uri" "stable" "main" \
-        "$SOURCES_DIR/1password.list" "/usr/share/keyrings/1password-archive-keyring.gpg"
+        "$SOURCES_DIR/1password.list" "/usr/share/keyrings/1password-archive-keyring.gpg" || return 1
 
     apt_install --from "$uri" 1password-cli || return 1
     # Removed only once the package is in place, and under --install only where this run added it.
@@ -1727,7 +1750,6 @@ tool_unshadow() {
 # An unverifiable keyring, a checksum mismatch, or a declined prompt stops everything rather than being collected.
 # This is because continuing past one would install something nobody vouched for.
 # A failed keyring, sources, or Microsoft feed write stops everything too, since the next step removes a working source or copy.
-# Some upstream lookups also end the run today where collecting them would match the intent above.
 apply_tool() {
     local tool="$1" installed target status
 

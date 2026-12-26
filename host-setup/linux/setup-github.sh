@@ -191,9 +191,16 @@ fetch() {
     local spent="$TMP_DIR/retries-spent.${server%%/*}"
     local -a retry=(--retry 6 --retry-max-time 60)
     [[ ! -e $spent ]] || retry=()
-    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 -w '\n%{http_code}' "$@") &&
+    # A retry cannot take back what a pipe already got, so a body with no -o goes through a file, which curl truncates.
+    local -a body_to=()
+    [[ " $* " == *" -o "* ]] || body_to=(-o "$TMP_DIR/body")
+    if answer=$(curl -fsSL "${retry[@]}" --connect-timeout 10 --speed-limit 1 --speed-time 30 -w '\n%{http_code}' "${body_to[@]}" "$@") &&
         [[ ${answer##*$'\n'} == 2?? ]]; then
-        printf '%s' "${answer%$'\n'*}"
+        if [[ ${#body_to[@]} -gt 0 ]]; then
+            cat "$TMP_DIR/body"
+        else
+            printf '%s' "${answer%$'\n'*}"
+        fi
         return 0
     fi
     ((SECONDS - started < 30)) || : >"$spent"
@@ -624,7 +631,10 @@ git_config_set() {
 # The safe.directory setting is multi valued, so setting it again appends a duplicate rather than replacing it.
 git_config_add_once() {
     local key="$1" value="$2"
-    git config --global --get-all "$key" 2>/dev/null | grep -qxF "$value" && return 1
+    # A match that stops early in a pipeline fails git's write, which pipefail then reports as no match.
+    local existing
+    existing=$(git config --global --get-all "$key" 2>/dev/null) || true
+    grep -qxF -- "$value" <<<"$existing" && return 1
 
     run git config --global --add "$key" "$value"
     return 0
