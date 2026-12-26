@@ -1269,6 +1269,20 @@ class TestSpellingRule(BaitCase):
             with self.subTest(word=word):
                 self.assertEqual([], self.kinds(f"One {word} here.\n", {"spelling"}))
 
+    def test_the_ing_form_is_caught_wherever_the_ed_form_is(self) -> None:
+        for british, us in (
+            ("catalo" + "guing", "cataloging"),
+            ("cent" + "ring", "centering"),
+            ("fib" + "ring", "fibering"),
+            ("lit" + "ring", "litering"),
+            ("met" + "ring", "metering"),
+            ("theat" + "ring", "theatering"),
+        ):
+            with self.subTest(word=british):
+                self.assertEqual(
+                    [f"British spelling '{british}' -> '{us}'"], self.messages(f"A {british}.\n")
+                )
+
     def test_a_banned_spelling_inside_a_word_is_not_a_match(self) -> None:
         """The pattern is word-anchored, so a longer word that contains one is left alone."""
         for word in ("parameter", "collaborate", "metering"):
