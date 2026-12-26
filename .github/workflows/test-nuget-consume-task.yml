@@ -1,0 +1,36 @@
+name: Test NuGet package consume task
+
+# A local task so the pull request and the publisher run one copy of this self-test (D1.2).
+# The hub holds no .NET project, so this builds a constructed multi-targeted library, packs it, and runs the package consume check against it.
+# A correct package must pass, and one with the net11.0 assembly under lib/net10.0 must fail.
+# That proves the check can still see the defect it exists for.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+
+  self-test:
+    name: Run NuGet package consume self-test job
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The hub has no global.json, so both lines install and neither is the one a root file selects.
+      - name: Setup .NET SDK step
+        uses: ./.github/actions/dotnet-sdk
+        with:
+          versions: '["11.0", "10.0"]'
+
+      - name: Run package consume self-test step
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/package_consume_nuget_selftest.py
