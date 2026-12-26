@@ -2,7 +2,7 @@
 """Drive the NuGet package consume check's pure logic against constructed packages.
 
 Nothing here runs dotnet. The packages are zips holding only the entries the static shape check
-reads, and the end-to-end proof is the hub's own self-test job in test-pull-request.yml.
+reads, and the end-to-end proof is the hub's own self-test task, test-nuget-consume-task.yml.
 
 Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_package_consume_nuget.py`,
 or under `-m unittest discover -s tests` the same way.
