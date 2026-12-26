@@ -107,10 +107,10 @@
     "our_stems": ["behavi", "col", "fav", "flav", "hon", "lab", "neighb"],
     "our_endings": ["", "s", "ed", "ing", "al", "ally", "ful", "ite", "ites"],
     "re_stems": ["cent", "fib", "lit", "met", "theat"],
-    "re_endings": [["re", "er"], ["res", "ers"], ["red", "ered"]],
+    "re_endings": [["re", "er"], ["res", "ers"], ["red", "ered"], ["ring", "ering"]],
     "odd": {
       "analyse": "analyze", "analysed": "analyzed", "analysing": "analyzing", "artefact": "artifact", "artefacts": "artifacts",
-      "catalogue": "catalog", "catalogues": "catalogs", "catalogued": "cataloged", "defence": "defense", "defences": "defenses",
+      "catalogue": "catalog", "catalogues": "catalogs", "catalogued": "cataloged", "cataloguing": "cataloging", "defence": "defense", "defences": "defenses",
       "fulfil": "fulfill", "fulfils": "fulfills", "fulfilment": "fulfillment", "judgement": "judgment", "judgements": "judgments",
       "labelled": "labeled", "labelling": "labeling", "licence": "license", "licences": "licenses", "modelled": "modeled",
       "modelling": "modeling", "offence": "offense", "offences": "offenses", "practise": "practice", "practised": "practiced",

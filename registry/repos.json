@@ -153,8 +153,7 @@
                 "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it sets SemVer2 in nugetPackageVersion.",
                 "`CODESTYLE.md` is trimmed to General and Python by the maintainer's decision of 2026-09-11, recorded under its \"Scope and Divergences\" heading, so the audit's not-found findings for its .NET, Shell, and PowerShell sections are expected.",
-                "(files.intent) `GOVERNANCE.md@309485c` verified 2026-12-25 against the hub's GOVERNANCE.md on main at e4dedc7b, with nothing to adopt. That change adds one sentence to \"Repository Onboarding and Conformance\", a hub-only section no repository carries.",
-                "(files.intent) `WORKFLOW.md@de9ba7c` verified 2026-12-25 against the hub's WORKFLOW.md on main at e4dedc7b, with nothing to adopt. Every passage that change touches governs a build target, a `bot-push` publisher, or the `homeassistant` or `eda` type, and this source-only repository has none of them."
+                "(files.intent) `CODESTYLE.md@47318e7` verified 2026-12-26 against the hub's CODESTYLE.md on main at 5c70402a, with nothing to adopt. That change touches only the .NET section, which this repository does not carry."
             ]
         },
         {
@@ -261,7 +260,7 @@
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
-            "pythonDirectories": ["CloudInit", "Cloudflare", "Docker/stacks/immich/rotation", "Docker/stacks/search/api", "MutationSweep", "Notify", "PhotoCleaner", "PhotoCleaner/one-off-source", "SourceReader", "Trackers", "USBDev", "VPS", "scripts"],
+            "pythonDirectories": ["CloudInit", "Cloudflare", "Docker/stacks/immich/rotation", "Docker/stacks/search/api", "MutationSweep", "Notify", "PhotoCleaner", "PhotoCleaner/one-off-source", "PlexCleaner", "SourceReader", "Trackers", "USBDev", "VPS", "scripts"],
             "agentPolicy": {
                 "review": {
                     "bots": {
@@ -514,8 +513,7 @@
             "driftNotes": [
                 "The Vite and React frontend under frontend/ has no fleet type of its own, so a repository-owned workflow, test-frontend-task.yml, runs its lint, type check, vitest, and Playwright suites for test-pull-request.yml and publish-release.yml.",
                 "version.json sets the deliberate major.minor floor 0.3.",
-                "(version.floor-agent) `1dc5499`, `0ff3bc5` confirmed by the maintainer on 2026-12-21, per ptr727/ImmichMerge#289 and ptr727/ImmichMerge#360. Each move was intended.",
-                "(files.intent) `GOVERNANCE.md@309485c` verified 2026-12-25 against the hub's GOVERNANCE.md on main at e4dedc7b, with nothing to adopt. That change adds one sentence to \"Repository Onboarding and Conformance\", a hub-only section no repository carries."
+                "(version.floor-agent) `1dc5499`, `0ff3bc5` confirmed by the maintainer on 2026-12-21, per ptr727/ImmichMerge#289 and ptr727/ImmichMerge#360. Each move was intended."
             ]
         },
         {
