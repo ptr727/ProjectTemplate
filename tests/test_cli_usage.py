@@ -54,6 +54,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import carry
 from host_capability import bash_or_skip

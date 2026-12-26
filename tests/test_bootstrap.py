@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TextIO, cast
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip, requires_unprivileged_root
 
 ROOT = Path(__file__).resolve().parent.parent

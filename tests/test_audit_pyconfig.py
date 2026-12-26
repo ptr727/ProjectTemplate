@@ -9,6 +9,8 @@ import unittest
 from collections.abc import Mapping
 from typing import Any
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import audit_pyconfig

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import unittest
 
+import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
 
 CHECK_AGENT_POLICY = lift(r"^(check_agent_policy\(\) \{.*?\n\}\n)")

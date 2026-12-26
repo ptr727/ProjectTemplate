@@ -21,6 +21,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 import yaml
 
 sys.path.insert(

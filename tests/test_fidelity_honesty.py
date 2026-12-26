@@ -12,6 +12,8 @@ import unittest
 from typing import Any, ClassVar
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import fidelity_honesty

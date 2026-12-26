@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import no_live_gh  # noqa: F401
+
 HUB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HUB / "spec"))
 import audit

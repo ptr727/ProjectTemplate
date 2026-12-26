@@ -6,6 +6,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 CEILINGS = {
     "pr_review.py": 2200,

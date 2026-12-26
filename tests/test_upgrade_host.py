@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+import no_live_gh  # noqa: F401
 from host_capability import RUNNING_AS_ROOT
 
 ROOT = Path(__file__).resolve().parent.parent

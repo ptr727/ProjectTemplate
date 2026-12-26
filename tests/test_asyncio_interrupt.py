@@ -21,6 +21,7 @@ import unittest
 from collections.abc import Awaitable, Callable
 from types import FrameType
 
+import no_live_gh  # noqa: F401
 from fake_child import deliver
 
 received: list[int] = []

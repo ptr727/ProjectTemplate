@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import Any, ClassVar
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_symlink
 from import_probe import import_delta
 

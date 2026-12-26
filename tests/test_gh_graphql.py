@@ -14,6 +14,8 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+import no_live_gh  # noqa: F401
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import gh_graphql

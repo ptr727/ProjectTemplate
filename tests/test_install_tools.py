@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 from typing import Any, ClassVar
 
+import no_live_gh  # noqa: F401
 from sdk_baseline import baseline_line
 
 ROOT = Path(__file__).resolve().parent.parent

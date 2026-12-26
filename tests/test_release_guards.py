@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from subprocess import run
 from typing import NamedTuple
 
+import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip
 from runner_commands import forged_lines
 from sdk_baseline import baseline_line

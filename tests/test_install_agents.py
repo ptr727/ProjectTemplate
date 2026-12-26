@@ -26,6 +26,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import no_live_gh
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "host-setup" / "linux" / "install-agents.sh"
 
@@ -131,7 +133,7 @@ class TestInstallAgents(unittest.TestCase):
         self, *arguments: str, pane: bool = False, extra_env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         env = {
-            "PATH": f"{self.dir / 'front'}:{self.bin}:/usr/bin:/bin",
+            "PATH": f"{self.dir / 'front'}:{self.bin}:{no_live_gh.STUB_DIR}:/usr/bin:/bin",
             "HOME": str(self.home),
             "CALLS": str(self.calls),
             "STUB_DIR": str(self.dir),
@@ -695,7 +697,7 @@ class TestInstallAgents(unittest.TestCase):
             encoding="utf-8",
             check=False,
             timeout=30,
-            env={"PATH": "/usr/bin:/bin", "HOME": str(self.home)},
+            env={"PATH": f"{no_live_gh.STUB_DIR}:/usr/bin:/bin", "HOME": str(self.home)},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -719,7 +721,11 @@ class TestInstallAgents(unittest.TestCase):
         result = subprocess.run(
             ["bash", str(harness)],
             capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
-            env={"PATH": "/usr/bin:/bin", "HOME": str(self.home), **(env or {})},
+            env={
+                "PATH": f"{no_live_gh.STUB_DIR}:/usr/bin:/bin",
+                "HOME": str(self.home),
+                **(env or {}),
+            },
         )  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -1041,7 +1047,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         extra_path: Path | None = None,
         extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        directories = [str(self.bin), "/usr/bin", "/bin"]
+        directories = [str(self.bin), no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
         if extra_path is not None:
             directories.insert(0, str(extra_path))
         env = {

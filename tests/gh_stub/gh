@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands where `gh` would for the test suite, installed by tests/no_live_gh.py.
+printf 'test suite gh stub: refused a live call: gh %s\n' "$*" >&2
+exit 97

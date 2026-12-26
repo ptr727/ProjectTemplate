@@ -28,6 +28,8 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/actions/repo-gate"))
 import repo_gate
 from host_capability import requires_python_3_12, requires_symlink
@@ -40,6 +42,17 @@ real_run = subprocess.run
 
 PINNED = "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
 IMAGE = "r.io/shellcheck:v1@sha256:" + "a" * 64
+
+
+def fake_github(case: unittest.TestCase) -> None:
+    """Answer the gate's GitHub reads for a run over this tree: every commit is there, no file is read.
+
+    The CI gate proves the real pins. An unread callee is counted by the gate rather than failed.
+    """
+    reads = mock.patch.object(
+        repo_gate, "gh_read", lambda path, *_: (True, "") if "/commits/" in path else (None, "")
+    )
+    case.enterContext(reads)
 
 
 class TreeCase(unittest.TestCase):
@@ -411,6 +424,7 @@ class TestNotes(TreeCase):
 
     def test_this_repo_reports_what_its_resolvability_pass_covered(self) -> None:
         """Today it covers the snippet pins here. A silent zero is what this refuses to ship."""
+        fake_github(self)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(0, repo_gate.main(["--root", str(REPO), "--check", "sha-pin"]))
         self.assertRegex(out.getvalue(), r"note: resolved \d+ pin\(s\) against GitHub")
@@ -696,6 +710,7 @@ class TestCoverageFloors(unittest.TestCase):
 
     def test_this_repo_passes_both_checks_from_the_cli(self) -> None:
         """The gates run in CI from this entry point, so the entry point is what is proven."""
+        fake_github(self)
         tools_ready = docker_ready() and schema_ready()
         reader_ready = pyyaml_imports() or shutil.which("uvx") is not None
         checks = [
@@ -714,6 +729,7 @@ class TestCoverageFloors(unittest.TestCase):
 
     def test_a_single_check_runs_alone(self) -> None:
         """`--check` scopes the run, and a name outside CHECKS is rejected by the parser."""
+        fake_github(self)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(0, repo_gate.main(["--root", str(REPO), "--check", "sha-pin"]))
         self.assertIn("sha-pin", out.getvalue())

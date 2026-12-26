@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_python_3_12, requires_symlink
 from test_hub_fetch_run import InterruptExitCases
 

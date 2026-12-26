@@ -17,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_closing as closing

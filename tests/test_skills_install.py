@@ -23,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_symlink, requires_unprivileged_root
 from test_tooling_encoding import spawning_calls
 

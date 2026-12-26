@@ -40,6 +40,7 @@ from types import FrameType
 from typing import Any, ClassVar
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import bash_or_skip
 from runner_commands import FORGING_LINES, FORGING_NAMES, ORDINARY_LINES, forged_lines

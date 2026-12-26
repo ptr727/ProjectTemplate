@@ -40,7 +40,8 @@ where that fails. An allow-list permitting only
 `raw.githubusercontent.com` gets an unresolved-commit fallback. These are network calls
 alongside the Docker pulls the VS Code Lint tasks already do. A file fetch retries a timeout, a
 failed name lookup, and an error answer such as 503. It also retries a connection reset or
-refused, a request closed with no response, and a transfer cut off part way. The files one gate fetches share one limit
+refused, a request closed with no response, and a transfer cut off part way. A connection closed
+during the TLS handshake is retried too. The files one gate fetches share one limit
 of about a minute for that. A fetch failure fails the commit
 rather than silently skipping the gate.
 The unresolved-commit fallback reads the prose gate and its data from `main` twice.

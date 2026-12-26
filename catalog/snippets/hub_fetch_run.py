@@ -25,6 +25,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,10 @@ TRANSIENT_ERRORS = (
     socket.gaierror,
     ConnectionError,
     http.client.IncompleteRead,
+    # A server closing during the TLS handshake.
+    # No other SSLError is here, so a bad certificate fails at once.
+    ssl.SSLEOFError,
+    ssl.SSLZeroReturnError,
 )
 STOP_TIMEOUT = 10
 
@@ -149,8 +154,9 @@ def is_transient(exc: Exception) -> bool:
     """Whether another try can succeed.
 
     True for a status in `TRANSIENT_STATUS` and for each of `TRANSIENT_ERRORS`.
-    Those are a timeout, a failed name lookup, any `ConnectionError`, such as a reset or a refusal,
-    and a transfer cut off part way. A cut transfer counts since the whole file is fetched again.
+    Those are a timeout, a failed name lookup, and any `ConnectionError`, such as a reset.
+    So are a connection closed during the TLS handshake and a transfer cut off part way.
+    A cut transfer counts since the whole file is fetched again.
     """
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code in TRANSIENT_STATUS

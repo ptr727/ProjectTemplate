@@ -10,6 +10,8 @@ from pathlib import Path
 from types import FrameType, ModuleType
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[1]
 SITES = (
     "catalog/snippets/hub_fetch_run.py",
