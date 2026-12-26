@@ -149,7 +149,7 @@ def is_transient(exc: Exception) -> bool:
     """Whether another try can succeed.
 
     True for a status in `TRANSIENT_STATUS` and for each of `TRANSIENT_ERRORS`.
-    Those are a timeout, a failed name lookup, a connection reset, closed, or refused,
+    Those are a timeout, a failed name lookup, any `ConnectionError`, such as a reset or a refusal,
     and a transfer cut off part way. A cut transfer counts since the whole file is fetched again.
     """
     if isinstance(exc, urllib.error.HTTPError):
