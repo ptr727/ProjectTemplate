@@ -71,7 +71,7 @@ class RefusalTests(unittest.TestCase):
             text=True,
             encoding="utf-8",
             timeout=180,
-            env=env,
+            env={**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8"},
         )
 
     def test_a_direct_call_is_refused_and_names_its_arguments(self) -> None:
