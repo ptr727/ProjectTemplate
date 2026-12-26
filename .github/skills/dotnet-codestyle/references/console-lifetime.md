@@ -21,7 +21,7 @@ After an unhandled exception the runtime's abort is what ends the process. The h
 
 To test the handler with no test code in the app, name a startup hook assembly in `DOTNET_STARTUP_HOOKS`. The hook throws on a second thread while a tool runs. Just before it throws, it subscribes a second `UnhandledException` handler that sleeps for one second. That handler then runs after the app's own and holds the abort open. A main path that does not wait then has time to end the process first. An app that sets `PublishTrimmed` or `PublishAot` has startup hooks off, so its test build sets `StartupHookSupport` to true. A native AOT binary cannot load a hook.
 
-A buffered or asynchronous log sink can lose its last lines in an unhandled exception. The handler's `CloseAndFlush` does nothing once `Main`'s own flush has started. The console sink as printed loses nothing, and the handler writes the exception to standard error itself.
+An unhandled exception can lose the last log lines. The handler's `CloseAndFlush` silences the logger while the main path may still be logging. With a buffered or asynchronous sink, it also does nothing once `Main`'s own flush has started. The handler writes the exception to standard error itself, so the cause is not lost.
 
 SIGHUP is registered like the other stop signals, with no check for a run started under `nohup`. System.Native installs no handler for a signal that is ignored when it is registered. So the signal stays ignored and the handler never runs. This is measured on Linux with glibc and musl, on .NET 10 and .NET 11. macOS was not run, and the runtime's code for it is the same. A launcher that catches SIGHUP itself, such as GNU `timeout`, starts the app with SIGHUP at its default, so a hangup then stops the app.
 
@@ -340,7 +340,7 @@ internal static class Program
                 "Summary: {Succeeded} succeeded, {Failed} failed, stopped {Stopped}",
                 succeeded,
                 failed,
-                stopToken.IsCancellationRequested
+                stopToken.IsCancellationRequested || killToken.IsCancellationRequested
             );
         }
         return failed == 0 ? 0 : Lifetime.ErrorExitCode;
