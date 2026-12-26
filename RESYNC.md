@@ -121,7 +121,7 @@ Read for each of these by hand while the intent files are open, since the audit 
 - The README tool list misses a tool or a service the tree uses.
 - A `pull_request` trigger still filters base branches.
 - A link leads to a Discussions tab the repository has closed.
-- `.github/copilot-instructions.md` still holds the hub's own "Disproved Claims" entries, about files the repository does not have.
+- `.github/copilot-instructions.md` holds a "Disproved Claims" entry the hub's own copy still has, about a file the repository does not have.
 
 The other half is section 4 of [`AUDIT.md`][audit]: no check belonging to a project type in [`spec/project-types.json`][project-types] is mechanized at all. A clean tool run is evidence for the deterministic subset, no evidence for a type's checks, and partial evidence across the cross-cutting dimensions.
 

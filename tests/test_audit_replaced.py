@@ -36,13 +36,9 @@ class ReplacedLineCase(unittest.TestCase):
         }
         return mock.patch.object(audit, "_git_revisions", lambda rel: table[rel])
 
-    def lines(self, copy: str, anchor: str | None, verbatim: Any = ()) -> list[str]:
-        canonicals = [("DOC.md", anchor)]
-        return audit_replaced.held_lines(copy, canonicals, audit._anchored_revisions, verbatim)
-
     def held(self, now: str, before: str, copy: str, verbatim: Any = ()) -> list[str]:
         with self.history(DOC=[now, before]):
-            return self.lines(copy, None, verbatim)
+            return audit_replaced.held_lines(copy, ["DOC.md"], audit._git_revisions, verbatim)
 
     def test_a_replaced_line_the_copy_still_holds_is_listed(self) -> None:
         new = "The hub states this rule in its second wording."
@@ -77,13 +73,6 @@ class ReplacedLineCase(unittest.TestCase):
         self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Pinned"}), [])
         self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Other"}), [OLD_RULE])
 
-    def test_a_reworded_line_outside_the_anchored_section_is_ignored(self) -> None:
-        before = f"## Rules\n\nkept\n\n## Other\n\n{OLD_RULE}\n"
-        with self.history(DOC=[before.replace(OLD_RULE, "gone"), before]):
-            for anchor, want in (("rules", []), ("other", [OLD_RULE]), (None, [OLD_RULE])):
-                with self.subTest(anchor=anchor):
-                    self.assertEqual(self.lines(OLD_RULE, anchor), want)
-
     def trail(self, item: dict[str, Any], copy: str, committed: str) -> Any:
         commit = [{"commit": {"committer": {"date": committed}}}]
         with (
@@ -103,6 +92,11 @@ class ReplacedLineCase(unittest.TestCase):
         ):
             with self.subTest(label):
                 self.assertEqual(self.trail({}, copy, committed), want)
+
+    def test_a_unit_judged_by_a_rule_section_is_not_read_for_replaced_lines(self) -> None:
+        with mock.patch.object(audit_replaced, "held_lines", side_effect=AssertionError):
+            got = self.trail({"intentRef": "DOC.md#rules"}, OLD_RULE, "2030-01-01T00:00:00+00:00")
+        self.assertIsNone(got)
 
     def test_a_repo_owned_unit_keeps_its_own_judgment(self) -> None:
         got = self.trail({"repoOwnedKeys": ["a"]}, OLD_RULE, "2030-01-01T00:00:00+00:00")

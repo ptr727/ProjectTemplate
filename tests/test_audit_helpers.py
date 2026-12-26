@@ -3770,9 +3770,7 @@ class IntentAdvisoryCase(unittest.TestCase):
             mock.patch.object(audit, "hub_last_change", lambda rel, anchor=None: HUB_CHANGE)
         )
         stack.enter_context(mock.patch.object(audit, "canonical_current_text", texts.get))
-        stack.enter_context(
-            mock.patch.object(audit, "_anchored_revisions", lambda rel, anchor=None: [])
-        )
+        stack.enter_context(mock.patch.object(audit, "_git_revisions", lambda rel: []))
         stack.enter_context(mock.patch.object(audit, "gh", lambda ep, ok404=False: commit))
         return stack
 
@@ -5637,6 +5635,14 @@ class PythonDirectoriesCase(unittest.TestCase):
                 self.assertIn("2 tracked .py file(s) sit in a folder the root ruff config", got[0])
                 self.assertTrue(got[0].endswith(": attic/old.py, attic/sub/older.py"), got[0])
                 self.assertEqual(self.root_texts('["attic"]', [note], **fields), [])
+
+    def test_an_excluded_folder_another_declared_directory_covers_is_not_reported(self) -> None:
+        declared = {"pythonDirectories": [".", "attic/sub"]}
+        got = self.root_texts('["attic"]', [], **declared)
+        self.assertEqual(len(got), 1, got)
+        self.assertTrue(got[0].endswith(": attic/old.py"), got[0])
+        declared = {"pythonDirectories": ["attic", "."]}
+        self.assertEqual(self.root_texts('["attic"]', [], **declared), [])
 
     def test_a_note_for_a_folder_the_root_config_no_longer_excludes_is_stale(self) -> None:
         note = "Retired (python.directories.coverage): `attic`"

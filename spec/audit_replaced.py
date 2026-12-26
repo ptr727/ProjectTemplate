@@ -17,7 +17,7 @@ _WORD = re.compile(r"[A-Za-z]{2,}")
 _MARKERS = re.compile(r"^\s*(?:(?://|[-*+#>]+|\d+\.)\s+)+")
 _LINK_DEFINITION = re.compile(r"\[[^\]]+\]:\s")
 
-Revisions = Callable[..., Sequence[tuple[str, str, str | None]]]
+Revisions = Callable[[str], Sequence[tuple[str, str, str | None]]]
 
 
 def _lines(text: str) -> list[str]:
@@ -37,20 +37,21 @@ def _substantive(texts: tuple[str | None, ...]) -> frozenset[str]:
 
 def held_lines(
     text: str,
-    canonicals: Sequence[tuple[str, str | None]],
+    canonicals: Sequence[str],
     revisions: Revisions,
     verbatim: Iterable[str] = (),
 ) -> list[str]:
-    """The lines of `text`, outside its `verbatim` sections, that a `(path, anchor)` of `canonicals` once held and none now does.
+    """The lines of `text`, outside its `verbatim` sections, that one of the hub paths `canonicals` once held and none now does.
 
-    `revisions(path, anchor)` gives a canonical's `(date, sha, text)` triples, newest first, narrowed to that anchor.
+    `revisions(path)` gives a canonical's `(date, sha, text)` triples, newest first.
     A line the hub only moved, re-indented, or rewrapped is still in the current text, so it is not replaced.
     """
     past: set[str] = set()
     current = []
-    for path, anchor in canonicals:
-        past |= _substantive(tuple(t for _, _, t in revisions(path, anchor)[1:]))
-        current += [" ".join(_lines(t or "")) for _, _, t in revisions(path, None)[:1]]
+    for path in canonicals:
+        texts = tuple(text for _, _, text in revisions(path))
+        past |= _substantive(texts[1:])
+        current += [" ".join(_lines(t or "")) for t in texts[:1]]
     lines = dict.fromkeys(_lines(strip_sections(text, verbatim)))
     return [ln for ln in lines if ln in past and not any(ln in c for c in current)]
 
@@ -72,7 +73,7 @@ def reference_trails(
             named.setdefault(item["path"], []).append(item["reference"])
     trails: dict[str, tuple[Any, ...]] = {}
     for path, references in named.items():
-        held = held_lines(run.content.get(path) or "", [(r, None) for r in references], revisions)
+        held = held_lines(run.content.get(path) or "", references, revisions)
         if held:
             changes = [last_change(r) for r in references]
             date, sha = max(changes, key=lambda change: datetime.fromisoformat(change[0]))

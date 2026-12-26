@@ -360,7 +360,8 @@ def python_directory_coverage_findings(run):
     """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects, or that the root ruff config excludes.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
-    The root ruff config is read only where the root is an expected directory, since every file is then inside one.
+    The root ruff config is read only where the root is an expected directory. A file another one covers is left out, since
+    that directory's own config gates it.
     A driftNote naming (python.directories.coverage) exempts each file or directory it names as a code span.
     """
     entry, tree = run.entry, run.tree
@@ -368,16 +369,22 @@ def python_directory_coverage_findings(run):
         return []
     directories = expected_python_directories(entry, tree)
     typed = "python" in declared_types(entry)
-    python = [p for p in sorted(tree) if typed and is_repo_python(p)]
+    nested = [d for d in directories if d != "."]
+    python = [
+        p
+        for p in sorted(tree)
+        if typed and is_repo_python(p) and not any(python_directory_covers(d, p) for d in nested)
+    ]
     excluded = set()
-    if python and "." in directories:
+    rooted = "." in directories
+    if python and rooted:
         excluded, unread = audit_pyconfig.ruff_excluded(run, python)
         if unread:
             return unread
     exempting_names = {
         p: {p, *(str(d) for d in PurePosixPath(p).parents[:-1])}
         for p in python
-        if p in excluded or not any(python_directory_covers(d, p) for d in directories)
+        if p in excluded or not rooted
     }
     findings, spanned = spanned_notes(entry, PYTHON_COVERAGE_ID, CODE_SPAN, "path or directory")
     stale, exempt = audit_dependabot.stale_exemptions(
@@ -1748,26 +1755,22 @@ def git_blob_in_file_history(rel_path, blob_sha, rev=None):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-def _anchored_revisions(rel_path, anchor=None):
-    """`_git_revisions(rel_path)`, each narrowed to the region `anchor` names, a text of None where a revision lacks it.
-
-    An absent anchor, or one naming no heading in the current canonical, leaves each revision whole.
-    """
-    revisions = _git_revisions(rel_path)
-    current = revisions[0][2] if revisions else None
-    if anchor and current is not None and extract_anchored(current, anchor) is not None:
-        return [(d, s, None if t is None else extract_anchored(t, anchor)) for d, s, t in revisions]
-    return revisions
-
-
 @functools.cache
 def hub_last_change(rel_path, anchor=None):
     """The hub's most recent EFFECTIVE change to rel_path, as (iso_date, short_sha), or None if untracked.
 
-    With `anchor`, an edit elsewhere in the file does not date it. A revision lacking the region
-    counts as a change, so the region dates from when it appeared.
+    With `anchor`, each revision is narrowed to the region that anchor names, so an edit elsewhere
+    in the file does not date it. A revision lacking the region counts as a change, so the region
+    dates from when it appeared. An anchor naming no heading in the current canonical dates the
+    whole file.
     """
-    change = _last_effective_change(_anchored_revisions(rel_path, anchor))
+    revisions = _git_revisions(rel_path)
+    current = revisions[0][2] if revisions else None
+    if anchor and current is not None and extract_anchored(current, anchor) is not None:
+        revisions = [
+            (d, s, None if t is None else extract_anchored(t, anchor)) for d, s, t in revisions
+        ]
+    change = _last_effective_change(revisions)
     if change is None:
         return None
     date, sha = change
@@ -1824,8 +1827,8 @@ def intent_trail(slug, ref, path, item, down_text, verbatim=()):
     """`(canonical, (repo_date, hub_date, hub_sha), differences, replaced)` where a copy possibly trails its intent canonical, else None.
 
     A copy trails where its last change is older than the canonical's, or where it holds lines the
-    canonical has since replaced, which `replaced` lists. Its `verbatim` sections are left to their
-    own check. A copy content-identical to the canonical, or to the hub's own file at `path` where
+    canonical has since replaced, which `replaced` lists. That list stays empty for a canonical that is
+    a section of a rule document, which no copy holds. Its `verbatim` sections are left to their own check. A copy content-identical to the canonical, or to the hub's own file at `path` where
     the unit names no `reference`, is current.
     A `repoOwnedKeys` unit's copy is judged by its fleet-owned values instead, whatever the dates read.
     `differences` names each leaf that copy differs at, an added leaf inside a canonical object included.
@@ -1848,9 +1851,8 @@ def intent_trail(slug, ref, path, item, down_text, verbatim=()):
         if differences == []:
             return None
     replaced = []
-    if down_text is not None and not item.get("repoOwnedKeys"):
-        canonicals = [(canonical_rel, anchor)]
-        replaced = audit_replaced.held_lines(down_text, canonicals, _anchored_revisions, verbatim)
+    if down_text is not None and not anchor and not item.get("repoOwnedKeys"):
+        replaced = audit_replaced.held_lines(down_text, [canonical_rel], _git_revisions, verbatim)
     commits = gh(f"repos/{slug}/commits?path={path}&sha={ref}&per_page=1")
     if not commits:
         return None
@@ -2316,7 +2318,7 @@ def check_files_presence(run, path):
 
 
 def check_files_intent(run):
-    trails = audit_replaced.reference_trails(run, applies, _anchored_revisions, hub_last_change)
+    trails = audit_replaced.reference_trails(run, applies, _git_revisions, hub_last_change)
     for path, (item, _, verbatim) in run.baseline.items():
         if path not in run.content or (item or {}).get("fidelity") != "intent":
             continue
