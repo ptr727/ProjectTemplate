@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "spec"))
 import git_env

@@ -1,0 +1,37 @@
+name: Test PyPI package consume task
+
+# A local task so the pull request and the publisher run one copy of this self-test (D1.2).
+# The hub holds no shippable Python project, so this builds a constructed two-module package, builds it, and runs the package consume check against it.
+# A correct package must pass, and one whose wheel excludes a module its tests import must fail.
+# That proves the check can still see the defect it exists for.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+
+  self-test:
+    name: Run PyPI package consume self-test job
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The uv line the hub's PyPI leaf pins, so the flags the check relies on are proven on the uv a caller runs it under.
+      - name: Setup uv step
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.11.8
+          ignore-nothing-to-cache: true
+
+      - name: Run package consume self-test step
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/package_consume_pypi_selftest.py

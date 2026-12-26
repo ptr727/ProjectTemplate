@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 import yaml
 from host_capability import bash_or_skip
 from workflow_steps import step_script

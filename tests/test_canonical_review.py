@@ -27,6 +27,7 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_symlink
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
 

@@ -148,14 +148,14 @@ def kill_and_reap(process: subprocess.Popen, error: BaseException) -> None:
 
 def run_with_deadline(
     argv: list[str],
-    timeout: float,
+    timeout: float | None,
     *,
     text: bool = False,
     encoding: str | None = None,
     errors: str | None = None,
     **popen,
 ) -> subprocess.CompletedProcess:
-    """Run `argv` captured, raising `TimeoutExpired` close to `timeout` seconds.
+    """Run `argv` captured, raising `TimeoutExpired` close to `timeout` seconds, or never for None.
 
     `text`, `encoding`, and `errors` mean what they mean to `subprocess.run`, newline translation
     included, and with none of them the output stays bytes. Stderr is captured unless `popen` names

@@ -30,6 +30,7 @@ from types import ModuleType
 from typing import Self
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group, wait_until_started
 
 ROOT = Path(__file__).resolve().parent.parent

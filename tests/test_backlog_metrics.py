@@ -29,6 +29,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import backlog_metrics as bm
@@ -421,7 +423,9 @@ class RunGhTests(unittest.TestCase):
         answered = subprocess.CompletedProcess(["gh"], 0, "[]", "")
         with (
             unittest.mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
-            unittest.mock.patch("subprocess.run", return_value=answered) as run,
+            unittest.mock.patch.object(
+                gh_graphql, "run_with_deadline", return_value=answered
+            ) as run,
         ):
             self.assertEqual(bm.run_gh(["api", "repos/acme/widget/issues"]), [])
         self.assertEqual(run.call_args.kwargs["env"]["GH_HOST"], "github.com")

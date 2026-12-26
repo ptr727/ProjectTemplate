@@ -22,6 +22,8 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_gate

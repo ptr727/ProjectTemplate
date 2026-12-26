@@ -2,7 +2,7 @@
 """Drive the PyPI package consume check's pure logic against constructed projects.
 
 Nothing here builds or installs a package.
-The end-to-end proof is the hub's own self-test job in test-pull-request.yml.
+The end-to-end proof is the hub's own self-test task, test-pypi-consume-task.yml.
 
 Run as `uv run --no-project --with-requirements tests/requirements.txt python tests/test_package_consume_pypi.py`,
 or under `-m unittest discover -s tests` the same way.
@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import no_live_gh  # noqa: F401
 import yaml
 from fake_child import FakeChild, deliver, signal_as_called
 from test_hub_fetch_run import InterruptExitCases

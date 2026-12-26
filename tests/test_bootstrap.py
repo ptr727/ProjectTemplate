@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TextIO, cast
 from unittest import mock
 
+import no_live_gh
 from host_capability import bash_or_skip, requires_unprivileged_root
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2189,13 +2190,19 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
             "--from-tree is accepted with --agent-setup or --agent-status only", result.stderr
         )
 
-    def test_a_given_tree_needs_none_of_curl_tar_or_flock(self) -> None:
-        """Nothing is fetched or locked from a given tree, so a host lacking them still gets the report."""
+    def bare_bin(self) -> Path:
+        """A directory mirroring the host's tools less the fetching ones, its `gh` the suite's stub."""
         bare = self.root / "bare-bin"
         bare.mkdir()
-        for entry in Path("/usr/bin").iterdir():
-            if entry.name not in ("curl", "tar", "flock"):
-                (bare / entry.name).symlink_to(entry)
+        tools = {e.name: e for d in ("/usr/bin", no_live_gh.STUB_DIR) for e in Path(d).iterdir()}
+        for name, entry in tools.items():
+            if name not in ("curl", "tar", "flock"):
+                (bare / name).symlink_to(entry)
+        return bare
+
+    def test_a_given_tree_needs_none_of_curl_tar_or_flock(self) -> None:
+        """Nothing is fetched or locked from a given tree, so a host lacking them still gets the report."""
+        bare = self.bare_bin()
         env = {"PATH": str(bare), "HOME": str(self.home), "STEP_LOG": str(self.log),
                "KEPT_TREE": str(self.kept), "FAIL_STEP": ""}  # fmt: skip
         result = subprocess.run(
@@ -2217,11 +2224,7 @@ class TestKeptTreeEndToEnd(unittest.TestCase):
         self.assertNotIn("is required to", result.stderr)
 
     def test_curl_tar_and_flock_are_still_required_to_fetch(self) -> None:
-        bare = self.root / "bare-bin"
-        bare.mkdir()
-        for entry in Path("/usr/bin").iterdir():
-            if entry.name not in ("curl", "tar", "flock"):
-                (bare / entry.name).symlink_to(entry)
+        bare = self.bare_bin()
         result = subprocess.run(
             [bash_or_skip(), str(BOOTSTRAP), "--agent-status"],
             capture_output=True,

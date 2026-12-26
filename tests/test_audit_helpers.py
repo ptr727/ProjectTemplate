@@ -22,6 +22,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "spec"))
 import audit
@@ -6521,7 +6523,9 @@ class GhAbsenceCase(unittest.TestCase):
 
     def call(self, stderr: str, ok404: bool = True) -> Any:
         failed = subprocess.CompletedProcess(["gh"], 1, "", stderr)
-        with mock.patch.object(audit.subprocess, "run", return_value=failed):
+        with mock.patch.object(
+            audit.validate.scripts_module("gh_graphql"), "run_with_deadline", return_value=failed
+        ):
             return audit.gh("repos/example/widget/contents/README.md", ok404=ok404)
 
     def test_the_read_runs_on_github_com_whatever_host_was_exported(self) -> None:
@@ -6529,7 +6533,11 @@ class GhAbsenceCase(unittest.TestCase):
         answered = subprocess.CompletedProcess(["gh"], 0, "{}", "")
         with (
             mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
-            mock.patch.object(audit.subprocess, "run", return_value=answered) as run,
+            mock.patch.object(
+                audit.validate.scripts_module("gh_graphql"),
+                "run_with_deadline",
+                return_value=answered,
+            ) as run,
         ):
             self.assertEqual(audit.gh("repos/example/widget"), {})
         self.assertEqual(run.call_args.kwargs["env"]["GH_HOST"], "github.com")

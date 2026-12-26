@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from host_capability import NO_SYMLINK, can_symlink, requires_symlink
 from import_probe import import_delta
 

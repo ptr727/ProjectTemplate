@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
 
 MODEL_RESOLUTION = lift(r'(if \[ -z "\$model" \]; then\n.*?\nesac\n)(?=settings_file=)')

@@ -26,6 +26,8 @@ from types import FrameType, ModuleType
 from typing import IO
 from unittest import mock
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "enable_hooks.py"
 sys.path.insert(0, str(ROOT / "spec"))

@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "host-setup" / "agent-safety" / "claude" / "install.ps1"
 PWSH = shutil.which("pwsh")

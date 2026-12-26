@@ -37,6 +37,8 @@ from collections.abc import Iterator
 from pathlib import Path, PurePath
 from typing import NamedTuple
 
+import no_live_gh  # noqa: F401
+
 REPO = Path(__file__).resolve().parent.parent
 
 # The spawning callables whose text mode this rule governs.

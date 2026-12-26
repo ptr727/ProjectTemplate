@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip
 from test_configure_archived import lift, run_bash
 
@@ -36,6 +37,7 @@ class UsageCase(unittest.TestCase):
                 "scripts/agent_policy.py",
                 "scripts/gh_graphql.py",
                 "scripts/pr_review_policy.py",
+                "scripts/run_deadline.py",
                 "spec/agent-policy.default.json",
                 "repo-config/main.json",
                 "repo-config/develop.json",

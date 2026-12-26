@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -12,9 +14,12 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+import no_live_gh  # noqa: F401
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import gh_graphql
+from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended
 
 
 def answering(code: int, payload: object, stderr: str = ""):
@@ -56,7 +61,7 @@ class RequestCase(unittest.TestCase):
 
     def test_a_failed_launch_raises_graphql_error(self) -> None:
         with (
-            unittest.mock.patch("subprocess.run", side_effect=OSError("no gh")),
+            unittest.mock.patch("subprocess.Popen", side_effect=OSError("no gh")),
             self.assertRaises(gh_graphql.GraphQLError) as caught,
         ):
             gh_graphql.run_subprocess(["gh"])
@@ -241,7 +246,9 @@ class TransportRetryCase(unittest.TestCase):
         ):
             with (
                 self.subTest(query=query),
-                unittest.mock.patch("subprocess.run", side_effect=[failed, answered]) as run,
+                unittest.mock.patch.object(
+                    gh_graphql, "run_with_deadline", side_effect=[failed, answered]
+                ) as run,
                 unittest.mock.patch.object(gh_graphql.time, "sleep") as sleep,
             ):
                 try:
@@ -279,16 +286,59 @@ class HostPinCase(unittest.TestCase):
     def test_a_graphql_request_runs_on_github_com(self) -> None:
         envs: list[dict[str, str]] = []
 
-        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def run(argv: list[str], timeout: None, **kwargs: Any) -> subprocess.CompletedProcess[str]:
             envs.append(kwargs["env"])
             return subprocess.CompletedProcess(argv, 0, json.dumps({"data": {}}), "")
 
         with (
             unittest.mock.patch.dict(os.environ, {"GH_HOST": OTHER_HOST}),
-            unittest.mock.patch("subprocess.run", run),
+            unittest.mock.patch.object(gh_graphql, "run_with_deadline", run),
         ):
             gh_graphql.request("query { viewer { login } }", {})
         self.assertEqual([env["GH_HOST"] for env in envs], ["github.com"])
+
+
+# A run of `run_subprocess` whose signal arrives before `Popen` has returned the child to its caller.
+SIGNAL_IN_POPEN = """
+import signal, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import gh_graphql, interrupt
+
+start = subprocess.Popen.__init__
+
+def started_then_signalled(self, *args, **kwargs):
+    start(self, *args, **kwargs)
+    signal.raise_signal(signal.Signals(int(sys.argv[2])))
+
+subprocess.Popen.__init__ = started_then_signalled
+held = [sys.executable, "-c", "import time; time.sleep(int(__import__('sys').argv[1]))", sys.argv[3]]
+interrupt.exit_with(interrupt.run("probe", lambda: gh_graphql.run_subprocess(held)[0]))
+"""
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows cannot deliver either signal for a script")
+class InterruptCase(unittest.TestCase):
+    @unittest.skipIf(
+        signal.getsignal(signal.SIGINT) is signal.SIG_IGN,
+        "the script keeps a SIGINT it inherits as ignored, as a background job's is",
+    )
+    def test_a_signal_while_the_child_starts_leaves_no_child(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name):
+                process = subprocess.Popen(
+                    [sys.executable, "-c", SIGNAL_IN_POPEN, str(SCRIPTS), str(int(sig))]
+                    + [str(5 * WAIT_SECONDS)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                try:
+                    self.assertEqual(process.wait(timeout=WAIT_SECONDS), -sig)
+                    assert_group_ended(process.pid)
+                finally:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
 
 
 class SiblingImportCase(unittest.TestCase):

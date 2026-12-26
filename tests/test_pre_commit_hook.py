@@ -34,6 +34,8 @@ import time
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
+
 REPO = Path(__file__).resolve().parents[1]
 HUB_HOOK = REPO / ".husky" / "pre-commit"
 PRE_PUSH_HOOK = REPO / ".husky" / "pre-push"

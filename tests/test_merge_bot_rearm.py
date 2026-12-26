@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
 
+import no_live_gh  # noqa: F401
 import yaml
 from host_capability import bash_or_skip
 from workflow_steps import step_script

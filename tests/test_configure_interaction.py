@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
 
 ROOT = Path(__file__).resolve().parents[1]

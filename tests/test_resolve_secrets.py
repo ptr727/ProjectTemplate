@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import no_live_gh  # noqa: F401
+
 HUB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HUB / "spec"))
 import audit
@@ -312,7 +314,9 @@ class HostPinCase(unittest.TestCase):
         answered = subprocess.CompletedProcess(["gh"], 0, "ALPHA\n", "")
         with (
             unittest.mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
-            unittest.mock.patch("subprocess.run", return_value=answered) as run,
+            unittest.mock.patch.object(
+                resolve_secrets.gh_graphql_module(), "run_with_deadline", return_value=answered
+            ) as run,
         ):
             live = resolve_secrets.read_live_names("owner/ExampleRepo")
         self.assertEqual(live, {store: {"ALPHA"} for store in secret_names.STORES})

@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from typing import NamedTuple
 
+import no_live_gh  # noqa: F401
 from workflow_steps import (
     job_texts,
     run_step_script,

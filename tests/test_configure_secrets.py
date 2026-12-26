@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+import no_live_gh  # noqa: F401
 from host_capability import requires_symlink
 from test_configure_environments import JQR, REPORTERS, lift, require
 
@@ -672,6 +673,7 @@ class PrologueCase(unittest.TestCase):
                 "scripts/agent_policy.py",
                 "scripts/gh_graphql.py",
                 "scripts/pr_review_policy.py",
+                "scripts/run_deadline.py",
                 "spec/agent-policy.default.json",
                 "spec/resolve_description.py",
                 "spec/resolve_secrets.py",

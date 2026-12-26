@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import no_live_gh
+
 ROOT = Path(__file__).resolve().parent.parent
 LINUX_SCRIPT = ROOT / "host-setup" / "linux" / "setup-github.sh"
 WINDOWS_SCRIPT = ROOT / "host-setup" / "windows" / "setup-github.ps1"
@@ -807,7 +809,7 @@ class TestLinuxKeyRegistration(unittest.TestCase):
         state = directory / "state"
         state.write_text(registered.replace("auth", "authentication") + "\n", encoding="ascii")
         env = {
-            "PATH": "/usr/bin:/bin",
+            "PATH": f"{no_live_gh.STUB_DIR}:/usr/bin:/bin",
             "HOME": str(home),
             "HOSTNAME": "example-host",
             "CALLS": str(calls),

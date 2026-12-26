@@ -20,10 +20,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import time
 from collections.abc import Callable, Iterator, Sequence
 from typing import NamedTuple
+
+from run_deadline import run_with_deadline
 
 DETAIL_CAP = 800
 HOST = "github.com"
@@ -106,16 +107,12 @@ def run_subprocess(argv: list[str]) -> tuple[int, str, str]:
     Every read decodes as UTF-8 rather than as whatever the platform's locale is. `gh` emits UTF-8
     on every platform, where a Windows console locale is cp1252. One typographic quote in a
     review body crashed the decode and left the caller reading a null stdout.
+
+    The child starts under `run_deadline`'s signal hold. `subprocess.run` leaves one running when a
+    signal raises inside `Popen`.
     """
     try:
-        r = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            env=pinned_env(),
-        )
+        r = run_with_deadline(argv, None, encoding="utf-8", env=pinned_env())
     except OSError as exc:
         raise GraphQLError(f"could not run {argv[0]}: {exc}") from exc
     return r.returncode, r.stdout, r.stderr

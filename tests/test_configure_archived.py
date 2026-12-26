@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip
 
 CONFIGURE = Path(__file__).resolve().parents[1] / "repo-config" / "configure.sh"

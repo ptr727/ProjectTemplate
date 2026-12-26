@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from unittest import mock
 
 import host_capability
+import no_live_gh  # noqa: F401
 
 WINDOWS_ENV = {"SystemRoot": r"C:\Windows", "LOCALAPPDATA": r"D:\Profile\AppData\Local"}
 SYSTEM = r"C:\WINDOWS\system32"

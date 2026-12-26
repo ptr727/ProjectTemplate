@@ -32,6 +32,7 @@ import unittest.mock
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from fake_child import FakeChild, deliver, signal_as_called
 from host_capability import RUNNING_AS_ROOT
 from test_interrupt import InterruptCase

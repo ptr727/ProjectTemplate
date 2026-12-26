@@ -19,6 +19,7 @@ import unittest.mock
 from pathlib import Path
 from typing import Any, ClassVar
 
+import no_live_gh  # noqa: F401
 from import_probe import import_delta
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spec"))
