@@ -153,7 +153,7 @@
                 "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it sets SemVer2 in nugetPackageVersion.",
                 "`CODESTYLE.md` is trimmed to General and Python by the maintainer's decision of 2026-09-11, recorded under its \"Scope and Divergences\" heading, so the audit's not-found findings for its .NET, Shell, and PowerShell sections are expected.",
-                "(files.intent) `CODESTYLE.md@47318e7` verified 2026-12-26 against the hub's CODESTYLE.md on main at 5c70402a, with nothing to adopt. That change touches only the .NET section, which this repository does not carry."
+                "(files.intent) `CODESTYLE.md@47318e7` verified 2026-12-26 against the hub's CODESTYLE.md on main at 0755e72a, with nothing to adopt. That change touches only the .NET section, which this repository does not carry."
             ]
         },
         {
