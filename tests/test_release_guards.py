@@ -959,6 +959,14 @@ class ReleaseGuardCase(unittest.TestCase):
                 with self.subTest(job=job):
                     body = job_texts(caller)[job]
                     self.assertIn(f"    uses: ./.github/workflows/{task}\n", body)
+            self.assertIn(
+                "    needs: [ plan ]\n    if: ${{ needs.plan.outputs.publish == 'true' }}\n",
+                job_texts(workflow)[job],
+            )
+        self.assertIn(
+            "    needs: [ plan, validate, windows-test, nuget-consume-test, pypi-consume-test ]\n",
+            job_texts(workflow)["publish"],
+        )
 
     def test_main_only_job_skip_passes_only_off_the_way_to_main(self) -> None:
         """WORKFLOW.md D1.5: a main-only job's skip passes only on a run whose event and base branch leave it out."""
