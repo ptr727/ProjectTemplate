@@ -1195,6 +1195,9 @@ ConvertTo-Json -Compress @{ waits = @($waits); thrown = $thrown; status = $statu
 """
 
 
+HALFWAY_SECONDS = 40
+
+
 class RetryHandler(test_download_retry.Handler):
     """Adds the replies these cases need to the download tests' server."""
 
@@ -1212,6 +1215,14 @@ class RetryHandler(test_download_retry.Handler):
         elif name == "stall" and first:
             self.seen[self.path] += 1
             time.sleep(4)
+        elif name == "halfway" and first:
+            self.seen[self.path] += 1
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(test_download_retry.BODY)))
+            self.end_headers()
+            self.wfile.write(test_download_retry.BODY[:6])
+            self.wfile.flush()
+            time.sleep(HALFWAY_SECONDS)
         elif name == "trickle":
             self.seen[self.path] += 1
             self.send_response(200)
@@ -1256,7 +1267,7 @@ class TestPowerShellDownloadRetryCopies(unittest.TestCase):
                 # A line printing a command for the reader downloads nothing.
                 if code.startswith(("#", 'info "')):
                     continue
-                if re.search(r"Invoke-(WebRequest|RestMethod)\b", code):
+                if re.search(r"Invoke-(WebRequest|RestMethod)\b(?!')", code):
                     calls += 1
                     self.assertIn("Invoke-WithRetry", code, f"{script.name}: {code}")
         self.assertEqual(calls, 6)
@@ -1360,6 +1371,19 @@ class TestPowerShellDownloadRetry(test_download_retry.ServerCase):
 
     def test_a_request_that_times_out_is_tried_again(self) -> None:
         self.check("stall", requests=2, waits=[1])
+
+    def test_a_body_that_stops_part_way_is_cut_off_and_tried_again(self) -> None:
+        body = test_download_retry.BODY
+        for name, case in (("text", "text"), ("file", "file")):
+            with self.subTest(request=name):
+                out = self.dir / name
+                started = time.monotonic()
+                seen = self.run_case(f"{self.base}/{name}/halfway", case, str(out))
+                self.assertLess(time.monotonic() - started, HALFWAY_SECONDS, seen)
+                self.assertEqual(self.seen[f"/{name}/halfway"], 2, seen)
+                self.assertEqual((seen["waits"], seen["thrown"]), ([1], ""), seen)
+                got = out.read_bytes() if case == "file" else str(seen["value"]).encode()
+                self.assertEqual(got, body, seen)
 
     def test_the_installer_download_gets_a_second_try_and_waits_out_a_slow_body(self) -> None:
         for name, requests, expected in (
