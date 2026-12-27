@@ -52,7 +52,7 @@ An issue that ignores this may be closed without a reply.
 
 This section is for collaborators, and for the agents working for them.
 
-- **Start from `develop` and target it.** A change reaches `main` only when `develop` is promoted.
+- **Start from `develop` and target it.** A change reaches `main` when `develop` is promoted, unless the maintainer asks for an urgent fix there.
 - **Make one change per pull request**, with tests for the behavior it adds or fixes.
 - **Say how it was checked.** State what ran, what it showed, and what was not run.
 - **Pass every required check**, and never weaken a check to pass it.
