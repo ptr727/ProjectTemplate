@@ -886,11 +886,11 @@ def entry_types(entry: dict[str, Any]) -> list[str]:
 
 
 def selector_set(entry: dict[str, Any], defaults: dict[str, Any]) -> set[str]:
-    """The repository's applicability selectors: its types, workflow model, release trigger, and consumer model."""
+    """The repository's applicability selectors: its types, workflow model, release trigger, consumer model, and public interaction."""
     selectors = set(entry_types(entry))
     selectors.add(entry.get("workflowModel") or defaults.get("workflowModel") or "release")
-    # Neither has a defaults fallback, since spec/validate.py requires both on every cataloged repository.
-    selectors.update(v for v in (entry.get("releaseTrigger"), entry.get("consumerModel")) if v)
+    fields = ("releaseTrigger", "consumerModel", "publicInteraction")
+    selectors.update(v for v in (entry.get(field) for field in fields) if v)
     return selectors
 
 

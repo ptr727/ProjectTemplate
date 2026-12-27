@@ -568,7 +568,7 @@ class WiringCase(unittest.TestCase):
                 "labels_payload_ok() { return 0; }\nproject_payload_ok() { return 0; }\n"
                 'project_node_id() { printf "%s\\n" ' + PROJECT_ID + "; }\n"
                 "apply_labels() { :; }\napply_ruleset() { :; }\napply_secrets() { :; }\n"
-                "interaction_origin() { :; }\napply_interaction() { :; }\n"
+                "interaction_origin() { :; }\napply_interaction() { :; }\napply_vulnerability_reporting() { :; }\n"
                 "fork_approval_live() { :; }\napply_fork_approval() { :; }\n"
                 'apply_project() { echo "the link write ran with $1"; }\n'
                 "workflow_permissions_problem() { :; }\nworkflow_permissions_live() { :; }\n"
@@ -622,6 +622,7 @@ class WiringCase(unittest.TestCase):
                 "check_settings",
                 "check_fork_approval",
                 "check_interaction",
+                "check_vulnerability_reporting",
                 "check_security",
                 "check_workflow_permissions",
                 "check_actions_policies",
