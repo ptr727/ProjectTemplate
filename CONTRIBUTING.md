@@ -28,11 +28,13 @@ Replace each one with a made-up value, such as `server.example.com`.
 
 Only collaborators and the repository's own bots open pull requests. GitHub refuses one from any other account.
 
-If you have an idea that needs code, open an issue and describe the approach. You may link to a branch in your own fork as an example. If the idea is accepted, a collaborator writes the change here. Saying that you are working on an issue does not reserve it.
+If you have an idea that needs code, raise it where the README says ideas go, and describe the approach. You may link to a branch in your own fork as an example. If the idea is accepted, a collaborator writes the change here. Saying that you are working on an issue does not reserve it.
 
 ## How AI Is Used Here
 
-AI coding agents write much of the code, tests, and documentation here, under the maintainer's direction. They also review changes and may reply to issues from the maintainer's account. They follow the rules in [AGENTS.md][agents] and [GOVERNANCE.md][governance].
+Much of the older code in the maintainer's repositories was written by hand. New code and workflows make use of AI in a safe and responsible manner.
+
+AI coding agents write much of the new code, tests, and documentation, under the maintainer's direction. They also review changes and may reply to issues from the maintainer's account. They follow the rules in [AGENTS.md][agents] and [GOVERNANCE.md][governance].
 
 The maintainer is responsible for what is merged and released, whoever or whatever wrote it.
 
@@ -57,7 +59,7 @@ This section is for collaborators, and for the agents working for them.
 - **Answer every review comment** with a fix, the evidence for declining it, or a link to the issue that records it. Only the maintainer decides to leave a real problem as it is.
 - **Get the maintainer's approval before anything merges into `main`.** Passing checks and AI reviews do not replace it.
 
-Updates opened by the repository's own bots, such as dependency bumps, are the exception. They target `main` as well as `develop`, and they may merge without that approval once their checks pass.
+Updates opened by the repository's own bots, such as dependency bumps, are the exception. They may target `main` directly, and they may merge without that approval once their checks pass.
 
 <!-- Repo -->
 [agents]: ./AGENTS.md

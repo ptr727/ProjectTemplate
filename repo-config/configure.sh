@@ -11,7 +11,7 @@
 # The repo defaults to the current gh repo, and the model to the registry lookup.
 # The model may be passed as the sole positional, as in `configure.sh check operational`.
 #
-# The apply mode writes seven groups, in order.
+# The apply mode writes the groups below, in order.
 # It adds the agent policy files when --checkout names a local checkout of the repo.
 # A last group of secrets follows.
 # First settings.json via PATCH, plus has_discussions (public community repos only), default_branch (main, only when it exists), and any declared description.
