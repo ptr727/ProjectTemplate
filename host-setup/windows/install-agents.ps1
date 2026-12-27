@@ -243,7 +243,7 @@ function Invoke-WithRetry {
         [int]$Budget = 60,
         [scriptblock]$Wait = { param($Seconds) Start-Sleep -Seconds $Seconds }
     )
-    $PSDefaultParameterValues = @{}
+    $PSDefaultParameterValues = @{} + $PSDefaultParameterValues
     foreach ($name in 'Invoke-WebRequest', 'Invoke-RestMethod') {
         if ((Get-Command -Name "Microsoft.PowerShell.Utility\$name").Parameters.ContainsKey('OperationTimeoutSeconds')) {
             $PSDefaultParameterValues["${name}:OperationTimeoutSeconds"] = 15
