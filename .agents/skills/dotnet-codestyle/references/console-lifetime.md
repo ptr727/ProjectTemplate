@@ -19,9 +19,9 @@ The repository selects the .NET 11 line, since `ProcessStartInfo.StartDetached` 
 
 After an unhandled exception the runtime's abort is what ends the process. The handler sets a flag first, and `Exit` waits forever once the flag is set. Without that wait, the kill ends the tools and lets the main path finish. Its own exit code then ends the process while the handler is still flushing the log. The handler cancels the kill token through `CancelAsync` and waits at most 3 seconds for the kill callbacks. A plain `Cancel` can run the main path on the handler's own thread, which would then wait in `Exit` for itself.
 
-The wait is on `_killDone`, since a second signal, a third signal, or the kill bound's timer can start the kill first. `CancelAsync` then returns a completed task while the callbacks still run. Callbacks run last-registered first, so the one the constructor registers runs after every tool's kill. It runs even when another callback throws. Where a kill callback continues the main path into `Exit`, that thread waits there and the event is never set. The handler's bound then ends the wait.
+The wait is on `_killDone`, since a second signal, a third signal, or the kill bound's timer can start the kill first. `CancelAsync` then returns a completed task while the callbacks still run. Callbacks run last-registered first, so the one the constructor registers runs after every tool's kill. It runs even when another callback throws. The handler then waits on the task as well, which rethrows what a callback threw in a kill the handler started. Where a kill callback continues the main path into `Exit`, that thread waits there and the event is never set. The handler's bound then ends the wait.
 
-The flag needs no atomic exchange with the exit decision. The handler sets it before it cancels anything, so a main path the kill released always reads it set. A main path that read it unset had already finished its work, and an exchange would let that exit win too.
+The flag needs no atomic exchange with the exit decision. The handler sets it before it cancels anything, so a main path released by the handler's own kill always reads it set. A main path that read it unset had already finished its work, and an exchange would let that exit win too.
 
 To test the handler with no test code in the app, name a startup hook assembly in `DOTNET_STARTUP_HOOKS`. The hook throws on a second thread while a tool runs. Just before it throws, it subscribes a second `UnhandledException` handler that sleeps for one second. That handler then runs after the app's own and holds the abort open. A main path that does not wait then has time to end the process first. An app that sets `PublishTrimmed` or `PublishAot` has startup hooks off, so its test build sets `StartupHookSupport` to true. A native AOT binary cannot load a hook.
 
@@ -196,8 +196,11 @@ internal sealed partial class Lifetime
         try
         {
             // The stopped run can continue on the cancelling thread, and it waits in Exit for this one.
-            _ = _kill.CancelAsync();
-            _ = _killDone.Wait(TimeSpan.FromSeconds(3));
+            Task kill = _kill.CancelAsync();
+            if (_killDone.Wait(TimeSpan.FromSeconds(3)))
+            {
+                _ = kill.Wait(TimeSpan.FromSeconds(3));
+            }
         }
         catch (Exception exception)
         {
