@@ -111,9 +111,10 @@ Closing it is the maintainer's call.
    of the head's push, its last check settling, and its newest trusted review ask. A hosted
    reviewer's own check, Copilot's included, never counts as that settling. A trusted ask
    is one from an owner, member, or collaborator. The grace ends early once a CodeRabbit or Qodo
-   check that did not conclude `SKIPPED` begins at or after that ask.
-   Until then `merge` refuses as `CHECKS_PENDING`, on a line naming when the grace ends. `wait`
-   holds an attested head then too.
+   check that did not conclude `SKIPPED` begins at or after that ask. Where the review policy covers
+   neither bot on the base, the grace opens only after a trusted ask.
+   While the grace is open, `merge` refuses as `CHECKS_PENDING`, on a line naming when it ends.
+   `wait` holds an attested head then too.
    A CodeRabbit or Qodo check can read `success` over a rate limit, and a rate limit is not
    coverage of the head.
    `pr_review.py`'s `review_on_head` names Copilot's own coverage specifically, not "no review of

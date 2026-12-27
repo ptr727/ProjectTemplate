@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_answers
 import pr_review_findings as findings
-import pr_review_hold
+import pr_review_title
 import test_pr_review as fixtures
 
 LINKED = "- [ ] `a.py`: wording. Reads ambiguously. Recorded on #4486."
@@ -435,7 +435,7 @@ class TestReport(unittest.TestCase):
             with self.subTest(code=code):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
-                    got = pr_review_hold.exit_holds(pr, code)
+                    got = pr_review_title.exit_holds(pr, code)
                 self.assertEqual(held, got)
                 self.assertIn(f"status={findings.STATUS} ", out.getvalue())
 
