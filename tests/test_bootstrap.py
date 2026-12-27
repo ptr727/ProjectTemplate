@@ -1267,7 +1267,7 @@ class TestPowerShellDownloadRetryCopies(unittest.TestCase):
                 # A line printing a command for the reader downloads nothing.
                 if code.startswith(("#", 'info "')):
                     continue
-                if re.search(r"Invoke-(WebRequest|RestMethod)\s+-", code):
+                if re.search(r"Invoke-(WebRequest|RestMethod)\b(?!')", code):
                     calls += 1
                     self.assertIn("Invoke-WithRetry", code, f"{script.name}: {code}")
         self.assertEqual(calls, 6)
