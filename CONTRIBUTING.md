@@ -4,7 +4,7 @@ This file covers how to raise an issue, who writes the changes, and how AI is us
 
 ## Questions, Bugs, and Ideas
 
-Anyone may open an issue where the repository takes outside issues. The README's [Questions or Issues][readme-questions] section says whether it does and where each kind goes, since some repositories also have Discussions.
+Use Discussions for questions and ideas, and issues for bugs. The README's [Questions or Issues][readme-questions] section says which of these this repository takes.
 
 - **Search first.** Read the open and closed issues, since yours may already have an answer.
 - **Raise one problem per issue.** Two unrelated problems are two issues.
@@ -28,7 +28,7 @@ Replace each one with a made-up value, such as `server.example.com`.
 
 Only collaborators and the repository's own bots open pull requests. GitHub refuses one from any other account.
 
-If you have an idea that needs code, raise it where the README says ideas go, and describe the approach. You may link to a branch in your own fork as an example. If the idea is accepted, a collaborator writes the change here. Saying that you are working on an issue does not reserve it.
+If you have an idea that needs code, raise it as you would any other idea, and describe the approach. You may link to a branch in your own fork as an example. If the idea is accepted, a collaborator writes the change here. Saying that you are working on an issue does not reserve it.
 
 ## How AI Is Used Here
 
