@@ -18,6 +18,7 @@
 # On a public repo the same PATCH lets only collaborators open a pull request, and the fork workflow approval policy is set beside it.
 # The same group then sets the interaction limit the registry's publicInteraction declares, on a public repo only, for six months.
 # It sets none until interaction-verification.json records a pilot's bot verification, and check owes none before then.
+# Then private vulnerability reporting, on a public repo only.
 # Then the Dependabot vulnerability alerts and automated security updates.
 # Then the Actions workflow token defaults from workflow-permissions.json, written only where the live values differ.
 # Lowering a repository's write default is held back unless --lower-workflow-token confirms it, and the run then ends non-zero.
@@ -66,6 +67,7 @@
 # The fork workflow approval policy is asserted the same way, on a public repo only.
 # The interaction limit is asserted the same way.
 # Once a verification is recorded, a limit inside 30 days of its expiry is a warning, and a fresh apply renews it.
+# Private vulnerability reporting is asserted on a public repo only.
 # The two Dependabot security features are asserted the same way, since apply enables them and no payload declares them.
 # The workflow token defaults are compared with workflow-permissions.json, and a write default apply held back reads as drift.
 # Each Actions event policy is compared by name on its enforcement, conditions, and rules against actions-policies.json.

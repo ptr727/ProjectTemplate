@@ -54,7 +54,7 @@ This section is for collaborators, and for the agents working for them.
 - **Make one change per pull request**, with tests for the behavior it adds or fixes.
 - **Say how it was checked.** State what ran, what it showed, and what was not run.
 - **Pass every required check**, and never weaken a check to pass it.
-- **Answer every review comment** with a fix, or with the evidence for declining it.
+- **Answer every review comment** with a fix, the evidence for declining it, or a link to the issue that records it. Only the maintainer decides to leave a real problem as it is.
 - **Get the maintainer's approval before anything merges into `main`.** Passing checks and AI reviews do not replace it.
 
 Updates opened by the repository's own bots, such as dependency bumps, are the exception. They target `main` as well as `develop`, and they may merge without that approval once their checks pass.
