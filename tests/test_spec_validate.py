@@ -2592,6 +2592,9 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
         self.assertEqual(defs["workflowModel"]["enum"], list(validate.WORKFLOW_MODELS))
         self.assertEqual(defs["branchPolicy"]["enum"], list(validate.BRANCH_POLICIES))
         self.assertEqual(self.props["consumerModel"]["enum"], list(validate.CONSUMER_MODELS))
+        self.assertEqual(
+            self.props["publicInteraction"]["enum"], list(validate.PUBLIC_INTERACTIONS)
+        )
 
     def test_the_schema_declares_no_retired_key(self) -> None:
         """configLayout was retired rather than wired, and the gate's unknown-key check reads this list.

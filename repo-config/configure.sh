@@ -1124,6 +1124,15 @@ apply_interaction() { # private
     echo "Set the interaction limit to $interaction_limit for six months (publicInteraction=$interaction). GitHub then removes it silently, so apply again before it lapses."
 }
 
+# CONTRIBUTING.md sends a security report to this private channel, which GitHub offers on a public repo only.
+apply_vulnerability_reporting() { # private
+    if [ "$1" != false ]; then
+        return
+    fi
+    gh api --method PUT "repos/$repo/private-vulnerability-reporting" >/dev/null
+    echo "Enabled private vulnerability reporting"
+}
+
 cmd_apply() {
     local f private disc payload project_id why origin workflow_live policies_live fork_live="" workflow_held=false held_status=0
     # The secrets-only run shares the prologue above, then takes none of the groups below.
@@ -1267,6 +1276,7 @@ cmd_apply() {
     printf '%s' "$payload" | gh api --method PATCH "repos/$repo" --input - >/dev/null
     apply_fork_approval "$private" "$fork_live"
     apply_interaction "$private"
+    apply_vulnerability_reporting "$private"
     # ----- Dependabot alerts + automated security updates -----
     gh api --method PUT "repos/$repo/vulnerability-alerts" >/dev/null
     gh api --method PUT "repos/$repo/automated-security-fixes" >/dev/null
@@ -1557,6 +1567,23 @@ sys.stdout.write(str((end - datetime.now(timezone.utc)).days))' "$expires" 2>/de
         warn "interaction limit expires in $left day(s), inside the $interaction_warn_days-day threshold. Apply again to renew it before GitHub removes it"
     else
         pass "interaction limit has $left day(s) left"
+    fi
+}
+
+check_vulnerability_reporting() {
+    local private live
+    if ! private="$(gh api "repos/$repo" --jq '.private')"; then
+        fail "private vulnerability reporting - could not read the repository visibility"
+        return
+    fi
+    if [ "$private" != false ]; then
+        note "private vulnerability reporting: $repo is private, so none is owed"
+        return
+    fi
+    if live="$(gh api "repos/$repo/private-vulnerability-reporting")"; then
+        assert "private vulnerability reporting enabled" jq_has '.enabled == true' <<<"$live"
+    else
+        fail "private vulnerability reporting - could not read the setting"
     fi
 }
 
@@ -1856,6 +1883,7 @@ cmd_check() {
     check_settings
     check_fork_approval
     check_interaction
+    check_vulnerability_reporting
     check_security
     check_workflow_permissions
     check_actions_policies

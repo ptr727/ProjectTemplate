@@ -294,6 +294,20 @@ class CarryManifestTests(unittest.TestCase):
                 selectors = carry.selector_set({"types": ["python"], **declared}, {})
                 self.assertEqual(selectors, {"python", "release"} | added)
 
+    def test_the_audit_resolves_the_same_selectors(self) -> None:
+        entry = {
+            "types": ["python"],
+            "workflowModel": "operational",
+            "releaseTrigger": "bot-push",
+            "consumerModel": "pull",
+            "publicInteraction": "community",
+        }
+        self.assertEqual(
+            carry.selector_set(entry, {}),
+            {"python", "operational", "bot-push", "pull", "community"},
+        )
+        self.assertEqual(carry.selector_set(entry, {}), audit.repo_selectors(entry, {}))
+
     def test_selector_excludes_inapplicable_declaration(self) -> None:
         self.assertFalse(carry.applicable(["python"], {"csharp", "release"}))
 

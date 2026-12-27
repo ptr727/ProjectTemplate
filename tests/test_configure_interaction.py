@@ -529,6 +529,49 @@ class AuditDiscussionsCase(unittest.TestCase):
         self.assertEqual(self.findings(True, False, entry), [])
 
 
+class VulnerabilityReportingCase(Harness):
+    """A public repo is owed the private channel CONTRIBUTING.md names, and a private one has none to offer."""
+
+    ENDPOINT = f"repos/{REPO}/private-vulnerability-reporting"
+
+    def run_group(self, name: str, call: str, private: str, live: str) -> tuple[str, str]:
+        calls = self.tmp / "calls"
+        calls.touch()
+        stub = (
+            f'gh() {{\n    echo "$*" >>{shlex.quote(str(calls))}\n    case "$*" in\n'
+            f'    "api repos/{REPO} --jq .private") echo {private} ;;\n'
+            f'    "api {self.ENDPOINT}") {live} ;;\n'
+            f'    "api --method PUT {self.ENDPOINT}") ;;\n'
+            '    *) echo "unexpected gh call: $*" >&2; return 1 ;;\n    esac\n}\n'
+        )
+        result = self.run_script(
+            f'repo={REPO}\nFAILED=0\n{HELPERS}{stub}{function(name)}{call}\necho "FAILED=$FAILED"\n'
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, calls.read_text(encoding="utf-8")
+
+    def test_apply_enables_it_on_a_public_repo_only(self) -> None:
+        name = "apply_vulnerability_reporting"
+        _, calls = self.run_group(name, f"{name} false", "false", "return 1")
+        self.assertEqual(calls, f"api --method PUT {self.ENDPOINT}\n")
+        (self.tmp / "calls").unlink()
+        _, calls = self.run_group(name, f"{name} true", "true", "return 1")
+        self.assertEqual(calls, "")
+
+    def test_check_reads_the_live_setting(self) -> None:
+        name = "check_vulnerability_reporting"
+        for private, live, said, failed in (
+            ("false", """echo '{"enabled":true}'""", "ok   private vulnerability", 0),
+            ("false", """echo '{"enabled":false}'""", "FAIL private vulnerability", 1),
+            ("false", "return 1", "could not read the setting", 1),
+            ("true", "return 1", "is private, so none is owed", 0),
+        ):
+            with self.subTest(private=private, live=live):
+                out, _ = self.run_group(name, name, private, live)
+                self.assertIn(said, out)
+                self.assertIn(f"FAILED={failed}", out)
+
+
 class WiringCase(unittest.TestCase):
     """The group runs only because cmd_apply and cmd_check name it, in the order that keeps the pre-flight first."""
 
@@ -548,6 +591,10 @@ class WiringCase(unittest.TestCase):
     def test_check_runs_the_interaction_group(self) -> None:
         body = function("cmd_check")
         self.assertIn("\n    check_interaction\n", body)
+
+    def test_both_commands_run_the_vulnerability_reporting_group(self) -> None:
+        self.assertIn('\n    apply_vulnerability_reporting "$private"\n', function("cmd_apply"))
+        self.assertIn("\n    check_vulnerability_reporting\n", function("cmd_check"))
 
 
 if __name__ == "__main__":
