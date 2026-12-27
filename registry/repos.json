@@ -142,7 +142,8 @@
                 "review": {
                     "bots": {
                         "copilot": { "trigger": "explicit", "when": "after-checks", "maxRounds": 3 },
-                        "coderabbit": { "trigger": "explicit", "when": "after-checks", "rounds": "once" }
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
                     }
                 }
             },
@@ -266,7 +267,8 @@
                 "review": {
                     "bots": {
                         "copilot": { "trigger": "explicit", "when": "after-checks", "maxRounds": 3 },
-                        "coderabbit": { "trigger": "explicit", "when": "after-checks", "rounds": "once" }
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
                     }
                 }
             },
@@ -284,6 +286,14 @@
             "consumerModel": "pull",
             "releaseTrigger": "bot-push",
             "pythonDirectories": ["."],
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": [
                 "EDA/KiCad part library that delivers a github-release data zip, built by its build-release-asset hook.",
                 "Python tooling installs from requirements-dev.txt with a config-only pyproject.toml.",
@@ -302,6 +312,14 @@
             "requiredSecrets": ["KICADLIBRARY_READ_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": ["EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
         },
         {
@@ -342,6 +360,14 @@
             "requiredSecrets": [],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": [
                 "Home Assistant CONFIGURATION (configuration.yaml + automations/blueprints), NOT a HACS integration (no custom_components/manifest.json, no hacs.json).",
                 "groundTruthBranch intentionally main: develop is the working branch (direct signed commits), main the promoted stable snapshot the audit targets - deliberately not flipped to develop (ptr727/ProjectTemplate#340).",
@@ -395,6 +421,14 @@
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": ["Work-in-progress: no version.json and no repo-config. main+develop both exist.", "It carries no publish-release.yml yet, owed per ptr727/AudioCleaner#27."]
         },
         {
@@ -413,6 +447,14 @@
             "pythonDirectories": ["scripts"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": [
                 "Follows the fleet LF default and pins only `*.dc` to CRLF (`.gitattributes` `*.dc text eol=crlf`, `.editorconfig` `[*.dc] end_of_line = crlf`), a repo-local exception for Design Center's own Windows-native XML export format (ptr727/Vantage-Config#28).",
                 "Recreated lean and single-platform: Design Center is freely available, so no installer archives are kept. Split out of HomeAutomation-Config.",
@@ -437,6 +479,14 @@
             "pythonDirectories": ["."],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": [
                 "xLights show folders, one per year and season (for example 2026/Halloween), edited in place by xLights on develop and uploaded to the FPP controllers with FPP Connect. Rendered .fseq files are tracked, and xLights save backups (*.xbkp, *.jbkp) and per-session Backup/ folders stay local. FPP/ holds the committed FPP provisioning config, which the lint-only Python tool in scripts/, declared at the root with its tests/, pulls, diffs, and applies. The FPP controller exports carry credentials, so they are kept outside the repository.",
                 "Follows the fleet LF default with no repo-local CRLF exception, since xLights 2026.21 writes its layout, controllers, sequences, and effect presets LF on every platform (ptr727/HolidayLights@e031f34 dropped the pin that ptr727/HolidayLights#10 added).",
@@ -486,6 +536,14 @@
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["scripts"],
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "coderabbit": { "trigger": "off" },
+                        "qodo": { "trigger": "off" }
+                    }
+                }
+            },
             "driftNotes": [
                 "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
                 "(python.directories.coverage) Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. The one holding Python, `Resume/Archive`, is retired, neither run nor maintained any more, so the maintainer kept it outside pythonDirectories (2026-12-24) and it owes no type check.",
@@ -511,6 +569,13 @@
             "consumerModel": "pull",
             "releaseTrigger": "scheduled",
             "pythonDirectories": ["."],
+            "agentPolicy": {
+                "review": {
+                    "bots": {
+                        "copilot": { "trigger": "explicit", "when": "after-checks", "maxRounds": 3 }
+                    }
+                }
+            },
             "driftNotes": [
                 "The Vite and React frontend under frontend/ has no fleet type of its own, so a repository-owned workflow, test-frontend-task.yml, runs its lint, type check, vitest, and Playwright suites for test-pull-request.yml and publish-release.yml.",
                 "version.json sets the deliberate major.minor floor 0.3.",
