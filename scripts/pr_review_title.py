@@ -2,8 +2,9 @@
 
 This is a library module and has no command line, and nothing here makes a call. It reads the
 title off a payload `pr_review.py` already fetched. Its importers are `pr_review_answers.py`, which
-holds the gate's exit and `merge`'s refusal, and `pr_review_digest.py`, which prints the field and
-the fixes.
+holds the gate's exit and `merge`'s refusal, `pr_review_digest.py`, which prints the field and the
+fixes, and `pr_review.py`. Its one printer, `exit_holds`, prints the title's, closing set's, and
+findings holds on a `wait` exit no verdict reached.
 
 The contract is `comment-and-doc-style` "PR titles and commit messages". A squash merge into
 `develop` takes the title as the commit subject, so the title becomes history at the merge. This
@@ -30,7 +31,7 @@ from __future__ import annotations
 
 import re
 
-from pr_review_promotion import DEPENDABOT
+from pr_review_promotion import DEPENDABOT, verdict
 from pr_review_rounds import is_open
 
 MAX_LENGTH = 72
@@ -116,3 +117,10 @@ def title_status(pr: dict) -> str:
         f"status={STATUS} the title breaks the mechanical part of the title contract, so retitle "
         f"the pull request, which clears this on the next read with no push. {fixes}"
     )
+
+
+def exit_holds(pr: dict, code: int) -> int:
+    """`verdict`'s code with a held title's line printed first, for a `wait` exit no verdict reached."""
+    if titled := title_status(pr):
+        print(titled)
+    return verdict(pr, code)
