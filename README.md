@@ -88,6 +88,7 @@ This repo is the single home for those rules and for a machine-readable spec the
 - **[GOVERNANCE.md][governance]** - cross-cutting rules for AI coding agents. They cover git, branching, release model, doc style, the recurring-violation rules (comments, ASCII charset, US spelling, line endings), PR review etiquette, and workflow YAML conventions.
 - **[CODESTYLE.md][codestyle]** - code style for .NET and Python.
 - **[WORKFLOW.md][workflow]** - the CI/CD workflow contract (behavioral guarantees D1-D9) and its audit methodology.
+- **[CONTRIBUTING.md][contributing]** - the contribution policy each public repository that takes outside issues carries unchanged. This repository takes none, per [Questions or Issues][questions-or-issues].
 - **[STANDUP.md][standup]** - how an agent stands a repository up and carries the baseline it is owed.
 - **[AUDIT.md][audit]** - how an agent audits a repository against the spec and reports drift.
 - **[RESYNC.md][resync]** - how an agent brings an already-stood-up repository back into line, in the order the remedies require.
@@ -398,6 +399,7 @@ Licensed under the [MIT License][license]\
 [catalog]: ./catalog/
 [codestyle]: ./CODESTYLE.md
 [content-import]: ./docs/content-import.md
+[contributing]: ./CONTRIBUTING.md
 [devcontainer]: ./docs/devcontainer.md
 [divergences]: ./spec/divergences.json
 [divergences-report]: ./reports/divergences.md

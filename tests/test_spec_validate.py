@@ -290,6 +290,20 @@ class CarriedRelativeLinkCase(unittest.TestCase):
 
         self.assertEqual(validate.carried_link_errors(self.root, self.baseline), [])
 
+    def test_reads_a_whole_file_declared_verbatim(self) -> None:
+        self.write_governance("./docs/hub-only.md")
+        baseline = [{"path": "GOVERNANCE.md", "fidelity": "verbatim", "whole": True}]
+
+        self.assertEqual(
+            validate.carried_link_errors(self.root, baseline),
+            [
+                (
+                    "files.json: GOVERNANCE.md whole file links to relative target "
+                    "'./docs/hub-only.md', which is not universally carried"
+                )
+            ],
+        )
+
     def test_reads_a_reference_and_resolves_its_links_where_the_carried_file_lands(self) -> None:
         """A carrier writes the referenced snippet at the entry's path, so its links resolve from there."""
         (self.root / "snippets").mkdir()
@@ -2578,6 +2592,9 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
         self.assertEqual(defs["workflowModel"]["enum"], list(validate.WORKFLOW_MODELS))
         self.assertEqual(defs["branchPolicy"]["enum"], list(validate.BRANCH_POLICIES))
         self.assertEqual(self.props["consumerModel"]["enum"], list(validate.CONSUMER_MODELS))
+        self.assertEqual(
+            self.props["publicInteraction"]["enum"], list(validate.PUBLIC_INTERACTIONS)
+        )
 
     def test_the_schema_declares_no_retired_key(self) -> None:
         """configLayout was retired rather than wired, and the gate's unknown-key check reads this list.

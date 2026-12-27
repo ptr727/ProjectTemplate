@@ -109,7 +109,7 @@ The class labels `introduced` and `pre-existing` record which class, per the `lo
 
 ## Repo Settings
 
-The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api --method PATCH repos/{owner}/{repo}`). Some settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`), `default_branch` (main-must-exist), `description` (where the registry declares one), and `pull_request_creation_policy` (public repositories only). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
+The fleet-standard general settings live in [`settings.json`][settings-json] and are applied idempotently by `repo-config/configure.sh apply "<owner>/<repo>" release` (substitute `operational` for an operational repo) alongside the rulesets (`gh api --method PATCH repos/{owner}/{repo}`). Some settings depend on per-repo state, so the script computes them rather than storing them in the file. They are `has_discussions` (visibility and the registry's `publicInteraction`), `default_branch` (main-must-exist), `description` (where the registry declares one), and `pull_request_creation_policy` (public repositories only). `apply` also enables Dependabot vulnerability alerts and automated security updates, fleet policy applied via the API rather than a `settings.json` key. On a public repository it also enables private vulnerability reporting, the channel [`CONTRIBUTING.md`][contributing] names for a security problem. `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an operational repo) validates all of these and exits non-zero on drift.
 
 - **Default branch `main`** (the script sets it only when a `main` branch exists, never pointing the default at a missing branch).
 - **Merge methods**: `Allow merge commits` and `Allow squash merging` on, **rebase off**, and each branch ruleset then picks its method (merge on `main`, squash on `develop`).
@@ -157,7 +157,11 @@ A public repository is open to comments and issues from any account unless somet
 - **`issues`** is a repository that takes outside issues but runs no user community. `apply` sets the `existing_users` limit, which blocks only accounts younger than 24 hours, and turns Discussions off. Anyone else can still open and comment on an issue.
 - **`community`** is a product with a user community. It takes the same limit as `issues` and keeps Discussions on.
 
-The default is `collaborators` so that a repository made public starts locked down rather than open. The field has no effect on a private repository. The script reads visibility live, sets no limit there, and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
+**A channel stays closed until a pattern of need opens it.** Quota-harvesting bots comment and open pull requests at random, and each one costs the maintainer manual effort. So a repository moves to a more open group only when the maintainer decides it, never for convenience.
+
+The default is `collaborators` so that a repository made public starts locked down rather than open. The script applies the field to a public repository only. It reads visibility live. On a private repository it sets no limit and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
+
+The field also selects a carried file. A repository declaring `issues` or `community` carries the hub's [`CONTRIBUTING.md`][contributing] byte for byte, per [`spec/files.json`][files].
 
 **The limit expires.** GitHub's longest expiry is six months, after which it removes the limit silently. Every `apply` that sets a limit sets that longest expiry, so a re-apply is the renewal. Once a limit is owed, `check` asserts the declared limit, set on the repository itself, and warns once fewer than 30 days remain. A lapsed limit reads as missing and fails the check. A limit set on the owning account instead (`PUT /user/interaction-limits`) cannot express the three groups. GitHub then refuses a repository limit. So once a limit is owed, `apply` stops in its pre-flight with nothing written and `check` fails on the limit's origin.
 
@@ -205,6 +209,8 @@ A repository linked to a project of its own is left alone, like a label the payl
 [actions-event-policies]: #actions-event-policies
 [actions-policies-json]: ./actions-policies.json
 [agent-policy]: #agent-policy
+[contributing]: ../CONTRIBUTING.md
+[files]: ../spec/files.json
 [fleet-project]: #fleet-project
 [governance-branching-model]: ../GOVERNANCE.md#branching-model
 [governance-communicating-with-the-user]: ../GOVERNANCE.md#communicating-with-the-user
