@@ -290,6 +290,20 @@ class CarriedRelativeLinkCase(unittest.TestCase):
 
         self.assertEqual(validate.carried_link_errors(self.root, self.baseline), [])
 
+    def test_reads_a_whole_file_declared_verbatim(self) -> None:
+        self.write_governance("./docs/hub-only.md")
+        baseline = [{"path": "GOVERNANCE.md", "fidelity": "verbatim", "whole": True}]
+
+        self.assertEqual(
+            validate.carried_link_errors(self.root, baseline),
+            [
+                (
+                    "files.json: GOVERNANCE.md whole file links to relative target "
+                    "'./docs/hub-only.md', which is not universally carried"
+                )
+            ],
+        )
+
     def test_reads_a_reference_and_resolves_its_links_where_the_carried_file_lands(self) -> None:
         """A carrier writes the referenced snippet at the entry's path, so its links resolve from there."""
         (self.root / "snippets").mkdir()

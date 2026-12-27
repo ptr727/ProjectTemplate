@@ -288,6 +288,12 @@ class CarryManifestTests(unittest.TestCase):
             carry.selector_set(declared, defaults), {"python", "release", "bot-push", "pull"}
         )
 
+    def test_public_interaction_selects_only_where_declared(self) -> None:
+        for declared, added in (({}, set()), ({"publicInteraction": "issues"}, {"issues"})):
+            with self.subTest(declared=declared):
+                selectors = carry.selector_set({"types": ["python"], **declared}, {})
+                self.assertEqual(selectors, {"python", "release"} | added)
+
     def test_selector_excludes_inapplicable_declaration(self) -> None:
         self.assertFalse(carry.applicable(["python"], {"csharp", "release"}))
 

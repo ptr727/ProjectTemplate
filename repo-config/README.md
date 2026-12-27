@@ -157,7 +157,9 @@ A public repository is open to comments and issues from any account unless somet
 - **`issues`** is a repository that takes outside issues but runs no user community. `apply` sets the `existing_users` limit, which blocks only accounts younger than 24 hours, and turns Discussions off. Anyone else can still open and comment on an issue.
 - **`community`** is a product with a user community. It takes the same limit as `issues` and keeps Discussions on.
 
-The default is `collaborators` so that a repository made public starts locked down rather than open. The field has no effect on a private repository. The script reads visibility live, sets no limit there, and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
+The default is `collaborators` so that a repository made public starts locked down rather than open. The script applies the field to a public repository only. It reads visibility live, sets no limit there, and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
+
+The field also selects a carried file. A repository declaring `issues` or `community` carries the hub's [`CONTRIBUTING.md`][contributing] byte for byte, per [`spec/files.json`][files].
 
 **The limit expires.** GitHub's longest expiry is six months, after which it removes the limit silently. Every `apply` that sets a limit sets that longest expiry, so a re-apply is the renewal. Once a limit is owed, `check` asserts the declared limit, set on the repository itself, and warns once fewer than 30 days remain. A lapsed limit reads as missing and fails the check. A limit set on the owning account instead (`PUT /user/interaction-limits`) cannot express the three groups. GitHub then refuses a repository limit. So once a limit is owed, `apply` stops in its pre-flight with nothing written and `check` fails on the limit's origin.
 
@@ -205,6 +207,8 @@ A repository linked to a project of its own is left alone, like a label the payl
 [actions-event-policies]: #actions-event-policies
 [actions-policies-json]: ./actions-policies.json
 [agent-policy]: #agent-policy
+[contributing]: ../CONTRIBUTING.md
+[files]: ../spec/files.json
 [fleet-project]: #fleet-project
 [governance-branching-model]: ../GOVERNANCE.md#branching-model
 [governance-communicating-with-the-user]: ../GOVERNANCE.md#communicating-with-the-user

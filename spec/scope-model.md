@@ -11,7 +11,7 @@ A rule has a physical home, and a repo rule has a reach as well.
 
 ## Selectors
 
-A selector is one token from one of four **disjoint** namespaces. Because the namespaces share no token, a single flat `appliesTo` list is unambiguous.
+A selector is one token from one of the **disjoint** namespaces below. Because the namespaces share no token, a single flat `appliesTo` list is unambiguous.
 
 | Namespace | Tokens | Source of truth |
 | --- | --- | --- |
@@ -19,8 +19,9 @@ A selector is one token from one of four **disjoint** namespaces. Because the na
 | workflow model | `release` `operational` | [`registry/repos.schema.json`][repos-schema] |
 | release trigger | `dispatch-only` `scheduled` `scheduled-upstream-pin` `bot-push` | [`registry/repos.schema.json`][repos-schema] |
 | consumer model | `push` `pull` | [`registry/repos.schema.json`][repos-schema] |
+| public interaction | `collaborators` `issues` `community` | [`registry/repos.schema.json`][repos-schema] |
 
-A repo's **selector set** is its `types` plus its `workflowModel`, `releaseTrigger`, and `consumerModel`. `workflowModel` resolves as the repo value, then `defaults`, then the fleet default `release`. `releaseTrigger` and `consumerModel` have no fleet default. [`spec/validate.py`][validate] requires both on every cataloged repo, so a cataloged repo always contributes one of each. Each `releaseTrigger` token names one publishing model, per [`WORKFLOW.md` "Release Model"][workflow-release-model]. `validate.py` also enforces that every `appliesTo` token resolves to a known selector and that no project type collides with a reserved token. [`spec/audit.py`][audit] resolves the set in `repo_selectors`.
+A repo's **selector set** is its `types` plus its `workflowModel`, `releaseTrigger`, `consumerModel`, and `publicInteraction`. `workflowModel` resolves as the repo value, then `defaults`, then the fleet default `release`. `releaseTrigger` and `consumerModel` have no fleet default. [`spec/validate.py`][validate] requires both on every cataloged repo, so a cataloged repo always contributes one of each. `publicInteraction` is optional, and an entry without it contributes no such token. Each `releaseTrigger` token names one publishing model, per [`WORKFLOW.md` "Release Model"][workflow-release-model]. `validate.py` also enforces that every `appliesTo` token resolves to a known selector and that no project type collides with a reserved token. [`spec/audit.py`][audit] resolves the set in `repo_selectors`.
 
 ## appliesTo Semantics
 

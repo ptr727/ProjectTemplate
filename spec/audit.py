@@ -1086,12 +1086,14 @@ def workflow_model_of(entry, defaults):
     return entry.get("workflowModel") or defaults.get("workflowModel") or "release"
 
 
+ENTRY_SELECTORS = ("releaseTrigger", "consumerModel", "publicInteraction")
+
+
 def repo_selectors(entry, defaults):
     """The scope-selector set a files.json appliesTo is matched against (see spec/scope-model.md)."""
     sel = set(declared_types(entry))
     sel.add(workflow_model_of(entry, defaults))
-    # Neither releaseTrigger nor consumerModel has a defaults fallback, since the registry schema allows neither in defaults and validate.py requires both on every cataloged repo.
-    sel.update(v for v in (entry.get("releaseTrigger"), entry.get("consumerModel")) if v)
+    sel.update(v for v in (entry.get(k) for k in ENTRY_SELECTORS) if v)
     return sel
 
 

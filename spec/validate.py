@@ -34,7 +34,7 @@ import secret_names  # sibling, standard library only
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Scope-selector vocabularies, per spec/scope-model.md, kept in sync with the $defs in registry/repos.schema.json.
-# The four namespaces, meaning project types plus these three, must stay disjoint so a flat appliesTo token set in spec/files.json is unambiguous.
+# The namespaces, meaning project types plus the tuples below, must stay disjoint so a flat appliesTo token set in spec/files.json is unambiguous.
 WORKFLOW_MODELS = ("release", "operational")
 RELEASE_TRIGGERS = ("dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push")
 CONSUMER_MODELS = ("push", "pull")
@@ -180,6 +180,7 @@ CARRIED_PATH_PINS = frozenset(
         "AUDIT.md",
         "CLAUDE.md",
         "CODESTYLE.md",
+        "CONTRIBUTING.md",
         "Docker/README.md",
         "GOVERNANCE.md",
         "HISTORY.md",
@@ -962,7 +963,9 @@ def carried_link_errors(root, baseline):
         text = path.read_text(encoding="utf-8", errors="replace")
         sections = item.get("sections", [])
         regions = []
-        if item.get("fidelity") == "intent" and (item.get("whole") is True or not sections):
+        if item.get("fidelity") in ("intent", "verbatim") and (
+            item.get("whole") is True or not sections
+        ):
             regions.append(("whole file", text))
         for section in sections if isinstance(sections, list) else []:
             if isinstance(section, dict) and section.get("fidelity") == "verbatim":
@@ -2146,7 +2149,12 @@ def main(argv=()):
     # Every files.json appliesTo selector must resolve to a known token, and no project type may collide with a reserved selector.
     # This is because a flat token set is only unambiguous while the namespaces stay disjoint.
     # An unknown token fails open, never matching, so a required file or section would silently apply nowhere.
-    reserved = set(WORKFLOW_MODELS) | set(RELEASE_TRIGGERS) | set(CONSUMER_MODELS)
+    reserved = (
+        set(WORKFLOW_MODELS)
+        | set(RELEASE_TRIGGERS)
+        | set(CONSUMER_MODELS)
+        | set(PUBLIC_INTERACTIONS)
+    )
     clash = known_types & reserved
     if clash:
         errors.append(
