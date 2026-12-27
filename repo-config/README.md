@@ -157,6 +157,8 @@ A public repository is open to comments and issues from any account unless somet
 - **`issues`** is a repository that takes outside issues but runs no user community. `apply` sets the `existing_users` limit, which blocks only accounts younger than 24 hours, and turns Discussions off. Anyone else can still open and comment on an issue.
 - **`community`** is a product with a user community. It takes the same limit as `issues` and keeps Discussions on.
 
+**A channel stays closed until a pattern of need opens it.** Quota-harvesting bots comment and open pull requests at random, and each one costs the maintainer manual effort. So a repository moves to a more open group only when the maintainer decides it, never for convenience.
+
 The default is `collaborators` so that a repository made public starts locked down rather than open. The script applies the field to a public repository only. It reads visibility live. On a private repository it sets no limit and keeps Discussions off. GitHub refuses an interaction-limit read on a private repository, so neither mode reads one there.
 
 The field also selects a carried file. A repository declaring `issues` or `community` carries the hub's [`CONTRIBUTING.md`][contributing] byte for byte, per [`spec/files.json`][files].
