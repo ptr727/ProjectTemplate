@@ -45,7 +45,6 @@ class UnselectedCarryCase(unittest.TestCase):
     ) -> list[str]:
         run = SimpleNamespace(
             entry={"name": "Widget", "driftNotes": list(notes)},
-            entries=None if held is None else dict.fromkeys(held, "a1"),
             tree=None if held is None else set(held),
             sel=set(selectors),
             spec={"files": FILES},
@@ -55,7 +54,7 @@ class UnselectedCarryCase(unittest.TestCase):
         check = next(c for c in audit.registered_checks() if c["id"] == "hubonly.unselected")
         with (
             mock.patch.object(audit, "git_file_history", lambda path: HUB.get(path, [])),
-            mock.patch.object(audit.audit_develop, "blob_sha", lambda root, path: develop),
+            mock.patch.object(audit.audit_develop, "text", lambda root, path: develop),
         ):
             found = audit.check_function(check)(run)
         self.assertEqual({"DRIFT"} if found else set(), {kind for kind, _ in found})
@@ -83,12 +82,14 @@ class UnselectedCarryCase(unittest.TestCase):
         self.assert_one(found, "hub-only: POLICY.md", "report it to the maintainer")
 
     def test_a_copy_of_the_develop_tip_is_a_hub_version(self) -> None:
-        held: dict[str, str | None] = {"POLICY.md": "third policy\n"}
         opening = "hub-only: delete this repo's POLICY.md"
-        self.assert_one(self.findings(held, "collaborators", develop="a1"), opening, "matches")
-        self.assert_one(
-            self.findings(held, "collaborators", develop="b2"), "hub-only: POLICY.md", "report it"
-        )
+        for copy in ("third policy\n", "third policy\r\n"):
+            held: dict[str, str | None] = {"POLICY.md": copy}
+            with self.subTest(copy=copy):
+                found = self.findings(held, "collaborators", develop="third policy\n")
+                self.assert_one(found, opening, "matches")
+                found = self.findings(held, "collaborators", develop="fourth policy\n")
+                self.assert_one(found, "hub-only: POLICY.md", "report it")
 
     def test_a_drift_note_keeps_a_copy_until_the_check_stops_reporting_it(self) -> None:
         note = "(hubonly.unselected) `POLICY.md` is the repository's own guide, kept by the maintainer."

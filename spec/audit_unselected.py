@@ -15,6 +15,7 @@ from typing import Any
 import audit_develop
 from audit_dependabot import stale_exemptions
 from audit_pyconfig import CODE_SPAN
+from fidelity_text import normalize_line_endings
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHECK_ID = "hubonly.unselected"
@@ -65,9 +66,12 @@ def findings(
         if copy is None:
             out.append(run.unread("hub-only", path, "compare it with past hub versions"))
             continue
-        ahead = audit_develop.blob_sha(ROOT, held[path])
-        if matches_hub_history(copy, held[path]) or (ahead and ahead == run.entries.get(path)):
-            text = f"hub-only: delete this repo's {path} - {UNSELECTED}, and this copy matches a hub version ({RECHECK})"
+        ahead = audit_develop.text(ROOT, held[path])
+        is_ahead = ahead is not None and normalize_line_endings(copy) == normalize_line_endings(
+            ahead
+        )
+        if is_ahead or matches_hub_history(copy, held[path]):
+            text = f"hub-only: delete this repo's {path} - {UNSELECTED}, and this copy matches a hub version (compare the copy on the branch the deletion is made on too, and {RECHECK})"
         else:
             text = f"hub-only: {path} - {UNSELECTED}, but this copy matches no hub version, so report it to the maintainer rather than deleting it ({RECHECK}, and where the maintainer keeps the copy, record a driftNote naming ({CHECK_ID}) and `{path}` as a code span)"
         out.append(("DRIFT", text))
