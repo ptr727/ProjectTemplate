@@ -281,7 +281,7 @@ from pr_review_checks import (
 )
 from pr_review_copilot import has_prose
 from pr_review_digest import digest_refusal, one_line, render, run_log_reading
-from pr_review_hold import exit_holds, grace_note, grace_open, pending_line
+from pr_review_hold import grace_note, grace_open, pending_line
 from pr_review_payload import POLICY_KEY, page_files, page_reviews
 from pr_review_rounds import (
     ACK_MARKER,
@@ -321,6 +321,7 @@ from pr_review_rounds import (
     threads_truncated,
 )
 from pr_review_settle import settle
+from pr_review_title import exit_holds
 from run_deadline import run_with_deadline
 
 mutated = shared.mutated

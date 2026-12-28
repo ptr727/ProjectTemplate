@@ -8852,6 +8852,27 @@ class TestRegistrationGrace(unittest.TestCase):
                 self.assertEqual(want, pr_review_hold.stamp(got[0]))
                 self.assertEqual(pr_review_hold.HOSTED_GRACE, (got[1] - got[0]).total_seconds())
 
+    def bots_off(self, comments: list[dict] | None = None, *off: str) -> tuple | None:
+        """The window under the default policy with each bot in `off` turned off."""
+        data = json.loads((REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8"))
+        for name in off:
+            data["review"]["bots"][name]["trigger"] = "off"
+        settled = {**check(started=ago(900)), "completedAt": ago(30)}
+        pr = payload([review()], checks=[settled], comments=comments)
+        pr[pr_review_payload.POLICY_KEY] = pr_review_policy.parse(data, "test")
+        return pr_review_hold.hosted_grace(pr, pr_review_checks.check_nodes(pr))
+
+    def test_a_policy_expecting_no_hosted_check_opens_no_window(self) -> None:
+        """A bot that is off registers nothing, so a merge waits out the window for no one."""
+        self.assertIsNone(self.bots_off(None, "coderabbit", "qodo"))
+        self.assertIsNotNone(self.bots_off(None, "coderabbit"))
+        self.assertIsNotNone(self.bots_off(None, "qodo"))
+
+    def test_an_ask_by_hand_opens_the_window_though_both_bots_are_off(self) -> None:
+        got = self.bots_off([self.ask(ago(10))], "coderabbit", "qodo")
+        assert got is not None
+        self.assertEqual(ago(10), pr_review_hold.stamp(got[0]))
+
     def test_the_push_anchors_a_head_with_nothing_settled(self) -> None:
         running = check(status="IN_PROGRESS", conclusion="", started=ago(120))
         got = self.window([running])

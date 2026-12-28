@@ -2,8 +2,7 @@
 
 This is a library module and has no command line, and nothing here makes a call. It reads a payload
 already fetched. Its importers are `pr_review.py`, `pr_review_answers.py`, and `pr_review_side.py`,
-which asks the reviewers whose asks and checks are read here. Its one printer, `exit_holds`, prints
-the title's, closing set's, and findings holds on a `wait` exit no verdict reached.
+which asks the reviewers whose asks and checks are read here.
 
 A hosted reviewer asked by comment registers its check only after the ask. Until then the rollup
 carries no check of its review, so a head whose other checks have all passed reads ready to
@@ -29,10 +28,8 @@ from pr_review_checks import (
     runs_open,
     utc_instant,
 )
-from pr_review_payload import trusted_comment_nodes
-from pr_review_promotion import verdict
+from pr_review_payload import POLICY_KEY, covering_bot, trusted_comment_nodes
 from pr_review_rounds import READS_AS_REVIEWER
-from pr_review_title import title_status
 
 
 def side_command(name: str, command: str = "review") -> str:
@@ -89,7 +86,9 @@ def hosted_grace(pr: dict, nodes: list[dict]) -> tuple[datetime, datetime] | Non
     The anchor is the latest of the head's push, its last check settling, and the newest trusted
     review ask. An asked reviewer registers only after the ask, and an ask can follow the checks
     by minutes. A hosted reviewer's own check, Copilot's included, is left out of the settling, so
-    its conclusion never restarts the window. None where nothing anchors it. None also where a
+    its conclusion never restarts the window. None where nothing anchors it. None too where the
+    policy covers neither CodeRabbit nor Qodo on this base and nobody asked one by hand. No check
+    of theirs is coming then. A payload carrying no policy keeps the window. None also where a
     CodeRabbit or Qodo check that did not conclude SKIPPED began at or after the newest ask. Its
     own hold then decides. One older than the ask answers an earlier request, so it ends
     nothing. Nor does one whose start is unread, since nothing shows it answering the ask. A
@@ -97,6 +96,9 @@ def hosted_grace(pr: dict, nodes: list[dict]) -> tuple[datetime, datetime] | Non
     """
     asks = [n.get("createdAt") or "" for body in ASK_BODIES for n in side_asks(pr, body)]
     newest = max((a for a in map(utc_instant, asks) if a is not None), default=None)
+    expected = pr.get(POLICY_KEY) is None or any(covering_bot(pr, n) for n in HOSTED_REVIEWERS)
+    if not asks and not expected:
+        return None
 
     def since_ask(node: dict) -> bool:
         since = utc_instant(node.get("since") or "")
@@ -190,10 +192,3 @@ def pending_line(
         + (f" (reviewing: {', '.join(hosted)})" if hosted else "")
         + (f" (registration grace until: {stamp(until)})" if until is not None else "")
     )
-
-
-def exit_holds(pr: dict, code: int) -> int:
-    """`verdict`'s code with a held title's line printed first, for a `wait` exit no verdict reached."""
-    if titled := title_status(pr):
-        print(titled)
-    return verdict(pr, code)
