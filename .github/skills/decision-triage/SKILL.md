@@ -102,7 +102,9 @@ of its own.
 A `blocked` issue is judged on what its body waits for, not on the label or on whether an issue it
 names is open. The blocker has cleared once that thing is done and this repository can use it. A fix
 is usable once it has landed on the branch or in the release this repository takes it from. A
-decision is usable once an answer other than "not yet" is recorded. The evidence is the thing's own
+decision is usable once it is answered and nothing in the answer still waits. So a "not yet" stands
+as the blocker until its own condition holds. It clears once a re-check records that condition met
+and no question is left open. The evidence is the thing's own
 state, or a comment from an account with write access recording it. Where neither shows it, the
 blocker stands.
 

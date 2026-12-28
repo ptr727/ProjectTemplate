@@ -88,8 +88,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    anything else, dispatch nothing. Either way the merge has landed, so go on to step 7 where a
    release scope was chosen, and then step 8. A digest carrying
    `state=CLOSED` is a stop to report. A digest reading `coverage=none` is not a partial gate where the promotion meets the
-   one case that skill's Merge Gate item 2 states. Check that case again on every re-run below, and record
-   its evidence for the head step 3 merges, as that item says.
+   one case that skill's `references/coverage.md` states. Check that case again on every re-run below, for
+   the head step 3 merges. That file says where its evidence goes, attended and under an away-mode grant.
    Confirm the digest's `head=` is a prefix of the recorded SHA, re-running both where it is not.
    That way the SHA step 3 merges is the one the gate verified. Where drive-pr's ready report named a
    head and it is not a prefix of the recorded one, stop and re-ask with the commits added,
