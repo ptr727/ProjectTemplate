@@ -79,7 +79,7 @@ Working them is out of this skill's scope, and a fleet-wide backlog sweep is a d
 A round is the unit. Each one runs these steps, step 6 repeating as each worker ends.
 
 1. **Rank** every open issue, per "Ranking". Just before reading an issue, note the UTC time. The
-   merge-turn read in "Dispatching a Worker" prints the comments posted since then.
+   merge-turn read in "Dispatching a Worker" prints what was posted or edited since then.
 2. **Group** the top of that ranking, per "Grouping and File Claims", until each free slot holds a
    group that passes step 3. A slot is free only while both dispatch limits in "Grouping and File
    Claims" leave room for the group taking it.
@@ -529,22 +529,24 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   gh api graphql --paginate -f owner="<owner>" -f repo="<repo>" -F number="<number>" -f query='
     query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { issue(number: $number) {
-        url body lastEditedAt
+        url body lastEditedAt authorAssociation
         comments(first: 100, after: $endCursor) {
           pageInfo { hasNextPage endCursor }
           nodes { url body createdAt lastEditedAt authorAssociation isMinimized }
         }
       } }
-    }' --jq '.data.repository.issue
-      | (select((.lastEditedAt // "") >= "<since>") | "\(.lastEditedAt) \(.url) \(.body)"),
+    }' --jq 'def writer: .authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR");
+      .data.repository.issue
+      | (select(writer and (.lastEditedAt // "") >= "<since>") | "\(.lastEditedAt) \(.url) \(.body)"),
         (.comments.nodes[] | (.lastEditedAt // .createdAt) as $at
-          | select($at >= "<since>" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not))
+          | select(writer and $at >= "<since>" and (.isMinimized | not))
           | "\($at) \(.url) \(.body)")'
   ```
 
   It prints the issue's body where that was edited since, and each comment posted or edited since.
   Each opens with a time and its URL. The time is that of the last edit, or of the posting where
-  there was none. An edited body prints once per 100 comments.
+  there was none. An edited body prints once per 100 comments. The body of an issue an outsider
+  opened never prints, since the work follows the comment accepting it, per "Needs the Maintainer".
 
   `<since>` is the UTC time "The Round" step 1 noted just before it read that issue, in the
   ranking that formed the group, such as `2026-01-31T09:00:00Z`. A resuming group takes the time from
@@ -1033,7 +1035,7 @@ throughout:
 
 - **Working notes outside the repository hold the round**: the ranking, the working groups, the
   tier choices, the worker assignments, and the outcomes. They also hold when each grouped issue was
-  read, and the comments quoted to each worker. A scratch file the harness gives a session serves
+  read, and the time and URL of each comment or body quoted to each worker. A scratch file the harness gives a session serves
   where there is one. Any note kept out of the tree serves where there is not. It is the
   in-flight session state `GOVERNANCE.md` "Durable Knowledge and Self-Improvement" describes, and
   nothing about it is committed.
