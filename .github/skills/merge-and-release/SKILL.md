@@ -93,8 +93,13 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    Where the gate is met, let a review still to come register, since no code holds back the merge
    step 3 makes. Run `timeout 1800 gh pr checks "<number>" --repo owner/repo --watch`, in a
    background process. Once it returns, wait 90 seconds, the registration grace of Merge Gate item 2,
-   and run it once more. A watch that `timeout` ended is a check still running, so stop and report it.
-   Then read the live head and `status` again, and go on only where the gate is still met.
+   and run it once more. On a host with no GNU `timeout`, bound the watch as step 6 does. Judge the
+   result by a read rather than by how the watch exited. Run
+   `gh pr checks "<number>" --repo owner/repo --json name,bucket --jq '.[] | select(.bucket == "pending") | .name'`.
+   It has to exit `0`. Stop and report where it does not, or where it names a check. A CodeRabbit or
+   Qodo check left pending by a rate limit is the exception, since it holds nothing per
+   `pr-review-conduct`'s `references/coverage.md` "Advisory Reviewers". Then run `status` again, and
+   go on only where the gate is still met.
    Confirm the digest's `head=` is a prefix of the recorded SHA. Where it is not, run this step again
    from its start, that wait included.
    That way the SHA step 3 merges is the one the gate verified. Where drive-pr's ready report named a
