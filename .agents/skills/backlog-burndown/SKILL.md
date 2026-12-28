@@ -526,11 +526,13 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   meanwhile reaches no worker. Run this for each issue the group fixes:
 
   ```sh
-  gh issue view "<number>" --repo "<owner>/<repo>" --json comments --jq '.comments[] | select(.createdAt > "<since>" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not)) | "\(.url) \(.body)"'
+  gh issue view "<number>" --repo "<owner>/<repo>" --json comments --jq '.comments[] | select(.createdAt >= "<since>" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not)) | "\(.url) \(.body)"'
   ```
 
   `<since>` is the UTC time "The Round" step 1 noted just before it read that issue, in the
-  ranking that formed the group, such as `2026-01-31T09:00:00Z`. It never moves while the group holds the issue, so each run prints every later comment again. The working
+  ranking that formed the group, such as `2026-01-31T09:00:00Z`. A resuming group takes the time from
+  the ranking that returned it as resuming. The time never moves after that, so each run prints
+  every later comment again. The working
   notes list each comment URL already quoted to the group's current worker, and a listed comment is
   settled. A replacement worker starts with an empty list. The turn is withheld where an unlisted
   comment changes what the group should deliver. The worker then goes back into the `drive-pr` loop

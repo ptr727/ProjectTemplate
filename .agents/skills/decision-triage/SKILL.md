@@ -145,6 +145,7 @@ blocker stands.
    `LIFT` line the triaging session removes the label and comments the evidence, per step 7. Where
    that question is still undetermined, it puts `decision` back in the same act, making the
    issue a queued question. Either way the issue goes in a later batch.
+   So does each issue a classifier returned as `HELD` on it, since the lift can clear that blocker.
 3. **Research the questions** in clusters, one `frontier` researcher per cluster of five or six
    questions that share a topic, at most four running at once. A topic with fewer questions is a
    smaller cluster rather than one padded with other topics. That covers each `ASK` and `SPLIT`
