@@ -6886,7 +6886,7 @@ class RegistryCase(unittest.TestCase):
     def test_only_these_checks_skip_the_hub(self) -> None:
         skipped = {c["id"] for c in audit.registered_checks() if not c["hub"]}
         want = {"sections.undeclared", "carried.template-ref", "tree.verbatim", "hubonly.carried"}
-        want |= {"files.intent", "verbatim.hook-helper"}
+        want |= {"files.intent", "verbatim.hook-helper", "hubonly.unselected"}
         self.assertEqual(skipped, want)
 
     def test_file_checks_read_their_own_baseline_slots(self) -> None:
