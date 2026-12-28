@@ -237,7 +237,7 @@ That release is recorded in the group's claim comment before the issue is ranked
 A group an away-mode run parked is a stopped group, and its claim comment names the `decision` issue it waits on.
 It is ranked again once that issue's answer is recorded, as a resuming group.
 "Parking Instead of Asking" in `references/away-mode.md` says when its release is recorded, and what else a resuming worker owes. Read it before resuming one, in an attended run too.
-The resuming group's file set is predicted again, and its claim comment is rewritten, per "A File a Parked Group Claims" in `references/file-claims.md`.
+Its file set is predicted again first, per "Grouping and File Claims".
 An answer is recorded when the issue is closed or no longer carries `decision`, and a comment from an account with write access states it.
 The reason an item left the queue at triage, recorded the same way, counts as its answer.
 `decision-triage` leaves an answered issue open where it still tracks work, so closing it is not the test.
@@ -373,7 +373,10 @@ for, and it binds harder than any throughput target.
 - **A file a parked group claims can pass to a live group**, which then need not wait for it. It
   passes only where the reads in `references/file-claims.md` show the parked work holds no change
   to that file. A read that cannot be made keeps the file with the parked group. The pass is
-  recorded on the parked group's claim comment as that file states. A promotion fix takes a parked
+  recorded on the parked group's claim comment as that file states. When any parked group resumes,
+  whatever parked it, the seat running "The Round" steps 1 to 3 predicts and verifies its file set
+  again. That seat then rewrites the claim comment with that set, dropping each line that records a
+  pass. A promotion fix takes a parked
   holder's file whatever its branch holds, per "The Promotion Boundary" step 5.
 - **Re-verify when a worker reports that its real file set grew** beyond its claim. A worker
   needing a file outside its claim stops and reports rather than editing it. A file may sit on a
