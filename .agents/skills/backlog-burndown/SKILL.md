@@ -78,7 +78,8 @@ Working them is out of this skill's scope, and a fleet-wide backlog sweep is a d
 
 A round is the unit. Each one runs these steps, step 6 repeating as each worker ends.
 
-1. **Rank** every open issue, per "Ranking".
+1. **Rank** every open issue, per "Ranking". Just before reading an issue, note the UTC time. The
+   merge-turn read in "Dispatching a Worker" prints the comments posted since then.
 2. **Group** the top of that ranking, per "Grouping and File Claims", until each free slot holds a
    group that passes step 3. A slot is free only while both dispatch limits in "Grouping and File
    Claims" leave room for the group taking it.
@@ -524,11 +525,12 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   gh issue view "<number>" --repo "<owner>/<repo>" --json comments --jq '.comments[] | select(.createdAt > "<since>" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not)) | "\(.url) \(.body)"'
   ```
 
-  `<since>` is the UTC time that issue was last read for this group, such as
-  `2026-01-31T09:00:00Z`. That is the read the brief was written from, or a later run of this
-  command. The working notes hold it. The turn is withheld where a comment changes what the group
-  should deliver. The worker then goes back into the `drive-pr` loop with that comment quoted. One that
-  raises a question only the maintainer can answer stops the group per "Raising a Blocked
+  `<since>` is the UTC time "The Round" step 1 noted for that issue when its group was formed, such as
+  `2026-01-31T09:00:00Z`. It never moves while the group holds the issue, so each run prints every later comment again. The working
+  notes list each comment URL already quoted to the group's current worker, and a listed comment is
+  settled. A replacement worker starts with an empty list. The turn is withheld where an unlisted
+  comment changes what the group should deliver. The worker then goes back into the `drive-pr` loop
+  with that comment quoted. One that raises a question only the maintainer can answer stops the group per "Raising a Blocked
   Question". A read that fails is run once more. Where it fails again, the worker is told to stop its
   group the same way, since an answer may be waiting unread.
 - **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
@@ -1006,7 +1008,8 @@ throughout:
 ## Run State
 
 - **Working notes outside the repository hold the round**: the ranking, the working groups, the
-  tier choices, the worker assignments, and the outcomes. A scratch file the harness gives a session serves
+  tier choices, the worker assignments, and the outcomes. They also hold when each grouped issue was
+  read, and the comments quoted to each worker. A scratch file the harness gives a session serves
   where there is one. Any note kept out of the tree serves where there is not. It is the
   in-flight session state `GOVERNANCE.md` "Durable Knowledge and Self-Improvement" describes, and
   nothing about it is committed.
