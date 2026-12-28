@@ -237,6 +237,7 @@ That release is recorded in the group's claim comment before the issue is ranked
 A group an away-mode run parked is a stopped group, and its claim comment names the `decision` issue it waits on.
 It is ranked again once that issue's answer is recorded, as a resuming group.
 "Parking Instead of Asking" in `references/away-mode.md` says when its release is recorded, and what else a resuming worker owes. Read it before resuming one, in an attended run too.
+The resuming group's file set is predicted again, and its claim comment is rewritten, per "A File a Parked Group Claims" in `references/file-claims.md`.
 An answer is recorded when the issue is closed or no longer carries `decision`, and a comment from an account with write access states it.
 The reason an item left the queue at triage, recorded the same way, counts as its answer.
 `decision-triage` leaves an answered issue open where it still tracks work, so closing it is not the test.
@@ -525,8 +526,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   gh issue view "<number>" --repo "<owner>/<repo>" --json comments --jq '.comments[] | select(.createdAt > "<since>" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and (.isMinimized | not)) | "\(.url) \(.body)"'
   ```
 
-  `<since>` is the UTC time "The Round" step 1 noted for that issue when its group was formed, such as
-  `2026-01-31T09:00:00Z`. It never moves while the group holds the issue, so each run prints every later comment again. The working
+  `<since>` is the UTC time "The Round" step 1 noted just before it read that issue, in the
+  ranking that formed the group, such as `2026-01-31T09:00:00Z`. It never moves while the group holds the issue, so each run prints every later comment again. The working
   notes list each comment URL already quoted to the group's current worker, and a listed comment is
   settled. A replacement worker starts with an empty list. The turn is withheld where an unlisted
   comment changes what the group should deliver. The worker then goes back into the `drive-pr` loop
@@ -979,7 +980,7 @@ merge to main with no release never exercises artifact creation.
   maintainer starts an away run only once any earlier
   run has ended and no such attended work is in flight.
 - **An away run gains nothing from a session on `highest`.** The lean orchestrator reads no
-  issue, diff, or thread. Its planner and workers run at the tiers this skill names, whatever the
+  issue body, diff, or review thread. Its planner and workers run at the tiers this skill names, whatever the
   session's own. So `highest` there buys only a dearer dispatcher, and an away run is launched at
   `frontier`. An attended run is the one a stronger session improves, since there the orchestrator
   ranks, groups, and chooses each tier itself. A session on `highest` asked for an away run says

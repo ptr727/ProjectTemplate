@@ -1,8 +1,9 @@
 # Reading a File Claim That No Comment Settles
 
 The reads behind two bullets of `SKILL.md` "Grouping and File Claims". Read it when a branch in
-flight has no claim comment, or when a live group needs a file a parked group claims. A quoted section name
-that is no heading here is one in `SKILL.md`, unless another file or skill is named beside it.
+flight has no claim comment, or when a live group needs a file a parked group claims. Read it too
+when a parked group resumes. A quoted section name that is no heading here is one in `SKILL.md`, unless another
+file or skill is named beside it.
 
 ## A Branch With No Claim Comment
 

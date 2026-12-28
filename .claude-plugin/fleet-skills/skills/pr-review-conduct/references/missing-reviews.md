@@ -33,7 +33,8 @@ must have done.
   CodeRabbit's summary comment, as a line saying no actionable comments were generated. That line
   counts only where the commit range the summary's review details print ends at the current head.
   So read the reviews and the comments both, since either can hold the third case.
-- **Copilot's absence blocks where no local pass stands in, and is answered elsewhere.**
+- **Copilot's absence blocks where no local pass stands in, and is answered elsewhere.** The one
+  exception is a promotion that meets "A Promotion With No Coverage" in `references/coverage.md`.
   Merge Gate item 2 requires Copilot's own coverage of the current head. Where the review policy
   hands the head to a local pass, by default off the default branch, an attested local pass stands
   in for it. "Expected review loop" step 3 is where a missing one is answered, on the terms stated there. A refusal naming the
