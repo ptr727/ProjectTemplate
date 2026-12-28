@@ -265,7 +265,8 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    of that head, `main...develop`. Its target is `main` in every command that
    skill runs, the `status` and `record` calls included. Then run `pr_review.py attest` from that
    checkout on the promotion pull request. Merge Gate item 2 in
-   pr-review-conduct then reads `coverage=local`, on the further terms that item states. Each new
+   pr-review-conduct then reads `coverage=local`, on the further terms that skill's
+   `references/coverage.md` states. Each new
    head owes its own pass and attestation.
 7. The fix landing on develop updates the promotion PR's diff and head SHA on its own. A cut's
    head does not move with develop, so merge each fix into the cut as that reference states. Re-request
