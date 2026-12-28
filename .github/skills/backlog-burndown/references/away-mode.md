@@ -21,8 +21,8 @@ works from the accepting comment rather than the body.
 ## The Lean Orchestrator
 
 The orchestrator reads no issue body, diff, or review thread in away mode. Each round it dispatches
-subagents and holds only what they return. The one addition is the newer issue comments it reads
-before each merge turn, per "Dispatching a Worker".
+subagents and holds only what they return. The one addition is what the read before each merge turn
+prints, per "Dispatching a Worker".
 
 1. **Dispatch the planner** at `frontier`. It runs "The Round" steps 1 to 3 for this repository. It first measures the run's net flow
    per step 8, and returns those counts with the plan. Its brief names when the run began. The
