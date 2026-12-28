@@ -21,8 +21,8 @@ works from the accepting comment rather than the body.
 ## The Lean Orchestrator
 
 The orchestrator reads no issue body, diff, or review thread in away mode. Each round it dispatches
-subagents and holds only what they return. The one addition is the newer issue comments it reads
-before each merge turn, per "Dispatching a Worker".
+subagents and holds only what they return. The one addition is what the read before each merge turn
+prints, per "Dispatching a Worker".
 
 1. **Dispatch the planner** at `frontier`. It runs "The Round" steps 1 to 3 for this repository. It first measures the run's net flow
    per step 8, and returns those counts with the plan. Its brief names when the run began. The
@@ -73,8 +73,8 @@ before each merge turn, per "Dispatching a Worker".
    fixes. A run ending without another planner gives the last counts it has, and its final
    report says they are a round old.
 
-The orchestrator's working notes hold the round plans with their read times, the comments quoted to each
-worker, the outcome lines, and the reports. They also hold the set awaiting promotion at the run's start. Nothing
+The orchestrator's working notes hold the round plans with their read times, the outcome lines, and the
+reports. They hold the time and URL of each comment or body quoted to each worker. They also hold the set awaiting promotion at the run's start. Nothing
 else read in a round outlives it. An away run writes no session handoff and saves no memory. Its
 state lives in GitHub, per "Run State", and its final message is the report "Ending an Away Run"
 describes.
