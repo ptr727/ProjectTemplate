@@ -383,7 +383,6 @@ jobs:
 
       # The peer of the step above: the file list comes from git, and the container only starts when there is something for it to check.
       # A repo with no .ps1 files pays nothing for the pull.
-      # 1.23.0 rather than the newest, since 1.24.0 needs a newer System.Management.Automation than this image carries, which installs and then fails to import.
       - name: Check PowerShell scripts step
         env:
           POWERSHELL_IMAGE: ${{ steps.docker-pins.outputs.powershell }}
@@ -398,7 +397,7 @@ jobs:
             docker run --rm -e PS_SCRIPTS="$listed" -v "$PWD":/mnt --workdir /mnt "$POWERSHELL_IMAGE" \
               pwsh -NoProfile -Command '
                 Set-PSRepository PSGallery -InstallationPolicy Trusted
-                Install-Module PSScriptAnalyzer -RequiredVersion 1.23.0 -Force -Scope AllUsers
+                Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -Scope AllUsers
                 Import-Module PSScriptAnalyzer
                 $files = @($env:PS_SCRIPTS | ConvertFrom-Json)
                 $found = @()
