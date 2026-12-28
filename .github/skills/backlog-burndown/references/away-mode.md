@@ -1,8 +1,9 @@
 # Running With No Maintainer Present
 
 The procedure behind `SKILL.md` "Away Mode". Read it whole before an away run's first dispatch. An
-attended run does not use it. A quoted section name that is no heading here is one in `SKILL.md`,
-unless another file or skill is named beside it.
+attended run reads only "Parking Instead of Asking", when it resumes a parked group. A quoted
+section name that is no heading here is one in `SKILL.md`, unless another file or skill is named
+beside it.
 
 ## Trusting a Comment
 
@@ -32,7 +33,8 @@ before each merge turn, per "Dispatching a Worker".
    `decision`. It comments the question there, unless the issue already carries the label. Any
    option it offers first passes the rule-text check "Needs the Maintainer" states. It
    returns the round plan: each group's issues, branch, claimed files, and tier, then each held-back
-   issue with its reason. It also names each `deferred` issue it lifted, and each open pull request from a fork. A planner stopping short of
+   issue with its reason. For each issue in a group it returns the UTC time noted just before it read
+   that issue. "Dispatching a Worker" reads newer comments from that time. It also names each `deferred` issue it lifted, and each open pull request from a fork. A planner stopping short of
    a plan still returns each claim comment it wrote. A promotion fix comes first, and a group resuming parked work names the
    parked worktree.
 2. **Retire each parked worktree a resuming group names**, before dispatching its worker. Git
@@ -71,7 +73,8 @@ before each merge turn, per "Dispatching a Worker".
    fixes. A run ending without another planner gives the last counts it has, and its final
    report says they are a round old.
 
-The orchestrator's working notes hold the round plans, the outcome lines, the reports, and the set awaiting promotion at the run's start. Nothing
+The orchestrator's working notes hold the round plans with their read times, the outcome lines, and the
+reports. They also hold the set awaiting promotion at the run's start. Nothing
 else read in a round outlives it. An away run writes no session handoff and saves no memory. Its
 state lives in GitHub, per "Run State", and its final message is the report "Ending an Away Run"
 describes.

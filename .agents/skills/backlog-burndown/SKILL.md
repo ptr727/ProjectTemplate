@@ -234,7 +234,8 @@ An issue whose group is stopped, per "Raising a Blocked Question", is counted bu
 The round's report names it as stopped.
 That release is recorded in the group's claim comment before the issue is ranked again.
 A group an away-mode run parked is a stopped group, and its claim comment names the `decision` issue it waits on.
-It is ranked again once that issue's answer is recorded, as a resuming group, and "Away Mode" says when its release is recorded.
+It is ranked again once that issue's answer is recorded, as a resuming group.
+"Parking Instead of Asking" in `references/away-mode.md` says when its release is recorded, and what else a resuming worker owes. Read it before resuming one, in an attended run too.
 An answer is recorded when the issue is closed or no longer carries `decision`, and a comment from an account with write access states it.
 The reason an item left the queue at triage, recorded the same way, counts as its answer.
 `decision-triage` leaves an answered issue open where it still tracks work, so closing it is not the test.
@@ -528,7 +529,8 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   command. The working notes hold it. The turn is withheld where a comment changes what the group
   should deliver. The worker then goes back into the `drive-pr` loop with that comment quoted. One that
   raises a question only the maintainer can answer stops the group per "Raising a Blocked
-  Question". A read that fails grants no turn and is reported.
+  Question". A read that fails is run once more. Where it fails again, the worker is told to stop its
+  group the same way, since an answer may be waiting unread.
 - **A worker that cannot dispatch a subagent in the foreground hands back its worktree path, target, and digest.**
   The brief says so per `local-strict-review` "Running It", and says the orchestrator can continue the same worker after recording.
 - **The brief names the branch the worker will use**, which is what lets the claim comment record
@@ -698,6 +700,7 @@ or merely slow. No git read answers that, and the two call for opposite actions.
 comes from the dispatch mechanism itself, which knows whether the subagent it started is still
 running. Nothing about the worktree is acted on while the answer is "still running", however long
 that is. Waiting costs a round's latency and guessing costs another task's uncommitted work.
+Where no other worker remains to bound the wait, the same liveness answer bounds it alone.
 
 Once a worker is confirmed gone, "A Worker Confirmed Gone" in `references/unmerged-work.md` says what
 follows, by what it left behind. Read it before touching that worker's branch, tree, or claim. Its
