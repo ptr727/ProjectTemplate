@@ -55,7 +55,10 @@ Closing it is the maintainer's call.
      digest and the exit code rather than this default.
    - **CodeRabbit and Qodo are advisory.** Their absence blocks nothing, while their findings owe
      item 3 exactly as Copilot's do. A review one of them has started and not finished is not an
-     absence, and `merge` refuses as `CHECKS_PENDING` over it.
+     absence. Nor is the registration grace, the 90 seconds in which a reviewer asked by comment can
+     still register its check. It runs from the latest of the head's push, its last check settling,
+     and its newest review ask. `merge` refuses as `CHECKS_PENDING` over either. No code holds
+     back a promotion's merge, so `merge-and-release` step 2 waits both out.
    - **A refusal is not coverage**, and `status` exits `0` over one. So read `refusal=` in the
      digest line rather than taking that exit as the absence of a refusal.
    - **Read `references/coverage.md` whenever the head does not read as covered**, a refusal is
