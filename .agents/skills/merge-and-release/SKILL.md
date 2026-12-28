@@ -63,10 +63,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    --jq .headRefOid`. Then, from a hub checkout, `scripts/` is not carried into downstream repos,
    run `uv run --no-project --script scripts/pr_review.py status "<number>" --repo owner/repo` on it and confirm the
    pr-review-conduct Merge Gate. Spell every `scripts/pr_review.py` call this skill prints as
-   `pr-review-conduct` "Expected review loop" says. Where the digest carries no
-   `state=`, also run `uv run --no-project --script scripts/pr_review.py wait "<number>" --repo owner/repo`,
-   since no code holds back the merge step 3 makes. Merge Gate item 2 says what its output has to
-   show about a review still to come. Where the gate is not met, stop and report exactly what is missing rather than
+   `pr-review-conduct` "Expected review loop" says. Where the gate is not met, stop and report exactly what is missing rather than
    merging on a partial gate. A digest carrying `state=MERGED` is a promotion merged since step 1 found it
    open, whose `merge=UNKNOWN` never clears, so stop re-reading it. Confirm its `merge_commit=` per
    step 4, run the ready-report comparison below against its `head=`, and report both. Dispatch
@@ -93,7 +90,13 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    `state=CLOSED` is a stop to report. A digest reading `coverage=none` is not a partial gate where the promotion meets the
    one case that skill's `references/coverage.md` states. Check that case again on every re-run below, for
    the head step 3 merges. That file says where its evidence goes, attended and under an away-mode grant.
-   Confirm the digest's `head=` is a prefix of the recorded SHA, re-running both where it is not.
+   Where the gate is met, let a review still to come register, since no code holds back the merge
+   step 3 makes. Run `timeout 1800 gh pr checks "<number>" --repo owner/repo --watch`, in a
+   background process. Once it returns, wait 90 seconds, the registration grace of Merge Gate item 2,
+   and run it once more. A watch that `timeout` ended is a check still running, so stop and report it.
+   Then read the live head and `status` again, and go on only where the gate is still met.
+   Confirm the digest's `head=` is a prefix of the recorded SHA. Where it is not, run this step again
+   from its start, that wait included.
    That way the SHA step 3 merges is the one the gate verified. Where drive-pr's ready report named a
    head and it is not a prefix of the recorded one, stop and re-ask with the commits added,
    `gh api "repos/owner/repo/compare/<reported>...<recorded>" --jq '.commits[] | .sha[:8] + " " +
