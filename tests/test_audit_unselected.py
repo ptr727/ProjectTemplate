@@ -95,6 +95,7 @@ class UnselectedCarryCase(unittest.TestCase):
         held: dict[str, str | None] = {"POLICY.md": "our own policy\n"}
         self.assertEqual([], self.findings(held, "collaborators", notes=(note,)))
         self.assert_one(self.findings(held, "issues", notes=(note,)), "registry:", "POLICY.md")
+        self.assertTrue(audit.is_suppression_id({"types": []}, "hubonly.unselected"))
 
     def test_a_selected_or_absent_file_is_not_reported(self) -> None:
         self.assertEqual([], self.findings({"POLICY.md": "first policy\n"}, "issues"))
