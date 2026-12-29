@@ -124,7 +124,7 @@
             "source": {
                 "linux": "Whatever the platform provides at or above the floor, since the scripts need an interpreter and no installed packages, so no distribution or build is pinned here.",
                 "macos": "Whatever the platform provides at or above the floor, on the same reasoning as Linux.",
-                "windows": "The python.org installer, reached through winget, which registers py and python but no python3 of its own. host-setup/windows/install-tools.ps1 supplies that name, removing the Windows app execution alias stubs that answer to it and putting a real python3 beside the interpreter it manages, so python3 means the same thing here as it does on the other two platforms."
+                "windows": "The python.org installer, reached through winget, which registers py and python but no python3 of its own. host-setup/windows/install-tools.ps1 supplies that name by putting a real python3 beside the interpreter it manages, and it names each Windows app execution alias stub that answers to it with the Settings page that turns it off, so python3 means the same thing here as it does on the other two platforms."
             },
             "remedy": {
                 "linux": "host-setup/linux/install-tools.sh --upgrade python",

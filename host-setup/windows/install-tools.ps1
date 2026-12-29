@@ -834,22 +834,7 @@ function Get-ToolStatus {
 function Add-ToolNote {
     param([Parameter(Mandatory)][hashtable]$Tool, [Parameter(Mandatory)][hashtable]$State)
     if ($Tool.Name -eq 'python') {
-        # The note reads the alias's own target package rather than describing every alias as the placeholder.
-        # This is because a report that promises an action the apply then refuses is worse than no report at all.
-        # A Microsoft Store Python registers aliases under these same two names carrying the same tag, and Repair-PythonName deliberately leaves those alone.
-        # So the two have to be told apart here as well.
-        foreach ($name in $script:PYTHON_ALIAS_NAMES) {
-            $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
-            if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
-            $package = Get-AppExecutionAliasPackage -Path $stub
-            if (-not $package) {
-                note 'python' "$name in the app execution alias directory is an app execution alias whose target package cannot be read, so an apply of python leaves it alone rather than removing it on a guess"
-            } elseif ($package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
-                note 'python' "$name in the app execution alias directory is the Microsoft Store placeholder, which only offers to open the Store and answers ahead of the installed interpreter wherever that directory sits earlier on PATH. Any apply of python removes it, whether -Install, -Upgrade or -Reinstall"
-            } else {
-                note 'python' "$name in the app execution alias directory belongs to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose and no apply of python removes it. Turn it off under Settings, Apps, Advanced app settings, App execution aliases if the managed interpreter should answer instead"
-            }
-        }
+        foreach ($finding in (Get-PythonAliasFinding)) { note 'python' $finding }
         # The fleet contract uses python3 as the interpreter name on every platform, so what that name actually reaches here is the fact worth reporting.
         # A foreign python3 earlier on PATH, from MSYS2, Cygwin or Scoop, is the state nothing else surfaces.
         # It is a real interpreter and answers cleanly.
@@ -955,17 +940,14 @@ $PYTHON_ALIAS_DIR = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
 # The name python.exe is stubbed the same way and lies identically the moment PATH order puts the alias directory ahead of a real interpreter.
 $PYTHON_ALIAS_NAMES = @('python.exe', 'python3.exe')
 
-# The one package whose python aliases this script will remove, which is the App Installer placeholder that offers to open the Microsoft Store.
+# The one package whose python aliases are a placeholder, which is App Installer, whose stubs only offer to open the Microsoft Store.
 # The tag alone does not identify it.
 # A Microsoft Store Python installs aliases under these same two names carrying this same tag, and those reach a real interpreter the operator chose.
-# So removing one on the tag alone would delete a working setup rather than a placeholder.
+# So advising the operator to turn one off on the tag alone could break a working setup.
 $PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
 
 # Whether a file is one of Windows' app execution alias stubs rather than a real executable someone put there.
-# All the conditions below are required together, for these reasons:
-#   - the deletion this gates cannot be undone
-#   - the alias directory is one a person may legitimately have put a program in
-# The conditions are:
+# All the conditions below are required together, since the alias directory is one a person may legitimately have put a program in:
 #   - the file exists
 #   - it is empty
 #   - it is a reparse point
@@ -973,7 +955,6 @@ $PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
 # Reading the tag at all is what fsutil is here for, and no other reader answers with it.
 # PowerShell surfaces the ReparsePoint attribute but leaves LinkType empty for this tag.
 # So the attribute alone cannot tell an alias stub from a symlink or a junction.
-# Deleting on the attribute alone would delete either.
 function Test-AppExecutionAlias {
     param([Parameter(Mandatory)][string]$Path)
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -982,7 +963,7 @@ function Test-AppExecutionAlias {
     # Checked before it is called, the same way Stop-DockerDesktop checks for the docker CLI.
     # An absent command is a PowerShell exception rather than a native exit code.
     # So calling it blind would crash a report rather than answer one.
-    # Answering false where the tag cannot be read is the safe direction, since every caller only ever deletes on a true.
+    # Answering false where the tag cannot be read leaves such a file unreported rather than calling it an alias on a guess.
     if (-not (Get-Command fsutil.exe -ErrorAction SilentlyContinue)) { return $false }
     $text = (& fsutil.exe reparsepoint query $Path 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { return $false }
@@ -1125,77 +1106,53 @@ function Test-PythonVirtualEnv {
     return (Test-Path -LiteralPath (Join-Path $root 'pyvenv.cfg') -PathType Leaf)
 }
 
-# On Windows the name python3 lies twice over, and this is the one place both lies are fixed.
-# Windows ships app execution alias stubs called python.exe and python3.exe that only ever offer to open the Microsoft Store.
+# What to do about each app execution alias that holds a python name, one finding for each alias.
+# Windows ships stubs called python.exe and python3.exe that only ever offer to open the Microsoft Store.
 # They fail loudly rather than quietly, writing to stderr and exiting 9009 as measured on a fleet host.
 # So a chained command does stop on one, and the harm is not a false pass.
 # What they do is occupy the name.
 # The alias directory is on PATH by default.
 # So wherever it sits ahead of the install directory, the stub answers and the installed interpreter cannot be reached under that name at all.
-# Removing the stub file is the only mechanism here, and it frees the name immediately, which is verified rather than assumed.
-# It is not the same act as the Settings toggle, though, and the difference is measured.
-# The toggle keeps reading On afterwards.
-# This is because whatever store it reads is not this file, and no documented interface writes that store.
+# Turning the alias off in Settings is the correction named, since that is what keeps it off.
+# Deleting the stub file frees the name too, but the toggle keeps reading On.
 # So the alias can return when App Installer is next serviced.
-# So this removal runs again on the next apply rather than assuming a host stays fixed.
-# Turning the toggle off in Settings is what stops the alias coming back at all.
-# The package's own copy under the App Installer subdirectory is deliberately untouched.
-# This is because winget.exe and the package manager server sit beside it, and removing one would break winget itself.
-# And the interpreter winget installs registers python.exe but no python3.exe of its own.
-# So removing the stub alone would leave the name simply absent on a host that does have Python.
-# Both halves therefore run together.
-# The stub goes, and a real python3.exe is put beside the interpreter this script manages.
-# That is what makes python3 the one interpreter name the fleet uses on every platform, rather than a name that means something different here.
+function Get-PythonAliasFinding {
+    $settings = 'under Settings, Apps, Advanced app settings, App execution aliases'
+    $findings = @()
+    foreach ($name in $script:PYTHON_ALIAS_NAMES) {
+        $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
+        if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
+        # Which package the alias points at decides the advice, because the tag alone cannot tell a placeholder from a working setup.
+        $package = Get-AppExecutionAliasPackage -Path $stub
+        if (-not $package) {
+            $findings += "$name in the app execution alias directory is an app execution alias whose target package cannot be read. Where it only offers to open the Microsoft Store, turn it off by hand $settings"
+        } elseif ($package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
+            $findings += "$name in the app execution alias directory is the Microsoft Store placeholder, which only offers to open the Store and answers ahead of the installed interpreter wherever that directory sits earlier on PATH. Turn it off by hand $settings"
+        } else {
+            $findings += "$name in the app execution alias directory belongs to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose. Turn it off $settings only if the managed interpreter should answer instead"
+        }
+    }
+    return , $findings
+}
+
+# Puts a real python3.exe beside the interpreter this script manages.
+# The interpreter winget installs registers python.exe but no python3.exe of its own.
+# The copy is what makes python3 the one interpreter name the fleet uses on every platform, rather than a name that means something different here.
 # Nothing below names a version.
 # The line comes from whatever winget reports installed for the managed id.
 # So this keeps working unchanged when that id moves to a later line.
 function Repair-PythonName {
     param([string]$Installed)
 
-    # The replacement is resolved before anything is removed, and a failure to resolve one ends the run here with both aliases still in place.
-    # The other order frees the name and then discovers it has nothing to put there.
-    # That is worse than either half alone.
-    # In the other order, an unmanaged or unreadable python leaves a host with:
-    #   - the Store alias deleted
-    #   - no python3 created
-    #   - not even the Store offer it started with
     $line = Get-PythonLine -Version $Installed
     if (-not $line) {
-        note 'python' 'winget reports no version installed for the managed package, so there is no interpreter here for python3 to sit beside, and the app execution aliases are left alone rather than removed with nothing to replace them'
+        note 'python' 'winget reports no version installed for the managed package, so there is no interpreter here for python3 to sit beside'
         return
     }
     $interpreter = Get-PythonLineInterpreter -Line $line
     if (-not $interpreter) {
-        note 'python' "winget reports $line installed and no interpreter is registered under that line, so python3 was not created and the app execution aliases are left alone. Run this again once the installer has finished writing its registry entries"
+        note 'python' "winget reports $line installed and no interpreter is registered under that line, so python3 was not created. Run this again once the installer has finished writing its registry entries"
         return
-    }
-
-    foreach ($name in $script:PYTHON_ALIAS_NAMES) {
-        $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
-        if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
-        # Which package the alias points at decides whether it goes, because the tag alone cannot tell a placeholder from a working setup.
-        # An unreadable family is left alone on the same rule.
-        # This is because not knowing what an alias reaches is a reason to keep it rather than a reason to delete it.
-        $package = Get-AppExecutionAliasPackage -Path $stub
-        if (-not $package) {
-            warn "$name is an app execution alias whose target package could not be read, so it is left alone rather than removed on a guess"
-            continue
-        }
-        if (-not $package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
-            warn "$name is an app execution alias belonging to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose and is left alone. Turn it off under Settings, Apps, Advanced app settings, App execution aliases if the managed interpreter should answer instead"
-            continue
-        }
-        info "Removing the $name app execution alias stub from $(Hide-Home $script:PYTHON_ALIAS_DIR)"
-        if ($script:DRY_RUN) {
-            Write-Host "  [dry run] Remove-Item $(Hide-Home $stub)"
-            continue
-        }
-        Remove-Item -LiteralPath $stub -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $stub) {
-            warn "could not remove the $name app execution alias stub, so it still answers ahead of a real interpreter. Turn it off by hand under Settings, Apps, Advanced app settings, App execution aliases"
-        } else {
-            $script:CHANGED += "python removed the $name app execution alias stub"
-        }
     }
 
     # Beside the interpreter rather than anywhere else on PATH, and a copy rather than a launcher script.
@@ -1862,13 +1819,14 @@ function Invoke-Apply {
         # That is where this deviates from the docker branch inside that function.
         # Docker Desktop only needs stopping when the package is about to move.
         # So its window belongs past the statuses that leave a tool alone.
-        # An app execution alias stub returns on a host whose python has been current for months.
         # A reinstall removes the interpreter this puts python3 beside.
         # So this belongs after all of those statuses instead.
-        # A failed tool is the one case this does skip, and it is the case that matters most.
-        # A reinstall whose install half failed has already removed the interpreter.
-        # So removing the Store alias on top of it would leave the host with no python, no python3, and no way to get one.
+        # A failed tool is the one case this does skip, since a reinstall whose install half failed has no interpreter to put python3 beside.
         # The version is re-read here rather than taken from inside that function, so the line it acts on is the one the host carries now.
+        # The aliases are reported either way, since an alias holds the name whatever became of the package.
+        if ($tool -eq 'python') {
+            foreach ($finding in (Get-PythonAliasFinding)) { warn "python: $finding" }
+        }
         if ($tool -eq 'python' -and $script:FAILED -notcontains $tool) {
             Repair-PythonName -Installed (Resolve-InstalledVersion -Version (Get-WingetInstalled -Id (Get-Tool $tool).Package))
         }
