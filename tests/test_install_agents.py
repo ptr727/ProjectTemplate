@@ -100,6 +100,10 @@ RELOCATING_FAILING_STUB = RELOCATING_STUB.replace(
 )
 
 
+# A real file a package manager would own, for a copy that links to it.
+SYSTEM_ENV = "/usr/bin/env"
+
+
 @unittest.skipUnless(sys.platform == "linux", "runs the Linux updater")
 @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "the updater refuses root by design")
 class TestInstallAgents(unittest.TestCase):
@@ -113,6 +117,7 @@ class TestInstallAgents(unittest.TestCase):
         self.bin.mkdir()
         self.calls = self.dir / "calls.log"
         self.calls.touch()
+        self.script = SCRIPT
         (self.dir / "status.json").write_text(
             '{"server":{"restart_needed":false},"update":{"restart_needed":false,"server_binary_stale":false}}',
             encoding="utf-8",
@@ -143,7 +148,7 @@ class TestInstallAgents(unittest.TestCase):
             env["HERDR_PANE_ID"] = "test-pane"
         env.update(extra_env or {})
         return subprocess.run(
-            [str(SCRIPT), *arguments],
+            [str(self.script), *arguments],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -467,6 +472,343 @@ class TestInstallAgents(unittest.TestCase):
         self.assertEqual(self.called(), [])
         self.assertIn("remove it by hand: brew uninstall codex", result.stderr)
         self.assertIn("remove it by hand: brew uninstall --cask claude-code", result.stderr)
+
+    def second_claude(self, directory: Path, target: Path | None = None) -> Path:
+        """A claude in a PATH directory behind the native one, a stub or a link to `target`."""
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "claude"
+        if target is None:
+            path.write_text(STUB.replace("$BANNER", "2.0.0"), encoding="utf-8")
+            path.chmod(0o755)
+        else:
+            path.symlink_to(target)
+        return path
+
+    def run_behind(self, *directories: Path | str, arguments: tuple[str, ...]) -> str:
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        result = self.run_script(*arguments, extra_env={"PATH": ":".join(map(str, parts))})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout + result.stderr
+
+    def behind_notes(self, *directories: Path | str) -> list[str]:
+        output = self.run_behind(*directories, arguments=("--report", "--json", "claude"))
+        notes: list[str] = json.loads(output)["tools"][0]["notes"]
+        return [note for note in notes if "second copy" in note]
+
+    def test_a_homebrew_cask_behind_the_native_claude_is_reported_with_its_removal(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        cask = self.dir / "opt" / "homebrew" / "Caskroom" / "claude-code" / "2.0.0"
+        self.second_claude(cask)
+        self.stub("brew", "Homebrew 4.0.0")
+        notes = self.behind_notes(cask)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("this run's PATH reaches claude at "), notes[0])
+        self.assertIn(f"behind it at {cask / 'claude'}, the brew copy", notes[0])
+        self.assertIn("remove it by hand: brew uninstall --cask claude-code", notes[0])
+        self.assertEqual(self.called(), [])
+
+    def test_an_apt_claude_behind_the_native_one_is_reported_with_its_removal(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "claude-code: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        # A link to a system file stands for apt's copy, since the test writes nothing under /usr.
+        system = self.dir / "system"
+        self.second_claude(system, target=Path(SYSTEM_ENV))
+        notes = self.behind_notes(system)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("the apt copy", notes[0])
+        self.assertIn("as root, apt remove claude-code", notes[0])
+
+    def test_a_copy_in_a_package_that_is_not_the_tools_gets_no_removal_command(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "coreutils: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        system = self.dir / "system"
+        self.second_claude(system, target=Path(SYSTEM_ENV))
+        cellar = self.dir / "linuxbrew" / "Cellar" / "coreutils" / "9.0" / "bin"
+        self.second_claude(cellar)
+        self.stub("brew", "Homebrew 4.0.0")
+        notes = self.behind_notes(system, cellar)
+        self.assertEqual(len(notes), 2, notes)
+        # Some distributions link env into another directory, and the note names the file reached.
+        reached = Path(SYSTEM_ENV).resolve()
+        self.assertIn(f"{reached} belongs to the package coreutils", notes[0])
+        self.assertIn(f"{cellar / 'claude'} belongs to the package coreutils", notes[1])
+        for note in notes:
+            self.assertNotIn("apt remove", note)
+            self.assertNotIn("brew uninstall", note)
+
+    def snap(self, *links: tuple[str, str]) -> Path:
+        """A snap/bin directory whose commands link, as snapd lays them out, to one shared binary."""
+        snapd = self.dir / "usr" / "bin" / "snap"
+        snapd.parent.mkdir(parents=True)
+        snapd.write_text(STUB.replace("$BANNER", "2.0.0"), encoding="utf-8")
+        snapd.chmod(0o755)
+        directory = self.dir / "snap" / "bin"
+        directory.mkdir(parents=True)
+        for name, target in links:
+            (directory / name).symlink_to(snapd if target == "snapd" else target)
+        return directory
+
+    def test_a_snap_claude_behind_the_native_one_is_removed_by_its_snap_name(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.snap(("claude-code.claude", "snapd"), ("claude", "claude-code.claude"))
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "snapd: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        notes = self.behind_notes(directory, f"{directory}/")
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("the snap copy", notes[0])
+        self.assertIn("as root, snap remove claude-code", notes[0])
+        self.assertNotIn("apt remove", notes[0])
+
+    def test_a_snap_codex_ahead_is_removed_as_a_snap_and_not_as_snapd(self) -> None:
+        directory = self.snap(("codex", "snapd"))
+        (self.bin / "codex").symlink_to(directory / "codex")
+        self.assert_stray("codex", "as root, snap remove codex")
+
+    def brew_stray(self, tool: str, kind: str, package: str) -> None:
+        self.stub(tool, "1.0.0", where=self.dir / "linuxbrew" / kind / package / "1.0.0" / "bin")
+        self.stub("brew", "Homebrew 4.0.0")
+
+    def test_the_latest_cask_of_claude_is_removed_by_its_own_name(self) -> None:
+        self.brew_stray("claude", "Caskroom", "claude-code@latest")
+        self.assert_stray("claude", "brew uninstall --cask claude-code@latest")
+
+    def test_the_opencode_formula_is_removed_by_its_own_name(self) -> None:
+        self.brew_stray("opencode", "Cellar", "opencode")
+        self.assert_stray("opencode", "brew uninstall opencode,")
+
+    def test_the_opencode_v2_formula_is_removed_by_its_own_name(self) -> None:
+        self.brew_stray("opencode", "Cellar", "opencode-v2")
+        self.assert_stray("opencode", "brew uninstall opencode-v2,")
+
+    def test_an_apt_package_named_with_its_architecture_is_still_the_tools_own(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "claude-code:amd64: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        system = self.dir / "system"
+        self.second_claude(system, target=Path(SYSTEM_ENV))
+        self.assertIn("as root, apt remove claude-code", self.behind_notes(system)[0])
+
+    def test_a_snap_that_is_not_the_tools_own_gets_no_removal_command(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.snap(("some-ide.claude", "snapd"), ("claude", "some-ide.claude"))
+        notes = self.behind_notes(directory)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn(
+            "belongs to the package some-ide, which is not the package of claude", notes[0]
+        )
+        self.assertNotIn("snap remove", notes[0])
+
+    def test_a_tool_a_snap_owns_is_left_to_snapd(self) -> None:
+        directory = self.snap(("herdr", "snapd"))
+        (self.bin / "herdr").symlink_to(directory / "herdr")
+        self.assertIn(
+            "snap owns it and snapd refreshes it itself", " ".join(self.report()["herdr"]["notes"])
+        )
+
+    def test_a_mise_entry_that_is_not_the_tools_own_is_never_removed(self) -> None:
+        install = self.dir / "mise" / "installs" / "volta" / "2.0.0"
+        self.stub("codex", "1.0.0", where=install / "bin")
+        (self.dir / "mise_ls.json").write_text(
+            json.dumps({"volta": [{"install_path": str(install)}]}), encoding="utf-8"
+        )
+        self.stub("mise", "mise 2024.1.1")
+        result = self.run_script("--upgrade", "--yes", "codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("belongs to the package volta", result.stderr)
+        self.assertNotIn("mise unuse", result.stderr)
+
+    def wsl_mount(self) -> Path:
+        """A claude on a Windows drive, read by a copy of the script whose drive mounts sit in the test's own directory."""
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("/mnt/[a-z]", text)
+        self.script = self.dir / "install-agents.sh"
+        self.script.write_text(
+            text.replace("/mnt/[a-z]", f"{self.dir}/mnt/[a-z]"), encoding="utf-8"
+        )
+        self.script.chmod(0o755)
+        windows = self.dir / "mnt" / "c" / "npm"
+        windows.mkdir(parents=True)
+        (windows / "claude").write_text(
+            '#!/bin/bash\nprintf "windows %s\\n" "$*" >>"$CALLS"\nprintf "2.0.0\\n"\n',
+            encoding="utf-8",
+        )
+        (windows / "claude").chmod(0o755)
+        return windows
+
+    def run_wsl(
+        self, windows: Path, *arguments: str, linux_first: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        order = [self.bin, windows] if linux_first else [windows, self.bin]
+        parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]))
+        return self.run_script(*arguments, extra_env={"PATH": parts, "WSL_DISTRO_NAME": "Test"})
+
+    def test_a_wsl_host_with_only_a_windows_claude_is_a_host_with_none(self) -> None:
+        windows = self.wsl_mount()
+        self.curl()
+        (self.dir / "installer.sh").write_text(
+            '#!/bin/bash\nmkdir -p "$HOME/.local/bin"\n'
+            "printf '#!/bin/bash\\necho 2.1.300\\n' >\"$HOME/.local/bin/claude\"\n"
+            'chmod +x "$HOME/.local/bin/claude"\n',
+            encoding="utf-8",
+        )
+        report = self.run_wsl(windows, "--report", "--json", "claude")
+        row = json.loads(report.stdout)["tools"][0]
+        self.assertEqual((row["status"], row["path"]), ("absent", None))
+        upgrade = self.run_wsl(windows, "--upgrade", "--yes", "claude")
+        self.assertIn("claude: not installed, leaving it absent", upgrade.stdout)
+        install = self.run_wsl(windows, "--install", "--yes", "claude")
+        self.assertIn("Changed:", install.stdout)
+        for result in (report, upgrade, install):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("remove", result.stdout + result.stderr)
+        # With no Linux copy no PATH order helps, so the note waits for the install to put one there.
+        self.assertEqual(row["notes"], [])
+        self.assertNotIn("comes first on this run's PATH", upgrade.stdout + upgrade.stderr)
+        self.assertIn("comes first on this run's PATH", install.stderr)
+        self.assertIn("ahead of the Windows ones", install.stderr)
+        self.assertTrue((self.home / ".local" / "bin" / "claude").exists())
+        self.assertNotIn("windows update", self.called())
+
+    def test_a_wsl_host_with_both_claudes_acts_on_the_linux_one(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        windows = self.wsl_mount()
+        report = self.run_wsl(windows, "--report", "--json", "claude")
+        row = json.loads(report.stdout)["tools"][0]
+        self.assertEqual(row["path"], str(self.bin / "claude"))
+        self.assertEqual(len(row["notes"]), 1, row["notes"])
+        for action, carried_on in (("--upgrade", "running its updater"), ("--install", "already")):
+            result = self.run_wsl(windows, action, "--yes", "claude")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(carried_on, result.stdout)
+            self.assertIn("comes first on this run's PATH", result.stderr)
+            self.assertNotIn("remove", result.stdout + result.stderr)
+        self.assertEqual(self.called(), ["claude update"])
+
+    def test_a_wsl_host_with_the_linux_claude_first_draws_no_note(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        windows = self.wsl_mount()
+        report = self.run_wsl(windows, "--report", "--json", "claude", linux_first=True)
+        self.assertEqual(json.loads(report.stdout)["tools"][0]["notes"], [])
+        for action in ("--upgrade", "--install"):
+            result = self.run_wsl(windows, action, "--yes", "claude", linux_first=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("Windows", result.stdout + result.stderr)
+
+    def test_a_plain_linux_host_keeps_the_rm_command_for_its_own_copy_under_mnt(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        mounted = self.wsl_mount()
+        parts = f"{self.bin}:{mounted}:{no_live_gh.STUB_DIR}:/usr/bin:/bin"
+        result = self.run_script("--report", "claude", extra_env={"PATH": parts})
+        self.assertIn(f"remove it by hand: rm {mounted / 'claude'}", result.stdout)
+        self.assertNotIn("Windows", result.stdout)
+
+    def test_a_copy_under_the_home_directory_keeps_a_tilde_a_shell_expands(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.home / "other"
+        self.second_claude(second)
+        self.assertIn("remove it by hand: rm ~/other/claude", self.behind_notes(second)[0])
+
+    def test_a_parallel_snap_instance_is_removed_by_its_instance_name(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.snap(
+            ("claude-code_beta.claude", "snapd"), ("claude", "claude-code_beta.claude")
+        )
+        self.assertIn("as root, snap remove claude-code_beta", self.behind_notes(directory)[0])
+
+    def test_a_homebrew_copy_whose_package_cannot_be_read_gets_no_command(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.dir / "linuxbrew" / "bin"
+        self.second_claude(directory)
+        note = self.behind_notes(directory)[0]
+        self.assertIn("Homebrew's name for the package holding", note)
+        self.assertNotIn("brew uninstall", note)
+
+    def test_each_mise_key_of_a_tool_is_removed_through_mise(self) -> None:
+        keys = {
+            "claude": (
+                "claude",
+                "claude-code",
+                "http:claude",
+                "aqua:anthropics/claude-code",
+                "npm:@anthropic-ai/claude-code",
+            ),
+            "opencode": (
+                "opencode",
+                "github:anomalyco/opencode",
+                "aqua:anomalyco/opencode",
+                "npm:@opencode/cli",
+                "npm:opencode-ai",
+            ),
+        }
+        self.stub("mise", "mise 2024.1.1")
+        for tool, names in keys.items():
+            install = self.dir / "mise" / "installs" / tool / "1.0.0"
+            self.stub(tool, "1.0.0", where=install / "bin")
+            for name in names:
+                with self.subTest(name=name):
+                    (self.dir / "mise_ls.json").write_text(
+                        json.dumps({name: [{"install_path": str(install)}]}), encoding="utf-8"
+                    )
+                    result = self.run_script("--upgrade", "--yes", tool)
+                    self.assertIn(f"mise unuse -g {name},", result.stderr)
+
+    def test_a_path_holding_a_space_is_quoted_in_the_rm_command(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.dir / "second copy dir"
+        self.second_claude(second)
+        notes = self.behind_notes(second)
+        quoted = str(second / "claude").replace(" ", "\\ ")
+        self.assertIn(f"remove it by hand: rm {quoted}", notes[0])
+
+    def test_only_claude_draws_a_note_for_a_copy_behind_the_managed_one(self) -> None:
+        self.native("codex", "1.0.0")
+        second = self.dir / "second"
+        second.mkdir()
+        (second / "codex").write_text(STUB.replace("$BANNER", "0.9.0"), encoding="utf-8")
+        (second / "codex").chmod(0o755)
+        output = self.run_behind(second, arguments=("--report", "codex"))
+        self.assertNotIn("second copy", output)
+
+    def test_upgrade_and_install_carry_on_past_a_copy_behind_the_native_claude(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.dir / "second"
+        self.second_claude(second)
+        upgraded = self.run_behind(second, arguments=("--upgrade", "--yes", "claude"))
+        self.assertIn("a second copy sits behind it", upgraded)
+        self.assertIn(f"rm {second / 'claude'}", upgraded)
+        self.assertEqual(self.called(), ["claude update"])
+        installed = self.run_behind(second, arguments=("--install", "--yes", "claude"))
+        self.assertIn("a second copy sits behind it", installed)
+        self.assertIn("already installed", installed)
+        self.assertTrue((second / "claude").exists())
+
+    def test_the_native_claude_reached_twice_is_not_a_second_copy(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        link = self.dir / "linked"
+        self.second_claude(link, target=native)
+        self.assertEqual(self.behind_notes(native.parent, link, self.bin, f"{self.bin}/"), [])
+
+    def test_a_second_copy_reached_twice_is_reported_once(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.dir / "second"
+        path = self.second_claude(second)
+        link = self.dir / "linked"
+        self.second_claude(link, target=path)
+        self.assertEqual(len(self.behind_notes(second, link, second, f"{second}/")), 1)
+
+    def test_a_copy_ahead_of_the_native_claude_says_which_copy_runs(self) -> None:
+        self.native_text("claude", STUB.replace("$BANNER", "2.1.300"))
+        front = self.dir / "front"
+        self.second_claude(front)
+        notes = " ".join(self.report()["claude"]["notes"])
+        self.assertIn("front/claude, first on this run's PATH, is the self copy", notes)
+        self.assertNotIn("second copy", notes)
 
     def test_an_npm_global_under_a_mise_node_is_removed_through_npm_and_not_mise(self) -> None:
         root = self.dir / "mise" / "installs" / "node" / "20.1.0" / "lib" / "node_modules"
@@ -1246,9 +1588,15 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("choco", "choco 2.0.0")
         self.stub("npm", "npm 10.0.0")
         (self.dir / "npm_prefix").write_text(str(self.dir / "prefix"), encoding="utf-8")
-        result = self.run_script("-Upgrade", "-Yes", "opencode", extra_path=bin_dir)
+        result = self.run_script(
+            "-Upgrade",
+            "-Yes",
+            "opencode",
+            extra_path=bin_dir,
+            extra_env=self.choco_lib("opencode2", "opencode.exe"),
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("choco uninstall", result.stderr)
+        self.assertIn("choco uninstall opencode2 -y", result.stderr)
         calls = [c for c in self.recorded() if not c.endswith("--version")]
         self.assertEqual([c for c in calls if c.startswith(("choco", "npm install"))], [])
 
@@ -1661,6 +2009,215 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("npm", "npm 10.0.0")
         self.assert_stray("codex", "not under the prefix of the npm on PATH", extra_path=elsewhere)
 
+    def winget_claude(self) -> tuple[Path, Path]:
+        """The winget package's binary and the link in winget's Links directory, as a portable package lays them down."""
+        winget = self.dir / "Microsoft" / "WinGet"
+        package = winget / "Packages" / "Anthropic.ClaudeCode_test"
+        binary = self.stub("claude", "2.0.0 (Claude Code)", package)
+        links = winget / "Links"
+        links.mkdir(parents=True)
+        (links / "claude").symlink_to(binary)
+        return links, package
+
+    def behind_notes(self, *directories: Path | str, needle: str = "second copy") -> list[str]:
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        result = self.run_script(
+            "-Report", "-Json", "claude", extra_env={"PATH": os.pathsep.join(map(str, parts))}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return [note for note in notes if needle in note]
+
+    def test_a_winget_claude_behind_the_native_one_is_reported_once_with_its_removal(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        links, package = self.winget_claude()
+        notes = self.behind_notes(native.parent, links, package, links)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("this run's PATH reaches claude at "), notes[0])
+        self.assertIn("the winget copy", notes[0])
+        self.assertIn(
+            "remove it by hand: winget uninstall --id Anthropic.ClaudeCode --exact", notes[0]
+        )
+
+    def test_only_claude_draws_a_note_for_a_copy_behind_the_managed_one(self) -> None:
+        managed = self.home / ".local" / "bin"
+        self.stub("codex", "1.0.0", managed)
+        second = self.dir / "second"
+        self.stub("codex", "0.9.0", second)
+        env = {
+            "CODEX_INSTALL_DIR": str(managed),
+            "PATH": os.pathsep.join(
+                map(str, [managed, second, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
+            ),
+        }
+        result = self.run_script("-Report", "codex", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("codex", result.stdout)
+        self.assertNotIn("copy", result.stdout)
+
+    def test_a_scoop_claude_behind_the_native_one_is_named_from_its_shim_file(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        shims = self.dir / "scoop" / "shims"
+        self.stub("claude", "2.0.0", shims)
+        app = self.dir / "scoop" / "apps" / "claude-code" / "current" / "claude.exe"
+        (shims / "claude.shim").write_text(f'path = "{app}"\r\n', encoding="utf-8")
+        result = self.run_script(
+            "-Report",
+            "-Json",
+            "claude",
+            extra_env={
+                "SCOOP": str(self.dir / "scoop"),
+                "PATH": os.pathsep.join(
+                    map(str, [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
+                ),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes = " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+        self.assertIn("remove it by hand: scoop uninstall claude-code", notes)
+
+    def choco_lib(self, package: str, name: str) -> dict[str, str]:
+        tools = self.dir / "chocolatey" / "lib" / package / "tools"
+        tools.mkdir(parents=True)
+        (tools / name).write_text("", encoding="utf-8")
+        return {"ChocolateyInstall": str(self.dir / "chocolatey")}
+
+    def choco_behind(self, env: dict[str, str]) -> str:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        shims = self.dir / "chocolatey" / "bin"
+        self.stub("claude", "2.0.0", shims)
+        parts = [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        env = {**env, "PATH": os.pathsep.join(map(str, parts))}
+        result = self.run_script("-Report", "-Json", "claude", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+
+    def test_a_choco_package_of_the_tools_own_is_removed_by_name(self) -> None:
+        notes = self.choco_behind(self.choco_lib("claude-code", "claude.exe"))
+        self.assertIn("choco uninstall claude-code -y", notes)
+
+    def test_a_choco_package_that_is_not_the_tools_own_gets_no_command(self) -> None:
+        notes = self.choco_behind(self.choco_lib("volta", "claude.exe"))
+        self.assertIn("choco's package volta holds a claude.exe", notes)
+        self.assertNotIn("choco uninstall", notes)
+
+    def test_an_unread_choco_package_gets_no_command(self) -> None:
+        notes = self.choco_behind({})
+        self.assertIn("could not be read", notes)
+        self.assertNotIn("choco uninstall", notes)
+
+    def test_each_choco_package_of_a_tool_is_its_own(self) -> None:
+        shims = self.dir / "chocolatey" / "bin"
+        for tool in ("codex", "opencode"):
+            with self.subTest(tool=tool):
+                self.stub(tool, "1.0.0", shims)
+                self.assert_stray(
+                    tool,
+                    f"choco uninstall {tool} -y",
+                    extra_path=shims,
+                    extra_env=self.choco_lib(tool, f"{tool}.exe"),
+                )
+
+    def test_a_scoop_copy_whose_app_cannot_be_read_gets_no_command(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        shims = self.dir / "scoop" / "shims"
+        self.stub("claude", "2.0.0", shims)
+        parts = [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        env = {"SCOOP": str(self.dir / "scoop"), "PATH": os.pathsep.join(map(str, parts))}
+        result = self.run_script("-Report", "-Json", "claude", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes = " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+        self.assertIn("the scoop app holding", notes)
+        self.assertNotIn("scoop uninstall", notes)
+
+    def scoop_behind(self, app: str) -> str:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.dir / "scoop" / "apps" / app / "current" / "bin"
+        self.stub("claude", "2.0.0", directory)
+        parts = [native.parent, directory, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        env = {"SCOOP": str(self.dir / "scoop"), "PATH": os.pathsep.join(map(str, parts))}
+        result = self.run_script("-Report", "-Json", "claude", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+
+    def test_a_copy_inside_a_scoop_runtime_never_gets_the_runtimes_removal(self) -> None:
+        notes = self.scoop_behind("volta")
+        self.assertIn("belongs to scoop's app volta, which is not the package of claude", notes)
+        self.assertNotIn("scoop uninstall", notes)
+
+    def test_a_copy_inside_a_versioned_scoop_node_never_gets_its_removal(self) -> None:
+        notes = self.scoop_behind("nodejs22")
+        self.assertIn("belongs to scoop's app nodejs22", notes)
+        self.assertNotIn("scoop uninstall", notes)
+
+    def test_each_scoop_app_of_a_tool_is_its_own(self) -> None:
+        for tool, app in (
+            ("codex", "codex"),
+            ("opencode", "opencode"),
+            ("opencode", "opencode1"),
+            ("opencode", "opencode2"),
+        ):
+            with self.subTest(app=app):
+                directory = self.dir / "scoop" / "apps" / app / "current"
+                self.stub(tool, "1.0.0", directory)
+                self.assert_stray(
+                    tool,
+                    f"scoop uninstall {app},",
+                    extra_path=directory,
+                    extra_env={"SCOOP": str(self.dir / "scoop")},
+                )
+
+    def test_a_desktop_alias_is_never_named_for_deletion(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        apps = self.dir / "Microsoft" / "WindowsApps"
+        self.stub("claude", "1.0.0", apps)
+        behind = " ".join(self.behind_notes(native.parent, apps, needle="Desktop"))
+        self.assertIn("so update Claude Desktop", behind)
+        self.assertNotIn("delete", behind)
+        ahead = self.run_script("-Upgrade", "-Yes", "claude", extra_path=apps)
+        self.assertEqual(ahead.returncode, 0, ahead.stderr)
+        self.assertIn("so update Claude Desktop, and then run:", ahead.stderr)
+        self.assertNotIn("delete", ahead.stderr)
+
+    def test_a_copy_ahead_of_the_native_claude_says_it_is_first_on_this_runs_path(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        result = self.run_script("-Upgrade", "-Yes", "claude", extra_path=links)
+        self.assertIn("claude, first on this run's PATH, is the winget copy", result.stderr)
+
+    def test_the_native_claude_reached_twice_is_not_a_second_copy(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        linked = self.dir / "linked"
+        linked.mkdir()
+        (linked / "claude").symlink_to(native)
+        self.assertEqual(
+            self.behind_notes(native.parent, linked, native.parent, f"{native.parent}/"), []
+        )
+
+    def test_upgrade_and_install_carry_on_past_a_winget_claude_behind_the_native_one(
+        self,
+    ) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        parts = [native.parent, links, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        env = {"PATH": os.pathsep.join(map(str, parts))}
+        for action, carried_on in (("-Upgrade", "running its updater"), ("-Install", "already")):
+            result = self.run_script(action, "-Yes", "claude", extra_env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("winget uninstall --id Anthropic.ClaudeCode --exact", result.stderr)
+            self.assertIn(carried_on, result.stdout)
+        self.assertEqual(
+            [c for c in self.recorded() if not c.endswith("--version") and c not in READS],
+            ["claude update"],
+        )
+
+    def test_a_winget_claude_ahead_of_the_native_one_names_the_package_id(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        self.assert_stray(
+            "claude", "winget uninstall --id Anthropic.ClaudeCode --exact", extra_path=links
+        )
+
     def test_winget_is_left_to_upgrade_host(self) -> None:
         links = self.dir / "Microsoft" / "WinGet" / "Links"
         self.stub("herdr", "1.0.0", links)
@@ -1963,6 +2520,40 @@ class TestInstallAgentsWindowsHelpers(unittest.TestCase):
             [PWSH, "-NoProfile", "-Command", driver],
             capture_output=True, text=True, encoding="utf-8", check=False, timeout=60,
         )  # fmt: skip
+
+    def test_files_of_one_tool_in_one_folder_are_one_copy_behind(self) -> None:
+        # Get-Command returns claude.cmd and claude side by side on Windows alone, so it is stood in here.
+        managed, npm = self.dir / "managed", self.dir / "npm"
+        for folder, names in (
+            (managed, ("claude.exe", "claude.cmd")),
+            (npm, ("claude.cmd", "claude")),
+        ):
+            folder.mkdir()
+            for name in names:
+                (folder / name).write_text("", encoding="utf-8")
+        found = ", ".join(
+            f"[pscustomobject]@{{ Source = '{path}' }}"
+            for path in (
+                managed / "claude.exe",
+                managed / "claude.cmd",
+                npm / "claude.cmd",
+                npm / "claude",
+            )
+        )
+        body = (
+            f"function Get-Command {{ {found} }}\n"
+            "function Get-Tool { @{ ReportsCopiesBehind = $true } }\n"
+            "function Get-ToolManager { 'npm' }\n"
+            "function Get-StrayRemoval { 'removal' }\n"
+            "function Test-StrayCopy { $false }\n"
+            f"@(Get-CopiesBehindNote -ToolName 'claude' -First '{managed / 'claude.exe'}')\n"
+        )
+        result = self.run_functions(
+            body, extra="Get-CopiesBehindNote', 'Test-SameDirectory', 'Test-DesktopAlias"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+        self.assertIn(str(npm / "claude.cmd"), result.stdout)
 
     def test_hide_home_shortens_only_paths_inside_the_profile(self) -> None:
         # $HOME is read-only in PowerShell, so the paths are built from the real profile and a sibling of it.
