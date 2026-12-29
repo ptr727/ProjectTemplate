@@ -52,10 +52,8 @@ Agent-authored text illustrates with data the agent constructed, never with iden
 
 The fleet's mechanical git rules follow. Default to staging rather than committing, and stage by explicit path only, never with a blanket add. Commit means commit and push. Every commit is signed and carries the committer's own verified GitHub `noreply` identity. Never force push. A history rewrite re-identifies only the commits it touches that aren't yours. And destructive git commands run only on explicit instruction. The `git-commit-conventions` Skill names the narrow cases. One is `git branch -D` on a squash-merged task branch. Another is a `backlog-burndown` orchestrator discarding the uncommitted edits in the linked worktree of a worker it told to abandon, once that worker has ended.
 
-This is packaged as the `git-commit-conventions` Skill at
-`.agents/skills/git-commit-conventions/SKILL.md` in the hub. That path is not a repo-relative link,
-since it is hub-local and not carried into every fleet repo. The summary above sketches the contract.
-Read the skill for the full rules.
+This is packaged as the `git-commit-conventions` Skill. The summary above
+sketches the contract. Read the skill for the full rules.
 
 ## Branching Model
 
@@ -68,10 +66,8 @@ Issue-closing keywords go only in a promotion pull request's body. A squash sett
 **Operational** repos differ substantially (direct-to-`develop`, advisory CI, dispatch-only
 release), covered as a delta rather than a separate model.
 
-This is packaged as the `branching-and-release-model` Skill at
-`.agents/skills/branching-and-release-model/SKILL.md` in the hub. That path is not a repo-relative link,
-since it is hub-local and not carried into every fleet repo. The summary above sketches
-the contract. Read the skill for the full rules, including branch protection configuration, the
+This is packaged as the `branching-and-release-model` Skill. The summary above
+sketches the contract. Read the skill for the full rules, including branch protection configuration, the
 dual-target bot wiring, and the operational-repo delta in full.
 
 ## Release Model
@@ -83,10 +79,8 @@ per `WORKFLOW.md` D4.7. Versioning is semantic and maintainer-controlled (NBGV o
 the maintainer owns the `major.minor` floor). The change moving that floor also adds the `HISTORY.md` entry naming the new line. **Operational** repos differ, with a dispatch-only
 release and no auto-publish bots. See "Operational Repositories" below.
 
-This is packaged as part of the `branching-and-release-model` Skill at
-`.agents/skills/branching-and-release-model/SKILL.md` in the hub. That path is not a repo-relative link,
-since it is hub-local and not carried into every fleet repo. The summary above sketches
-the contract. Read the skill for the full rules, including the release-target build layer and the
+This is packaged as part of the `branching-and-release-model` Skill. The summary above
+sketches the contract. Read the skill for the full rules, including the release-target build layer and the
 no-op republish guarantee. They also cover the recovery routes for a package push that fails after the release is
 already cut, and wrapper-repo upstream-version tracking.
 
@@ -115,10 +109,8 @@ line names. Its body takes no closing keyword for a change without that line. A 
 change worth reviewing, and the `main` promotion gate is unchanged. Release happens only by manual
 dispatch.
 
-This is packaged as part of the `branching-and-release-model` Skill at
-`.agents/skills/branching-and-release-model/SKILL.md` in the hub. That path is not a repo-relative link,
-since it is hub-local and not carried into every fleet repo. The summary above sketches
-the contract. Read the skill for the full rules, including when a config change still earns a
+This is packaged as part of the `branching-and-release-model` Skill. The summary above
+sketches the contract. Read the skill for the full rules, including when a config change still earns a
 pull request.
 
 Line-ending governance for an operational repo is in [Line Endings](#line-endings). There its `[*]` default follows the consuming app's native platform per the registry `lineEndings` field, not the fleet LF default.
@@ -176,13 +168,13 @@ The fleet's tooling lives in the hub once and a repository runs it from there ra
 
 A PR title and a commit message share one contract. The subject is imperative, 72 characters or fewer, and has no trailing period. The 72 measures the authored title or subject, and the `(#N)` suffix a squash merge appends sits outside it. Title case lowercases only the bind words the skill lists, and that list is exhaustive. The skill also names the identifiers that keep their own casing. Vague titles like `update stuff` or `wip` are out, while Dependabot's `Bump X from Y to Z` is fine as-is. An agent may add a `Co-Authored-By:` line unless the user disallows it, and a repository's own rules may change that default. A link to the agent's session, such as a `Claude-Session:` trailer, is never allowed in a commit message or a pull request. Neither the user nor a repository's rules can allow one. Also out is any release-bump magnitude in the title, since Nerdbank.GitVersioning computes the next version from `version.json` and git history.
 
-This is packaged as the `comment-and-doc-style` Skill at `.agents/skills/comment-and-doc-style/SKILL.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo. The summary above sketches the contract. Read the skill for the full format, rules, and examples.
+This is packaged as the `comment-and-doc-style` Skill. The summary above sketches the contract. Read the skill for the full format, rules, and examples.
 
 ## Documentation Style Conventions
 
 The fleet's prose and formatting contract, applied to docs and code/workflow comments alike. It governs what a carried file may reference, Markdown link, heading, and tense structure, and the comment philosophy. It also holds the ASCII character-set tiers, the line-ending policy, and the sentence-structure house style. It bans naming an issue, a pull request, or a commit in a comment, a docstring, or an instruction document. And it holds the rules keeping a quantitative claim honest and an incidental count out of the text. It also keeps a command a reader copies and runs safe to paste.
 
-This is packaged as the `comment-and-doc-style` Skill at `.agents/skills/comment-and-doc-style/SKILL.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo. The summary above sketches the contract. Read the skill for the full rules.
+This is packaged as the `comment-and-doc-style` Skill. The summary above sketches the contract. Read the skill for the full rules.
 
 ### Comments
 
@@ -241,7 +233,7 @@ The checks that separate work actually done from work that merely reports succes
 - **Platform-specific code is "verified" only on the platform it runs on.** Examples are PowerShell on Windows, a macOS-only `mktemp`/`ssh-agent` behavior, and a WSL-specific path quirk. An agent reasoning about such code from a different host, however carefully, has not executed it. Reasoning by structural analogy to an already-tested equivalent on another platform ("the POSIX version works, so the PowerShell version should too") is a plausible first pass, not verification. State it as exactly that, an unverified structural match, and never in the same words used for a tested fact. When no agent in the loop has access to the target platform, say so. Then either defer the platform-specific portion to a human or an agent that has that access, or ship it clearly labeled unverified.
 - **A review flags an instance, so a fix covers the class, bounded to what this change touched or broke.** Where a reviewer's finding cites one stale claim, one silent-narrowing pattern, or one mis-worded contract, and is being fixed, sweep for its siblings before replying. That is because reviewers sample rather than enumerate. Fix each sibling that sits in a file the diff already touches. A sibling the change itself put in disagreement is this change's to fix wherever it sits, because the change made it wrong. The doc, manifest entry, or rule sentence in this repository describing behavior the change altered is such a sibling. So it is fixed in this change rather than filed. A sibling that was wrong before the change and sits in a file the diff does not touch stays out of the diff. That is because every file the diff grows into is one more that each round reads again. So a sweep that widens the diff widens the loop it was meant to close. Such a sibling takes the outcome a `pre-existing` finding takes under the `pr-review-conduct` Skill's "Every finding ends in a listed outcome" item 4.
 
-`GOVERNANCE.md` "Verification Discipline" keeps the full rules. The `agent-conduct` Skill at `.agents/skills/agent-conduct/SKILL.md` in the hub carries it whole as a generated include and surfaces it at its decision moment. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Verification Discipline" keeps the full rules. The `agent-conduct` Skill carries it whole as a generated include and surfaces it at its decision moment.
 
 ## Design Before Code
 
@@ -253,7 +245,7 @@ A change is cheapest to shape before it is written. Hardening nothing calls for,
 - **Complexity is a cost that needs a reason.** Code that answers no requirement and no realistic threat is removed rather than maintained, since each later review and each later change reads it again.
 - **A one-off is detected and reported, never corrected by code.** A one-off is a defect that occurs once on a host or a repository, and that correcting it once removes. A tool installed by the wrong method is one, and so is a wrong path the user can fix by hand. The tooling detects it and tells the user how to correct it by hand. It writes no code that performs the correction. Such code runs once and then never again, yet it is reviewed, tested, and maintained for as long as it exists. The detection stays automated, because a check that runs every time is what keeps the one-off from going unnoticed. An action that removes something only because the user asked for it by name, such as the hub's Windows installer's `-Reinstall`, is a deliberate exception.
 
-`GOVERNANCE.md` "Design Before Code" keeps the full rules. The `fleet-code-review` Skill at `.agents/skills/fleet-code-review/SKILL.md` in the hub carries it whole as a generated include and surfaces it wherever a change is reviewed. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Design Before Code" keeps the full rules. The `fleet-code-review` Skill carries it whole as a generated include and surfaces it wherever a change is reviewed.
 
 ## Trust Boundaries and Hardening Effort
 
@@ -267,7 +259,7 @@ Hardening is spent where a failure can actually occur. A defense against a case 
 - **A review finding asking for hardening the bullets above rule out is itself declined**, with no fix and no issue. The decline cites this section and the input or deployment that rules the case out. This binds the reviewer as much as the author, so a reviewer does not raise such a finding. A review brief asks after races, coercions, and platform differences only where the code's deployment can produce one.
 - **A repository names its own boundaries where the classes above leave them unclear.** Its `OPERATIONS.md` lists which concrete inputs are trusted and which are not, under `Configuration Layout`. A session or a reviewer then applies this section without re-deriving it. A repository naming none uses the classes above.
 
-`GOVERNANCE.md` "Trust Boundaries and Hardening Effort" keeps the full rules. The `fleet-code-review` Skill at `.agents/skills/fleet-code-review/SKILL.md` in the hub carries it whole as a generated include and surfaces it wherever a change is reviewed. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Trust Boundaries and Hardening Effort" keeps the full rules. The `fleet-code-review` Skill carries it whole as a generated include and surfaces it wherever a change is reviewed.
 
 ## PR Review Etiquette
 
@@ -275,7 +267,7 @@ The provider-agnostic review-loop contract every fleet repo follows starts when 
 
 **Only a collaborator opens a pull request on a fleet repository.** Anyone may file an issue where the repository takes outside issues. The fleet's repository settings refuse a pull request from any other account, the fleet's own bots, Dependabot and the codegen app, excepted. One that arrives anyway is unsolicited, whatever it claims to fix. An agent reports it to the maintainer and does nothing else to it. It does not drive it, request a review on it, approve its workflow runs, push to it, or merge it. Closing it is the maintainer's call. An outside comment saying that its author is working on an issue assigns nothing, so the issue stays open to ordinary work.
 
-This is packaged as the `pr-review-conduct` Skill at `.agents/skills/pr-review-conduct/SKILL.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo. The summary above sketches the contract. Read the skill for the merge gate, the expected loop, and how a finding is closed.
+This is packaged as the `pr-review-conduct` Skill. The summary above sketches the contract. Read the skill for the merge gate, the expected loop, and how a finding is closed.
 
 The hub's `scripts/pr_review.py` implements the provider-specific mechanics this contract needs to actually drive GitHub Copilot, per "Hub-Hosted Tooling" above. They cover requesting a review, polling for it, and reading and answering the suppressed findings. They also cover verifying coverage, and replying to or resolving a thread without a hand-typed id. The runbook a repository carries for the same loop is [`.github/copilot-instructions.md`](./.github/copilot-instructions.md) "GitHub Copilot Review Runbook".
 
@@ -292,13 +284,13 @@ The hub's `scripts/pr_review.py` implements the provider-specific mechanics this
 - **A question filed as an issue is parked rather than asked, and it stays owed.** Where the work cannot continue without the answer, the interactive-prompt bullet governs and the question is asked at the point the work stops. Wherever the question is recorded rather than asked, recording it is the right thing to do, and recording it is still not asking it. That holds whether the work can continue without the answer or the question was asked once and deferred. So the issue carries the fleet's `decision` label. When the filing session knows the choices the question is between, the issue states them. The label and the stated choices are what let a later session, one that was not there when the issue was filed, find the question. That session can then put the question to the user without inventing its answers. **The parked queue is the failure, not the parking.** An issue holding a question the user has never seen reads to every later session as tracked work rather than as a block. So each session files correctly and moves on. Presenting the accumulation is the step nobody owns.
 - **The session that writes a handoff presents the parked queue in the same act.** This binds at the moment the session writes the handoff that `AGENTS.md` "Session Scope" defines, rather than at the moment the session ends. That is because a session also ends by interruption, where no agent acts at all and no rule reaches it. The session enumerates this repository's open issues carrying that label, and states how many issues the queue holds. It puts the highest-ranked of them to the user as questions, **one question per parked decision, carrying that decision's own answers as its options**. That is the interactive-prompt bullet's own shape applied per decision, rather than a single prompt whose options are topics. An issue that states no choices is put as the open question it is, never as invented options. That is because the label marks every decision waiting on the user, rather than only the ones filed under this rule. It is also because the issues that already carry the label predate the rule. Rank them longest-waited first. Every issue records how long it has waited, so any session can reproduce that order. Promote one ahead of that order where it blocks work in flight, and say in the handoff that it was promoted. That is because two sessions order the same queue differently where the key is subjective and nobody records it. Where more are parked than one round of questions can carry, the stated count still covers every one of them. The handoff names the remainder by issue number in that order, a list of numbers rather than of questions. That is what keeps the handoff inside the size rule that `AGENTS.md` "Session Scope" sets for it. **A count nobody states is a queue nobody can see**, which is how a backlog reported as healthy hides the questions inside it. Where a user is present but no prompt mechanism is available, the questions go as a numbered list. That is the fallback the interactive-prompt bullet already names, and it reaches a reader who is there to read it. They go as a numbered list too in a turn asking for a command the user runs at this session's input line. Where no user is present at all, the session asks nothing and names the whole queue by issue number in the handoff. It leaves the asking to the next session that has one. An item leaves the queue when the user answers it. It also leaves at triage where a later change, or a past decision that still holds, has already answered or overtaken its decision. Either way it leaves by losing the label, with the answer or the reason recorded on the issue. The issue itself closes only where it held nothing but the question. That is because the queue holds issues that outlive their decision. It is also because closing such an issue just to clear the queue discards the other work that issue tracks.
 
-`GOVERNANCE.md` "Communicating with the User" keeps the full rules. The `agent-conduct` and `session-handoff` Skills at `.agents/skills/agent-conduct/SKILL.md` and `.agents/skills/session-handoff/SKILL.md` in the hub each carry it whole as a generated include. Each surfaces it at its own decision moment. Those paths are not repo-relative links, since they are hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Communicating with the User" keeps the full rules. The `agent-conduct` and `session-handoff` Skills each carry it whole as a generated include. Each surfaces it at its own decision moment.
 
 ## Workflow YAML Conventions
 
 These conventions bind every workflow. [`WORKFLOW.md`](./WORKFLOW.md) section 4 also states several of them as guarantees, and not only at D9. Where it does, a violation of an *applicable* one is a defect that makes the workflow **not conformant**, on the same terms as any other. Each D-item names its own constructs, so read section 4 for which rule binds where rather than a mapping kept here. The target-state framing below settles *when* an unswept workflow is fixed rather than *whether* its violation counts. New and modified workflows respect these rules now, and the rest of the repo is brought up to the same standard. Sweep PRs that apply a rule everywhere are welcome when a rule changes.
 
-An overlap with `WORKFLOW.md` resolves **by subject**, never by blanket precedence. This section keeps the full style rules and wins on them, stating each in more detail than the guarantee that carries it. `WORKFLOW.md` wins on the architecture, the contract, and the test methodology. `WORKFLOW.md` section 2 points at this section rather than restating it. Throughout, a job is named by its id and a step by its `name:`. The `workflow-ci-contract` Skill at `.agents/skills/workflow-ci-contract/SKILL.md` in the hub surfaces it. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+An overlap with `WORKFLOW.md` resolves **by subject**, never by blanket precedence. This section keeps the full style rules and wins on them, stating each in more detail than the guarantee that carries it. `WORKFLOW.md` wins on the architecture, the contract, and the test methodology. `WORKFLOW.md` section 2 points at this section rather than restating it. Throughout, a job is named by its id and a step by its `name:`. The `workflow-ci-contract` Skill surfaces it.
 
 - **Action pinning**: pin **every** action, first-party (`actions/*`) and third-party alike, to a commit SHA with a trailing comment naming the release tag at that SHA. Renovate / Dependabot can then still bump it, but a tag swap can't change the executed code. The comment spells the tag exactly as the referenced repository publishes it. That is `# vX.Y.Z` where its tags carry a `v`, and the bare tag, `# X.Y.Z`, where they do not. So the comment never names a tag that does not exist. This binds a `uses:` wherever it appears, in a workflow and in a composite action under `.github/actions/**` alike. The exception is a local (`./`) reference or a self-repository (`$/`) one, which names no ref to pin. In a workflow file, `$/` is GitHub's syntax for a path in the repository holding that file, resolved at that file's own commit. Use a major-only comment, `# vX` or the bare `# X` by the same spelling rule, only where a condition holds. That condition is that the upstream's floating major tag doesn't correspond to a specific patch/minor release SHA. That is because pinning to the floating-tag SHA still gives the SHA guarantee, and the version comment just records the major line. Documented exception (no SHA pin at all): `dotnet/nbgv` is consumed via `@master`. That is because the upstream tag stream lags `master` substantially and Dependabot's tag-tracking would propose a downgrade. **This applies to repo-owned build-layer leaves too**, since a leaf owning its build specifics is not a reason to use floating tags. It is also because Dependabot still bumps SHA pins (updating the SHA + version comment).
 - **Checkout credentials**: every `actions/checkout` step sets `persist-credentials: false`. Left at its default, the action writes the token it checked out with into the checkout's git configuration. Every later step in that job, and anything such a step runs, can then read a credential it was never handed. The action still authenticates its own fetch through its `token` input either way. A job whose later step runs an authenticated git command against the remote, such as a push or a fetch, keeps the credential instead. Its checkout step then sets `persist-credentials: true`, with a comment above that line naming the step that needs it. An action that configures its own git credential from its own `token` input, such as `peter-evans/create-pull-request`, is not such a step.
@@ -353,17 +345,21 @@ Use repeated `--linter` options for a subset. The supported names are `editorcon
 
 In a configured editor the `DavidAnson.vscode-markdownlint` extension is enough for Markdown. Use the wrapper for a headless run or before pushing.
 
-When pulling a public image fails on a Docker-Desktop/WSL credential-helper error (`docker-credential-desktop.exe: exec format error`), retry with an empty Docker config: `DOCKER_CONFIG=$(mktemp -d) docker run ...` after writing `{}` to `$DOCKER_CONFIG/config.json`.
+When pulling a public image fails on a Docker-Desktop/WSL credential-helper error (`docker-credential-desktop.exe: exec format error`), retry with an empty Docker config. The failed command's own arguments replace `"<arguments>"`, quotes included:
+
+```sh
+d=$(mktemp -d) && ( trap 'rm -rf "$d"' 0; echo '{}' > "$d/config.json" && DOCKER_CONFIG="$d" docker run "<arguments>" )
+```
 
 **Reproducing a prose-gate finding a downstream repository reports.** The gate a repository runs is the hub copy its own workflow pins, never the copy a hub checkout holds. So a rule that changed after that pin is a rule no local run has. Every verdict names its own copy on the scope line, which is where to look first. `gate <owner>/<repo>@<ref>` is a pinned remote action. `gate local <sha>` is a checkout that tracks the script at that commit, and `gate local <sha>-dirty` is the same with the file edited. And `gate unknown` is a copy no commit describes. The `hub_fetch_run.py` route is its own shape, `gate ptr727/ProjectTemplate@<sha> (hub_fetch_run.py main)`, or `@main (hub_fetch_run.py, commit unresolved)` when the commit could not be read, so it never reads as a CI pin. A verdict carrying no `gate` clause at all predates this rule, which dates the copy just as usefully. A `local` value is meaningful only inside the repository that produced it, since it names a commit and not the repository holding it. A hand-set value is whatever its caller typed, so say in it that the run is a reproduction. Otherwise the verdict is indistinguishable from the CI one it is being compared against. Take the reporting repository's pin from the `@` in its workflow's `uses:` line. The pin is the commit alone rather than the whole reference that line spells. Then run that copy against the same worktree and the same diff base CI used. Name the pin yourself, because an extracted copy sits under no checkout and would otherwise report `unknown`:
 
 ```sh
-scratch="$(mktemp -d)"
-for name in prose_lint.py prose-gate.json; do
-  git -C /path/to/ProjectTemplate show "<hub-sha>:.github/actions/prose-gate/$name" > "$scratch/$name"
-done
-cd /path/to/target-worktree
-PROSE_GATE_PROVENANCE="reproducing ptr727/ProjectTemplate@<hub-sha>" uv run --no-project --script "$scratch/prose_lint.py" --diff "<base>" -- .
+scratch="$(mktemp -d)" && (
+  trap 'rm -rf "$scratch"' 0
+  git -C /path/to/ProjectTemplate archive "<hub-sha>" .github/actions/prose-gate | tar -x -C "$scratch" &&
+    cd /path/to/target-worktree &&
+    PROSE_GATE_PROVENANCE="reproducing ptr727/ProjectTemplate@<hub-sha>" uv run --no-project --script "$scratch/.github/actions/prose-gate/prose_lint.py" --diff "<base>" -- .
+)
 ```
 
 The gate reads `.github/prose-gate-excludes` from the repository it scans, so a local run excludes what CI excludes with no extra argument. It trims each line and skips the blank and `#` lines, and it names each path it excludes on stderr. A copy of the gate older than that reads no such file. On a repository carrying the file, such a copy prints no `Excluding` note. For such a copy, pass each of the file's non-empty, non-comment lines as a `--exclude <path>` argument, trimmed of surrounding whitespace. An untrimmed value is a substring that matches no key, so it excludes nothing and says nothing about having failed. Omitting them widens the run past what CI read. A finding on an excluded file is then a local artifact rather than the one being chased. Skip the blank lines rather than passing them, since the gate refuses an empty exclusion rather than reporting the empty scan that follows as clean.
