@@ -145,7 +145,7 @@ that did not resolve to one, is null.
 Run this without elevation. No scope is passed unless -Scope names one, so winget acts on the copy
 it finds and an installer that needs administrator asks for it itself. Naming a scope that
 disagrees with the installed copy would add a second copy beside the first rather than replacing
-it, so an upgrade refuses that case and names -Reinstall, which removes the old copy first.
+it, so an upgrade refuses that case and names how to remove the old copy first.
 
 An install, upgrade or reinstall first turns on Developer Mode where it is off, behind one administrator
 prompt that a child process raises, since this script never elevates. Without it winget cannot link a
@@ -1632,6 +1632,14 @@ function Show-Report {
     foreach ($entry in $script:NOTES) { info $entry }
 }
 
+# Refuses a -Scope the installed copy does not sit in, since acting on it would add a second copy beside that one.
+function Assert-ScopeMatch {
+    param([Parameter(Mandatory)][string]$Label, [Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Remedy)
+    if ($script:WANT_SCOPE -and $State.Rows.Count -gt 0 -and $State.Scope.Count -gt 0 -and $State.Scope -notcontains $script:WANT_SCOPE) {
+        die "${Label}: installed $($State.Scope -join ' and ') wide at $(if ($State.Installed) { $State.Installed } else { $State.Rows -join ', ' }), and -Scope $($script:WANT_SCOPE) was given. Installing would add a second copy beside it. $Remedy"
+    }
+}
+
 # Install, upgrade or reinstall one tool.
 # A tool whose install returns non-zero is collected rather than fatal, so one failure does not strand the rest of the run.
 # A refusal is not a failure and does end the run.
@@ -1647,14 +1655,16 @@ function Invoke-ToolApply {
     # So the default is the only id capable of fixing it.
     $target = if ($state.Status -eq 'outdated' -and $state.Package -ne $record.Package) { $record.Package } else { $state.Package }
 
-    if ($state.Status -eq 'unmanaged') {
-        log "${ToolName}: answers on PATH and winget knows no package for it, leaving it alone"
-        return
-    }
-
     $optional = @()
     if ($script:WITH_OPTIONAL -and ($record.Name -ne 'dotnet' -or $script:WANT_TOOLS -contains 'dotnet')) { $optional = @($record.Optional) }
+    # Set where the tool's own package is left alone while its optional packages still take their turn.
     $leaveTool = $false
+
+    if ($state.Status -eq 'unmanaged') {
+        log "${ToolName}: answers on PATH and winget knows no package for it, leaving it alone"
+        if ($optional.Count -eq 0 -or $script:MODE -eq 'reinstall') { return }
+        $leaveTool = $true
+    }
 
     # Collected rather than fatal, on the same rule as a failed install, and never installed past.
     # Installing against a state nobody could read is how a second copy lands beside a first one that was there all along.
@@ -1664,11 +1674,9 @@ function Invoke-ToolApply {
         return
     }
 
-    # Naming a scope the installed copy does not sit in would add a second copy beside it.
-    # So the removal is asked for rather than done on the way past.
-    if ($script:WANT_SCOPE -and $state.Rows.Count -gt 0 -and $state.Scope.Count -gt 0 -and
-        $state.Scope -notcontains $script:WANT_SCOPE -and $script:MODE -ne 'reinstall') {
-        die "${ToolName}: installed $($state.Scope -join ' and ') wide at $(if ($state.Installed) { $state.Installed } else { $state.Rows -join ', ' }), and -Scope $($script:WANT_SCOPE) was given. Installing would add a second copy beside it. Remove the existing copy first with: install-tools.ps1 -Reinstall $ToolName -Scope $($script:WANT_SCOPE)"
+    # The removal is asked for rather than done on the way past.
+    if ($script:MODE -ne 'reinstall') {
+        Assert-ScopeMatch -Label $ToolName -State $state -Remedy "Remove the existing copy first with: install-tools.ps1 -Reinstall $ToolName -Scope $($script:WANT_SCOPE)"
     }
 
     if ($script:MODE -eq 'reinstall') {
@@ -1700,10 +1708,12 @@ function Invoke-ToolApply {
         $leaveTool = $true
     } elseif ($state.Status -eq 'self-updating') {
         log "${ToolName}: updates itself, and winget does not move it"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif ($state.Status -eq 'multiple') {
         log "${ToolName}: winget lists $($state.Rows -join ', ') under one id, so -Reinstall is the action that resolves it"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif (($script:MODE -eq 'upgrade' -or $script:MODE -eq 'install') -and $state.Status -eq 'outdated' -and $target -ne $state.Package) {
         # Ahead of the plain install-mode branch, whose line never names -Reinstall, the one action that moves this tool.
         log "${ToolName}: $($state.Package) at $($state.Installed) is a fixed release and cannot advance under that id, -Reinstall $ToolName replaces it with $target"
@@ -1714,24 +1724,36 @@ function Invoke-ToolApply {
         $leaveTool = $true
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'unknown' -and $state.Rows.Count -gt 0) {
         log "${ToolName}: winget lists $($state.Rows -join ', '), leaving it alone, since no version comparison is possible"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     }
 
-    # A tool left alone above still gets the optional packages it is missing, as a Linux package set does.
-    $packages = @($target) + $optional
-    if ($leaveTool) {
-        $packages = @()
-        foreach ($package in $optional) {
-            $rows = Get-WingetInstalled -Id $package
-            if ($null -eq $rows) {
-                warn "$ToolName skipped $package, winget did not answer whether it is installed"
-                $script:FAILED += $ToolName
-                return
-            }
-            if ($rows.Count -eq 0) { $packages += $package }
-        }
-        if ($packages.Count -eq 0) { return }
+    # Each optional package is read on its own, as a Linux package set is.
+    $queue = @()
+    if (-not $leaveTool) {
+        $queue += @{ Id = $target; Upgrade = ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade'); Before = $state.Installed; Absent = ($state.Rows.Count -eq 0) }
     }
+    foreach ($package in $optional) {
+        $extra = Get-ToolState -Tool @{ Name = $ToolName; Package = $package; Probe = $record.Probe; Optional = @(); Family = '' }
+        if (-not $extra.Readable) {
+            warn "$ToolName skipped $package, winget did not answer whether it is installed"
+            if ($script:FAILED -notcontains $ToolName) { $script:FAILED += $ToolName }
+            continue
+        }
+        # No rows is asked rather than the status, which reads unmanaged for an absent package while the tool answers on PATH.
+        $absent = $extra.Rows.Count -eq 0
+        if ($absent) {
+            $queue += @{ Id = $package; Upgrade = $false; Before = $extra.Installed; Absent = $absent }
+        } elseif ($script:MODE -eq 'upgrade' -and $extra.Status -in 'outdated', 'unknown') {
+            Assert-ScopeMatch -Label $package -State $extra -Remedy "Remove the existing copy first with: winget uninstall --id $package --exact"
+            $queue += @{ Id = $package; Upgrade = $true; Before = $extra.Installed; Absent = $false }
+        } else {
+            $listed = if ($extra.Installed) { $extra.Installed } else { $extra.Rows -join ', ' }
+            $why = if ($extra.Status -eq 'current') { "current at $listed" } else { "at $listed" }
+            log "${ToolName}: $package $why, leaving it alone"
+        }
+    }
+    if ($queue.Count -eq 0) { return }
 
     # A reinstall asked for this above, before it removed anything.
     if ($script:MODE -ne 'reinstall' -and (Test-ToolHeldBack -ToolName $ToolName -Probe $record.Probe)) { return }
@@ -1764,9 +1786,10 @@ function Invoke-ToolApply {
         log "${ToolName}: $($state.Status)$(if ($state.Available) { ", the source carries $($state.Available)" })"
     }
 
-    foreach ($package in $packages) {
+    foreach ($item in $queue) {
+        $package = $item.Id
         $started = Get-Date
-        $code = if ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade' -and $package -eq $target) {
+        $code = if ($item.Upgrade) {
             Invoke-WingetUpgrade -Id $package
         } else {
             Invoke-WingetInstall -Id $package
@@ -1778,27 +1801,21 @@ function Invoke-ToolApply {
                 if ($line) { $executable = Get-PythonLineInterpreter -Line $line }
             }
             Write-InstallFailure -ToolName $ToolName -Package $package -Code $code -Since $started -Probe $record.Probe -Executable $executable
-            $script:FAILED += $ToolName
+            if ($script:FAILED -notcontains $ToolName) { $script:FAILED += $ToolName }
             # Owed regardless of how this returns: Enter-DockerMaintenance stopped Docker Desktop for this attempt, and a failed install is not a reason to leave it down.
             if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
             return
         }
-    }
-
-    if ($leaveTool) {
-        foreach ($package in $packages) {
-            $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
-            $script:CHANGED += "$package - -> $(if ($now) { $now } else { '-' })"
+        # Recorded as each one lands, so a later failure does not drop what already moved.
+        $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
+        if ($now -ne $item.Before -or ($item.Absent -and -not $script:DRY_RUN)) {
+            $name = if ($package -eq $target) { $ToolName } else { $package }
+            $before = if ($item.Before) { $item.Before } else { '-' }
+            $after = if ($now) { $now } else { '-' }
+            $script:CHANGED += "$name $before -> $after"
         }
-        return
     }
 
-    $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $target)
-    if ($now -ne $state.Installed) {
-        $before = if ($state.Installed) { $state.Installed } else { '-' }
-        $after = if ($now) { $now } else { '-' }
-        $script:CHANGED += "$ToolName $before -> $after"
-    }
     if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
 }
 

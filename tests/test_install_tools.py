@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -2468,7 +2469,7 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Show-Report', 'Invoke-ToolApply', 'Get-NoteText', 'note', 'Add-PathLengthNote', 'Get-PathLengthWarning', 'Add-DeveloperModeNote')
+$wanted = @('Show-Report', 'Invoke-ToolApply', 'Assert-ScopeMatch', 'Get-NoteText', 'note', 'Add-PathLengthNote', 'Get-PathLengthWarning', 'Add-DeveloperModeNote')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -3616,7 +3617,7 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Invoke-Apply', 'Invoke-ToolApply', 'Test-ToolHeldBack')
+$wanted = @('Invoke-Apply', 'Invoke-ToolApply', 'Assert-ScopeMatch', 'Test-ToolHeldBack')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -3661,47 +3662,83 @@ Write-Host "EXIT $code"
 """
 
 
-def dotnet_apply_harness(
-    optional: bool, want: list[str], status: str = "outdated", missing: tuple[str, ...] = ()
-) -> str:
-    """`HELD_BACK_HARNESS` applying a dotnet at `status` whose optional set is one older major.
+DOTNET_APPLY_HARNESS = r"""
+param([string]$Installer, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
+$wanted = @('Invoke-Apply', 'Invoke-ToolApply', 'Assert-ScopeMatch', 'Test-ToolHeldBack', 'Get-ToolState',
+    'Get-ToolStatus', 'Resolve-ToolPackage', 'Resolve-InstalledVersion', 'Test-WingetVersion',
+    'Compare-HostVersion', 'Get-VersionKey')
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json -AsHashtable
+function log { param([string]$Message = '') Write-Host "LOG $Message" }
+function info { param([string]$Message) Write-Host "INFO $Message" }
+function step { param([string]$Message) Write-Host "STEP $Message" }
+function warn { param([string]$Message) Write-Host "WARN $Message" }
+function die { param([string]$Message) throw $Message }
+function confirm { param([string]$Question) return $true }
+if ($case.onPath) { function harness-dotnet { } }
+function Enable-DeveloperMode { }
+function Add-PathLengthNote { }
+function Get-Tool {
+    param([string]$Name)
+    @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'harness-dotnet'; Optional = @('Microsoft.DotNet.SDK.9', 'Microsoft.DotNet.SDK.8'); Family = '' }
+}
+function Get-WingetInstalled {
+    param([string]$Id)
+    if (-not $case.installed.ContainsKey($Id)) { return , @() }
+    if ($null -eq $case.installed[$Id]) { return $null }
+    return , @($case.installed[$Id])
+}
+function Get-WingetAvailable { param([string]$Id) return $case.available[$Id] }
+function Get-WingetScope { param([string]$Id) return , @('machine') }
+function Get-ExplicitUpgrade { return , @($case.selfUpdating) }
+function Get-ToolHolder {
+    param([string]$Probe, [string]$Executable, [switch]$PortableOnly)
+    return , @($case.holders | ForEach-Object { [pscustomobject]@{ ProcessName = $_.name; Id = $_.id } })
+}
+function Get-ParentProcessName { param([int]$ProcessId) return 'pwsh' }
+function Set-Fake {
+    param([string]$Id)
+    if ($DRY_RUN -or $case.unmoved -contains $Id) { return }
+    $case.installed[$Id] = if ($case.unlisted -contains $Id) { $null } else { @($case.available[$Id]) }
+}
+function Invoke-WingetInstall {
+    param([string]$Id)
+    Write-Host "INSTALL $Id"
+    if ($case.failing -contains $Id) { return 1 }
+    Set-Fake $Id
+    return 0
+}
+function Invoke-WingetUpgrade { param([string]$Id) Write-Host "UPGRADE $Id"; Set-Fake $Id; return 0 }
+function Invoke-WingetRemove { param([string]$Id, [string]$InScope) Write-Host "REMOVE $Id"; $case.installed.Remove($Id); return 0 }
+function Write-InstallFailure { }
+$NOT_FOUND = 1
+$NOTES = @()
+$ELEVATED = $false
+$SELECTED = @('dotnet')
+$FAILED = @()
+$HELD = @()
+$CHANGED = @()
+$WANT_SCOPE = $case.scope
+$WITH_OPTIONAL = $case.optional
+$WANT_TOOLS = @($case.want)
+$REPO = $null
+$DRY_RUN = $case.dryRun
+$MODE = $case.mode
+$code = Invoke-Apply
+foreach ($entry in $CHANGED) { Write-Host "CHANGED $entry" }
+Write-Host "EXIT $code"
+"""
 
-    winget lists every package as installed but the ids in `missing`.
-    """
-    names = ", ".join(f"'{name}'" for name in want)
-    absent = ", ".join(f"'{name}'" for name in missing)
-    harness = HELD_BACK_HARNESS
-    for old, new in (
-        (
-            "@{ Name = $Name; Package = 'Example.Cli'; Probe = 'example'; Optional = @() }",
-            (
-                "@{ Name = $Name; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet';"
-                " Optional = @('Microsoft.DotNet.SDK.9') }"
-            ),
-        ),
-        (
-            "@{ Package = 'Example.Cli'; Installed",
-            "@{ Package = 'Microsoft.DotNet.SDK.10'; Installed",
-        ),
-        ("Status = 'outdated' }", f"Status = '{status}' }}"),
-        (
-            "function Get-WingetInstalled { param([string]$Id) return '1.1' }",
-            (
-                "function Get-WingetInstalled { param([string]$Id)"
-                f" if (@({absent}) -contains $Id) {{ return , @() }} return , @('1.1') }}"
-            ),
-        ),
-        ("$SELECTED = @('example')", "$SELECTED = @('dotnet')"),
-        ('Write-Host "EXIT $code"', "Write-Host \"CHANGED $($CHANGED -join '|')\""),
-        (
-            "$WITH_OPTIONAL = $false",
-            f"$WITH_OPTIONAL = ${'true' if optional else 'false'}\n$WANT_TOOLS = @({names})",
-        ),
-    ):
-        if harness.count(old) != 1:
-            raise AssertionError(f"HELD_BACK_HARNESS no longer holds {old!r} once")
-        harness = harness.replace(old, new)
-    return harness
+SDK10 = "Microsoft.DotNet.SDK.10"
+SDK9 = "Microsoft.DotNet.SDK.9"
+SDK8 = "Microsoft.DotNet.SDK.8"
 
 
 @unittest.skipUnless(
@@ -3710,67 +3747,166 @@ def dotnet_apply_harness(
 class TestWindowsDotnetOptionalSet(unittest.TestCase):
     """The older dotnet majors join an apply only under -Optional with dotnet named, as on Linux."""
 
-    def winget_calls(
+    AVAILABLE: ClassVar[dict[str, str]] = {SDK10: "10.0.2", SDK9: "9.0.2", SDK8: "8.0.2"}
+    DEFAULTS: ClassVar[dict[str, list[str] | None]] = {
+        "current": ["10.0.2"],
+        "outdated": ["10.0.1"],
+        "multiple": ["10.0.2", "11.0.1"],
+        "unmanaged": [],
+        "missing": [],
+        "self-updating": ["10.0.2"],
+        "unknown": ["Unknown"],
+    }
+
+    def apply(
         self,
-        optional: bool,
-        want: list[str],
+        older: Mapping[str, list[str] | None],
+        default: str = "current",
         mode: str = "upgrade",
-        status: str = "outdated",
-        missing: tuple[str, ...] = (),
-        prefixes: tuple[str, ...] = ("INSTALL", "UPGRADE"),
-    ) -> list[str]:
-        result = run_pwsh_harness(
-            dotnet_apply_harness(optional, want, status, missing), {"mode": mode, "holders": []}
-        )
+        optional: bool = True,
+        want: tuple[str, ...] = ("dotnet",),
+        **extra: object,
+    ) -> subprocess.CompletedProcess[str]:
+        installed = dict(older)
+        if self.DEFAULTS[default]:
+            installed[SDK10] = self.DEFAULTS[default]
+        case = {
+            "installed": installed,
+            "available": self.AVAILABLE,
+            "mode": mode,
+            "optional": optional,
+            "want": list(want),
+            "scope": None,
+            "holders": [],
+            "failing": [],
+            "selfUpdating": [SDK10] if default == "self-updating" else [],
+            "unlisted": [],
+            "unmoved": [],
+            "dryRun": False,
+            "onPath": default != "missing",
+        } | extra
+        return run_pwsh_harness(DOTNET_APPLY_HARNESS, case)
+
+    def lines(self, result: subprocess.CompletedProcess[str], *prefixes: str) -> list[str]:
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line for line in result.stdout.splitlines() if line.startswith(prefixes)]
 
-    def test_a_dotnet_left_alone_records_the_older_major_it_installed(self) -> None:
-        """The summary names the optional install, so it never reads as nothing changed."""
-        self.assertEqual(
-            self.winget_calls(
-                True,
-                ["dotnet"],
-                "install",
-                "current",
-                missing=("Microsoft.DotNet.SDK.9",),
-                prefixes=("CHANGED",),
-            ),
-            ["CHANGED Microsoft.DotNet.SDK.9 - -> -"],
-        )
+    def calls(self, result: subprocess.CompletedProcess[str]) -> list[str]:
+        return self.lines(result, "INSTALL", "UPGRADE")
 
-    def test_optional_with_dotnet_named_installs_the_older_major(self) -> None:
-        self.assertEqual(
-            self.winget_calls(True, ["dotnet"]),
-            ["UPGRADE Microsoft.DotNet.SDK.10", "INSTALL Microsoft.DotNet.SDK.9"],
-        )
-
-    def test_optional_alone_or_dotnet_named_alone_leaves_the_older_major_out(self) -> None:
-        for optional, want in ((True, []), (True, ["jq"]), (False, ["dotnet"])):
-            with self.subTest(optional=optional, want=want):
-                self.assertEqual(
-                    self.winget_calls(optional, want), ["UPGRADE Microsoft.DotNet.SDK.10"]
-                )
-
-    def test_a_dotnet_left_alone_still_gets_a_missing_older_major(self) -> None:
-        """A current dotnet, or an outdated one under -Install, still takes the optional set it lacks."""
-        for mode, status in (
-            ("install", "current"),
-            ("upgrade", "current"),
-            ("install", "outdated"),
+    def test_upgrade_takes_each_older_major_on_its_own_whatever_the_default(self) -> None:
+        older = {SDK9: ["9.0.1"]}
+        for default, first in (
+            ("current", []),
+            ("outdated", [f"UPGRADE {SDK10}"]),
+            ("multiple", []),
+            ("unmanaged", []),
+            ("missing", [f"INSTALL {SDK10}"]),
+            ("self-updating", []),
+            ("unknown", [f"UPGRADE {SDK10}"]),
         ):
-            with self.subTest(mode=mode, status=status):
+            with self.subTest(default=default):
+                result = self.apply(older, default)
+                self.assertEqual(self.calls(result), [*first, f"UPGRADE {SDK9}", f"INSTALL {SDK8}"])
                 self.assertEqual(
-                    self.winget_calls(
-                        True, ["dotnet"], mode, status, missing=("Microsoft.DotNet.SDK.9",)
-                    ),
-                    ["INSTALL Microsoft.DotNet.SDK.9"],
+                    self.lines(result, "CHANGED Microsoft"),
+                    [f"CHANGED {SDK9} 9.0.1 -> 9.0.2", f"CHANGED {SDK8} - -> 8.0.2"],
                 )
 
-    def test_a_dotnet_left_alone_with_its_older_major_installed_runs_nothing(self) -> None:
-        for optional, want in ((True, ["dotnet"]), (True, []), (False, ["dotnet"])):
+    def test_a_current_older_major_is_left_and_named(self) -> None:
+        for default, mode, calls in (
+            ("current", "upgrade", []),
+            ("outdated", "upgrade", [f"UPGRADE {SDK10}"]),
+            ("missing", "install", [f"INSTALL {SDK10}"]),
+        ):
+            with self.subTest(default=default, mode=mode):
+                result = self.apply({SDK9: ["9.0.2"], SDK8: ["8.0.2"]}, default, mode)
+                self.assertEqual(self.calls(result), calls)
+                self.assertIn(
+                    f"LOG dotnet: {SDK9} current at 9.0.2, leaving it alone",
+                    result.stdout.splitlines(),
+                )
+
+    def test_install_leaves_an_installed_older_major_at_its_version(self) -> None:
+        for default in self.DEFAULTS:
+            with self.subTest(default=default):
+                result = self.apply({SDK9: ["9.0.1"]}, default, "install")
+                first = [f"INSTALL {SDK10}"] if default == "missing" else []
+                self.assertEqual(self.calls(result), [*first, f"INSTALL {SDK8}"])
+
+    def test_reinstall_leaves_an_installed_older_major_and_installs_an_absent_one(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, mode="reinstall")
+        self.assertEqual(
+            self.lines(result, "REMOVE", "INSTALL", "UPGRADE"),
+            [f"REMOVE {SDK10}", f"INSTALL {SDK10}", f"INSTALL {SDK8}"],
+        )
+        self.assertEqual(self.lines(result, "CHANGED"), [f"CHANGED {SDK8} - -> 8.0.2"])
+        self.assertIn(f"LOG dotnet: {SDK9} at 9.0.1, leaving it alone", result.stdout.splitlines())
+
+    def test_upgrade_takes_an_older_major_whose_version_reads_unknown(self) -> None:
+        result = self.apply({SDK9: ["Unknown"], SDK8: ["8.0.2"]})
+        self.assertEqual(self.calls(result), [f"UPGRADE {SDK9}"])
+
+    def test_a_dry_run_lists_no_absent_older_major_as_changed(self) -> None:
+        result = self.apply({}, dryRun=True)
+        self.assertEqual(self.calls(result), [f"INSTALL {SDK9}", f"INSTALL {SDK8}"])
+        self.assertEqual(self.lines(result, "CHANGED"), [])
+
+    def test_an_unreadable_default_leaves_the_older_majors_untouched(self) -> None:
+        result = self.apply({SDK10: None, SDK9: ["9.0.1"]}, "unmanaged")
+        self.assertEqual(self.calls(result), [])
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
+
+    def test_reinstall_of_an_unmanaged_dotnet_runs_nothing(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, "unmanaged", "reinstall")
+        self.assertEqual(self.lines(result, "REMOVE", "INSTALL", "UPGRADE"), [])
+
+    def test_an_installed_default_the_list_does_not_answer_for_is_still_listed(self) -> None:
+        result = self.apply(
+            {SDK9: ["9.0.2"], SDK8: ["8.0.2"]}, "missing", "install", unlisted=[SDK10]
+        )
+        self.assertEqual(self.lines(result, "CHANGED"), ["CHANGED dotnet - -> -"])
+
+    def test_an_installed_older_major_the_list_does_not_answer_for_is_still_listed(self) -> None:
+        result = self.apply({SDK9: ["9.0.2"]}, unlisted=[SDK8])
+        self.assertEqual(self.lines(result, "CHANGED"), [f"CHANGED {SDK8} - -> -"])
+
+    def test_an_upgrade_that_moves_nothing_is_not_listed(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"], SDK8: ["8.0.2"]}, unmoved=[SDK9])
+        self.assertEqual(self.calls(result), [f"UPGRADE {SDK9}"])
+        self.assertEqual(self.lines(result, "CHANGED"), [])
+
+    def test_optional_alone_or_dotnet_named_alone_touches_no_older_major(self) -> None:
+        for optional, want in ((True, ()), (True, ("jq",)), (False, ("dotnet",))):
             with self.subTest(optional=optional, want=want):
-                self.assertEqual(self.winget_calls(optional, want, "install", "current"), [])
+                result = self.apply({SDK9: ["9.0.1"]}, "outdated", optional=optional, want=want)
+                self.assertEqual(self.calls(result), [f"UPGRADE {SDK10}"])
+
+    def test_an_unreadable_older_major_fails_the_tool_and_is_not_installed(self) -> None:
+        result = self.apply({SDK9: None, SDK8: ["8.0.1"]})
+        self.assertEqual(self.calls(result), [f"UPGRADE {SDK8}"])
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
+
+    def test_a_failed_older_major_keeps_what_already_moved_in_the_summary(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, "outdated", failing=[SDK8])
+        self.assertEqual(
+            self.lines(result, "CHANGED", "EXIT"),
+            [
+                "CHANGED dotnet 10.0.1 -> 10.0.2",
+                f"CHANGED {SDK9} 9.0.1 -> 9.0.2",
+                "EXIT 1",
+            ],
+        )
+
+    def test_a_held_dotnet_runs_nothing(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, holders=[{"name": "example", "id": 11}])
+        self.assertEqual(self.calls(result), [])
+
+    def test_a_scope_the_older_major_does_not_sit_in_is_refused_before_any_change(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, "missing", scope="user")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"winget uninstall --id {SDK9}", result.stderr)
+        self.assertNotIn("INSTALL", result.stdout)
 
 
 @unittest.skipUnless(
