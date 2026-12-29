@@ -143,7 +143,6 @@ jobs:
         with:
           require: 'false'
 
-      # Either input lands in one file here, so the check below and the build step read the same bytes whichever input the caller set.
       - name: Validate test-matrix input step
         id: check
         env:
@@ -163,6 +162,7 @@ jobs:
             fail "Set at most one of the test-matrix and test-matrix-file inputs, since both name the pytest legs."
           fi
           resolved="$RUNNER_TEMP/test-matrix.json"
+          trap 'rm -f "$resolved"' EXIT
           if [[ -n "$TEST_MATRIX_FILE" ]]; then
             subject="The file $TEST_MATRIX_FILE that the test-matrix-file input names"
             if [[ ! -f "$TEST_MATRIX_FILE" ]]; then
@@ -186,7 +186,11 @@ jobs:
           ' "$resolved" >/dev/null 2>&1; then
             fail "$subject must be a non-empty JSON array of objects, each with a unique label of 1 to 38 characters from A-Z, a-z, 0-9, underscore, dot, or hyphen, and a python-version, when present, that is a string with a non-whitespace character, got: $(<"$resolved")"
           fi
-          echo "legs=true" >> "$GITHUB_OUTPUT"
+          matrix=$(jq -c -s '{include: .[0]}' "$resolved")
+          {
+            echo "legs=true"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
 
       # An entry holding no non-whitespace character would otherwise run green on an interpreter nobody chose.
       # That is because setup-uv trims what it reads and then reads an empty input as an absent one.
@@ -231,13 +235,14 @@ jobs:
         id: build
         env:
           LEGS: ${{ steps.check.outputs.legs }}
+          LEGS_MATRIX: ${{ steps.check.outputs.matrix }}
           PYTHON_VERSIONS: ${{ inputs.python-versions || format('["{0}"]', steps.python-version.outputs.version) }}
           DOTNET_LINES: ${{ steps.dotnet-sdk.outputs.lines }}
           DOTNET_TESTS: ${{ hashFiles('**/*Tests*.csproj') != '' }}
         run: |
           set -Eeuo pipefail
           if [[ "$LEGS" == "true" ]]; then
-            matrix=$(jq -c -s '{include: .[0]}' "$RUNNER_TEMP/test-matrix.json")
+            matrix=$LEGS_MATRIX
           else
             matrix=$(jq -c --argjson versions "$PYTHON_VERSIONS" -n '{"python-version": $versions}')
           fi

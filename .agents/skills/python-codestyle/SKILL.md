@@ -66,7 +66,7 @@ declaration, and versioning.
 **Type checking targets strongly typed, deterministic code.** Each checker CI runs is strict over
 all live first-party code, tests included, in both profiles. pyright does that with
 `typeCheckingMode = "strict"`, and mypy with `strict = true`. The tests are in pyright's
-`include`, where it is set, and in the target mypy's configuration names.
+`include`, where it is set, and in mypy's `files`, `packages`, or `modules`.
 pyright is the default in a build-profile directory, and mypy is the
 checker in a lint-only one. A build-profile repo may instead run mypy in CI and keep pyright
 editor-only via Pylance, per the mypy paragraph below. Existing code that fails is drift or a

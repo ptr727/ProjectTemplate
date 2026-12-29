@@ -317,6 +317,17 @@ class MergeStepCase(unittest.TestCase):
         self.assertEqual(2, self.reads(calls, "/check-runs"))
         self.assertEqual(1, len(self.merges(calls)))
 
+    def test_a_read_failing_three_times_fails_without_merging(self) -> None:
+        transient = {"error": "gh: Bad Gateway (HTTP 502)"}
+        result, calls = self.merge(UNREQUIRED, [transient])
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "::error::Reading the head's check runs failed three times, so the pull request is not merged",
+            result.stdout,
+        )
+        self.assertEqual(3, self.reads(calls, "/check-runs"))
+        self.assertEqual([], self.merges(calls))
+
     def test_a_refused_merge_on_an_open_head_is_retried(self) -> None:
         refused = {"error": "GraphQL: Base branch was modified. Review and try the merge again."}
         result, calls = self.merge(

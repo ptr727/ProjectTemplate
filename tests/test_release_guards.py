@@ -855,6 +855,42 @@ class ReleaseGuardCase(unittest.TestCase):
                     if event == "workflow_dispatch":
                         self.assertIn("workflow_dispatch will refresh it", stdout)
 
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "the step runs jq")
+    def test_the_sweep_issue_step_leaves_no_file_whether_it_files_or_refuses(self) -> None:
+        """The stand-ins answer every gh and uv call, and an edit reads the work list before its removal."""
+        workflow = REPO / ".github/workflows/canonical-review-sweep.yml"
+        script = step_script(workflow, "File or close the sweep issue step")
+        title = "Canonical content review sweep"
+        stubs = {
+            "gh": 'if [ "$2" = list ]; then echo "$ISSUES"; else grep -q units "${@: -1}"; fi\n',
+            "uv": "echo '{\"orphanedPasses\": []}'\n",
+        }
+        for label, listed, want in (("filed", title, 0), ("refused", "Another title", 1)):
+            with self.subTest(label):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                tools, temp = root / "bin", root / "temp"
+                tools.mkdir()
+                temp.mkdir()
+                (temp / "sweep.md").write_text("units\n", encoding="utf-8")
+                for name, body in stubs.items():
+                    (tools / name).write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+                    (tools / name).chmod(0o755)
+                code, stdout, stderr, _ = run_step_script(
+                    script,
+                    REPO,
+                    {
+                        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                        "RUNNER_TEMP": str(temp),
+                        "GITHUB_REPOSITORY": "acme/widget",
+                        "OWED": "1",
+                        "LABEL": "canonical-sweep",
+                        "TITLE": title,
+                        "ISSUES": json.dumps([{"number": 7, "title": listed}]),
+                    },
+                    scratch=root,
+                )
+                self.assertEqual((want, []), (code, list(temp.iterdir())), stdout + stderr)
+
     def test_pull_request_stubs_filter_no_base_branch(self) -> None:
         """A retarget fires edited, which no stub listens for, so a base filter would strand a retargeted pull request."""
         stubs = (
@@ -2275,7 +2311,7 @@ gh() {
         temp.mkdir()
 
         def step(script: str, **env: str) -> tuple[int, str, str]:
-            """Run one step's script, keeping runner-temp, since the build step reads what the check left there."""
+            """Run one step's script, asserting that it leaves nothing in runner-temp."""
             code, stdout, stderr, written = run_step_script(
                 script,
                 workspace,
@@ -2289,13 +2325,17 @@ gh() {
                     **env,
                 },
             )
+            self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
             return code, stdout + stderr, written
 
         def built(**env: str) -> object:
-            """The matrix the build step writes after a passing check, with the check's legs output."""
+            """The matrix the build step writes after a passing check, with the check's outputs."""
             status, log, output = step(check, **env)
             self.assertEqual(0, status, log)
-            status, log, lines = step(build, LEGS=output.removeprefix("legs=").strip())
+            written = dict(line.split("=", 1) for line in output.splitlines())
+            status, log, lines = step(
+                build, LEGS=written["legs"], LEGS_MATRIX=written.get("matrix", "")
+            )
             self.assertEqual(0, status, log)
             matrix, versions, dotnet_matrix, dotnet_tests = lines.splitlines()
             self.assertEqual('versions=["3.13"]', versions)
@@ -2366,8 +2406,9 @@ gh() {
         builder = job_texts(workflow)["test-matrix"]
         self.assertIn("    outputs:\n      matrix: ${{ steps.build.outputs.matrix }}\n", builder)
         self.assertIn("        id: build\n", builder)
-        self.assertIn(
-            "matrix=$(jq -c -s '{include: .[0]}' \"$RUNNER_TEMP/test-matrix.json\")", builder
+        self.assertEqual(
+            "${{ steps.check.outputs.matrix }}",
+            yaml_value(yaml_step(builder, "Build unit-test matrix step"), "env", "LEGS_MATRIX"),
         )
         self.assertIn("'{\"python-version\": $versions}'", builder)
         self.assertIn('jq -e -s \'length == 1 and (.[0] | type == "array"', builder)
