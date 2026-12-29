@@ -16,6 +16,7 @@
 # A Node runtime is never upgraded for an agent inside it, and a global scoop app needs an elevated shell, so each is reported.
 # The scoop app is read from under the scoop root's own apps directory, and the choco name from the choco lib directory.
 # A tool recording a Managed copy is managed through that copy, and another copy ahead of it is reported for a fix by hand.
+# A claude copy behind the managed one is reported the same way, and stops nothing.
 # Every step is idempotent, and a tool that fails is reported while the rest still run.
 
 # CmdletBinding with an explicit position on the tool list is what keeps every other parameter named only.
@@ -136,7 +137,9 @@ CODEX_INSTALL_DIR or else %LOCALAPPDATA%\Programs\OpenAI\Codex\bin. opencode kee
 only. A copy from any other source that PATH reaches first, an npm opencode-ai or an npm codex
 among them, is reported with the command that removes it and then -Install, and is never removed
 here, nor upgraded, even where no managed copy exists. -Upgrade and -Install leave the tool alone
-while one is first on PATH, and act on the managed copy once none is. Where npm cannot report its
+while one is first on PATH, and act on the managed copy once none is. A claude copy behind the
+managed one is reported too, with the copy claude runs and the command that removes the other,
+and it stops nothing. Where npm cannot report its
 prefix, only an npm copy whose shim names opencode-ai is told from the managed opencode package, and
 any other npm opencode copy is handled as any npm copy is.
 
@@ -857,6 +860,9 @@ $TOOLS = @(
         Minimum = '2.1.281'
         # The native installer links the binary into ~\.local\bin.
         ManagedDirectory = { Join-Path (Join-Path $HOME '.local') 'bin' }
+        # Another copy behind the managed one is reported too, since which one claude starts depends on PATH order alone.
+        ReportsCopiesBehind = $true
+        WingetId = 'Anthropic.ClaudeCode'
         Upgrade = { Invoke-Step -Command 'claude' -Arguments @('update') }
         Install = { Invoke-Installer -Url 'https://claude.ai/install.ps1' }
     }
@@ -917,6 +923,7 @@ function Get-Tool {
 
 # A tool can record a Managed copy, the one this script installs and upgrades.
 # Another copy PATH reaches first is reported with the commands that fix it, and never removed here, since the fix is a one-off.
+# A tool that reports the copies behind the managed one names the command that removes each, and removes none.
 
 # Whether a tool records a managed copy, read by key since strict mode refuses a missing one.
 function Test-ManagedTool {
@@ -978,19 +985,49 @@ function Get-StrayPlan {
         { $_ -in 'npm', 'bun' } { $plan = Get-PackageStep -Step 'remove' -Tool $ToolName -Path $Path -Manager $Manager }
         'scoop' { $plan = Get-ScoopStep -Tool $ToolName -Verb 'uninstall' }
         'choco' { $plan.Why = "choco needs an elevated shell and this script never elevates, so run in one: choco uninstall $(Get-ChocoPackage -Tool $ToolName) -y" }
-        'winget' { $plan.Why = "winget owns it, so remove it by hand: winget uninstall $ToolName" }
+        'winget' {
+            $tool = Get-Tool $ToolName
+            $query = if ($tool.ContainsKey('WingetId')) { "--id $($tool.WingetId) --exact" } else { $ToolName }
+            $plan.Why = "winget owns it, so remove it by hand: winget uninstall $query"
+        }
         default { $plan.Why = "no package manager owns it, so delete $(Hide-Home -Path $Path) by hand" }
     }
     return $plan
+}
+
+# What removes a stray copy, as a command to run or the reason no one command does.
+function Get-StrayRemoval {
+    param([string]$ToolName, [string]$Path, [string]$Manager)
+    $plan = Get-StrayPlan -ToolName $ToolName -Path $Path -Manager $Manager
+    if ($plan.Command) { return "$($plan.Command) $($plan.Arguments -join ' ')" }
+    return $plan.Why
 }
 
 # How to fix a stray copy by hand, naming its removal and then what makes the managed copy the one PATH reaches.
 function Get-StrayFixup {
     param([string]$ToolName, [string]$Path)
     $manager = Get-ToolManager $Path
-    $plan = Get-StrayPlan -ToolName $ToolName -Path $Path -Manager $manager
-    $removal = if ($plan.Command) { "$($plan.Command) $($plan.Arguments -join ' ')" } else { $plan.Why }
-    return "$(Hide-Home -Path $Path) is the $manager copy rather than $(Get-ManagedLabel $ToolName), so remove it by hand: $removal, and then run: install-agents.ps1 -Install $ToolName"
+    $removal = Get-StrayRemoval -ToolName $ToolName -Path $Path -Manager $manager
+    return "$(Hide-Home -Path $Path), which $ToolName runs, is the $manager copy rather than $(Get-ManagedLabel $ToolName), so remove it by hand: $removal, and then run: install-agents.ps1 -Install $ToolName"
+}
+
+# One note for each stray copy on PATH behind the managed copy that runs, for a tool that reports them.
+# A link to a copy already seen, or a repeated PATH entry, is that same copy.
+function Get-CopiesBehindNote {
+    param([string]$ToolName, [string]$First)
+    if (-not (Get-Tool $ToolName).ContainsKey('ReportsCopiesBehind')) { return }
+    if (Test-StrayCopy -ToolName $ToolName -Path $First) { return }
+    $seen = [System.Collections.Generic.List[string]]::new()
+    $seen.Add((Resolve-FinalPath -Path $First))
+    foreach ($copy in @(Get-Command -Name $ToolName -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })) {
+        $final = Resolve-FinalPath -Path $copy
+        if (@($seen | Where-Object { Test-SameDirectory -Directory $_ -Other $final }).Count -gt 0) { continue }
+        $seen.Add($final)
+        if (-not (Test-StrayCopy -ToolName $ToolName -Path $copy)) { continue }
+        $manager = Get-ToolManager $copy
+        $removal = Get-StrayRemoval -ToolName $ToolName -Path $copy -Manager $manager
+        "$ToolName runs $(Hide-Home -Path $First), and a second copy sits behind it on PATH at $(Hide-Home -Path $copy), the $manager copy, so remove it by hand: $removal"
+    }
 }
 
 # --- Report ---
@@ -1025,6 +1062,7 @@ function Show-Report {
                 $stray = $true
                 $upgrades = $false
             }
+            foreach ($text in @(Get-CopiesBehindNote -ToolName $tool -First $path)) { note $tool $text }
             if (-not $stray -and $manager -ne 'self') {
                 $plan = Get-ManagerPlan -Tool $tool -Path $path -Manager $manager
                 if ($plan.Command) {
@@ -1114,6 +1152,7 @@ function Invoke-ToolUpgrade {
         warn "${ToolName}: $(Get-StrayFixup -ToolName $ToolName -Path $path)"
         return
     }
+    foreach ($text in @(Get-CopiesBehindNote -ToolName $ToolName -First $path)) { warn "${ToolName}: $text" }
     $manager = Get-ToolManager $path
     $installed = Get-ToolVersion $path
     $shownVersion = if ($installed) { $installed } else { 'an unreadable version' }
@@ -1196,6 +1235,7 @@ function Invoke-ToolInstall {
         return
     }
     if ($path) {
+        foreach ($text in @(Get-CopiesBehindNote -ToolName $ToolName -First $path)) { warn "${ToolName}: $text" }
         log "${ToolName}: already installed at $(Hide-Home $path), leaving it alone"
         return
     }

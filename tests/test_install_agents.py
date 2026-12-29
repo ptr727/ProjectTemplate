@@ -468,6 +468,88 @@ class TestInstallAgents(unittest.TestCase):
         self.assertIn("remove it by hand: brew uninstall codex", result.stderr)
         self.assertIn("remove it by hand: brew uninstall --cask claude-code", result.stderr)
 
+    def second_claude(self, directory: Path, target: Path | None = None) -> Path:
+        """A claude in a PATH directory behind the native one, a stub or a link to `target`."""
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "claude"
+        if target is None:
+            path.write_text(STUB.replace("$BANNER", "2.0.0"), encoding="utf-8")
+            path.chmod(0o755)
+        else:
+            path.symlink_to(target)
+        return path
+
+    def run_behind(self, *directories: Path | str, arguments: tuple[str, ...]) -> str:
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        result = self.run_script(*arguments, extra_env={"PATH": ":".join(map(str, parts))})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout + result.stderr
+
+    def behind_notes(self, *directories: Path | str) -> list[str]:
+        output = self.run_behind(*directories, arguments=("--report", "--json", "claude"))
+        notes: list[str] = json.loads(output)["tools"][0]["notes"]
+        return [note for note in notes if "second copy" in note]
+
+    def test_a_homebrew_cask_behind_the_native_claude_is_reported_with_its_removal(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        cask = self.dir / "opt" / "homebrew" / "Caskroom" / "claude-code" / "2.0.0"
+        self.second_claude(cask)
+        self.stub("brew", "Homebrew 4.0.0")
+        notes = self.behind_notes(cask)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("claude runs "), notes[0])
+        self.assertIn(f"behind it on PATH at {cask / 'claude'}, the brew copy", notes[0])
+        self.assertIn("remove it by hand: brew uninstall --cask claude-code", notes[0])
+        self.assertEqual(self.called(), [])
+
+    def test_an_apt_claude_behind_the_native_one_is_reported_with_its_removal(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "claude-code: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        # A link to a system file stands for apt's copy, since the test writes nothing under /usr.
+        system = self.dir / "system"
+        self.second_claude(system, target=Path("/usr/bin/env"))
+        notes = self.behind_notes(system)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("the apt copy", notes[0])
+        self.assertIn("as root, apt remove claude-code", notes[0])
+
+    def test_upgrade_and_install_carry_on_past_a_copy_behind_the_native_claude(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.dir / "second"
+        self.second_claude(second)
+        upgraded = self.run_behind(second, arguments=("--upgrade", "--yes", "claude"))
+        self.assertIn("a second copy sits behind it", upgraded)
+        self.assertIn(f"rm {second / 'claude'}", upgraded)
+        self.assertEqual(self.called(), ["claude update"])
+        installed = self.run_behind(second, arguments=("--install", "--yes", "claude"))
+        self.assertIn("a second copy sits behind it", installed)
+        self.assertIn("already installed", installed)
+        self.assertTrue((second / "claude").exists())
+
+    def test_the_native_claude_reached_twice_is_not_a_second_copy(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        link = self.dir / "linked"
+        self.second_claude(link, target=native)
+        self.assertEqual(self.behind_notes(native.parent, link, self.bin, f"{self.bin}/"), [])
+
+    def test_a_second_copy_reached_twice_is_reported_once(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        second = self.dir / "second"
+        path = self.second_claude(second)
+        link = self.dir / "linked"
+        self.second_claude(link, target=path)
+        self.assertEqual(len(self.behind_notes(second, link, second, f"{second}/")), 1)
+
+    def test_a_copy_ahead_of_the_native_claude_says_which_copy_runs(self) -> None:
+        self.native_text("claude", STUB.replace("$BANNER", "2.1.300"))
+        front = self.dir / "front"
+        self.second_claude(front)
+        notes = " ".join(self.report()["claude"]["notes"])
+        self.assertIn("front/claude, which claude runs, is the self copy", notes)
+        self.assertNotIn("second copy", notes)
+
     def test_an_npm_global_under_a_mise_node_is_removed_through_npm_and_not_mise(self) -> None:
         root = self.dir / "mise" / "installs" / "node" / "20.1.0" / "lib" / "node_modules"
         self.stub(
@@ -1660,6 +1742,69 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("codex", "codex-cli 0.1.0", elsewhere)
         self.stub("npm", "npm 10.0.0")
         self.assert_stray("codex", "not under the prefix of the npm on PATH", extra_path=elsewhere)
+
+    def winget_claude(self) -> tuple[Path, Path]:
+        """The winget package's binary and the link in winget's Links directory, as a portable package lays them down."""
+        winget = self.dir / "Microsoft" / "WinGet"
+        package = winget / "Packages" / "Anthropic.ClaudeCode_test"
+        binary = self.stub("claude", "2.0.0 (Claude Code)", package)
+        links = winget / "Links"
+        links.mkdir(parents=True)
+        (links / "claude").symlink_to(binary)
+        return links, package
+
+    def behind_notes(self, *directories: Path | str) -> list[str]:
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        result = self.run_script(
+            "-Report", "-Json", "claude", extra_env={"PATH": os.pathsep.join(map(str, parts))}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return [note for note in notes if "second copy" in note]
+
+    def test_a_winget_claude_behind_the_native_one_is_reported_once_with_its_removal(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        links, package = self.winget_claude()
+        notes = self.behind_notes(native.parent, links, package, links)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("claude runs "), notes[0])
+        self.assertIn("the winget copy", notes[0])
+        self.assertIn(
+            "remove it by hand: winget uninstall --id Anthropic.ClaudeCode --exact", notes[0]
+        )
+
+    def test_the_native_claude_reached_twice_is_not_a_second_copy(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        linked = self.dir / "linked"
+        linked.mkdir()
+        (linked / "claude").symlink_to(native)
+        self.assertEqual(
+            self.behind_notes(native.parent, linked, native.parent, f"{native.parent}/"), []
+        )
+
+    def test_upgrade_and_install_carry_on_past_a_winget_claude_behind_the_native_one(
+        self,
+    ) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        parts = [native.parent, links, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        env = {"PATH": os.pathsep.join(map(str, parts))}
+        for action, carried_on in (("-Upgrade", "running its updater"), ("-Install", "already")):
+            result = self.run_script(action, "-Yes", "claude", extra_env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("winget uninstall --id Anthropic.ClaudeCode --exact", result.stderr)
+            self.assertIn(carried_on, result.stdout)
+        self.assertEqual(
+            [c for c in self.recorded() if not c.endswith("--version") and c not in READS],
+            ["claude update"],
+        )
+
+    def test_a_winget_claude_ahead_of_the_native_one_names_the_package_id(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        self.assert_stray(
+            "claude", "winget uninstall --id Anthropic.ClaudeCode --exact", extra_path=links
+        )
 
     def test_winget_is_left_to_upgrade_host(self) -> None:
         links = self.dir / "Microsoft" / "WinGet" / "Links"

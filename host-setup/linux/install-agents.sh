@@ -15,6 +15,7 @@
 # A mise shim is followed through mise which to the file it stands for.
 # A Node runtime is never upgraded for an agent inside it, since the new Node would not hold the agent.
 # A tool recording a managed copy is managed through that copy, and another copy ahead of it is reported for a fix by hand.
+# A claude copy behind the managed one is reported the same way, and stops nothing.
 # The Homebrew name is read from where brew put the files, and the mise key from mise's own listing.
 # The npm on PATH must confirm it owns the files it removes, by their sitting under the global root it reports.
 # Every step is idempotent, and a tool that fails is reported while the rest still run.
@@ -210,7 +211,9 @@ several sources: ~/.local/bin/claude, codex in CODEX_INSTALL_DIR or else ~/.loca
 --upgrade keeps it current. A copy from any other source that PATH reaches first, an npm package or
 a Homebrew formula among them, is reported with the command that removes it and then --install, and
 is never removed here, nor upgraded, even where no managed copy exists. --upgrade and --install
-leave the tool alone while one is first on PATH, and act on the managed copy once none is.
+leave the tool alone while one is first on PATH, and act on the managed copy once none is. A claude
+copy behind the managed one is reported too, with the copy claude runs and the command that removes
+the other, and it stops nothing.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -649,6 +652,7 @@ manager_plan() {
 
 # A tool can record one managed copy, the one this script installs and upgrades.
 # Another copy PATH reaches first is reported with the commands that fix it, and never removed here, since the fix is a one-off.
+# A claude copy behind the managed one is reported with the command that removes it, and stops nothing.
 # A tool recording none keeps whatever copy it has and is upgraded through whatever owns it.
 tool_managed() {
     if declare -F "$(tool_function "$1" managed)" >/dev/null; then
@@ -712,8 +716,37 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
-    printf '%s is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s' \
-        "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+    printf '%s, which %s runs, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s' \
+        "$(hide_home "$path")" "$tool" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+}
+
+# One line for each stray claude on PATH behind the managed copy that runs.
+# A link to a copy already seen, or a repeated PATH entry, is that same copy.
+copies_behind_notes() {
+    local tool="$1" first="$2" path real other manager
+    [[ $tool == "claude" ]] || return 0
+    is_stray_copy "$tool" "$first" && return 0
+    local -a seen=("$(tool_real_path "$first" || printf '%s' "$first")") paths
+    # Read whole first, so no command in the loop can consume the list from stdin.
+    mapfile -t paths < <(type -aP "$tool")
+    for path in "${paths[@]}"; do
+        real=$(tool_real_path "$path") || real="$path"
+        for other in "${seen[@]}"; do
+            [[ $real -ef $other ]] && continue 2
+        done
+        seen+=("$real")
+        is_stray_copy "$tool" "$path" || continue
+        manager=$(tool_manager "$path")
+        printf '%s runs %s, and a second copy sits behind it on PATH at %s, the %s copy, so remove it by hand: %s\n' \
+            "$tool" "$(hide_home "$first")" "$(hide_home "$path")" "$manager" "$(stray_removal "$tool" "$path" "$manager")"
+    done
+}
+
+warn_copies_behind() {
+    local tool="$1" text
+    while IFS= read -r text; do
+        warn "$tool: $text"
+    done < <(copies_behind_notes "$tool" "$2")
 }
 
 # --- claude ---
@@ -861,6 +894,10 @@ report() {
                 stray=true
                 upgrades=false
             fi
+            local behind
+            while IFS= read -r behind; do
+                note "$tool" "$behind"
+            done < <(copies_behind_notes "$tool" "$path")
             if [[ $stray == false && $manager != "self" ]]; then
                 manager_plan "$tool" "$path" "$manager"
                 if ((${#PLAN_CMD[@]} > 0)); then
@@ -932,6 +969,7 @@ upgrade_tool() {
         warn "$tool: $(stray_fixup "$tool" "$path" "$(tool_manager "$path")")"
         return 0
     fi
+    warn_copies_behind "$tool" "$path"
     manager=$(tool_manager "$path")
     installed=$(tool_version "$path")
     if [[ $manager != "self" ]]; then
@@ -1003,6 +1041,7 @@ install_tool() {
         return 0
     fi
     if [[ -n $path ]]; then
+        warn_copies_behind "$tool" "$path"
         log "$tool: already installed at $(hide_home "$path"), leaving it alone"
         return 0
     fi
