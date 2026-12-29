@@ -213,7 +213,8 @@ a Homebrew formula among them, is reported with how to remove it and then --inst
 is never removed here, nor upgraded, even where no managed copy exists. --upgrade and --install
 leave the tool alone while one is first on PATH, and act on the managed copy once none is. A claude
 copy behind the managed one is reported too, with the copy this run's PATH reaches and how to remove
-the other, and it stops nothing.
+the other, and it stops nothing. Under WSL a copy on a Windows drive is Windows's to remove, so one
+behind the managed copy is not reported.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -674,7 +675,7 @@ manager_plan() {
 
 # A tool can record one managed copy, the one this script installs and upgrades.
 # Another copy PATH reaches first is reported with the commands that fix it, and never removed here, since the fix is a one-off.
-# A claude copy behind the managed one is reported with the command that removes it, and stops nothing.
+# A claude copy behind the managed one is reported with how to remove it, and stops nothing.
 # A tool recording none keeps whatever copy it has and is upgraded through whatever owns it.
 tool_managed() {
     if declare -F "$(tool_function "$1" managed)" >/dev/null; then
@@ -701,11 +702,37 @@ is_stray_copy() {
 }
 
 # Whether a package a manager names is the tool's own, so removing it removes nothing else.
+# A removal command names a package only where this holds.
 own_package() {
     case "$1:$2" in
-    claude:claude-code | claude:claude-code@latest | codex:codex | opencode:opencode) return 0 ;;
+    claude:claude-code | claude:claude-code@latest | codex:codex | opencode:opencode | opencode:opencode-v2) return 0 ;;
     esac
     return 1
+}
+
+# The same for a key in mise's listing, which names a tool by its backend as well.
+own_mise_key() {
+    case "$1:$2" in
+    claude:claude | claude:claude-code | claude:http:claude | claude:aqua:anthropics/claude-code | claude:npm:@anthropic-ai/claude-code) return 0 ;;
+    codex:codex | codex:aqua:openai/codex | codex:npm:@openai/codex) return 0 ;;
+    opencode:opencode | opencode:github:anomalyco/opencode | opencode:aqua:anomalyco/opencode) return 0 ;;
+    opencode:npm:@opencode/cli | opencode:npm:opencode-ai) return 0 ;;
+    esac
+    return 1
+}
+
+# Whether a path is Windows's own copy, seen from WSL, which puts the Windows PATH on its own under /mnt.
+is_windows_copy() {
+    [[ $1 == /mnt/[a-z]/* ]] || return 1
+    grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
+}
+
+# A path as a word a shell takes back, with the home directory still shown as a tilde.
+quoted_path() {
+    local shown
+    shown=$(hide_home "$1")
+    # shellcheck disable=SC2088  # The tilde is printed for the reader's shell to expand.
+    if [[ $shown == "~/"* ]]; then printf '~/%q' "${shown:2}"; else printf '%q' "$shown"; fi
 }
 
 # Why a file in another package gets no removal command, naming the file and the package.
@@ -728,9 +755,13 @@ stray_removal() {
         ;;
     brew)
         name=""
-        [[ $real =~ /(Caskroom|Cellar)/([^/]+)/ ]] && name="${BASH_REMATCH[2]}"
+        [[ $real =~ /(Caskroom|Cellar)/([^/]+) ]] && name="${BASH_REMATCH[2]}"
+        if [[ -z $name ]]; then
+            printf "Homebrew's name for the package holding %s could not be read, so remove it where it was installed" "$(hide_home "$real")"
+            return 0
+        fi
         # Homebrew's Node keeps the reason brew_step gives it.
-        if [[ -n $name && $name != node && $name != node@* ]] && ! own_package "$tool" "$name"; then
+        if [[ $name != node && $name != node@* ]] && ! own_package "$tool" "$name"; then
             foreign_package "$real" "$name" "$tool"
             return 0
         fi
@@ -747,9 +778,21 @@ stray_removal() {
         fi
         ;;
     snap)
-        printf 'as root, snap remove %s' "$(snap_name "$path")"
+        name=$(snap_name "$path")
+        # A parallel install carries an instance suffix after the snap's name.
+        if own_package "$tool" "${name%%_*}"; then
+            printf 'as root, snap remove %s' "$name"
+        else
+            foreign_package "$path" "$name" "$tool"
+        fi
         ;;
     mise)
+        name=$(mise_key "$real")
+        # Mise's Node keeps the reason mise_step gives it.
+        if [[ -n $name && $name != node && $name != core:node && $name != nodejs ]] && ! own_mise_key "$tool" "$name"; then
+            foreign_package "$real" "$name" "$tool"
+            return 0
+        fi
         mise_step remove "$real"
         if ((${#MISE_CMD[@]} > 0)); then printf '%s' "${MISE_CMD[*]}"; else printf '%s' "$MISE_WHY"; fi
         ;;
@@ -757,7 +800,7 @@ stray_removal() {
         printf 'remove it where Nix declares it, for example with nix profile remove'
         ;;
     self)
-        printf 'rm %s' "$(hide_home "$path")"
+        printf 'rm %s' "$(quoted_path "$path")"
         ;;
     esac
 }
@@ -766,6 +809,11 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
+    if is_windows_copy "$path"; then
+        printf "%s, first on this run's PATH, is Windows's copy rather than the managed %s, so remove it from Windows, and then run: install-agents.sh --install %s" \
+            "$(hide_home "$path")" "$(hide_home "$(tool_managed "$tool")")" "$tool"
+        return 0
+    fi
     printf "%s, first on this run's PATH, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
         "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
 }
@@ -780,6 +828,8 @@ copies_behind_notes() {
     # Read whole first, so no command in the loop can consume the list from stdin.
     mapfile -t paths < <(type -aP "$tool")
     for path in "${paths[@]}"; do
+        # A Windows copy behind the managed one is not a second Linux install.
+        ! is_windows_copy "$path" || continue
         # Every snap's command resolves to one binary, so a snap is told from another by its name.
         if snap=$(snap_name "$path"); then
             [[ " ${snaps[*]} " != *" $snap "* ]] || continue

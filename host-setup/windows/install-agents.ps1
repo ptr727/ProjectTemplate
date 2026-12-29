@@ -703,6 +703,7 @@ function Get-PackageStep {
 
 # What a scoop step, update or uninstall, runs for a tool's app, as Command and Arguments, or Why none runs.
 # An upgrade and a stray's removal share it, so both leave scoop's Node and a global app alone.
+# A removal names an app only where the tool's record lists it, so it never removes a runtime the copy sits in.
 # A removal passes the copy's path, and reads the app from that path or its .shim file, since scoop which names only the first copy.
 function Get-ScoopStep {
     param([string]$Tool, [string]$Verb, [string]$Path)
@@ -718,7 +719,12 @@ function Get-ScoopStep {
         $which = Invoke-Captured -Command 'scoop' -Arguments @('which', $Tool) -TimeoutSec $script:READ_TIMEOUT
         if ($which.ExitCode -eq 0) { $app = Get-ScoopApp -Path $which.Output.Trim() }
     }
-    if ($app -and $app.App -in 'nodejs', 'nodejs-lts') {
+    $removing = $Verb -eq 'uninstall'
+    if ($removing -and $app -and $app.App -notin (Get-Tool $Tool).ScoopApps) {
+        $plan.Why = "its file $(Hide-Home -Path $Path) belongs to scoop's app $($app.App), which is not the package of $Tool, so remove it where it was installed"
+    } elseif ($removing -and -not $app) {
+        $plan.Why = "the scoop app holding $(Hide-Home -Path $Path) could not be read, so remove it where it was installed"
+    } elseif ($app -and $app.App -in 'nodejs', 'nodejs-lts') {
         $plan.Why = "it sits inside scoop's Node, and the npm on PATH does not own it, so $action it where it was installed"
     } elseif ($app -and $app.Global) {
         $plan.Why = "scoop's global apps need an elevated shell and this script never elevates, so run in one: scoop $Verb $($app.App) --global"
@@ -866,6 +872,9 @@ $TOOLS = @(
         Minimum = '2.1.281'
         # The native installer links the binary into ~\.local\bin.
         ManagedDirectory = { Join-Path (Join-Path $HOME '.local') 'bin' }
+        # The scoop apps and choco packages that hold this tool alone, so a removal command may name one.
+        ScoopApps = @('claude-code')
+        ChocoPackages = @('claude-code')
         # Another copy behind the managed one is reported too, since which one claude starts depends on PATH order alone.
         ReportsCopiesBehind = $true
         WingetId = 'Anthropic.ClaudeCode'
@@ -875,6 +884,8 @@ $TOOLS = @(
     @{
         Name    = 'codex'
         Source  = 'https://chatgpt.com/codex/install.ps1'
+        ScoopApps = @('codex')
+        ChocoPackages = @('codex')
         # The native installer writes to CODEX_INSTALL_DIR, else under the local app data.
         ManagedDirectory = {
             if ($env:CODEX_INSTALL_DIR) { return $env:CODEX_INSTALL_DIR }
@@ -887,6 +898,8 @@ $TOOLS = @(
     @{
         Name    = 'opencode'
         Source  = "npm $((Get-NpmInstallArgument -Package (Get-NpmPackage -Tool 'opencode') -Spec (Get-NpmPackage -Tool 'opencode')) -join ' ')"
+        ScoopApps = @('opencode', 'opencode1', 'opencode2', 'opencode2-beta', 'opencode2-dev')
+        ChocoPackages = @('opencode', 'opencode2')
         # The managed copy is the npm package Get-NpmPackage records, upgraded through npm's plan, so no Upgrade of its own runs.
         Managed = $true
         Install = {
@@ -929,7 +942,7 @@ function Get-Tool {
 
 # A tool can record a Managed copy, the one this script installs and upgrades.
 # Another copy PATH reaches first is reported with the commands that fix it, and never removed here, since the fix is a one-off.
-# A tool that reports the copies behind the managed one names the command that removes each, and removes none.
+# A tool that reports the copies behind the managed one says how to remove each, and removes none.
 
 # Whether a tool records a managed copy, read by key since strict mode refuses a missing one.
 function Test-ManagedTool {
@@ -990,7 +1003,16 @@ function Get-StrayPlan {
     switch ($Manager) {
         { $_ -in 'npm', 'bun' } { $plan = Get-PackageStep -Step 'remove' -Tool $ToolName -Path $Path -Manager $Manager }
         'scoop' { $plan = Get-ScoopStep -Tool $ToolName -Verb 'uninstall' -Path $Path }
-        'choco' { $plan.Why = "choco needs an elevated shell and this script never elevates, so run in one: choco uninstall $(Get-ChocoPackage -Tool $ToolName) -y" }
+        'choco' {
+            $package = Get-ChocoPackage -Tool $ToolName
+            $plan.Why = if ($package -in (Get-Tool $ToolName).ChocoPackages) {
+                "choco needs an elevated shell and this script never elevates, so run in one: choco uninstall $package -y"
+            } elseif ($package -eq '<package>') {
+                "the choco package holding $(Hide-Home -Path $Path) could not be read, so remove it where it was installed"
+            } else {
+                "choco's package $package holds a $ToolName.exe and is not the package of $ToolName, so remove $(Hide-Home -Path $Path) where it was installed"
+            }
+        }
         'winget' {
             $tool = Get-Tool $ToolName
             $query = if ($tool.ContainsKey('WingetId')) { "--id $($tool.WingetId) --exact" } else { $ToolName }
