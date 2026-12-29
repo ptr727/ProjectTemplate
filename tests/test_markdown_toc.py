@@ -1217,10 +1217,6 @@ class TestGateWithoutTheSibling(unittest.TestCase):
             timeout=120,
         )
 
-    def test_the_default_run_succeeds(self) -> None:
-        done = self.run_gate()
-        self.assertEqual(0, done.returncode, done.stderr)
-
     def test_a_toc_entry_is_read_as_before(self) -> None:
         text = (
             "# T <!-- omit from toc -->\n\n## Table of Contents\n\n"
@@ -1230,10 +1226,13 @@ class TestGateWithoutTheSibling(unittest.TestCase):
         self.assertEqual(1, done.returncode, done.stderr)
         self.assertEqual(2, done.stdout.count("dash"), done.stdout)
 
-    def test_the_toc_rule_fails_loudly_naming_the_file(self) -> None:
-        done = self.run_gate("--check", "toc")
-        self.assertEqual(2, done.returncode, done.stderr)
-        self.assertIn("markdown_toc.py", done.stderr)
+    def test_a_run_holding_the_toc_rule_refuses_naming_the_file(self) -> None:
+        """The default rules hold `toc`, so a run naming no rule refuses too."""
+        for args in ((), ("--check", "toc")):
+            with self.subTest(args=args):
+                done = self.run_gate(*args)
+                self.assertEqual(2, done.returncode, done.stderr)
+                self.assertIn("markdown_toc.py", done.stderr)
 
 
 class TestHubReadme(unittest.TestCase):
