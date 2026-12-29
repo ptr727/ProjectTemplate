@@ -124,21 +124,23 @@ blocker stands.
    that, it checks whether a later change has already overtaken the issue, which is a cheap
    history check rather than research. The check reads `git log refs/remotes/origin/main` and
    `git log refs/remotes/origin/develop` on the files the issue names. It also reads the state of
-   any child issues the issue tracks, and any later comment recording a decision. Where another issue
-   holds a question, through a split or a parking comment, that issue's state decides first:
-   - **Open and unanswered, or answered with a "not yet" that nothing has lifted.** The question
-     stays there. Classify only the work here that does not wait on it, or return `HELD` where there
-     is none. An open issue still carrying `decision` is unanswered.
-   - **Any other answer recorded, whether it is open or closed.** That answer settles the question
-     here. The reason it left the queue at triage counts as one.
-   - **Closed with no answer recorded.** The question is this issue's again.
+   any child issues the issue tracks, and any later comment recording a decision. Where a split or a
+   parking comment names another issue as holding a question, that issue's state decides first:
+   - **Open, with no answer that still stands.** It is unanswered, as one still carrying `decision`
+     is. Or its answer is a "not yet" that nothing has lifted, or one whose grounds have since
+     changed. The question stays there. Classify only the work here that does not wait on it, or
+     return `HELD` where there is none.
+   - **Any other state.** An answer recorded there counts as recorded here, and so does the reason it
+     left the queue at triage. Where there is neither, the question is this issue's again.
 
-   For a question no other issue holds, the latest decision here that addresses it settles it.
+   For a question that does not stay with another issue, the latest decision here that addresses it
+   settles it.
    Return `ASK` or `SPLIT` naming that decision instead where a researcher has to check that it still
    holds. That is a decision recorded only elsewhere, one whose grounds have since changed, or a
    "not yet" that nothing has lifted. Then classify the work that remains here, and return
-   `OVERTAKEN` only where no work does and no question stays with another issue. A fix merged
-   into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
+   `OVERTAKEN` only where no work does and no question stays with another issue.
+
+   A fix merged into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
    `OVERTAKEN`. An `**Owed action:**` issue, as "Needs the Maintainer" defines one, skips the
    `git log` reads, since git records no step taken.
    A later comment from an account with write access recording the step done still makes it `OVERTAKEN`. Otherwise it
