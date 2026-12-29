@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pr_cleanup
 from pr_cleanup_rest import CleanupUnread, cleanup_rest, in_history
-from pr_review_digest import one_line
+from pr_review_answers import one_line
 
 PAGE = 100
 ROWS = "[.[] | {number, ref: .head.ref, sha: .head.sha, home: .head.repo.full_name}]"

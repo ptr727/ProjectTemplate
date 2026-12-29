@@ -95,12 +95,6 @@ def state_fields(pr: Node) -> list[tuple[str, object]]:
     return [("state", pr["state"]), stamp, ("merge_commit", commit[:8] if commit else None)]
 
 
-def one_line(line: str) -> str:
-    """`line`, or past its indent on one line, so an API string's break opens no `status=` line."""
-    indent = line[: len(line) - len(line.lstrip(" "))]
-    return line if line.splitlines() == [line] else indent + " ".join(line.split())
-
-
 def header(fields: list[tuple[str, object]]) -> str:
     """Join each `key=value` pair by one space, leaving out a field whose value is None."""
     return " ".join(f"{key}={value}" for key, value in fields if value is not None)
@@ -340,4 +334,4 @@ def render(
         lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {body[:160]}")
     # Printed whole, since a finding with no thread appears nowhere but here.
     lines += answers.unthreaded_lines(pr, owner, repo, num)
-    return "\n".join(map(one_line, lines)), len(unresolved)
+    return "\n".join(map(answers.one_line, lines)), len(unresolved)

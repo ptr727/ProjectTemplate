@@ -268,7 +268,7 @@ import interrupt
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
 import pr_review_side as side
-from pr_review_answers import ack_lines, report_verdict
+from pr_review_answers import ack_lines, one_line, report_verdict
 from pr_review_base import report_moved
 from pr_review_bot import Bots
 from pr_review_checks import (
@@ -283,7 +283,7 @@ from pr_review_checks import (
     held_checks_open,
 )
 from pr_review_copilot import has_prose
-from pr_review_digest import digest_refusal, one_line, render, run_log_reading
+from pr_review_digest import digest_refusal, render, run_log_reading
 from pr_review_hold import grace_note, grace_open, pending_line
 from pr_review_payload import POLICY_KEY, Node, default_branch, page_files, page_reviews
 from pr_review_references import body_references
