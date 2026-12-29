@@ -3837,6 +3837,17 @@ class TestWindowsHeldBackTools(unittest.TestCase):
         self.assertTrue(all(copies))
         self.assertEqual(copies[0].group(0), copies[1].group(0))  # type: ignore[union-attr]
 
+    def test_an_install_promises_no_upgrade_for_a_held_or_a_free_tool(self) -> None:
+        for holders, moved in ((self.HOLDERS, False), ([], True)):
+            with self.subTest(held=not moved):
+                lines = self.drive("install", holders)
+                self.assertIn(
+                    "LOG example: at 1.0, the source carries 1.1, leaving it alone", lines
+                )
+                self.assertNotIn("-Upgrade", "\n".join(lines))
+                self.assertNotIn("UPGRADE Example.Cli", lines)
+                self.assertEqual("UPGRADE Example.Cli" in self.drive("upgrade", holders), moved)
+
     def test_a_tool_nothing_runs_from_is_upgraded_as_before(self) -> None:
         lines = self.drive("upgrade", [])
         self.assertIn("UPGRADE Example.Cli", lines)

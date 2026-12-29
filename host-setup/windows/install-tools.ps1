@@ -1709,7 +1709,7 @@ function Invoke-ToolApply {
         log "${ToolName}: $($state.Package) at $($state.Installed) is a fixed release and cannot advance under that id, -Reinstall $ToolName replaces it with $target"
         return
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'outdated') {
-        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), -Upgrade moves it"
+        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), leaving it alone"
         if ($optional.Count -eq 0) { return }
         $leaveTool = $true
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'unknown' -and $state.Rows.Count -gt 0) {

@@ -1669,7 +1669,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
             " catch { [Console]::Error.WriteLine($_.Exception.GetType().FullName) }"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("System.IO.DirectoryNotFoundException", result.stderr)
+        # .NET on Linux raises a plain IOException, not DirectoryNotFoundException, for a long path.
+        self.assertRegex(result.stderr, r"(?m)^System\.IO\.\w+Exception\r?$")
 
     @unittest.skipUnless(
         sys.platform == "win32", "only Windows has a path that is rooted but not fully qualified"
