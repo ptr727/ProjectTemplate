@@ -111,8 +111,9 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    the maintainer last approved, the one drive-pr's ready report named where he approved none later.
    Where it is not a prefix of the recorded one, stop and re-ask with the commits added,
    `gh api "repos/owner/repo/compare/<approved>...<recorded>" --jq '.commits[] | .sha[:8] + " " +
-   (.commit.message | split("\n")[0])'`. The reason is that a feature PR squashed into `develop` after that
-   approval moves the promotion's head onto content the maintainer never saw. Under an away-mode
+   (.commit.message | split("\n")[0])'`. A yes to this re-ask or step 3's approves the recorded head,
+   and this step starts again. The reason to ask is that a feature PR squashed into `develop`
+   after that approval moves the head onto content the maintainer never saw. Under an away-mode
    standing grant this comparison is skipped, even where the worker holds a ready report. Content
    another session merged meanwhile rides along, as `backlog-burndown` "Away Mode" accepts.
    Where there is no such head, a promotion made ready by hand, the go-ahead covers the head
@@ -134,9 +135,9 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    Read the comments of each one listed with the command `session-handoff` "Resuming" gives.
    "Promoting" in `backlog-burndown`'s `references/away-mode.md` states when a `decision` issue named
    there holds the promotion. A read that fails stops the merge and is reported, never taken as no
-   hold. Under an away-mode grant, "Promoting" also says what a hold does. Attended, stop, name each
-   hold the go-ahead does not cover, per "What Invoking This Skill Authorizes", and re-ask. His yes
-   also approves the recorded head. On it, start again at step 2.
+   hold. Under an away-mode grant, "Promoting" also says what a hold does. Attended, where the
+   go-ahead does not cover a hold, per "What Invoking This Skill Authorizes", stop. Name each such
+   hold and the recorded head, and re-ask.
    Where none of that stops the merge, run
    `gh pr merge "<number>" --merge --match-head-commit "<sha>" --repo owner/repo`, where `<sha>` is
    the head step 2 recorded. The server then
