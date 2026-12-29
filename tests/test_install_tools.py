@@ -3839,6 +3839,7 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             self.lines(result, "REMOVE", "INSTALL", "UPGRADE"),
             [f"REMOVE {SDK10}", f"INSTALL {SDK10}", f"INSTALL {SDK8}"],
         )
+        self.assertEqual(self.lines(result, "CHANGED"), [f"CHANGED {SDK8} - -> 8.0.2"])
         self.assertIn(f"LOG dotnet: {SDK9} at 9.0.1, leaving it alone", result.stdout.splitlines())
 
     def test_upgrade_takes_an_older_major_whose_version_reads_unknown(self) -> None:
