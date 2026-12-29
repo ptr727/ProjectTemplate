@@ -36,8 +36,8 @@ prints, per "Dispatching a Worker".
    issue with its reason. For a parked group, that reason says whether its question is unanswered by the test
    "Ranking" states, and whether an open `deferred` issue holds it. For each issue in a group it returns the UTC time "The Round" step 1
    has it note. It also names each `deferred` issue it lifted, and each open pull request from a fork. A planner stopping short of
-   a plan still returns each claim comment it wrote. A promotion fix comes first, and a group resuming parked work names the
-   parked worktree.
+   a plan still returns each claim comment it wrote. A promotion fix comes first. A group resuming parked work names the
+   parked worktree, and the URL of the answer that governs by the test "Ranking" states.
 2. **Retire each parked worktree a resuming group names**, before dispatching its worker. Git
    refuses to attach a branch another worktree holds, per `repo-worktree`. Remove a tree clean by
    `repo-worktree` "Listing and Cleanup"'s hand-removal read with `git worktree remove "<exact-path>"`, leaving its branch standing. That command errors on a
@@ -126,7 +126,7 @@ leaves the work findable.
    its claim and its branch, and "Ranking" holds its issue back as stopped.
 
 A parked group stops that group and nothing else. Once its parked question is
-answered, by the test "Ranking" states, the planner returns the group as resuming, unless "Ranking" still holds it. The worker it dispatches follows the answer that governs there. It
+answered, by the test "Ranking" states, the planner returns the group as resuming, unless "Ranking" still holds it. The resuming worker's brief carries the URL of the answer that governs there, and the worker reads and follows that answer. It
 records the release in the claim comment once its pull request merges to develop. Where the answer
 ends the work with nothing to merge, it records the release, stating that the answer ended the work with nothing to merge. It
 also closes any pull request the answer retires. Where the answer also drops the issue itself, the worker closes the issue, citing the
@@ -156,7 +156,7 @@ cannot dispose of goes in the final report. One that `pr-review-conduct` outcome
 issue or a ledger line is recorded first, so the report can cite it, per "Ending the Run".
 
 **Under `main` or `release`**, the orchestrator dispatches one promotion worker each round, after
-cleanup, where develop is ahead of main. Its brief carries the scope. It also states that the
+cleanup, where develop is ahead of main. Its brief carries the scope, and quotes the test "Ranking" states for a parked question. It also states that the
 maintainer named that scope when invoking this run in this session. That naming is the standing grant `merge-and-release` recognizes. It also states that the orchestrator is outside every tree the worker removes. Before writing that line, the orchestrator compares each directory it may sit in with the trees `git worktree list` shows. Those are the shell's current directory, which `pwd` reads, its own working directory, and each additional one. A directory sits in a tree where its resolved path is that tree's path or below it, a nested repository's directory included. The worker may remove the promotion's worktree, a conflicted promotion's worktree, and a leftover feature worktree. Where the orchestrator is inside any tree the worker may remove, it leaves it or hands its removal off. The leave-first bullet in `repo-worktree` "Listing and Cleanup" says how. It writes the line only once it is outside every such tree. That is the line `repo-worktree` "Listing and Cleanup" requires before a worker removes a tree that already exists. The worker opens or updates
 the promotion pull request per "The Promotion Boundary" and "Assembling the Promotion Body". It
 drives it to every Merge Gate item but the permission. It then hands it to `merge-and-release`,

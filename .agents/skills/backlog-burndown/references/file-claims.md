@@ -38,7 +38,8 @@ deletion of its own.
 `<base>` is the `baseRefName` of the branch's pull request where it has one, and `develop`
 otherwise. That is because `repo-worktree` "The Base Branch" lets a task branch from `main`. Read against
 `develop`, a `main`-based branch can list files it never touched, which errs toward a collision
-rather than a miss. Where
+rather than a miss. `develop` itself is always read against `develop`, even while a promotion pull
+request gives it the base `main`. Where
 any read it needs is unavailable the set is unknown rather than empty, and an unknown set collides with
 every group. So ask the maintainer what that branch holds, per "Raising a Blocked Question".
 

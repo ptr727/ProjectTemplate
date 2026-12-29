@@ -368,9 +368,9 @@ for, and it binds harder than any throughput target.
   about a file set, and an unpushed branch has no pull request diff to read. Nor does any diff of
   any branch report the predicted set a claim records before the work is committed. **Exclude each
   open promotion pull request from that enumeration.** Its diff is the range it promotes, so counting
-  it claims nearly every file any earlier round touched. A conflicted-promotion cut is one, and its
-  branch and any worktree holding that branch are excluded with it. A checkout on `develop` is not.
-  A round run during the freeze would then defer every group it formed. A predicted claim that
+  it claims nearly every file any earlier round touched.
+  A round run during the freeze would then defer every group it formed. A conflicted-promotion cut is an open promotion too. Its
+  branch and any worktree holding that branch are excluded with it. A checkout on `develop` is not. A predicted claim that
   collides with a real one is a group deferred to a later refill or the next round. It is never
   one dispatched hoping the overlap stays small.
 - **A branch no claim comment covers still has to yield a file set**, unless it is the
