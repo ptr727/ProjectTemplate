@@ -635,8 +635,11 @@ class TestInstallAgents(unittest.TestCase):
         (windows / "claude").chmod(0o755)
         return windows
 
-    def run_wsl(self, windows: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-        parts = f"{windows}:{self.bin}:{no_live_gh.STUB_DIR}:/usr/bin:/bin"
+    def run_wsl(
+        self, windows: Path, *arguments: str, linux_first: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        order = [self.bin, windows] if linux_first else [windows, self.bin]
+        parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]))
         return self.run_script(*arguments, extra_env={"PATH": parts, "WSL_DISTRO_NAME": "Test"})
 
     def test_a_wsl_host_with_only_a_windows_claude_is_a_host_with_none(self) -> None:
@@ -651,17 +654,18 @@ class TestInstallAgents(unittest.TestCase):
         report = self.run_wsl(windows, "--report", "--json", "claude")
         row = json.loads(report.stdout)["tools"][0]
         self.assertEqual((row["status"], row["path"]), ("absent", None))
-        self.assertEqual(len(row["notes"]), 1, row["notes"])
         upgrade = self.run_wsl(windows, "--upgrade", "--yes", "claude")
         self.assertIn("claude: not installed, leaving it absent", upgrade.stdout)
         install = self.run_wsl(windows, "--install", "--yes", "claude")
         self.assertIn("Changed:", install.stdout)
         for result in (report, upgrade, install):
             self.assertEqual(result.returncode, 0, result.stderr)
-            output = result.stdout + result.stderr
-            self.assertIn("comes first on this run's PATH", output)
-            self.assertIn("ahead of the Windows ones", output)
-            self.assertNotIn("remove", output)
+            self.assertNotIn("remove", result.stdout + result.stderr)
+        # With no Linux copy no PATH order helps, so the note waits for the install to put one there.
+        self.assertEqual(row["notes"], [])
+        self.assertNotIn("comes first on this run's PATH", upgrade.stdout + upgrade.stderr)
+        self.assertIn("comes first on this run's PATH", install.stderr)
+        self.assertIn("ahead of the Windows ones", install.stderr)
         self.assertTrue((self.home / ".local" / "bin" / "claude").exists())
         self.assertNotIn("windows update", self.called())
 
@@ -679,6 +683,16 @@ class TestInstallAgents(unittest.TestCase):
             self.assertIn("comes first on this run's PATH", result.stderr)
             self.assertNotIn("remove", result.stdout + result.stderr)
         self.assertEqual(self.called(), ["claude update"])
+
+    def test_a_wsl_host_with_the_linux_claude_first_draws_no_note(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        windows = self.wsl_mount()
+        report = self.run_wsl(windows, "--report", "--json", "claude", linux_first=True)
+        self.assertEqual(json.loads(report.stdout)["tools"][0]["notes"], [])
+        for action in ("--upgrade", "--install"):
+            result = self.run_wsl(windows, action, "--yes", "claude", linux_first=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("Windows", result.stdout + result.stderr)
 
     def test_a_plain_linux_host_keeps_the_rm_command_for_its_own_copy_under_mnt(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")

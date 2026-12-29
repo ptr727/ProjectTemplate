@@ -216,8 +216,9 @@ copy behind the managed one is reported too, with the copy this run's PATH reach
 the other, and it stops nothing.
 
 Under WSL the script passes over every PATH entry on a Windows drive under /mnt, so a Windows copy is
-never managed, upgraded, or removed here. Where one comes first on PATH, the script says so, and that
-putting the Linux folder ahead of the Windows ones on PATH fixes it.
+never managed, upgraded, or removed here. Where a Linux copy is installed and a Windows one comes
+first on PATH, the script says so, and that putting the Linux folder ahead of the Windows ones on PATH
+fixes it.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -755,10 +756,12 @@ drop_windows_path() {
     export PATH
 }
 
-# What to say where a Windows copy comes first on the PATH this run was started with, or nothing.
+# What to say where a Windows copy comes ahead of a Linux one on the PATH this run was started with, or nothing.
 windows_copy_note() {
     local tool="$1" first
     in_wsl || return 0
+    # With no Linux copy, no order of the PATH would change what runs.
+    [[ -n $(tool_path "$tool") ]] || return 0
     first=$(PATH="$ORIGINAL_PATH" type -P "$tool") || return 0
     is_windows_path "$first" || return 0
     printf "the Windows copy at %s comes first on this run's PATH, so %s runs that copy, and putting the Linux folder ahead of the Windows ones on PATH fixes it" \
@@ -1209,6 +1212,7 @@ install_tool() {
     now=$(tool_version "$path")
     CHANGED+=("$tool - -> ${now:--}")
     check_floor "$tool" "$now"
+    warn_windows_copy "$tool"
 }
 
 apply() {
