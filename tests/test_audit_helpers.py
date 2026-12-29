@@ -1732,17 +1732,20 @@ class SectionCase(unittest.TestCase):
         spaced = audit.extract_section("##   Alpha\n\nbody a\n", "Alpha")
         msg = "section: extract_section region/hash behavior"
         self.assertIsNotNone(a, msg)
+        assert a is not None
         self.assertTrue(a.startswith("## Alpha"), msg)
         self.assertIn("body a", a, msg)
         self.assertIn("## not a heading", a, msg)
         self.assertIn("still alpha", a, msg)
         self.assertNotIn("body b", a, msg)
         self.assertIsNotNone(b, msg)
+        assert b is not None
         self.assertTrue(b.startswith("## Beta"), msg)
         self.assertIn("body b", b, msg)
         self.assertNotIn("body a", b, msg)
         self.assertIsNone(gone, msg)
         self.assertIsNotNone(spaced, msg)
+        assert spaced is not None
         self.assertTrue(spaced.startswith("##   Alpha"), msg)
         self.assertNotEqual(
             audit.content_hash(a),
@@ -1759,6 +1762,7 @@ class SectionCase(unittest.TestCase):
         )
         msg = "section: a mismatched marker nested in a fence ends the region early"
         self.assertIsNotNone(nested_extract, msg)
+        assert nested_extract is not None
         self.assertIn("## Fake", nested_extract, msg)
         self.assertIn("real content", nested_extract, msg)
         self.assertIn("## Fake Drop", nested_strip, msg)

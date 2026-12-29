@@ -36,8 +36,34 @@ import argparse
 import difflib
 import re
 import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
-import audit  # sibling, import-safe (its main is guarded)
+from fidelity_text import normalize
+from secret_names import contents_text, ground_branch_of
+
+if TYPE_CHECKING:
+    import audit as _audit_module
+
+    class _Audit(Protocol):
+        """The part of spec/audit.py this tool reads, where most functions declare no types."""
+
+        ROOT: Path
+
+        def load(self, rel: str) -> Any: ...
+
+        def gh(self, path: str, ok404: bool = False) -> Any: ...
+
+        def hub_repo_name(self) -> str: ...
+
+        def repo_slug(self, entry: dict[str, Any]) -> str: ...
+
+        def hub_head(self, paths: Sequence[str]) -> str: ...
+
+    audit: _Audit = _audit_module
+else:
+    import audit  # sibling, import-safe (its main is guarded)
 
 REPORT_PATH = "reports/workflow-reuse.md"  # the generated, checked-in burn-down report (--report)
 WORKFLOW_DIR = ".github/workflows"
@@ -47,42 +73,42 @@ CLUSTER_THRESHOLD = 0.85
 _USES = re.compile(r"^\s*uses:\s*([^\s#]+)", re.MULTILINE)
 
 
-def canonical_texts():
+def canonical_texts() -> dict[str, str]:
     """The hub's canonical workflows by filename, its own orchestrator set plus the catalog snippets.
 
     Both trees are read from the hub checkout, so the comparison is against the hub commit the tool runs from,
     which the report names.
     """
-    canon = {}
+    canon: dict[str, str] = {}
     for rel in (WORKFLOW_DIR, "catalog/snippets/workflows"):
         for p in sorted((audit.ROOT / rel).glob("*.yml")):
             canon.setdefault(p.name, p.read_text(encoding="utf-8", errors="replace"))
     return canon
 
 
-def fetch_dir(slug, path, ref):
+def fetch_dir(slug: str, path: str, ref: str) -> list[str]:
     """The filenames under a directory on a ref, empty where the directory is absent.
 
     A 404 here is a repo that carries no workflows. That is a real state rather than an unread one, so it
     counts as zero files. A failure other than 404 raises inside audit.gh, so nothing is silently skipped.
     """
-    listing = audit.gh(f"repos/{slug}/contents/{path}?ref={ref}", ok404=True)
+    listing: object = audit.gh(f"repos/{slug}/contents/{path}?ref={ref}", ok404=True)
     if not isinstance(listing, list):
         return []
     return sorted(n["name"] for n in listing if n.get("type") == "file")
 
 
-def fetch(slug, path, ref):
+def fetch(slug: str, path: str, ref: str) -> str | None:
     """Decoded downstream file content, or None if absent / not inline."""
-    content = audit.gh(f"repos/{slug}/contents/{path}?ref={ref}", ok404=True)
-    return audit.contents_text(content)
+    content: object = audit.gh(f"repos/{slug}/contents/{path}?ref={ref}", ok404=True)
+    return contents_text(content)
 
 
-def norm_lines(text):
-    return audit.normalize(text).splitlines()
+def norm_lines(text: str) -> list[str]:
+    return normalize(text).splitlines()
 
 
-def compare(text, canon_text):
+def compare(text: str, canon_text: str) -> tuple[int, int, float]:
     """(lines, identical lines, similarity ratio) of a copy against its canonical, after normalization."""
     a, b = norm_lines(canon_text), norm_lines(text)
     matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
@@ -90,13 +116,13 @@ def compare(text, canon_text):
     return len(b), identical, round(matcher.ratio(), 2)
 
 
-def hub_reach(text, hub_slug):
+def hub_reach(text: str, hub_slug: str) -> list[str]:
     """The hub paths a workflow reaches through `uses:`, reusable workflows and composite actions alike."""
     prefix = f"{hub_slug}/"
     return sorted({m.group(1) for m in _USES.finditer(text) if m.group(1).startswith(prefix)})
 
 
-def cluster(copies):
+def cluster(copies: Mapping[str, str]) -> list[list[str]]:
     """Leader clusters of {repo: text} at CLUSTER_THRESHOLD, each a sorted repo list.
 
     Each copy, in name order, joins the first cluster whose leader (its first member) it matches at the
@@ -106,7 +132,7 @@ def cluster(copies):
     read the same to a maintainer.
     """
     lines = {r: norm_lines(t) for r, t in copies.items()}
-    clusters = []
+    clusters: list[list[str]] = []
     for repo in sorted(copies):
         for members in clusters:
             ratio = difflib.SequenceMatcher(
@@ -120,20 +146,29 @@ def cluster(copies):
     return clusters
 
 
-def measure(registry, canon, hub_slug, reader=fetch, lister=fetch_dir):
+def measure(
+    registry: dict[str, Any],
+    canon: Mapping[str, str],
+    hub_slug: str,
+    reader: Callable[[str, str, str], str | None] = fetch,
+    lister: Callable[[str, str, str], list[str]] = fetch_dir,
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Inventory every cataloged repo's workflows and compare each against its canonical.
 
     Returns per-file rows, the files that were listed but could not be read inline, and the downstream repos
     carrying no workflow at all. An unreadable file is named rather than dropped, since a dropped file and an
     absent one print the same. An empty repo is named so the repo count is a count of what was measured.
     """
-    rows, unreadable, empty = [], [], []
-    for entry in registry["repos"]:
+    rows: list[dict[str, Any]] = []
+    unreadable: list[str] = []
+    empty: list[str] = []
+    repos: list[dict[str, Any]] = registry["repos"]
+    for entry in repos:
         if entry.get("status") != "cataloged":
             continue
-        name = entry["name"]
+        name: str = entry["name"]
         slug = audit.repo_slug(entry)
-        ref = audit.ground_branch_of(entry, defaults=registry.get("defaults", {}))
+        ref: str = ground_branch_of(entry, defaults=registry.get("defaults", {}))
         files = [f for f in lister(slug, WORKFLOW_DIR, ref) if f.endswith((".yml", ".yaml"))]
         if not files and name != audit.hub_repo_name():
             empty.append(name)
@@ -142,7 +177,7 @@ def measure(registry, canon, hub_slug, reader=fetch, lister=fetch_dir):
             if text is None:
                 unreadable.append(f"{name}:{fname}")
                 continue
-            row = {
+            row: dict[str, Any] = {
                 "repo": name,
                 "hub": name == audit.hub_repo_name(),
                 "file": fname,
@@ -158,11 +193,11 @@ def measure(registry, canon, hub_slug, reader=fetch, lister=fetch_dir):
     return rows, unreadable, empty
 
 
-def summarize(rows):
+def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
     """Fleet totals over the downstream rows (the hub's own copies are the canonicals and are excluded)."""
     down = [r for r in rows if not r["hub"]]
-    lines = sum(r["lines"] for r in down)
-    identical = sum(r["identical"] for r in down)
+    lines: int = sum(r["lines"] for r in down)
+    identical: int = sum(r["identical"] for r in down)
     return {
         "files": len(down),
         "lines": lines,
@@ -174,14 +209,14 @@ def summarize(rows):
     }
 
 
-def per_workflow(rows):
+def per_workflow(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per canonical filename over the downstream copies: copies, lines, identical, clusters, callers."""
-    by_name = {}
+    by_name: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         if r["hub"] or not r["canonical"]:
             continue
         by_name.setdefault(r["file"], []).append(r)
-    table = []
+    table: list[dict[str, Any]] = []
     for fname, copies in sorted(by_name.items(), key=lambda kv: -sum(x["lines"] for x in kv[1])):
         clusters = cluster({r["repo"]: r["text"] for r in copies})
         table.append(
@@ -197,14 +232,16 @@ def per_workflow(rows):
     return table
 
 
-def _fmt(items):
+def _fmt(items: Sequence[str]) -> str:
     return ", ".join(items) if items else "-"
 
 
-def render_report(rows, unreadable, empty, hub_sha):
+def render_report(
+    rows: Sequence[dict[str, Any]], unreadable: Sequence[str], empty: Sequence[str], hub_sha: str
+) -> str:
     total = summarize(rows)
     table = per_workflow(rows)
-    out = []
+    out: list[str] = []
     w = out.append
     w("# Fleet workflow reuse report")
     w("")
@@ -253,7 +290,7 @@ def render_report(rows, unreadable, empty, hub_sha):
     w("")
     w("| Repo | Files | Lines | Identical to hub | Callers | Repo-local files |")
     w("| --- | --- | --- | --- | --- | --- |")
-    by_repo = {}
+    by_repo: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         if not r["hub"]:
             by_repo.setdefault(r["repo"], []).append(r)
@@ -289,11 +326,11 @@ def render_report(rows, unreadable, empty, hub_sha):
     return "\n".join(out).rstrip() + "\n"
 
 
-def hub_sha():
+def hub_sha() -> str:
     return audit.hub_head((WORKFLOW_DIR, "catalog/snippets/workflows", "registry", "spec"))
 
 
-def _selftest():
+def _selftest() -> int:
     """Offline proof of the pure functions, so a regression in the measurement fails CI rather than a sweep."""
     canon = (
         "name: A\non:\n  workflow_call:\njobs:\n  x:\n    steps:\n      - uses: actions/checkout@"
@@ -327,7 +364,7 @@ def _selftest():
     far = "\n".join(f"other {i}" for i in range(40)) + "\n"
     assert cluster({"r1": big, "r2": near, "r3": far}) == [["r1", "r2"], ["r3"]]
 
-    registry = {
+    registry: dict[str, Any] = {
         # The defaults branch is neither the fleet "main" nor the one "Two" declares.
         # That tells the three-step resolve apart from either shortcut it could collapse to.
         "defaults": {"groundTruthBranch": "release/9.9"},
@@ -360,14 +397,14 @@ def _selftest():
         ("One", "local.yml"): "name: L\n",
         ("Two", "a.yml"): caller,
     }
-    seen_refs = {}
+    seen_refs: dict[str, str] = {}
 
-    def lister(slug, path, ref):
+    def lister(slug: str, path: str, ref: str) -> list[str]:
         name = slug.split("/")[-1]
         seen_refs[name] = ref
         return trees.get(name, [])
 
-    def reader(slug, path, ref):
+    def reader(slug: str, path: str, ref: str) -> str | None:
         return texts.get((slug.split("/")[-1], path.split("/")[-1]))
 
     rows, unreadable, empty = measure(registry, canon_map, hub, reader=reader, lister=lister)
@@ -396,7 +433,7 @@ def _selftest():
     return 0
 
 
-def main(argv=()):
+def main(argv: Iterable[str] = ()) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument(
         "--report", action="store_true", help=f"write {REPORT_PATH} rather than print"
@@ -407,8 +444,8 @@ def main(argv=()):
     args = parser.parse_args(list(argv))
     if args.selftest:
         return _selftest()
-    registry = audit.load("registry/repos.json")
-    hub_entry = next(
+    registry: dict[str, Any] = audit.load("registry/repos.json")
+    hub_entry: dict[str, Any] = next(
         (r for r in registry["repos"] if r.get("name") == audit.hub_repo_name()),
         {"name": audit.hub_repo_name()},
     )

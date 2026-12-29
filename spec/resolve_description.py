@@ -23,6 +23,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import validate  # sibling, import-safe (its main is guarded)
 
@@ -31,7 +32,7 @@ class ResolveError(Exception):
     """A condition resolve_description() must fail loud on."""
 
 
-def registry_entry(registry: dict, name: str) -> dict | None:
+def registry_entry(registry: object, name: str) -> dict[str, Any] | None:
     """The one registry entry named NAME, or None if the registry has none.
 
     Raises ResolveError for anything the caller should fail loud on rather than silently read as
@@ -48,9 +49,9 @@ def registry_entry(registry: dict, name: str) -> dict | None:
     """
     if not isinstance(registry, dict) or not isinstance(registry.get("repos"), list):
         raise ResolveError("registry is not an object with a 'repos' array")
-    repos = registry["repos"]
+    repos: list[object] = registry["repos"]
     normalized_name = name.strip().casefold()
-    near_miss = next(
+    near_miss: str | None = next(
         (
             r["name"]
             for r in repos
@@ -74,7 +75,7 @@ def registry_entry(registry: dict, name: str) -> dict | None:
     return matches[0] if matches else None
 
 
-def resolve_description(registry: dict, name: str) -> str | None:
+def resolve_description(registry: object, name: str) -> str | None:
     """The declared description for NAME in REGISTRY, or None if the repo has none declared.
 
     Raises ResolveError for what registry_entry() raises on, and for a declared description that
@@ -83,10 +84,10 @@ def resolve_description(registry: dict, name: str) -> str | None:
     entry = registry_entry(registry, name)
     if entry is None or "description" not in entry:
         return None
-    desc = entry["description"]
-    errors = validate.description_errors(name, desc)
+    errors = validate.description_errors(name, entry["description"])
     if errors:
         raise ResolveError("; ".join(errors))
+    desc: str = entry["description"]
     return desc
 
 
@@ -95,9 +96,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("registry_path", metavar="REGISTRY_PATH")
     parser.add_argument("name", metavar="NAME")
     args = parser.parse_args(argv)
-    registry_path, name = args.registry_path, args.name
+    registry_path: str = args.registry_path
+    name: str = args.name
     try:
-        registry = json.loads(Path(registry_path).read_text(encoding="utf-8"))
+        registry: object = json.loads(Path(registry_path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         print(f"Failed to read {registry_path}: {e}", file=sys.stderr)
         return 1

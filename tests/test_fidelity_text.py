@@ -87,7 +87,9 @@ class SectionCase(unittest.TestCase):
             fidelity_text.extract_anchored(text, "line-endings"),
             "### Line Endings\n\nlf\n\n#### Detail\n\nd\n",
         )
-        self.assertTrue(fidelity_text.extract_anchored(text, "a").endswith("### Next\n\nn\n"))
+        region = fidelity_text.extract_anchored(text, "a")
+        assert region is not None
+        self.assertTrue(region.endswith("### Next\n\nn\n"))
         self.assertEqual(fidelity_text.extract_anchored(text, "b"), "## B\n")
         self.assertIsNone(fidelity_text.extract_anchored(text, "gone"))
 

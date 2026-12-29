@@ -28,8 +28,55 @@ Usage: uv run --no-project --script spec/fidelity_honesty.py [--report]
 
 import argparse
 import sys
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
-import audit  # sibling, import-safe (its main is guarded)
+from fidelity_text import extract_section
+from secret_names import contents_text, ground_branch_of
+
+if TYPE_CHECKING:
+    import audit as _audit_module
+
+    class _Audit(Protocol):
+        """The part of spec/audit.py this tool reads, where most functions declare no types."""
+
+        ROOT: Path
+
+        def load(self, rel: str) -> Any: ...
+
+        def gh(self, path: str, ok404: bool = False) -> Any: ...
+
+        def read_baseline_file(self, slug: str, ref: str, path: str) -> Any: ...
+
+        def hub_repo_name(self) -> str: ...
+
+        def repo_slug(self, entry: dict[str, Any]) -> str: ...
+
+        def repo_selectors(self, entry: dict[str, Any]) -> set[str]: ...
+
+        def applies(self, applies_to: str | list[str], sel: set[str]) -> bool: ...
+
+        def content_hash(self, text: str) -> str: ...
+
+        def history_keys(self, past_texts: Iterable[str | None]) -> set[str]: ...
+
+        def git_file_history(self, rel_path: str) -> list[str]: ...
+
+        def repo_tree(self, slug: str, ground_head: dict[str, Any]) -> set[str] | None: ...
+
+        def deletion_candidates(self, spec: dict[str, Any]) -> AbstractSet[str]: ...
+
+        def gap_rows(
+            self, ledger: dict[str, Any]
+        ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]: ...
+
+        def repo_kept_paths(self, spec: dict[str, Any], name: str) -> set[str]: ...
+
+    audit: _Audit = _audit_module
+else:
+    import audit  # sibling, import-safe (its main is guarded)
 
 REPORT_PATH = "reports/divergences.md"  # the generated, checked-in burn-down report (--report)
 
@@ -37,12 +84,22 @@ REPORT_PATH = "reports/divergences.md"  # the generated, checked-in burn-down re
 SECTION_SEP = " > "  # joins a file path and a verbatim section name into one unit label (path > section), ASCII
 
 
-def fetch(slug, path, ref):
+# A checked unit's label and declared fidelity.
+Unit = dict[str, str]
+# The repository names in each bucket a unit's copies sort into.
+Spread = dict[str, list[str]]
+
+
+def fetch(slug: str, path: str, ref: str) -> str | None:
     """Decoded downstream file content at path, or None if absent / not inline."""
-    return audit.contents_text(audit.read_baseline_file(slug, ref, path))
+    return contents_text(audit.read_baseline_file(slug, ref, path))
 
 
-def check_units(spec):
+def check_units(
+    spec: dict[str, Any],
+) -> Iterator[
+    tuple[str, str, str | list[str], str | list[str], str, str, Callable[[str], str | None] | None]
+]:
     """Yield the fleet's check units - whole intent/verbatim files, plus each verbatim section of any file.
 
     Each is (label, fidelity, entry_appliesTo, section_appliesTo, downstream_path, canonical_path, extract).
@@ -50,8 +107,9 @@ def check_units(spec):
     canonical (the `reference` snippet for a reference-backed unit, else the same path). extract is None for a
     whole file, or a section extractor for a verbatim section (the region is compared, not the whole file).
     """
-    for e in spec["files"]["baseline"]:
-        fid = e.get("fidelity")
+    baseline: list[dict[str, Any]] = spec["files"]["baseline"]
+    for e in baseline:
+        fid: str | None = e.get("fidelity")
         if fid in ("intent", "verbatim"):
             yield (
                 e["path"],
@@ -62,7 +120,7 @@ def check_units(spec):
                 e.get("reference") or e["path"],
                 None,
             )
-        sections = e.get("sections")
+        sections: object = e.get("sections")
         if not isinstance(sections, list):
             continue
         for elt in sections:
@@ -72,7 +130,11 @@ def check_units(spec):
                 and isinstance(elt.get("name"), str)
                 and elt["name"]
             ):
-                name = elt["name"]
+                name: str = elt["name"]
+
+                def extract(text: str, section: str = name) -> str | None:
+                    return extract_section(text, section)
+
                 yield (
                     f"{e['path']}{SECTION_SEP}{name}",
                     "verbatim",
@@ -80,21 +142,26 @@ def check_units(spec):
                     elt.get("appliesTo", "*"),
                     e["path"],
                     e.get("reference") or e["path"],
-                    (lambda t, n=name: audit.extract_section(t, n)),
+                    extract,
                 )
 
 
-def fidelity_pass(spec):
-    defaults = spec["registry"].get("defaults", {})
-    repos = [r for r in spec["registry"]["repos"] if r.get("status") == "cataloged"]
+def fidelity_pass(
+    spec: dict[str, Any],
+) -> tuple[list[tuple[Unit, Spread | None]], list[tuple[Unit, Spread]], list[tuple[Unit, Spread]]]:
+    defaults: dict[str, Any] = spec["registry"].get("defaults", {})
+    repos: list[dict[str, Any]] = [
+        r for r in spec["registry"]["repos"] if r.get("status") == "cataloged"
+    ]
 
-    spreads = []  # (unit dict, spread dict) for the full table
-    promote = []  # intent units that are uniform fleet-wide
-    mislabel = []  # verbatim units that diverge non-stale
-    owned = {e["path"] for e in spec["files"]["baseline"] if e.get("repoOwnedKeys")}
+    spreads: list[tuple[Unit, Spread | None]] = []  # (unit dict, spread dict) for the full table
+    promote: list[tuple[Unit, Spread]] = []  # intent units that are uniform fleet-wide
+    mislabel: list[tuple[Unit, Spread]] = []  # verbatim units that diverge non-stale
+    owned: set[str] = {e["path"] for e in spec["files"]["baseline"] if e.get("repoOwnedKeys")}
 
     for label, fid, ent_ap, sec_ap, down_path, canon_path, extract in check_units(spec):
-        unit = {"path": label, "fidelity": fid}
+        unit: Unit = {"path": label, "fidelity": fid}
+        canon_raw: str | None
         try:
             canon_raw = (audit.ROOT / canon_path).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -109,7 +176,7 @@ def fidelity_pass(spec):
         history = audit.history_keys(
             t if extract is None else extract(t) for t in audit.git_file_history(canon_path)
         )
-        spread = {"match": [], "stale": [], "differs": [], "absent": [], "unavailable": []}
+        spread: Spread = {"match": [], "stale": [], "differs": [], "absent": [], "unavailable": []}
         for r in repos:
             sel = audit.repo_selectors(r)
             if not (audit.applies(ent_ap, sel) and audit.applies(sec_ap, sel)):
@@ -117,7 +184,7 @@ def fidelity_pass(spec):
             text = fetch(
                 audit.repo_slug(r),
                 down_path,
-                audit.ground_branch_of(r, defaults=defaults),
+                ground_branch_of(r, defaults=defaults),
             )
             if (
                 text is None
@@ -155,7 +222,9 @@ def fidelity_pass(spec):
     return spreads, promote, mislabel
 
 
-def manifest_gap_pass(spec):
+def manifest_gap_pass(
+    spec: dict[str, Any],
+) -> tuple[dict[str, list[str]], list[str], dict[str, list[str]]]:
     """Deletion candidates, mapped to every cataloged repo that carries one.
 
     Those are the hub-tracked files the manifest leaves undeclared, and every path the ledger retires.
@@ -170,13 +239,16 @@ def manifest_gap_pass(spec):
     A copy a scoped `accepted` row lets its repo keep is returned apart, as the third value.
     """
     candidates = audit.deletion_candidates(spec)
-    gaps, kept, unreadable = {}, {}, []
-    for entry in spec["registry"]["repos"]:
+    gaps: dict[str, list[str]] = {}
+    kept: dict[str, list[str]] = {}
+    unreadable: list[str] = []
+    repos: list[dict[str, Any]] = spec["registry"]["repos"]
+    for entry in repos:
         if entry.get("status") != "cataloged" or entry.get("name") == audit.hub_repo_name():
             continue
         slug = audit.repo_slug(entry)
-        ground = audit.ground_branch_of(entry, defaults=spec["registry"].get("defaults", {}))
-        br = audit.gh(f"repos/{slug}/branches/{ground}", ok404=True)
+        ground: str = ground_branch_of(entry, defaults=spec["registry"].get("defaults", {}))
+        br: dict[str, Any] | None = audit.gh(f"repos/{slug}/branches/{ground}", ok404=True)
         carried = audit.repo_tree(slug, br) if br else None
         if carried is None:
             unreadable.append(entry["name"])
@@ -191,12 +263,13 @@ def manifest_gap_pass(spec):
     )
 
 
-def load_ledger():
+def load_ledger() -> dict[str, Any]:
     """The curated disposition ledger, empty if absent (each verbatim divergence and manifest gap then reads as untriaged).
 
     Normalized so a malformed file (non-object root, or a non-array dispositions/gaps) degrades to an empty
     section rather than crashing render_report. validate.py reports the malformation loudly in CI.
     """
+    led: object
     try:
         led = audit.load("spec/divergences.json")
     except FileNotFoundError:
@@ -209,11 +282,18 @@ def load_ledger():
     return led
 
 
-def _fmt(repos):
+def _fmt(repos: Collection[str]) -> str:
     return ", ".join(sorted(repos)) if repos else "-"
 
 
-def render_report(spreads, promote, gaps, unreadable, ledger, kept):
+def render_report(
+    spreads: Collection[tuple[Unit, Spread | None]],
+    promote: Collection[tuple[Unit, Spread]],
+    gaps: Mapping[str, list[str]],
+    unreadable: Collection[str],
+    ledger: dict[str, Any],
+    kept: Mapping[str, list[str]],
+) -> str:
     """Join the live passes against the curated ledger into the checked-in burn-down Markdown.
 
     A recorded disposition still matching a live divergence is a burn-down row. A live divergence (a
@@ -224,7 +304,7 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
     """
     spread_by_path = {e["path"]: sp for e, sp in spreads if sp is not None}
 
-    def buckets(path):
+    def buckets(path: str) -> tuple[set[str], set[str], set[str]]:
         # The three repo sets for a unit, being still divergent, confirmed match, and unavailable.
         # Unavailable is held apart from match, since an absent copy cannot confirm a divergence was fixed.
         sp = spread_by_path.get(path)
@@ -238,7 +318,7 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
 
     # Keep only well-formed entries so --report degrades cleanly on a hand-malformed ledger rather than raising KeyError or TypeError downstream.
     # The validate.py gate reports the malformation loudly in CI.
-    dispositions = [
+    dispositions: list[dict[str, Any]] = [
         d
         for d in ledger.get("dispositions", [])
         if isinstance(d, dict)
@@ -251,16 +331,20 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
     ]
     fleet_gaps, scoped_gaps = audit.gap_rows(ledger)
     gap_entries = [g for g in fleet_gaps if isinstance(g.get("reason"), str)]
-    gap_disp = {g["path"]: g for g in gap_entries}
-    covered = {}  # path -> repos that carry a disposition (to find the untriaged remainder)
+    gap_disp: dict[str, dict[str, Any]] = {g["path"]: g for g in gap_entries}
+    # Maps each path to the repos that carry a disposition, to find the untriaged remainder.
+    covered: dict[str, set[str]] = {}
     for d in dispositions:
         covered.setdefault(d["path"], set()).update(d["repos"])
 
     # Untriaged: verbatim hand-modifications with no disposition, and live gaps with no gap disposition.
     # Verbatim-only by design, since an intent unit's byte diff is expected and is judged by meaning.
     # Only a verbatim hand-modification with no recorded disposition is therefore a genuine anomaly worth surfacing.
-    untriaged_files = []
-    untriaged_absent = []
+    untriaged_files: list[tuple[str, list[str]]] = []
+    untriaged_absent: list[tuple[str, list[str]]] = []
+    live: list[str] | None
+    gone: list[str] | None
+    unk: list[str] | None
     for e, sp in spreads:
         if sp is None or e["fidelity"] != "verbatim":
             continue
@@ -273,8 +357,10 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
     untriaged_gaps = [g for g in gaps if g not in gap_disp]
 
     order = ["re-vendor", "upstream-candidate", "investigate", "track", "retire", "accepted"]
-    by_disp = {k: [] for k in order}
-    resolved = []
+    by_disp: dict[
+        str, list[tuple[dict[str, Any], list[str] | None, list[str] | None, list[str] | None]]
+    ] = {k: [] for k in order}
+    resolved: list[dict[str, Any]] = []
     for d in dispositions:
         dset = set(d["repos"])
         div, matched, unavail = buckets(d["path"])
@@ -298,7 +384,7 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
             gone = sorted(named - set(live) - set(unk))
             by_disp.setdefault(g["disposition"], []).append((g, live, gone, unk))
 
-    out = []
+    out: list[str] = []
     w = out.append
     w("# Fleet divergence report")
     w("")
@@ -346,9 +432,9 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
             w(
                 f"- **{path}** - **not carried** by {_fmt(repos)}, so the section never arrived rather than being edited (verbatim canonical)"
             )
-        for g in untriaged_gaps:
+        for path in untriaged_gaps:
             w(
-                f"- **{g}** - hub-hosted and undeclared in the manifest, carried by {_fmt(gaps.get(g, []))}"
+                f"- **{path}** - hub-hosted and undeclared in the manifest, carried by {_fmt(gaps.get(path, []))}"
             )
         w("")
 
@@ -397,7 +483,7 @@ def render_report(spreads, promote, gaps, unreadable, ledger, kept):
     return "\n".join(out).rstrip() + "\n"
 
 
-def load_spec():
+def load_spec() -> dict[str, Any]:
     """The registry, the manifest, and the ledger the gap pass reads its retired paths from."""
     return {
         "registry": audit.load("registry/repos.json"),
@@ -406,12 +492,12 @@ def load_spec():
     }
 
 
-def main(argv=()):
+def main(argv: Iterable[str] = ()) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument(
         "--report", action="store_true", help=f"write {REPORT_PATH} rather than print"
     )
-    report_mode = parser.parse_args(list(argv)).report
+    report_mode: bool = parser.parse_args(list(argv)).report
     spec = load_spec()
     spreads, promote, mislabel = fidelity_pass(spec)
     gaps, unreadable, kept = manifest_gap_pass(spec)
