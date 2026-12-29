@@ -3378,7 +3378,7 @@ function Invoke-PackageUpgrade { $script:GROWN = $true }
 function Invoke-PackageRelink { }
 function Get-RelinkCandidate { , @() }
 function Read-RelinkRecord { @{} }
-function Split-RelinkCandidate { param([object[]]$Candidates, [hashtable]$Record) @{ Due = @($Candidates); Recorded = @() } }
+function Split-RelinkCandidate { param([object[]]$Candidates, [hashtable]$Record) @{ Due = @($Candidates); Recorded = @(); Shadowed = @() } }
 function Get-PowerShellInstallKind { 'msix' }
 function Show-HelperOutcome { }
 function Invoke-PowerShellHandoff { }
