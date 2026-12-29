@@ -15,10 +15,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import yaml
+from audit_contract import WORKFLOW_DIR, workflow_target
+from audit_paging import listed, paged
 
 CHECK_ID = "pins.age"
 PIN_AGE_DAYS = 30
-WORKFLOW_DIR = ".github/workflows"
 
 Finding = tuple[str, str]
 Release = tuple[str, datetime, bool]
@@ -44,13 +45,13 @@ def hub_pins(text: str, hub: str) -> dict[str, list[str]] | None:
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
     if not isinstance(jobs, dict):
         return {}
-    prefix = f"{hub}/{WORKFLOW_DIR}/".casefold()
     out: dict[str, list[str]] = {}
     for job in jobs.values():
         uses = job.get("uses") if isinstance(job, dict) else None
-        if not isinstance(uses, str) or not uses.casefold().startswith(prefix) or "@" not in uses:
+        called = workflow_target(uses, hub) if isinstance(uses, str) else None
+        if called is None or "@" not in called:
             continue
-        target, ref = uses[len(prefix) :].rsplit("@", 1)
+        target, ref = called.rsplit("@", 1)
         out.setdefault(ref, [])
         if target not in out[ref]:
             out[ref].append(target)
@@ -75,13 +76,6 @@ def version_key(tag: str) -> tuple[int, ...] | None:
     return (*(int(p) for p in parts), 0 if dash else 1)
 
 
-def _listed(read: Callable[[str], Any], path: str) -> list[Any]:
-    listed = read(path)
-    if listed is None:
-        raise RuntimeError(f"gh api {path}: returned an empty response")
-    return listed
-
-
 def _workflow_text(path: str, cached: str | None, read_text: Callable[[str], str | None]) -> str:
     text = cached if cached is not None else read_text(path)
     if text is None:
@@ -99,17 +93,11 @@ def hub_releases(read: Callable[[str], Any], hub: str) -> tuple[dict[str, Releas
     its commit reads as naming no release.
     """
     releases: dict[str, Release] = {}
-    page = 1
-    while True:
-        batch = _listed(read, f"repos/{hub}/releases?per_page=100&page={page}")
-        for r in batch:
-            if not r.get("draft") and r.get("published_at"):
-                tag = r["tag_name"]
-                releases[tag] = (tag, _published(r["published_at"]), bool(r.get("prerelease")))
-        if len(batch) < 100:
-            break
-        page += 1
-    refs = _listed(read, f"repos/{hub}/git/matching-refs/tags/")
+    for r in paged(read, f"repos/{hub}/releases", 100):
+        if not r.get("draft") and r.get("published_at"):
+            tag = r["tag_name"]
+            releases[tag] = (tag, _published(r["published_at"]), bool(r.get("prerelease")))
+    refs = listed(read, f"repos/{hub}/git/matching-refs/tags/")
     shas = {}
     for ref in refs:
         tag = ref["ref"].removeprefix("refs/tags/")

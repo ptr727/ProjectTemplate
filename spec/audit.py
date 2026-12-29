@@ -37,6 +37,7 @@ import audit_contract
 import audit_dependabot
 import audit_develop
 import audit_hooks
+import audit_paging
 import audit_pyconfig
 import audit_python_lines
 import audit_replaced
@@ -925,8 +926,17 @@ def gh(path, ok404=False) -> Any:
     return json.loads(out) if out.strip() else None
 
 
+def _repository_page(batch, page):
+    """One page of the owner's repository list, a failed read or a wrong shape raising."""
+    if batch is None:
+        raise RuntimeError(f"GitHub returned an empty repository-list response (page {page})")
+    if not isinstance(batch, list) or not all(isinstance(r, dict) for r in batch):
+        raise RuntimeError(f"GitHub returned an unexpected repository-list shape (page {page})")
+    return batch
+
+
 def owner_repos(owner):
-    """Every non-fork repository the registry owner actually owns on GitHub, paginated by hand.
+    """Every non-fork repository the registry owner actually owns on GitHub, read a page at a time.
 
     Run as the owner's own account, since a repository-scoped token returns an incomplete list with no error.
     """
@@ -938,18 +948,8 @@ def owner_repos(owner):
             f"gh is authenticated as '{login}', not registry owner '{owner}'. "
             "The membership check would query the wrong account's repos."
         )
-    repos, page = [], 1
-    while True:
-        batch = gh(f"user/repos?affiliation=owner&per_page=100&page={page}")
-        # An empty response body reads as None here, per the gh() docstring above.
-        if batch is None:
-            raise RuntimeError(f"GitHub returned an empty repository-list response (page {page})")
-        if not isinstance(batch, list) or not all(isinstance(r, dict) for r in batch):
-            raise RuntimeError(f"GitHub returned an unexpected repository-list shape (page {page})")
-        repos.extend(r for r in batch if not r.get("fork"))
-        if len(batch) < 100:
-            return repos
-        page += 1
+    repos = audit_paging.paged(gh, "user/repos?affiliation=owner", 100, _repository_page)
+    return [r for r in repos if not r.get("fork")]
 
 
 def repo_identity(url):

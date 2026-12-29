@@ -20,6 +20,7 @@ CEILINGS = {
     "audit_python_lines.py": 200,
     "audit_release_trigger.py": 200,
     "audit_floor.py": 200,
+    "audit_paging.py": 50,
     "audit_develop.py": 100,
     "audit_replaced.py": 100,
     "audit_unselected.py": 100,

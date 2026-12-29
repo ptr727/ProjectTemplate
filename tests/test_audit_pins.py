@@ -16,6 +16,7 @@ import no_live_gh  # noqa: F401
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import audit_develop
+import audit_paging
 import audit_pins
 
 HUB = "acme/hub"
@@ -201,6 +202,24 @@ class PinFindingsCase(unittest.TestCase):
         got = audit_pins.pin_findings(entry, pin("1.0.0-pre"), rows, {}, NOW)
         self.assertEqual([k for k, _ in got], ["ADVISORY"])
         self.assertIn("1 release(s) behind 1.0.1", got[0][1])
+
+
+class PagedReadsCase(unittest.TestCase):
+    """The one paged reader the audit's listings share."""
+
+    def test_a_full_last_page_asks_for_one_more_with_page_last(self) -> None:
+        for path, joiner in (("repos/a/b/releases", "?"), ("user/repos?affiliation=owner", "&")):
+            with self.subTest(path=path):
+                read = mock.Mock(side_effect=[[1, 2], []])
+                self.assertEqual(audit_paging.paged(read, path, 2), [1, 2])
+                want = [mock.call(f"{path}{joiner}per_page=2&page={n}") for n in (1, 2)]
+                self.assertEqual(read.call_args_list, want)
+
+    def test_an_empty_response_raises_naming_the_page_asked(self) -> None:
+        with self.assertRaises(RuntimeError) as ctx:
+            audit_paging.paged(lambda _: None, "repos/a/b/releases", 2)
+        want = "gh api repos/a/b/releases?per_page=2&page=1: returned an empty response"
+        self.assertEqual(str(ctx.exception), want)
 
 
 class PinAgeReadsCase(unittest.TestCase):
