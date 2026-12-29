@@ -2583,6 +2583,7 @@ class TestAutoMode(StampCase):
             "example-owner/widget",
         ),
         (f"Source control: {FLEET_WIDGET}.", FLEET_WIDGET),
+        ("Source control: https://www.GitHub.com/example-owner/widget", "example-owner/widget"),
     )
     NOT_ONE_REPOSITORY = (
         "Source control: N/A",
