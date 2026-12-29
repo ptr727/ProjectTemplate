@@ -121,8 +121,8 @@ marks optional, which join it under -Optional.
 Actions, name one, default -Report:
   -r, -Report       Report installed and available versions, change nothing
   -i, -Install      Install what is missing, leave an installed tool at its version
-  -u, -Upgrade      Install what is missing, upgrade what is behind or cannot be compared,
-                    except a portable tool in use
+  -u, -Upgrade      Install what is missing, upgrade what is behind where it can, and name
+                    each tool it leaves alone
       -Reinstall    Remove the installed copy, then install it again
   -l, -List         List the managed tools and their winget package ids
   -h, -Help         Show this help
