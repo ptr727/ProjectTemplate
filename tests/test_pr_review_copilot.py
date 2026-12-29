@@ -728,6 +728,31 @@ class TestOpenFindings(unittest.TestCase):
                 }
                 self.assertEqual(want, pr_review_rounds.reading({"body": text}, pr=pr).unthreaded)
 
+    def test_a_span_on_no_known_path_leaves_the_item_s_path_to_decide(self) -> None:
+        said = "pin the builder image."
+        pin = ("node", 20, 20)
+        path_only = adapter.Item(f"`Dockerfile`: {said}", (pin,), ("Dockerfile",))
+        lined = adapter.Item("one.", (pin, ("Dockerfile", 3, 3)), ("a.py",))
+        files = [{"path": "Dockerfile"}, {"path": "a.py"}]
+        for name, item, comment, want in (
+            ("no thread", path_only, None, "no Copilot thread matches it"),
+            ("carried", path_only, {"line": 9, "body": said}, "thread on its path"),
+            (
+                "another finding",
+                path_only,
+                {"line": 9, "body": "x"},
+                "no Copilot thread matches it",
+            ),
+            ("at its line", lined, {"line": 3, "body": "x"}, "thread at its line"),
+            ("off its line", lined, {"line": 9, "body": "x"}, "no Copilot thread at its line"),
+        ):
+            with self.subTest(name=name):
+                threads = self.threads({"path": "Dockerfile", **comment}) if comment else []
+                self.assertEqual(
+                    (int(want.startswith("no ")), [f"    [{want}] {item.text}"]),
+                    adapter.listed_lines((item,), threads, files, False),
+                )
+
     def test_an_outdated_thread_on_an_item_s_path_is_named_rather_than_counted(self) -> None:
         items = (adapter.Item("one.", (("src/x.py", 12, 12),)),)
         threads = [

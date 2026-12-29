@@ -1106,17 +1106,19 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
 ) -> tuple[int, list[str]]:
-    """How many items naming a `path:line` or a path match no read Copilot thread, and each marked.
+    """How many items naming a known path match no read Copilot thread, and each item marked.
 
-    A span counts only where its path is a changed file or a thread's, so `node:20` is no line.
+    A path is known where it is a changed file's or a thread's. A span on any other is dropped, so
+    `node:20` is no line and hides no path beside it.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
-    item naming a path and no line is marked by `carried`. Only a thread Copilot opened marks an
-    item, while any thread's path makes a span a line.
+    item naming a path and no known line is marked by `carried`. Only a thread Copilot opened marks an
+    item, while any thread's path is known.
     """
     login = VOCABULARIES["copilot"]["login"]
     known = {n.get("path") for n in files} | {first_comment(t).get("path") for t in threads}
+    items = tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
     threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
@@ -1133,17 +1135,16 @@ def listed_lines(
     out = []
     unmatched = 0
     for n, item in enumerate(items):
-        named = [(p, a, b) for p, a, b in item.spans if p in known]
         if n in held:
             mark = "thread on its path"
-        elif not named and known.intersection(item.paths) and not item.spans:
+        elif not item.spans and known.intersection(item.paths):
             mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
-        elif not named:
+        elif not item.spans:
             mark = "no path:line code span"
-        elif any(p == q and a <= d and c <= b for p, a, b in named for q, c, d in spots):
+        elif any(p == q and a <= d and c <= b for p, a, b in item.spans for q, c, d in spots):
             mark = "thread at its line"
-        elif any(p in outdated for p, _, _ in named):
+        elif any(p in outdated for p, _, _ in item.spans):
             mark = "outdated thread on its path"
         else:
             mark = "thread page cut, unknown" if cut else "no Copilot thread at its line"
