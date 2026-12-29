@@ -2537,7 +2537,8 @@ class TestAutoMode(StampCase):
         for phrase in (
             "Besides the repository a session starts in",
             "Some of them are public",
-            "clears no private or sensitive content into a repository that content does not already",
+            "clears no secret or sensitive data into any repository",
+            "no private content into one it does not already belong to",
             "An outside contributor's code stays untrusted",
             "neither allows nor refuses a write",
         ):

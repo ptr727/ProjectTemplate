@@ -447,11 +447,12 @@ AUTO_MODE_RULES = {
             "Besides the repository a session starts in, trusted source control includes the GitHub "
             f"repositories under the owner `{FLEET_OWNER}` that the fleet hub's "
             "`registry/repos.json` lists, so a session in one may have work in another. Some of "
-            "them are public, and this trust clears no private or sensitive content into a "
-            "repository that content does not already belong to. An outside contributor's code "
-            "stays untrusted in any of them. That a listed repository is not the one the session "
-            "started in neither allows nor refuses a write to it. The session's CLAUDE.md rules "
-            'decide that, their "Repository Boundaries and Write Safety" section included.'
+            "them are public, and this trust clears no secret or sensitive data into any "
+            "repository, and no private content into one it does not already belong to. An outside "
+            "contributor's code stays untrusted in any of them. That a listed repository is not the "
+            "one the session started in neither allows nor refuses a write to it. The session's "
+            'CLAUDE.md rules decide that, their "Repository Boundaries and Write Safety" section '
+            "included."
         ),
         (
             "Rulesets protect `develop` and `main` in each fleet repository the hub's "
