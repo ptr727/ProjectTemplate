@@ -337,9 +337,8 @@ def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapte
     threads = thread_ids(pr) if pr is not None else None
     nodes = ((pr or {}).get("reviewThreads") or {}).get("nodes") or []
     changed, cut = changed_paths(pr or {})
-    known = (
-        None if pr is None or cut or threads_truncated(pr) else adapter.known_paths(nodes, changed)
-    )
+    whole = changed and not cut and not threads_truncated(pr or {})
+    known = adapter.known_paths(nodes, changed) if whole else None
     name, carriers = adapter.LOGINS.get(login, "copilot"), adapter.carriers(nodes, login)
     return adapter.read(node.get("body") or "", name, threads, carriers, known)
 

@@ -757,18 +757,22 @@ class TestOpenFindings(unittest.TestCase):
         said = "pin the builder image to `node:20`."
         listed = f"**Review findings:**\n- `Dockerfile`: {said}\n\n"
         comment = {"path": "Dockerfile", "line": 9, "body": f"Please {said}"}
-        for name, path, threads, cut, want in (
-            ("carried", "Dockerfile", (comment,), {}, 0),
-            ("no thread", "Dockerfile", (), {}, 1),
-            ("span on a changed file", "node", (comment,), {}, 1),
-            ("file list cut", "Dockerfile", (comment,), {"files": True}, 1),
-            ("thread page cut", "Dockerfile", (comment,), {"reviewThreads": True}, 1),
+        pinned = ("Dockerfile",)
+        for name, changed, threads, cut, want in (
+            ("carried", pinned, (comment,), {}, 0),
+            ("no thread", pinned, (), {}, 1),
+            ("span on a changed file", (*pinned, "node"), (comment,), {}, 1),
+            ("file list empty", (), (comment,), {}, 1),
+            ("file list cut", pinned, (comment,), {"files": True}, 1),
+            ("thread page cut", pinned, (comment,), {"reviewThreads": True}, 1),
         ):
             with self.subTest(name=name):
-                pr = self.listing(listed, threads, "Dockerfile", path)
+                pr = self.listing(listed, threads, *changed)
                 for field, more in cut.items():
                     pr[field]["pageInfo"] = {"hasNextPage": more}
                 self.assertEqual(want, answers.owed(pr)[0])
+                (node,) = pr["reviews"]["nodes"]
+                self.assertEqual(want, pr_review_rounds.reading(node, pr=pr).unthreaded)
 
     def listing(self, listed: str, comments: tuple, *changed: str) -> dict:
         """A payload whose head round lists `listed`, with those threads and changed files."""
