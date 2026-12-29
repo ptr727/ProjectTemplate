@@ -473,25 +473,28 @@ tool_manager_by_path() {
 
 # The key mise lists the tool under, such as npm:opencode-ai, for the entry whose install path holds the given real path.
 # Prints nothing where mise, jq, or a matching entry is missing, so nothing is upgraded on a guess.
-# The last answer is kept in a file, since every caller runs this inside $(...) and asks twice for one tool.
+# The last answer, an empty one included, is kept in a file, since every caller runs this inside $(...).
+# One tool is asked about more than once.
 mise_key() {
-    local real="$1" out key install memo="$TMP_DIR/mise-key"
-    if [[ -f $memo && $(<"$memo") == "$real"$'\n'* ]]; then
-        tail -n 1 "$memo"
+    local real="$1" out="" found="" key install memo="$TMP_DIR/mise-key"
+    local -a kept=()
+    [[ ! -f $memo ]] || mapfile -t kept <"$memo"
+    if [[ ${kept[0]:-} == "$real" ]]; then
+        printf '%s' "${kept[1]}"
         return 0
     fi
     command -v mise >/dev/null && command -v jq >/dev/null || return 0
-    out=$(timeout 30 mise ls --json 2>/dev/null </dev/null) || return 0
+    out=$(timeout 30 mise ls --json 2>/dev/null </dev/null) || out=""
     while IFS=$'\t' read -r key install; do
         [[ -n $install ]] || continue
         install=$(readlink -f -- "$install" 2>/dev/null) || continue
         if [[ $real == "$install"/* ]]; then
-            printf '%s\n%s' "$real" "$key" >"$memo"
-            printf '%s' "$key"
-            return 0
+            found="$key"
+            break
         fi
     done < <(jq -r 'to_entries[] | .key as $k | .value[]? | select(.install_path != null) | [$k, .install_path] | @tsv' <<<"$out" 2>/dev/null)
-    return 0
+    printf '%s\n%s\n' "$real" "$found" >"$memo"
+    printf '%s' "$found"
 }
 
 # The npm or bun command that removes the package owning a real path, as PKG_CMD, or PKG_WHY where none runs.

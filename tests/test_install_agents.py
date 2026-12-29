@@ -656,6 +656,15 @@ class TestInstallAgents(unittest.TestCase):
         self.assertEqual(self.report()["herdr"]["manager"], "mise")
         self.assertEqual(self.calls.read_text(encoding="utf-8").count("mise ls --json"), 1)
 
+    def test_a_report_reads_mises_listing_once_for_a_tool_it_does_not_list(self) -> None:
+        self.mise_layout(listed=False)
+        (self.bin / "herdr").unlink()
+        self.stub("codex", "codex-cli 1.0.0", where=self.home / ".local" / "bin")
+        self.calls.write_text("", encoding="utf-8")
+        row = self.report()["codex"]
+        self.assertEqual((row["manager"], row["notes"]), ("self", []))
+        self.assertEqual(self.calls.read_text(encoding="utf-8").count("mise ls --json"), 1)
+
     def test_a_mise_tool_the_listing_does_not_hold_is_reported_and_not_run(self) -> None:
         self.mise_layout(listed=False)
         result = self.run_script("--upgrade", "--yes")

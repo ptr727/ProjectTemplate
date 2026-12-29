@@ -1429,9 +1429,9 @@ tool_ahead_findings() {
         resolved=$(unowned_command_path op) || exit 1
         if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
             if op_wrapper_waits || copy_runs "$resolved"; then
-                printf '%s belongs to no package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
+                printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
             else
-                printf '%s belongs to no package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
             fi
         fi
         unpackaged_copy_finding op
@@ -1479,7 +1479,7 @@ removal_advice() {
     if [[ $1 == "$BIN_DIR/"* || $1 == "$POWERSHELL_DIR" || $1 -ef "$POWERSHELL_DIR/pwsh" ]]; then
         printf 'with "%s"' "$command"
     else
-        printf 'through the package manager that installed it, or with "%s" where none did' "$command"
+        printf 'through the package manager that did the install, or with "%s" where none did' "$command"
     fi
 }
 
@@ -1498,26 +1498,26 @@ copy_version() {
 managed_ahead_finding() {
     local tool="$1" name="$2" path="$3" managed="$BIN_DIR/$2" version correction=""
     version=$(copy_version "$tool" "$path")
-    copy_runs "$path" || version="${version:+$version, }does not run"
-    printf '%s (%s) comes first on the PATH, so it is the %s that runs. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    printf '%s (%s) comes first on the PATH, so a call to %s reaches it. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    copy_runs "$path" || printf 'It does not run. '
     # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
     if ! path_is_unowned "$path"; then
-        correction="It belongs to a distro package, so to use the managed copy instead, put $BIN_DIR ahead of its directory on the PATH"
+        correction="The other one belongs to a distro package, so to call the managed copy directly, put $BIN_DIR ahead of ${path%/*} on the PATH"
     fi
     if ! managed_copy_stands_alone "$name" "$path"; then
-        printf 'No managed copy is in place at %s, and this script leaves the other one alone\n' "$managed"
+        printf '%s holds no copy of its own, and this script leaves the other one alone\n' "$managed"
         return 0
     fi
     version=$(copy_version "$tool" "$managed")
-    printf 'The managed copy is %s (%s), and this script leaves both alone. %s\n' "$managed" "${version:-version not readable}" \
-        "${correction:-To use the managed copy instead, remove the other one by hand $(removal_advice "$path")}"
+    printf 'The managed copy is %s (%s). %s\n' "$managed" "${version:-version not readable}" \
+        "${correction:-To call it directly, remove the other one by hand $(removal_advice "$path")}"
 }
 
 # What stops the apt package of a tool, a copy no package owns that answers ahead of it, or empty without one.
 # The package is not installed beside such a copy, since the copy would keep answering.
 # PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
 unpackaged_copy_finding() {
-    local tool="$1" command package="$1" resolved version
+    local tool="$1" command package="$1" resolved version first which="that path"
     local -a paths=()
     case "$tool" in
     ripgrep) ;;
@@ -1542,18 +1542,21 @@ unpackaged_copy_finding() {
     [[ ${#paths[@]} -gt 0 ]] || return 0
 
     if [[ -n $resolved ]]; then
-        version=$(answering_version "$command") || version="does not run"
-        printf 'The %s that runs is %s (%s)' "$command" "$(hide_home "$resolved")" "${version:-version not readable}"
+        version=$(answering_version "$command") || version=""
+        printf 'A call to %s reaches %s (%s), which no apt package owns. ' "$command" "$(hide_home "$resolved")" "${version:-version not readable}"
+        copy_runs "$command" || printf 'It does not run. '
     else
-        printf '%s holds a %s' "${paths[0]}" "$command"
+        printf '%s holds a %s that no apt package owns. ' "${paths[0]}" "$command"
+        copy_runs "$command" || printf 'A call to %s reaches none that runs. ' "$command"
     fi
+    first=$(hide_home "${paths[0]}")
+    [[ ${#paths[@]} -eq 1 ]] || which="both paths"
+    printf 'While %s is there, this script skips the %s package. ' "$first" "$package"
     if [[ -n $("$(tool_function "$tool" version)") ]]; then
-        printf ', which no package owns. The installed %s package does not answer, and is not upgraded while that copy is there. ' "$package"
-        printf 'To switch to the package, remove the copy by hand %s\n' "$(removal_advice "${paths[@]}")"
+        printf 'To use the installed package alone, remove %s by hand %s\n' "$which" "$(removal_advice "${paths[@]}")"
     else
-        printf ', which no package owns, so the %s package is not installed. ' "$package"
-        printf 'It may be the only copy, so this host has no %s from its removal until the install succeeds. ' "$command"
-        printf 'To switch to the package, remove the copy by hand %s, then run the install again\n' "$(removal_advice "${paths[@]}")"
+        printf 'If %s is the only copy, this host has no %s from its removal until the install succeeds. ' "$first" "$command"
+        printf 'To switch to the package, remove %s by hand %s, then run: install-tools.sh --install %s\n' "$which" "$(removal_advice "${paths[@]}")" "$tool"
     fi
 }
 
@@ -1820,7 +1823,7 @@ apply_tool() {
             return 0
         fi
         if [[ $MODE == "install" && $status == "outdated" ]]; then
-            log "$tool: at ${installed}, upstream carries ${target}, --upgrade moves it, unless a warning below names what stops it"
+            log "$tool: at ${installed}, upstream carries ${target}, leaving it alone"
             return 0
         fi
     fi
