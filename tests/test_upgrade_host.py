@@ -109,11 +109,13 @@ function Read-StoredVariable {
     if ($script:case.storedVariables.ContainsKey($Name)) { return $script:case.storedVariables[$Name] }
     return $null
 }
-function Get-TargetVariable {
-    param([string]$Name, [string]$Target)
-    $values = $script:case.targetVariables[$Target]
-    if ($values -and $values.ContainsKey($Name)) { return $values[$Name] }
-    return $null
+if ($wanted -notcontains 'Get-TargetVariable') {
+    function Get-TargetVariable {
+        param([string]$Name, [string]$Target)
+        $values = $script:case.targetVariables[$Target]
+        if ($values -and $values.ContainsKey($Name)) { return $values[$Name] }
+        return $null
+    }
 }
 function Write-PathScope {
     param([string]$Scope, [string]$Value, $Kind)
@@ -283,6 +285,10 @@ try {
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
         'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
+        'targetvariable' {
+            $found = [ordered]@{}
+            foreach ($target in 'Process', 'User', 'Machine') { $found[$target] = Get-TargetVariable -Name $case.holderId -Target $target }
+        }
         'othercopy' { $found = Find-OtherCopy -Program "$($case.holderId)\one.exe" -SearchEntry ($case.stored.User.raw -split ';') -Root $case.holderId -Links (Get-PackageLocation)[0].Links }
         'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
@@ -303,7 +309,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check', 'targetvariable') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
@@ -1897,6 +1903,16 @@ class TestPackageRelink(unittest.TestCase):
                 self.assertEqual(
                     [e for e, _ in removed(plan, "User")], [] if target else [self.ONE]
                 )
+
+    def test_the_real_read_returns_a_process_variable_for_that_target_alone(self) -> None:
+        name = "UPGRADE_HOST_TEST_5457_PROCESS_ONLY"
+        found = drive(
+            "targetvariable",
+            real=["Get-TargetVariable"],
+            holder_id=name,
+            environment={name: "set here"},
+        )["found"]
+        self.assertEqual(found, {"Process": "set here", "User": None, "Machine": None})
 
     def test_an_entry_is_kept_while_its_links_directory_is_not_on_path(self) -> None:
         plan = self.drive(
