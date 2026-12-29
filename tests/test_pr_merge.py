@@ -29,6 +29,7 @@ import pr_merge
 import pr_merge_send
 import pr_review
 import pr_review_answers as answers
+import pr_review_routes as routes
 import test_pr_review as fixtures
 
 _POLICY_PATCH = mock.patch.object(
@@ -1015,17 +1016,15 @@ class TestRoutes(MergeCase):
         self.assertLessEqual(names, set(ROUTED), names - set(ROUTED))
         for status, want in ROUTED.items():
             with self.subTest(status):
-                self.assertEqual(want, answers.route(1, False, f"status={status} why\n"))
+                self.assertEqual(want, routes.route(1, False, f"status={status} why\n"))
 
     def test_a_run_naming_several_takes_what_this_seat_clears_first(self) -> None:
         text = "status=COUNT_UNREAD a\nstatus=THREADS_UNRESOLVED b\nstatus=UNREAD c\n"
-        self.assertEqual("redrive", answers.route(1, False, text))
-        self.assertEqual("retry", answers.route(1, False, "status=COUNT_UNREAD a\nstatus=UNREAD c"))
+        self.assertEqual("redrive", routes.route(1, False, text))
+        self.assertEqual("retry", routes.route(1, False, "status=COUNT_UNREAD a\nstatus=UNREAD c"))
 
     def test_a_run_printing_no_status_line_goes_to_the_maintainer(self) -> None:
-        self.assertEqual(
-            "maintainer", answers.route(50, False, "repo=o/r pr=1\n  status=PENDING\n")
-        )
+        self.assertEqual("maintainer", routes.route(50, False, "repo=o/r pr=1\n  status=PENDING\n"))
 
     def test_a_confirmed_merge_routes_on_whether_cleanup_ran_clean(self) -> None:
         merged = "status=MERGED pr=1 head=a merge_commit=b, confirmed on read back\n"
@@ -1035,7 +1034,7 @@ class TestRoutes(MergeCase):
             (1, True, "maintainer"),
         ):
             with self.subTest(code=code, cleanup=cleanup):
-                self.assertEqual(want, answers.route(code, cleanup, merged + "status=X y\n"))
+                self.assertEqual(want, routes.route(code, cleanup, merged + "status=X y\n"))
 
     def test_a_refusal_naming_only_an_earlier_merge_owes_cleanup(self) -> None:
         self.assertEqual(1, self.run_merge(MERGED))

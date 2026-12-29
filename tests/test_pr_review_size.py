@@ -27,6 +27,7 @@ CEILINGS = {
     "pr_merge_promotions.py": 100,
     "pr_merge_send.py": 100,
     "pr_review_answers.py": 450,
+    "pr_review_routes.py": 100,
     "pr_review_side.py": 350,
     "pr_review_policy.py": 350,
     "pr_review_payload.py": 100,

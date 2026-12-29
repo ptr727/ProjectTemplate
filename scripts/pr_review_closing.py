@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 from pr_review_copilot import BREAK, PARSER
-from pr_review_payload import default_branch
+from pr_review_payload import Node, default_branch
 from pr_review_range import DEVELOP, Follow, landing, promotes, walk
 from pr_review_rounds import commit_oid, is_open
 
@@ -82,7 +82,7 @@ def lines(text: str) -> Iterator[tuple[str, list[int]]]:
         yield found[1].lower(), [int(n) for n in re.findall(r"#(\d+)", lead[0] if lead else "")]
 
 
-def owed(commits: list[dict]) -> dict[int, str]:
+def owed(commits: list[Node]) -> dict[int, str]:
     """Each issue the range leaves owed a closing keyword, with the change that last named it.
 
     `commits` runs oldest first, as `walk` orders them from their parent links, so a later
@@ -103,7 +103,7 @@ def owed(commits: list[dict]) -> dict[int, str]:
     return {n: source for n, source in named.items() if source}
 
 
-def closed(refs: dict, owner: str, repo: str) -> frozenset[int] | None:
+def closed(refs: Node, owner: str, repo: str) -> frozenset[int] | None:
     """The issues in this repository the body's closing references name, None where they run on."""
     nodes = refs.get("nodes") or []
     if (refs.get("totalCount") or 0) > len(nodes):
@@ -116,7 +116,7 @@ def closed(refs: dict, owner: str, repo: str) -> frozenset[int] | None:
     )
 
 
-def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
+def read(commits: list[Node], first: Node, owner: str, repo: str) -> Closing:
     """The closing set a whole commit list and its first page show."""
     if (refs := first.get("closingIssuesReferences")) is None:
         return Closing(why="no page of its commits carried the body's closing references")
@@ -126,8 +126,8 @@ def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
 
 
 def attach(
-    pr: dict, owner: str, repo: str, num: int, follow: Follow, carries: Callable[[dict], bool]
-) -> dict:
+    pr: Node, owner: str, repo: str, num: int, follow: Follow, carries: Callable[[Node], bool]
+) -> Node:
     """`fill` an open promotion, and return `pr`, as it was where it is none.
 
     `carries` is asked only of a head other than `develop` into a default branch other than it. It
@@ -146,7 +146,7 @@ def attach(
     return fill(pr, owner, repo, num, follow)
 
 
-def fill(pr: dict, owner: str, repo: str, num: int, follow: Follow) -> dict:
+def fill(pr: Node, owner: str, repo: str, num: int, follow: Follow) -> Node:
     """Read a promotion's closing set into `CLOSING_KEY`, and return `pr`.
 
     A set read whole also puts the body its first page carries in place of `pr`'s. That page
@@ -160,7 +160,7 @@ def fill(pr: dict, owner: str, repo: str, num: int, follow: Follow) -> dict:
     return pr
 
 
-def report(pr: dict, code: int) -> int:
+def report(pr: Node, code: int) -> int:
     """Print a held closing set's status line, and return `code`, 50 in place of a 0.
 
     Printed after the verdict's own lines, so a code that verdict already holds keeps its meaning.

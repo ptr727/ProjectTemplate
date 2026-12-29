@@ -53,6 +53,7 @@ import pr_review_hold
 import pr_review_payload
 import pr_review_policy
 import pr_review_rounds
+import pr_review_routes
 import pr_review_title
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
@@ -86,7 +87,7 @@ def tearDownModule() -> None:
 
 
 REPO = Path(__file__).resolve().parent.parent
-# The gate and the reader modules it imports, which every whole-source guard below reads together.
+# The gate and the reader modules it and `merge` import, read together by every whole-source guard below.
 GATE_SOURCES = (
     "pr_review.py",
     "pr_review_checks.py",
@@ -94,6 +95,7 @@ GATE_SOURCES = (
     "pr_review_rounds.py",
     "pr_review_digest.py",
     "pr_review_answers.py",
+    "pr_review_routes.py",
     "pr_review_payload.py",
     "pr_review_promotion.py",
     "pr_review_closing.py",
@@ -144,6 +146,7 @@ READER_FLOORS = {
     "pr_review_rounds": "pr_review_copilot",
     "pr_review_digest": "pr_review_answers",
     "pr_review_answers": "pr_review_rounds",
+    "pr_review_routes": "pr_review_title",
     "pr_review_payload": "typing",
     "pr_review_promotion": "pr_review_rounds",
     "pr_review_closing": "pr_review_rounds",
@@ -931,7 +934,7 @@ class TestDigest(GqlCase):
         )
         self.assertEqual([], [ln for ln in out.splitlines() if ln.startswith("status=")])
         refused = f"{out}\nstatus=THREADS_UNRESOLVED 1 review thread(s) are unresolved\n"
-        self.assertEqual("redrive", pr_review_answers.route(1, False, refused))
+        self.assertEqual("redrive", pr_review_routes.route(1, False, refused))
 
 
 class TestOneLine(unittest.TestCase):
@@ -6432,8 +6435,8 @@ class TestCli(GqlCase):
         self.assertEqual(1, len(lines), out)
         self.assertIn(FORGED, lines[0])
         self.assertFalse([ln for ln in out.splitlines() if ln.startswith(FORGED)], out)
-        route = pr_review_answers.NEXT.get(status, "maintainer")
-        self.assertEqual(route, pr_review_answers.route(code, False, out))
+        route = pr_review_routes.NEXT.get(status, "maintainer")
+        self.assertEqual(route, pr_review_routes.route(code, False, out))
 
     def test_a_broken_run_log_line_prints_inside_the_pending_line(self) -> None:
         """A carriage return inside the matched log line would open a `status=` line of its own."""

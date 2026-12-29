@@ -15,7 +15,8 @@ import pr_review_answers as answers
 import pr_review_copilot as adapter
 from pr_review_check_lines import check_lines
 from pr_review_checks import checks_stuck, checks_tally
-from pr_review_payload import covering_bot
+from pr_review_copilot import first_comment
+from pr_review_payload import Node, covering_bot
 from pr_review_promotion import coverage
 from pr_review_rounds import (
     CODERABBIT_LOGIN,
@@ -26,7 +27,6 @@ from pr_review_rounds import (
     answered_outside_review,
     collected,
     excluded_refusal,
-    first_comment,
     head_nodes,
     head_reviews,
     is_open,
@@ -67,7 +67,7 @@ THREADS_TRUNCATED = (
 )
 
 
-def digest_refusal(pr: dict) -> dict | None:
+def digest_refusal(pr: Node) -> Node | None:
     """The refusal the digest reports: a stopping one, else one standing in for a missing head round."""
     return stopping_refusal(pr) or (None if head_reviews(pr) else refusing_review(pr))
 
@@ -85,7 +85,7 @@ def run_log_reading(state: str, line: str) -> str:
     return f"  RUN LOG READING: {readings[state]}: {line}" if state else ""
 
 
-def state_fields(pr: dict) -> list[tuple[str, object]]:
+def state_fields(pr: Node) -> list[tuple[str, object]]:
     """`state=` and when it changed, where the pull request is no longer open, else nothing."""
     if is_open(pr):
         return []
@@ -109,8 +109,8 @@ def render(
     owner: str,
     repo: str,
     num: int,
-    pr: dict,
-    checks: list[dict],
+    pr: Node,
+    checks: list[Node],
     now: datetime,
     grace: float,
     stall: float,

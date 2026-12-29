@@ -1,10 +1,11 @@
 """A pull request title read against the fleet's title contract, for `status`, `wait`, and `merge`.
 
 This is a library module and has no command line, and nothing here makes a call. It reads the
-title off a payload `pr_review.py` already fetched. Its importers are `pr_review_answers.py`, which
-holds the gate's exit and `merge`'s refusal, `pr_review_digest.py`, which prints the field and the
-fixes, and `pr_review.py`. Its one printer, `exit_holds`, prints the title's, closing set's, and
-findings holds on a `wait` exit no verdict reached.
+title off a payload `pr_review.py` already fetched. `pr_review.py` and three readers import it.
+`pr_review_answers.py` holds the gate's exit and `merge`'s refusal, and `pr_review_digest.py` prints
+the field and the fixes. `pr_review_routes.py` routes its status line. Its one printer,
+`exit_holds`, prints the title's, closing set's, and findings holds on a `wait` exit no verdict
+reached.
 
 The contract is `comment-and-doc-style` "PR titles and commit messages". A squash merge into
 `develop` takes the title as the commit subject, so the title becomes history at the merge. This
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import re
 
+from pr_review_payload import Node
 from pr_review_promotion import DEPENDABOT, verdict
 from pr_review_rounds import is_open
 
@@ -68,12 +70,12 @@ def problems(title: str) -> list[str]:
     return found
 
 
-def exempt(pr: dict) -> bool:
+def exempt(pr: Node) -> bool:
     """Whether the pull request is Dependabot's, whose own titles the contract takes as they are."""
     return ((pr.get("author") or {}).get("login") or "") == DEPENDABOT
 
 
-def title_hold(pr: dict) -> list[str] | None:
+def title_hold(pr: Node) -> list[str] | None:
     """The fixes the title owes, or None where nothing is read.
 
     Nothing is read on a Dependabot pull request, or one no longer open, whose title a retitle no
@@ -85,7 +87,7 @@ def title_hold(pr: dict) -> list[str] | None:
     return problems(pr.get("title") or "")
 
 
-def title_field(pr: dict) -> str | None:
+def title_field(pr: Node) -> str | None:
     """The digest's `title=` value, or None to leave the field out where nothing is read."""
     if "title" in pr and exempt(pr) and is_open(pr):
         return EXEMPT
@@ -93,7 +95,7 @@ def title_field(pr: dict) -> str | None:
     return None if hold is None else HELD if hold else OK
 
 
-def title_lines(pr: dict) -> list[str]:
+def title_lines(pr: Node) -> list[str]:
     """The digest's block naming each fix a held title owes, else nothing."""
     if not (hold := title_hold(pr)):
         return []
@@ -108,7 +110,7 @@ def title_lines(pr: dict) -> list[str]:
     ]
 
 
-def title_status(pr: dict) -> str:
+def title_status(pr: Node) -> str:
     """The status line a held title prints, or empty where it holds nothing."""
     if not (hold := title_hold(pr)):
         return ""
@@ -119,7 +121,7 @@ def title_status(pr: dict) -> str:
     )
 
 
-def exit_holds(pr: dict, code: int) -> int:
+def exit_holds(pr: Node, code: int) -> int:
     """`verdict`'s code with a held title's line printed first, for a `wait` exit no verdict reached."""
     if titled := title_status(pr):
         print(titled)

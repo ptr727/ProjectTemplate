@@ -22,6 +22,7 @@ from pr_review_checks import (
     checks_unread,
     checks_unreadable,
 )
+from pr_review_payload import Node
 
 STUCK_LINES = {
     "NOT_PICKED_UP": (
@@ -57,7 +58,7 @@ STUCK_LINES = {
 
 
 def check_lines(
-    pr: dict, checks: list[dict], stuck: list[tuple[dict, str]], now: datetime
+    pr: Node, checks: list[Node], stuck: list[tuple[Node, str]], now: datetime
 ) -> list[str]:
     """The digest's lines about the head's checks, each naming what a reader should do about it.
 
