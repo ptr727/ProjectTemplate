@@ -1196,7 +1196,7 @@ function Invoke-ToolInstall {
         return
     }
     if ($path) {
-        log "${ToolName}: already installed at $(Hide-Home $path), leaving it alone, -Upgrade updates it"
+        log "${ToolName}: already installed at $(Hide-Home $path), leaving it alone"
         return
     }
     log "${ToolName}: installing from $($tool.Source)"

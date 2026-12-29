@@ -774,6 +774,25 @@ class TestInstallAgents(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.called(), [])
 
+    def assert_install_promises_no_upgrade(self, **run: Any) -> None:
+        """An install of an installed herdr claims no update, in a state where an upgrade runs none."""
+        result = self.run_script("--install", "--yes", "herdr", **run)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.called(), [])
+        self.assertRegex(result.stdout, r"herdr: already installed at .+, leaving it alone\n")
+        self.assertNotIn("--upgrade", result.stdout)
+        upgraded = self.run_script("--upgrade", "--yes", "herdr", **run)
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertNotIn("herdr update", self.called())
+
+    def test_an_install_promises_no_upgrade_inside_a_herdr_pane(self) -> None:
+        self.stub("herdr", "herdr 0.9.4")
+        self.assert_install_promises_no_upgrade(pane=True)
+
+    def test_an_install_promises_no_upgrade_for_an_npm_owned_copy(self) -> None:
+        self.stub("herdr", "herdr 0.9.4", where=self.dir / "lib" / "node_modules" / "herdr" / "bin")
+        self.assert_install_promises_no_upgrade()
+
     def test_install_dry_run_names_the_installer(self) -> None:
         result = self.run_script("--install", "--dry-run", "claude", "cswap")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1863,6 +1882,33 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"a running cswap (process {pid}) holds its launcher", result.stdout)
         self.assertNotIn("uv tool upgrade claude-swap", result.stdout)
+
+    def assert_install_promises_no_upgrade(self, tool: str, update: str, **run: Any) -> None:
+        """An install of an installed tool claims no update, in a state where an upgrade runs none."""
+        result = self.run_script("-Install", "-Yes", tool, **run)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [c for c in self.recorded() if not c.endswith("--version") and c not in READS],
+            [],
+        )
+        self.assertRegex(result.stdout, rf"{tool}: already installed at .+, leaving it alone\r?\n")
+        self.assertNotIn("-Upgrade", result.stdout)
+        upgraded = self.run_script("-Upgrade", "-Yes", tool, **run)
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertNotIn(update, self.recorded())
+
+    def test_an_install_promises_no_upgrade_inside_a_herdr_pane(self) -> None:
+        self.stub("herdr", "herdr 0.9.0")
+        self.assert_install_promises_no_upgrade("herdr", "herdr update", pane=True)
+
+    def test_an_install_promises_no_upgrade_while_a_running_cswap_holds_its_launcher(self) -> None:
+        self.hold_cswap_launcher()
+        self.assert_install_promises_no_upgrade("cswap", "uv tool upgrade claude-swap")
+
+    def test_an_install_promises_no_upgrade_for_a_bun_owned_copy(self) -> None:
+        bun_bin = self.home / ".bun" / "bin"
+        self.stub("herdr", "herdr 0.9.0", bun_bin)
+        self.assert_install_promises_no_upgrade("herdr", "herdr update", extra_path=bun_bin)
 
     def test_restart_pending_is_null_when_unreadable(self) -> None:
         self.stub("herdr", "herdr 0.9.4")
