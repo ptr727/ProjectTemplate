@@ -2524,6 +2524,101 @@ class TestAutoMode(StampCase):
             self.assertNotIn("worktree remove", rule)
             self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
 
+    def test_the_trust_boundary_rules_name_the_registry_owner_and_authorize_no_write(self):
+        registry = INSTALL.parents[3] / "registry" / "repos.json"
+        owner = json.loads(registry.read_text(encoding="utf-8"))["owner"]
+        self.install()
+        held = [e for e in self._settings()["autoMode"]["environment"] if install.tagged(e)]
+        trust = [e for e in held if "Trusted source control" in e]
+        rulesets = [e for e in held if "Rulesets protect" in e]
+        self.assertEqual((len(trust), len(rulesets)), (1, 1), held)
+        self.assertIn(f"under the owner `{owner}`", trust[0])
+        self.assertIn("authorizes no write", trust[0])
+        self.assertIn("lists as `cataloged`", rulesets[0])
+        self.assertIn("never by a ruleset", rulesets[0])
+        for entry in trust + rulesets:
+            self.assertNotIn(f"{owner}/", entry)
+
+    def test_an_upgrade_adds_the_trust_boundary_rules_and_leaves_no_older_tagged_entry(self):
+        """An older install holds the command rules alone, beside whatever the machine added."""
+        older = [e for e in self._owned("environment") if "`scripts/pr_review.py" in e]
+        older.append(install.AUTO_MODE_TAG + "an older wording of a kit rule")
+        self._write({"autoMode": {"environment": ["$defaults", *older, self.OWN[0]]}})
+        self.install()
+        self.assertEqual(
+            self._settings()["autoMode"]["environment"],
+            ["$defaults", self.OWN[0], *self._owned("environment")],
+        )
+
+    ONE_REPOSITORY = (
+        "Source control: example-owner/widget",
+        "**Trusted repo**: https://github.com/example-owner/widget.git (private)",
+        "trusted repository: `example-owner/widget` and its remote",
+        "Source control: example-owner/widget (https://github.com/Example-Owner/widget). No others.",
+        (
+            "Source control: the GitHub repository example-owner/widget only. Sensitive paths: "
+            "config/keys, deploy/secrets. Primary use: CI/CD. No other repositories or "
+            "organizations are trusted."
+        ),
+        (
+            "Trusted repo: example-owner/widget, sensitive paths config/keys and deploy/keys, "
+            "and no other repository is trusted"
+        ),
+    )
+    WIDER_OR_UNCLEAR = (
+        "Source control: example-owner/widget and example-owner/gadget",
+        "Source control: example-owner/widget, other-owner/gadget. No other repositories are trusted.",
+        "Trusted repos: example-owner/widget for config; other-owner/gadget for scripts. No others.",
+        "Source control: example-owner/widget. Paths: config/keys, and the repository other-owner/gadget",
+        "Source control: every repository under example-owner, such as example-owner/widget",
+        "Source control: example-owner/widget and its sibling repositories",
+        "Source control: example-owner/widget is not the only trusted repository",
+        "Source control: not limited to github.com/example-owner/widget",
+        "Source control: github.com/example-owner",
+        "Source control: example-owner/*",
+        "Source control: GitHub/GitLab",
+        "Source control: see docs/setup for the list",
+        "Trusted repo: example-owner/widget and config/keys",
+        "Trusted repo: the git repository the agent started in and its remotes",
+        "The example lab bench is described in example-owner/widget",
+        "Source control:",
+        install.AUTO_MODE_TAG + "Source control: example-owner/widget",
+        7,
+        None,
+    )
+
+    def test_an_entry_that_sets_one_repository_as_the_boundary_is_told_from_the_rest(self):
+        for entry in self.ONE_REPOSITORY:
+            with self.subTest(entry=entry):
+                self.assertEqual(install.lone_repository(entry), "example-owner/widget")
+        for entry in (*self.WIDER_OR_UNCLEAR, *self.OWN, *self._owned("environment")):
+            with self.subTest(entry=entry):
+                self.assertIsNone(install.lone_repository(entry))
+
+    def test_the_install_and_the_report_warn_of_a_one_repository_boundary_and_leave_it(self):
+        untagged = [self.OWN[0], *self.ONE_REPOSITORY[:2], self.WIDER_OR_UNCLEAR[0]]
+        self._write({"autoMode": {"environment": ["$defaults", *untagged]}})
+        for r in (self.install(), run(self.home, "--report")):
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            warnings = [x for x in r.stdout.splitlines() if x.startswith("WARNING:")]
+            self.assertEqual(len(warnings), 2, r.stdout)
+            for line, entry in zip(warnings, self.ONE_REPOSITORY[:2], strict=True):
+                self.assertIn(json.dumps(entry), line)
+                self.assertIn("boundary to example-owner/widget alone", line)
+                self.assertIn("applies to every session on the host", line)
+                self.assertIn("To fix it, remove that entry", line)
+        self.assertLess(r.stdout.index("WARNING:"), r.stdout.index("CURRENT"))
+        self.assertEqual(
+            self._settings()["autoMode"]["environment"],
+            ["$defaults", *untagged, *self._owned("environment")],
+        )
+
+    def test_a_boundary_label_in_another_list_or_a_clean_host_draws_no_warning(self):
+        self._write({"autoMode": {"soft_deny": ["$defaults", self.ONE_REPOSITORY[0]]}})
+        for r in (self.install(), run(self.home, "--report")):
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("WARNING:", r.stdout)
+
     def test_an_existing_list_without_defaults_gets_it_first_and_keeps_every_other_entry(self):
         self._write({"autoMode": {"allow": list(self.OWN)}})
         r = self.install()

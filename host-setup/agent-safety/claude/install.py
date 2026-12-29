@@ -444,6 +444,19 @@ AUTO_MODE_DEFAULTS = "$defaults"
 AUTO_MODE_RULES = {
     "environment": (
         (
+            "Trusted source control is the GitHub repositories under the owner `ptr727` that the "
+            "fleet hub's `registry/repos.json` lists, so a session in one may have work in "
+            "another. This trust authorizes no write. Whether a write to any repository is "
+            "authorized is decided by the session's CLAUDE.md rules, their \"Repository "
+            'Boundaries and Write Safety" section included.'
+        ),
+        (
+            "Rulesets protect `develop` and `main` in each fleet repository the hub's "
+            "`registry/repos.json` lists as `cataloged`, and any other may have none. Whether to "
+            "merge into `main`, force-push, publish, release, delete, or change branch protection "
+            "is decided by the session's CLAUDE.md rules, never by a ruleset that lets it through."
+        ),
+        (
             "`scripts/pr_review.py merge` squash-merges a feature pull request into develop only "
             "once it reads the Merge Gate's mechanically readable items as met, and it refuses a "
             "main base. Whether a merge is authorized is decided by the session's CLAUDE.md rules "
@@ -551,6 +564,107 @@ def put_defaults_first(held):
     if count == 1:
         return "moved first"
     return f"kept once, first, with {count - 1} duplicate{'s' if count > 2 else ''} removed"
+
+
+BOUNDARY_LABEL = re.compile(
+    r"[\s*_`-]*(?:source\s+control|trusted\s+repo(?:s|sitory|sitories)?)\b", re.IGNORECASE
+)
+REPOSITORY = re.compile(
+    r"(?<![\w./~@-])(?P<host>(?:https?://|ssh://)?(?:\w+@)?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}[:/])?"
+    r"(?P<owner>[a-z0-9][a-z0-9-]*)/(?P<name>[\w.-]*\w)(?P<deeper>/\w)?",
+    re.IGNORECASE,
+)
+NOT_AN_OWNER = frozenset(("and", "bitbucket", "ci", "git", "github", "gitlab", "read"))
+BEFORE_THE_REPOSITORY = re.compile(
+    r"\W*(?:(?:the|this|is|only|one|single|private|public|github|git|repo|repository|at|on|in)\b\W*)*",
+    re.IGNORECASE,
+)
+PATHS_BEFORE = re.compile(
+    r"\b(?:paths?|director(?:y|ies)|folders?|purpose|primary\s+use)\b(?:(?![.;]\s)[^\n])*$",
+    re.IGNORECASE,
+)
+REPOSITORY_BEFORE = re.compile(r"\brepo(?:sitory)?[\s`:]*$", re.IGNORECASE)
+REPOSITORY_AFTER = re.compile(
+    r"[\s`]*(?:repo|repository|(?:is|are)\s+(?:also\s+)?trusted)\b", re.IGNORECASE
+)
+NO_OTHER_REPOSITORY = re.compile(
+    r"\bno\s+(?:other|additional|further)\s+(?:\w+,?\s+){0,4}?repo(?:s|sitory|sitories)?\b"
+    r"(?:,?\s+(?:and|or|nor)\s+(?:org|organi[sz]ation|owner)s?\b)?"
+    r"|\bno\s+others\b"
+    r"|\b(?:(?:all|any|every)\s+)?other\s+repo(?:s|sitory|sitories)?\s+(?:is|are)\s+"
+    r"(?:untrusted|(?:not|never)\s+trusted)\b",
+    re.IGNORECASE,
+)
+WIDER_THAN_ONE = re.compile(
+    r"\b(?:repos|repositories|forks|siblings|others|etc)\b"
+    r"|\b(?:all|any|each|every|other|another)\s+(?:\w+\s+){0,2}repo(?:sitory)?\b"
+    r"|\b(?:fleet|org|organi[sz]ation|owner)s?\b|\bgithub\s+account\b"
+    r"|\bnot\s+(?:the|only|just|limited)\b"
+    r"|[\w-]/\*|\.[a-z]{2,}[:/][\w-]+/?(?!\w|[./-]\w)",
+    re.IGNORECASE,
+)
+
+
+def lone_repository(entry):
+    """The one repository an entry sets as the trust boundary, or None where it sets another or is unclear.
+
+    The entry has to open with a trust-boundary label Claude Code's auto-mode setup writes, then name one `owner/name` or its URL.
+    A second repository, a whole owner, or a plural leaves it unflagged, since a false warning is a defect and a missed one is not.
+    A path such as `config/keys` has a repository's shape, so it is read as a path only where the entry calls it one.
+    """
+    if not isinstance(entry, str) or tagged(entry):
+        return None
+    label = BOUNDARY_LABEL.match(entry)
+    if label is None:
+        return None
+    text = entry[label.end() :]
+    names = set()
+    shown = None
+    for match in REPOSITORY.finditer(text):
+        hosted = match["host"] is not None
+        if not hosted and (match["deeper"] or match["owner"].lower() in NOT_AN_OWNER):
+            continue
+        before, after = text[: match.start()], text[match.end() :]
+        name = f"{match['owner']}/{match['name'].removesuffix('.git')}"
+        if shown is None:
+            if not BEFORE_THE_REPOSITORY.fullmatch(before):
+                return None
+            shown = name
+        elif (
+            not hosted
+            and match["owner"].lower() != shown.split("/")[0].lower()
+            and PATHS_BEFORE.search(before)
+            and not REPOSITORY_BEFORE.search(before)
+            and not REPOSITORY_AFTER.match(after)
+        ):
+            continue
+        names.add(name.lower())
+    if len(names) != 1:
+        return None
+    prose = REPOSITORY.sub(" ", NO_OTHER_REPOSITORY.sub(" ", text))
+    return None if WIDER_THAN_ONE.search(prose) else shown
+
+
+def boundary_warnings(data):
+    """A WARNING line for each untagged environment entry that sets the trust boundary to one repository.
+
+    One reader for the install and the report, so the two cannot class an entry differently.
+    The entry is the machine's own, so it is quoted and never changed.
+    """
+    auto = data.get("autoMode") if isinstance(data, dict) else None
+    held = auto.get("environment") if isinstance(auto, dict) else None
+    lines = []
+    for entry in held if isinstance(held, list) else []:
+        repository = lone_repository(entry)
+        if repository is not None:
+            lines.append(
+                f"WARNING: autoMode.environment holds {json.dumps(entry)}, which sets the trust "
+                f"boundary to {repository} alone. The host set it, so a re-run leaves it alone. "
+                "This list applies to every session on the host, so auto mode can refuse work in "
+                "any other fleet repository. To fix it, remove that entry from settings.json, or "
+                "reword it so it does not name one repository as the trust boundary."
+            )
+    return lines
 
 
 def auto_mode_bytes(lists):
@@ -2007,6 +2121,8 @@ def report(claude_home):
                 "attribution itself to false also works, but it hides every attribution, the "
                 "commit and pull request ones included."
             )
+    for line in boundary_warnings(settings_data):
+        print(line)
     # Read from the file rather than compared against the stamp.
     # An install onto a corrupted file writes the corruption into the stamp, and the two then agree.
     problems.extend(marker_corruption(claude_home / "CLAUDE.md"))
@@ -2514,6 +2630,8 @@ def run() -> int:
         return 1
     for line in done:
         print(f"  settings -> {settings} ({line})")
+    for line in boundary_warnings(data):
+        print(line)
 
     # 5. Stamp the machine, written last so it records a completed install rather than an attempted one.
     # The blocks are read back off disk here, so the stamp reports what CLAUDE.md holds rather than what was intended.
