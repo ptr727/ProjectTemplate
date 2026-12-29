@@ -12,6 +12,7 @@ import io
 import json
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,12 +22,14 @@ import no_live_gh  # noqa: F401
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_closing as closing
+import pr_review_side
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 HEAD = fixtures.HEAD
 
 
-def merged(oid: str, number: int, body: str, base: str = "develop", *parents: str) -> dict:
+def merged(oid: str, number: int, body: str, base: str = "develop", *parents: str) -> Node:
     """One commit in the range, child of `parents`, landed by pull request `number` with `body`."""
     return {
         "commit": {
@@ -47,22 +50,22 @@ def merged(oid: str, number: int, body: str, base: str = "develop", *parents: st
     }
 
 
-def pushed(oid: str, message: str, *parents: str) -> dict:
+def pushed(oid: str, message: str, *parents: str) -> Node:
     """One commit in the range that no pull request landed, a direct push, child of `parents`."""
     nodes = [{"oid": p} for p in parents]
     commit = {"oid": oid, "message": message, "parents": {"nodes": nodes}}
     return {"commit": {**commit, "associatedPullRequests": {"nodes": []}}}
 
 
-def refs(*numbers: int, where: str = "o/r", total: int | None = None) -> dict:
+def refs(*numbers: int, where: str = "o/r", total: int | None = None) -> Node:
     """The body's closing references, each issue in `where`."""
     nodes = [{"number": n, "repository": {"nameWithOwner": where}} for n in numbers]
     return {"totalCount": len(nodes) if total is None else total, "nodes": nodes}
 
 
 def page(
-    *nodes: dict, closes: dict | None = None, head: str = HEAD, total: int | None = None
-) -> dict:
+    *nodes: Node, closes: Node | None = None, head: str = HEAD, total: int | None = None
+) -> Node:
     return {
         "headRefOid": head,
         "body": "",
@@ -75,7 +78,7 @@ def page(
     }
 
 
-def promotion(**change: object) -> dict:
+def promotion(**change: object) -> Node:
     """An open develop -> main promotion with a clean round on its head."""
     pr = fixtures.payload([fixtures.review()])
     return {
@@ -87,11 +90,11 @@ def promotion(**change: object) -> dict:
     }
 
 
-def pager(*pages: dict) -> mock.MagicMock:
+def pager(*pages: Node) -> mock.MagicMock:
     return mock.MagicMock(side_effect=lambda *_: iter(pages))
 
 
-def unasked(_: dict) -> bool:
+def unasked(_: Node) -> bool:
     """The history read of a head whose name or base already decides it."""
     raise AssertionError("the head's history was read")
 
@@ -209,10 +212,11 @@ class TestOwed(unittest.TestCase):
 
 
 class TestRead(unittest.TestCase):
-    def read(self, *pages: dict) -> closing.Closing:
+    def read(self, *pages: Node) -> closing.Closing:
         pr = promotion()
         closing.attach(pr, "o", "r", 7, pager(*pages), unasked)
-        return pr[closing.CLOSING_KEY]
+        found: closing.Closing = pr[closing.CLOSING_KEY]
+        return found
 
     def test_an_issue_the_body_leaves_out_is_missing(self) -> None:
         """The defect this module exists for: two lines in the range, a body closing neither."""
@@ -379,14 +383,14 @@ class TestReport(unittest.TestCase):
 class TestGate(fixtures.GqlCase):
     """Through `status` and `wait`, so the wiring from the full read to the exit is held too."""
 
-    def run_main(self, pr: dict, *pages: dict, command: str = "status") -> tuple[int, str]:
+    def run_main(self, pr: Node, *pages: Node, command: str = "status") -> tuple[int, str]:
         self.answer(pr)
         out = io.StringIO()
         with (
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(io.StringIO()),
             mock.patch.object(pr_review, "follow", pager(*pages)),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             code = pr_review.main([command, "7", "--repo", "o/r"])
         return code, out.getvalue()
@@ -411,8 +415,8 @@ class TestGate(fixtures.GqlCase):
     def test_wait_prints_the_hold_beside_a_checks_hold_and_keeps_its_code(self) -> None:
         line = merged("1" * 40, 45, "Closes on promotion: #25")
         with (
-            mock.patch.object(pr_review.side, "holds_for_checks", return_value=True),
-            mock.patch.object(pr_review.side, "await_green", return_value="FAILURE"),
+            mock.patch.object(pr_review_side, "holds_for_checks", return_value=True),
+            mock.patch.object(pr_review_side, "await_green", return_value="FAILURE"),
         ):
             code, out = self.run_main(promotion(reviews={"nodes": []}), page(line), command="wait")
         self.assertEqual(40, code, out)
@@ -445,7 +449,7 @@ class TestGate(fixtures.GqlCase):
             (f"repos/o/r/compare/{shared}...main", ".status"): held or None,
         }
 
-        def rest(path: str, jq: str = "", *_: object) -> subprocess.CompletedProcess:
+        def rest(path: str, jq: str = "", *_: object) -> subprocess.CompletedProcess[str]:
             asked.append(path)
             answer = answers.get((path, jq))
             if answer is not None:

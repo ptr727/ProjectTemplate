@@ -26,8 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_answers as answers
 import pr_review_copilot as adapter
+import pr_review_policy
 import pr_review_rounds
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 MARKER = "<!-- ccr-overview-v2 -->"
 BADGE = (
@@ -86,7 +88,9 @@ class TestVocabulary(unittest.TestCase):
     def test_every_file_carries_every_key_the_adapter_reads_in_its_shape(self) -> None:
         for name in adapter.REVIEWERS:
             with self.subTest(name=name):
-                data = json.loads((adapter.VOCABULARY / f"{name}.json").read_text(encoding="utf-8"))
+                data: Node = json.loads(
+                    (adapter.VOCABULARY / f"{name}.json").read_text(encoding="utf-8")
+                )
                 self.assertEqual(set(adapter.KEYS), set(data))
                 for key, kind in adapter.KEYS.items():
                     self.assertIsInstance(data[key], kind, key)
@@ -99,7 +103,7 @@ class TestVocabulary(unittest.TestCase):
 
     def test_every_key_the_adapter_source_names_is_declared(self) -> None:
         source = Path(adapter.__file__).read_text(encoding="utf-8")
-        named = set(re.findall(r'vocab(?:ulary)?\["([a-z_]+)"\]', source))
+        named: set[str] = set(re.findall(r'vocab(?:ulary)?\["([a-z_]+)"\]', source))
         self.assertTrue(named)
         self.assertLessEqual(named, set(adapter.KEYS))
 
@@ -668,7 +672,7 @@ class TestOpenFindings(unittest.TestCase):
                 self.assertEqual(spans, found.listed_items[0].spans)
 
     @staticmethod
-    def threads(*comments: dict) -> list[dict]:
+    def threads(*comments: Node) -> list[Node]:
         """Thread nodes whose first comments are `comments`, by Copilot unless one names an author."""
         author = {"author": {"login": pr_review_rounds.REVIEWER}}
         return [{"comments": {"nodes": [{**author, **c}]}} for c in comments]
@@ -774,7 +778,7 @@ class TestOpenFindings(unittest.TestCase):
                 (node,) = pr["reviews"]["nodes"]
                 self.assertEqual(want, pr_review_rounds.reading(node, pr=pr).unthreaded)
 
-    def listing(self, listed: str, comments: tuple, *changed: str) -> dict:
+    def listing(self, listed: str, comments: tuple[Node, ...], *changed: str) -> Node:
         """A payload whose head round lists `listed`, with those threads and changed files."""
         node = {
             "author": {"login": pr_review_rounds.REVIEWER},
@@ -853,7 +857,7 @@ class TestOpenFindings(unittest.TestCase):
 
 class TestLeftOut(unittest.TestCase):
     @staticmethod
-    def node(path: str, kind: str = "ADDED", added: int = 0, deleted: int = 0) -> dict:
+    def node(path: str, kind: str = "ADDED", added: int = 0, deleted: int = 0) -> Node:
         return {"path": path, "changeType": kind, "additions": added, "deletions": deleted}
 
     def test_a_lineless_added_modified_renamed_or_deleted_file_may_be_left_out(self) -> None:
@@ -1566,14 +1570,12 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
 
     def setUp(self) -> None:
         super().setUp()
-        default = pr_review.review_policy.load_default()
-        self.enterContext(
-            mock.patch.object(pr_review.review_policy, "policy_for", return_value=default)
-        )
+        default = pr_review_policy.load_default()
+        self.enterContext(mock.patch.object(pr_review_policy, "policy_for", return_value=default))
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     @staticmethod
-    def round_with(closes: str, oid: str = fixtures.HEAD, rid: str = "PRR_cut") -> dict:
+    def round_with(closes: str, oid: str = fixtures.HEAD, rid: str = "PRR_cut") -> Node:
         """A clean round on `oid` carrying a list of 20 skipped files of the 56 it states."""
         clean = fixtures.overview_v2(
             open_count="0 open findings", entries=0, verdict="### Approval recommended"
@@ -1583,18 +1585,18 @@ class TestCutSkippedListThroughTheGate(fixtures.GqlCase):
             oid=oid, body=clean.replace("\n\n<sub>", f"\n\n{cut}\n\n<sub>"), rid=rid
         )
 
-    def status(self, pr: dict) -> int:
+    def status(self, pr: Node) -> int:
         self.answer(pr)
         return pr_review.main(["status", "7", "--repo", "o/r"])
 
     @staticmethod
-    def owed(pr: dict) -> list[str]:
+    def owed(pr: Node) -> list[str]:
         """The noted count `merge` reads as `OUTPUT_NOTED`, every other count read as zero."""
         fields = dict.fromkeys(answers.COUNTED, "0") | {answers.NOTED: "1"}
         return answers.unanswered(pr, fields)[1]
 
     @staticmethod
-    def acked(item: answers.Item) -> dict:
+    def acked(item: answers.Item) -> Node:
         mark = answers.FINDING_ACK.format(item.key, "declined")
         return fixtures.ack(
             "0" * 12, "OWNER", text=f"Declined: the cut files are generated.\n\n{mark}"
@@ -1746,7 +1748,7 @@ def cr_item(finding: str) -> str:
     )
 
 
-def cr_thread(*ids: str, login: str = "coderabbitai") -> dict:
+def cr_thread(*ids: str, login: str = "coderabbitai") -> Node:
     """The thread CodeRabbit opens for one finding, or for several it posts as one comment."""
     said = "\n\n".join(f"**Threaded {i}.**\n\n<!-- cr-comment:v1:{i} -->" for i in ids)
     return fixtures.thread(f"T_{ids[0]}", login=login, body=said, resolved=True)
@@ -1767,18 +1769,16 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
 
     def setUp(self) -> None:
         super().setUp()
-        default = pr_review.review_policy.load_default()
-        self.enterContext(
-            mock.patch.object(pr_review.review_policy, "policy_for", return_value=default)
-        )
+        default = pr_review_policy.load_default()
+        self.enterContext(mock.patch.object(pr_review_policy, "policy_for", return_value=default))
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     @staticmethod
-    def rabbit(body: str) -> dict:
+    def rabbit(body: str) -> Node:
         return fixtures.review(login="coderabbitai", body=body, at=fixtures.LATE, rid="PRR_cr")
 
     @staticmethod
-    def owed(pr: dict, count: str = "3") -> list[str]:
+    def owed(pr: Node, count: str = "3") -> list[str]:
         """The counts `merge` reads as unanswered, `cr_outside_diff` reading `count`, others zero."""
         fields = dict.fromkeys(answers.COUNTED, "0") | {"cr_outside_diff": count}
         return answers.unanswered(pr, fields)[0]

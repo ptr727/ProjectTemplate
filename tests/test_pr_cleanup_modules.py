@@ -8,7 +8,10 @@ after a fetch. Every other case keeps it before anything is deleted, naming the 
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -128,7 +131,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         def held(target: str, **_: Any) -> None:
             raise PermissionError("held by another process")
 
-        with mock.patch.object(pr_cleanup_clear.shutil, "rmtree", side_effect=held):
+        with mock.patch.object(shutil, "rmtree", side_effect=held):
             self.assertEqual(2, self.run_local())
         out = self.out.getvalue()
         self.assertIn(
@@ -137,7 +140,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         )
         common = os.path.dirname(os.path.dirname(git_dir))
         self.assertIn(f'`git -C "{common}" worktree remove "{path}"`', out)
-        base.shutil.rmtree(modules, onexc=pr_cleanup_clear.unlink_read_only)
+        shutil.rmtree(modules, onexc=pr_cleanup_clear.unlink_read_only)
         os.remove(os.path.join(sub, ".git"))
         run_git(common, "worktree", "remove", path)
         self.wire_merged(tip)
@@ -278,9 +281,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
 
     def test_a_shallow_submodule_keeps_the_worktree(self) -> None:
         library = os.path.join(self.root, "library")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", library], check=True, capture_output=True
-        )
+        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
         self.configure(library)
         self.commit(library, "library release")
         path, _ = self.worktree(CLEANUP_BRANCH)
@@ -299,7 +300,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         modules = os.path.join(
             os.path.realpath(run_git(path, "rev-parse", "--absolute-git-dir")), "modules"
         )
-        base.shutil.rmtree(path)
+        shutil.rmtree(path)
         self.assertEqual(1, self.run_local())
         out = self.out.getvalue()
         self.assertIn(f"it is prunable, and {modules} still holds its submodule repositories", out)
@@ -309,9 +310,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def test_a_husk_nested_in_the_primary_never_clears_the_primary_s_submodules(self) -> None:
         allow = ("-c", "protocol.file.allow=always")
         library = os.path.join(self.root, "library")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", library], check=True, capture_output=True
-        )
+        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
         self.configure(library)
         self.commit(library, "library seed")
         run_git(self.primary, *allow, "submodule", "add", library, "deps/lib")
@@ -357,9 +356,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def test_a_repository_embedded_in_the_submodule_keeps_the_worktree(self) -> None:
         path, _, sub = self.populated()
         inner = os.path.join(sub, "emb")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", inner], check=True, capture_output=True
-        )
+        subprocess.run(["git", "init", "-b", "develop", inner], check=True, capture_output=True)
         self.configure(inner)
         self.commit(inner, "embedded work")
         run_git(sub, "add", "emb")
@@ -374,15 +371,11 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def nested_submodules(self) -> tuple[str, str]:
         """A worktree holding `deps/lib`, which holds the submodule `inner`, its path and tip."""
         inner = os.path.join(self.root, "inner")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", inner], check=True, capture_output=True
-        )
+        subprocess.run(["git", "init", "-b", "develop", inner], check=True, capture_output=True)
         self.configure(inner)
         self.commit(inner, "inner seed")
         library = os.path.join(self.root, "library")
-        base.subprocess.run(
-            ["git", "init", "-b", "develop", library], check=True, capture_output=True
-        )
+        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
         self.configure(library)
         run_git(library, "-c", "protocol.file.allow=always", "submodule", "add", inner, "inner")
         self.commit(library, "library with inner")
@@ -497,7 +490,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
 
 class TestSubmoduleRepositories(unittest.TestCase):
     def test_a_read_only_file_is_removed_and_any_other_failure_raised(self) -> None:
-        root = Path(self.enterContext(base.tempfile.TemporaryDirectory()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         locked = root / "object"
         locked.write_text("x", encoding="utf-8")
         locked.chmod(0o444)
@@ -507,7 +500,7 @@ class TestSubmoduleRepositories(unittest.TestCase):
             pr_cleanup_clear.unlink_read_only(os.rmdir, str(root), OSError("busy"))
 
     def test_a_nested_repository_is_listed_after_its_parent(self) -> None:
-        root = Path(self.enterContext(base.tempfile.TemporaryDirectory()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for repo in ("modules/deps/lib", "modules/deps/lib/modules/inner"):
             Path(root, repo, "objects").mkdir(parents=True)
             Path(root, repo, "HEAD").write_text("ref: refs/heads/develop\n", encoding="utf-8")

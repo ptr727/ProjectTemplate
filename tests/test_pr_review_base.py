@@ -20,12 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_base as base
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 RAN = "b" * 40
 NOW = "c" * 40
 
 
-def targeted(ran: str | None, now: str | None, state: str = "OPEN") -> dict:
+def targeted(ran: str | None, now: str | None, state: str = "OPEN") -> Node:
     """A pull request payload whose checks ran against `ran` while the target's head is `now`."""
     pr = {**fixtures.payload([fixtures.review()]), "state": state}
     if ran is not None:
@@ -35,7 +36,7 @@ def targeted(ran: str | None, now: str | None, state: str = "OPEN") -> dict:
     return pr
 
 
-def printed(pr: dict, code: int) -> tuple[int, str]:
+def printed(pr: Node, code: int) -> tuple[int, str]:
     """What `report_moved` returns for `code`, and what it printed."""
     with contextlib.redirect_stdout(io.StringIO()) as out:
         returned = base.report_moved(pr, code)
@@ -87,7 +88,7 @@ class TestReportKeepsTheCode(unittest.TestCase):
 class TestStatus(fixtures.GqlCase):
     """`status` reads the two commits on its own query and prints the line after the digest."""
 
-    def status(self, pr: dict) -> tuple[int, str]:
+    def status(self, pr: Node) -> tuple[int, str]:
         self.answer(pr)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = pr_review.main(["status", "7", "--repo", "o/r"])

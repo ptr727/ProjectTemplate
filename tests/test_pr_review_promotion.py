@@ -7,6 +7,7 @@ Merge Gate item 2 to the maintainer. So each case pins one decision of the Depen
 
 from __future__ import annotations
 
+import io
 import itertools
 import sys
 import unittest
@@ -20,7 +21,9 @@ import pr_review
 import pr_review_answers
 import pr_review_closing as closing
 import pr_review_promotion as promotion
+import pr_review_rounds
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 HEAD = fixtures.HEAD
 BUMP = "c" * 40
@@ -36,7 +39,7 @@ def landed(
     base: str = "develop",
     more: bool = False,
     number: int = 11,
-) -> dict:
+) -> Node:
     """One commit on the promotion and the pull request that landed it."""
     return {
         "commit": {
@@ -65,7 +68,7 @@ def landed(
     }
 
 
-def chain(*nodes: dict, parent: str = "") -> list[dict]:
+def chain(*nodes: Node, parent: str = "") -> list[Node]:
     """`nodes` oldest first, the first a child of `parent` and each other of the one before it."""
     for before, node in itertools.pairwise([{"commit": {"oid": parent}}, *nodes]):
         oid = before["commit"]["oid"]
@@ -73,7 +76,7 @@ def chain(*nodes: dict, parent: str = "") -> list[dict]:
     return list(nodes)
 
 
-def page(*nodes: dict, head: str = HEAD, total: int | None = None, parent: str = "") -> dict:
+def page(*nodes: Node, head: str = HEAD, total: int | None = None, parent: str = "") -> Node:
     """One page of the promotion's commits, chained oldest first, its body closing nothing."""
     return {
         "headRefOid": head,
@@ -87,7 +90,7 @@ def page(*nodes: dict, head: str = HEAD, total: int | None = None, parent: str =
     }
 
 
-def promotion_pr(paths: list[str], table: list[str] | None = None) -> dict:
+def promotion_pr(paths: list[str], table: list[str] | None = None) -> Node:
     """A develop -> main promotion whose round on the head states nothing, with one table or none."""
     body = fixtures.summarized(table, covers="") if table is not None else fixtures.OVERVIEW
     pr = fixtures.payload([fixtures.review(body=body)], files=paths)
@@ -187,12 +190,12 @@ class TestReadBumps(unittest.TestCase):
         self.assertEqual({"a.py": 11, "b.py": 12}, dict(got.last))
 
 
-def pager(*pages: dict) -> mock.MagicMock:
+def pager(*pages: Node) -> mock.MagicMock:
     """A `follow` that pages `pages` afresh for each walk, the bumps' and the closing set's."""
     return mock.MagicMock(side_effect=lambda *_: iter(pages))
 
 
-def no_cut(_: dict) -> bool:
+def no_cut(_: Node) -> bool:
     """The history read of a head that is no conflicted-promotion cut."""
     return False
 
@@ -203,7 +206,7 @@ def walks(follow: mock.MagicMock) -> list[str]:
 
 
 class TestAttach(unittest.TestCase):
-    def follow(self, *pages: dict) -> mock.MagicMock:
+    def follow(self, *pages: Node) -> mock.MagicMock:
         return pager(*pages)
 
     def assert_no_bump_walk(self, follow: mock.MagicMock) -> None:
@@ -301,14 +304,14 @@ class TestAttach(unittest.TestCase):
 class TestDigestReading(fixtures.GqlCase):
     """Through `status`, so the wiring from the full read to the digest and the gate is held too."""
 
-    def status(self, pr: dict, *pages: dict) -> int:
+    def status(self, pr: Node, *pages: Node) -> int:
         self.answer(pr)
         with mock.patch.object(pr_review, "follow", pager(*pages)):
             return pr_review.main(["status", "7", "--repo", "o/r"])
 
     def setUp(self) -> None:
         super().setUp()
-        self.out = self.enterContext(mock.patch("sys.stdout", new_callable=fixtures.io.StringIO))
+        self.out = self.enterContext(mock.patch("sys.stdout", new_callable=io.StringIO))
 
     def test_a_promotion_of_only_a_green_bump_reads_dependabot(self) -> None:
         self.assertEqual(0, self.status(promotion_pr(["uv.lock"]), page(landed(BUMP, ["uv.lock"]))))
@@ -391,13 +394,13 @@ class TestDigestReading(fixtures.GqlCase):
 OTHER = "e" * 40
 
 
-def attesting(head: str = TIP, base: str = "develop") -> dict:
+def attesting(head: str = TIP, base: str = "develop") -> Node:
     """An owner's attestation of `head` against `base`, as `pr_review.py attest` posts it."""
     body = f"Attested.\n\n<!-- fleet-local-review: head={head} base={base} findings=0 -->"
     return {"author": {"login": "m"}, "authorAssociation": "OWNER", "body": body}
 
 
-def develop(*reviews: dict, comments: tuple[dict, ...] = ()) -> dict:
+def develop(*reviews: Node, comments: tuple[Node, ...] = ()) -> Node:
     """A merged develop pull request as `Q_DEVELOP` reads it, its merged head at `TIP`."""
     return {
         "headRefOid": TIP,
@@ -407,12 +410,12 @@ def develop(*reviews: dict, comments: tuple[dict, ...] = ()) -> dict:
     }
 
 
-def tabled(paths: list[str], covers: str = "", oid: str = TIP) -> dict:
+def tabled(paths: list[str], covers: str = "", oid: str = TIP) -> Node:
     """A Copilot round on `oid` whose file table names `paths`, stating `covers`."""
     return fixtures.review(oid=oid, body=fixtures.summarized(paths, covers=covers))
 
 
-def routed(commits: dict, pulls: dict[int, dict | BaseException]) -> mock.MagicMock:
+def routed(commits: Node, pulls: dict[int, Node | BaseException]) -> mock.MagicMock:
     """A `follow` that pages `commits` for each walk and `pulls[n]` for develop pull request `n`."""
 
     def follow(query: str, owner: str, repo: str, num: int, *_: object) -> object:
@@ -425,7 +428,7 @@ def routed(commits: dict, pulls: dict[int, dict | BaseException]) -> mock.MagicM
     return mock.MagicMock(side_effect=follow)
 
 
-def subset(paths: list[str], table: list[str], attest: bool = True) -> dict:
+def subset(paths: list[str], table: list[str], attest: bool = True) -> Node:
     """A promotion whose head round's table names `table` of `paths`, attested against main."""
     return fixtures.into(promotion_pr(paths, table=table), base="main", attest=attest)
 
@@ -454,16 +457,16 @@ class TestNotedRowBesideBumps(unittest.TestCase):
 class TestOmittedReads(fixtures.GqlCase):
     """A head table naming some changed files, with the rest read on their develop pull requests."""
 
-    def status(self, pr: dict, follow: mock.MagicMock) -> str:
+    def status(self, pr: Node, follow: mock.MagicMock) -> str:
         self.answer(pr)
         with (
             mock.patch.object(pr_review, "follow", follow),
-            mock.patch("sys.stdout", new_callable=fixtures.io.StringIO) as out,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
         ):
             self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
         return out.getvalue()
 
-    def two(self, pulls: dict[int, dict | BaseException]) -> tuple[dict, mock.MagicMock]:
+    def two(self, pulls: dict[int, Node | BaseException]) -> tuple[Node, mock.MagicMock]:
         """`a.py` landed by the first pull request and named in the table, `b.py` by the second."""
         commits = page(
             landed(FEATURE, ["a.py"], login="m"), landed(OTHER, ["b.py"], login="m", number=12)
@@ -524,7 +527,7 @@ class TestOmittedReads(fixtures.GqlCase):
         body = fixtures.overview_v2(
             open_count="0 open findings", entries=0, covers="", paths=("b.py",)
         )
-        self.assertEqual("flagging", promotion.rounds.reading({"body": body}).verdict)
+        self.assertEqual("flagging", pr_review_rounds.reading({"body": body}).verdict)
         pr, follow = self.two({12: develop(fixtures.review(oid=TIP, body=body))})
         self.assertIn("coverage=none ", self.status(pr, follow))
 
@@ -549,7 +552,7 @@ class TestOmittedReads(fixtures.GqlCase):
             landed(FEATURE, ["a.py", "b.py"], login="m"),
             landed(OTHER, ["b.py"], login="m", number=12),
         )
-        pulls: dict[int, dict | BaseException] = {11: develop(comments=(attesting(),))}
+        pulls: dict[int, Node | BaseException] = {11: develop(comments=(attesting(),))}
         pulls[12] = develop()
         out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
         self.assertIn("coverage=none ", out)
@@ -561,7 +564,7 @@ class TestOmittedReads(fixtures.GqlCase):
             landed(OTHER, ["b.py"], login="m", number=12),
         )
         commits["commits"]["nodes"].reverse()
-        pulls: dict[int, dict | BaseException] = {11: develop(comments=(attesting(),))}
+        pulls: dict[int, Node | BaseException] = {11: develop(comments=(attesting(),))}
         pulls[12] = develop()
         out = self.status(subset(["a.py", "b.py"], ["a.py"]), routed(commits, pulls))
         self.assertIn("coverage=none ", out)
