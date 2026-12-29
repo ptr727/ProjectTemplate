@@ -59,9 +59,10 @@ ACK_LINE = re.compile(r"^<!-- fleet-finding-ack: key=([0-9a-f]{12}) outcome=([a-
 OUTCOMES = ("fixed", "declined", "filed", "listed")
 NO_THREAD, NOTED, VERDICT = "FINDINGS WITH NO THREAD", "REVIEWER OUTPUT NOTED", "verdict"
 DRIFT = "login drift"
-# An in-place Qodo edit can rewrite a link or a commit hash, so a Qodo key omits both.
+# An in-place Qodo edit can rewrite a hidden finding id, a link, or a commit hash, so a key omits each.
 VOLATILE = re.compile(
-    r"https?://[^\s\"'<>)\]]+|\b(?i:commits?)\b(?:<[^<>]*>|[\s`'\"\[(:])*[0-9a-f]{7,40}\b"
+    r"<!--\s*qodo-finding-id\b[^<>]*-->|https?://[^\s\"'<>)\]]+"
+    r"|\b(?i:commits?)\b(?:<[^<>]*>|[\s`'\"\[(:])*[0-9a-f]{7,40}\b"
 )
 QODO_WHERE = re.compile(r"^[^\s\[\]]+\[[\d ,-]+\]$", re.MULTILINE)
 # A digest count and the reviewer's sections it is read from, so an answer clears what it counts.

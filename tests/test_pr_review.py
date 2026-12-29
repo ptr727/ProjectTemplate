@@ -3011,6 +3011,25 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotEqual(keys(HEAD), keys(HEAD, heading="Wrong bound"))
         self.assertNotEqual(keys(HEAD), keys(HEAD, says="hides"))
 
+    def test_a_qodo_finding_keeps_its_key_when_an_edit_renews_its_hidden_id(self) -> None:
+        """Qodo writes a new finding id on each edit, so an answer to an unchanged finding holds."""
+
+        def key(finding_id: str, says: str = "does not describe") -> str:
+            body = qodo_review_body().replace("does not describe", says)
+            hidden = f"<br/>\n\n<!-- qodo-finding-id\n{finding_id}\n-->\n"
+            body = body.replace("<br/>\n\n", hidden, 1)
+            self.assertIn(finding_id, body)
+            pr = payload(
+                [review()], comments=[comment(login=pr_review_rounds.QODO_LOGIN, body=body)]
+            )
+            (found,) = [i.key for i in pr_review_answers.items(pr) if i.kind == "qodo_open"]
+            return found
+
+        one = "11111111-1111-4111-8111-111111111111"
+        other = "22222222-2222-4222-8222-222222222222"
+        self.assertEqual(key(one), key(other))
+        self.assertNotEqual(key(one), key(one, says="hides"))
+
     def test_a_qodo_finding_differing_only_in_a_hex_like_run_keeps_a_distinct_key(self) -> None:
         """Only a link or a hash after the word commit is volatile, so one answer clears one finding."""
 
