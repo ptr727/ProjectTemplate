@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -87,6 +89,11 @@ def promotion(**change: object) -> dict:
 
 def pager(*pages: dict) -> mock.MagicMock:
     return mock.MagicMock(side_effect=lambda *_: iter(pages))
+
+
+def unasked(_: dict) -> bool:
+    """The history read of a head whose name or base already decides it."""
+    raise AssertionError("the head's history was read")
 
 
 class TestLines(unittest.TestCase):
@@ -204,7 +211,7 @@ class TestOwed(unittest.TestCase):
 class TestRead(unittest.TestCase):
     def read(self, *pages: dict) -> closing.Closing:
         pr = promotion()
-        closing.attach(pr, "o", "r", 7, pager(*pages))
+        closing.attach(pr, "o", "r", 7, pager(*pages), unasked)
         return pr[closing.CLOSING_KEY]
 
     def test_an_issue_the_body_leaves_out_is_missing(self) -> None:
@@ -288,35 +295,44 @@ class TestAttach(unittest.TestCase):
     def test_an_open_promotion_is_walked(self) -> None:
         pr = promotion()
         follow = pager(page(merged("1" * 40, 45, "Closes on promotion: #25")))
-        self.assertIs(pr, closing.attach(pr, "o", "r", 7, follow))
+        self.assertIs(pr, closing.attach(pr, "o", "r", 7, follow, unasked))
         follow.assert_called_once_with(closing.Q_RANGE, "o", "r", 7, "commits")
         self.assertEqual(((25, "#45"),), pr[closing.CLOSING_KEY].missing)
 
     def test_nothing_but_an_open_promotion_is_walked(self) -> None:
-        for change in (
-            {"headRefName": "feature/x"},
-            {"baseRefName": "develop"},
-            {"state": "MERGED"},
-            {"state": "CLOSED"},
-            {"baseRepository": {"defaultBranchRef": {"name": "trunk"}}},
-            {"headRefName": "promote/develop-to-main", "state": "CLOSED"},
+        """Each but the first is settled off the payload, so its history is never read."""
+        trunk = {"defaultBranchRef": {"name": "develop"}}
+        for change, asked in (
+            ({"headRefName": "feature/x"}, 1),
+            ({"headRefName": "feature/x", "baseRefName": "develop"}, 0),
+            ({"headRefName": "feature/x", "baseRefName": "develop", "baseRepository": trunk}, 0),
+            ({"baseRefName": "develop"}, 0),
+            ({"state": "MERGED"}, 0),
+            ({"state": "CLOSED"}, 0),
+            ({"baseRepository": {"defaultBranchRef": {"name": "trunk"}}}, 0),
+            ({"headRefName": "promote/develop-to-main", "state": "CLOSED"}, 0),
         ):
             with self.subTest(change=change):
                 pr = promotion(**change)
-                follow = pager()
-                closing.attach(pr, "o", "r", 7, follow)
+                follow, carries = pager(), mock.MagicMock(return_value=False)
+                self.assertIs(pr, closing.attach(pr, "o", "r", 7, follow, carries))
                 follow.assert_not_called()
+                self.assertEqual(asked, carries.call_count)
                 self.assertNotIn(closing.CLOSING_KEY, pr)
 
-    def test_a_conflicted_promotion_cut_is_walked(self) -> None:
-        pr = promotion(headRefName=closing.CUT)
-        follow = pager(page(merged("1" * 40, 45, "Closes on promotion: #25")))
-        closing.attach(pr, "o", "r", 7, follow)
-        self.assertEqual(((25, "#45"),), pr[closing.CLOSING_KEY].missing)
+    def test_a_head_whose_history_was_not_read_is_unread(self) -> None:
+        pr = promotion(headRefName="promote/resync-example")
+        follow = pager()
+        carries = mock.MagicMock(side_effect=SystemExit("the comparison did not answer"))
+        self.assertIs(pr, closing.attach(pr, "o", "r", 7, follow, carries))
+        follow.assert_not_called()
+        self.assertEqual((), pr[closing.CLOSING_KEY].missing)
+        self.assertIn("could not be read: the comparison did not", pr[closing.CLOSING_KEY].why)
 
     def test_a_failed_read_is_kept_as_the_reason_and_does_not_end_the_run(self) -> None:
         pr = promotion()
-        closing.attach(pr, "o", "r", 7, mock.MagicMock(side_effect=SystemExit("GraphQL failed")))
+        follow = mock.MagicMock(side_effect=SystemExit("GraphQL failed"))
+        closing.attach(pr, "o", "r", 7, follow, unasked)
         self.assertIn("its commits could not be read: GraphQL failed", pr[closing.CLOSING_KEY].why)
 
 
@@ -368,6 +384,7 @@ class TestGate(fixtures.GqlCase):
         out = io.StringIO()
         with (
             contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(io.StringIO()),
             mock.patch.object(pr_review, "follow", pager(*pages)),
             mock.patch.object(pr_review.time, "sleep"),
         ):
@@ -409,6 +426,96 @@ class TestGate(fixtures.GqlCase):
         self.assertEqual(50, code)
         self.assertIn(f"status={closing.MISSING} ", out)
         self.assertIn("#9 (from #46)", out)
+
+    def history(
+        self, shared: str | None, held: str = "", refs: str | None = '["refs/heads/develop"]'
+    ) -> list[str]:
+        """Answer the history reads, None as a failed one, and return each path as it is asked.
+
+        `shared` is the head's merge base with `develop`, "" for a comparison GitHub answers as
+        absent. `held` is how the default branch compares to it, and `refs` the branches named
+        `develop...`.
+        """
+        asked: list[str] = []
+
+        def rest(path: str, *_: object) -> subprocess.CompletedProcess:
+            asked.append(path)
+            if "/compare/develop..." in path:
+                answer = json.dumps([shared]) if shared else None
+            elif "/git/matching-refs/heads/develop" in path:
+                answer = refs
+            else:
+                answer = held if path.endswith("...main") and held else None
+            if answer is not None:
+                return subprocess.CompletedProcess([], 0, answer, "")
+            absent = shared == "" and "/compare/develop..." in path
+            said = "gh: Not Found (HTTP 404)" if absent else "gh: Bad Gateway (HTTP 502)"
+            return subprocess.CompletedProcess([], 1, "", said)
+
+        self.enterContext(mock.patch.object(pr_review, "gh_rest", side_effect=rest))
+        return asked
+
+    def test_status_and_wait_hold_a_cut_under_any_branch_name(self) -> None:
+        """Its merge base with `develop` is a commit `main` lacks, whatever the branch is called."""
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        self.history("e" * 40, "diverged")
+        for branch in ("promote/resync-example", "promote/develop-to-main"):
+            for command in ("status", "wait"):
+                with self.subTest(branch=branch, command=command):
+                    cut = promotion(headRefName=branch)
+                    code, out = self.run_main(cut, page(line), command=command)
+                    self.assertEqual(50, code, out)
+                    self.assertIn(f"status={closing.MISSING} ", out)
+                    self.assertIn("#25 (from #45)", out)
+
+    def test_a_cut_closing_every_named_issue_holds_nothing(self) -> None:
+        line = merged("1" * 40, 45, "Closes on promotion: #25")
+        self.history("e" * 40, "behind")
+        cut = promotion(headRefName="promote/resync-example")
+        code, out = self.run_main(cut, page(line, closes=refs(25)))
+        self.assertEqual(0, code, out)
+        self.assertNotIn("CLOSING_", out)
+
+    def test_a_branch_cut_from_the_default_branch_owes_nothing(self) -> None:
+        bump = promotion(headRefName="dependabot/uv/example-1.2.3")
+        for shared, held, listed in (
+            ("d" * 40, "ahead", None),
+            ("d" * 40, "identical", None),
+            ("", "", "[]"),
+            ("", "", '["refs/heads/develop-old"]'),
+        ):
+            for command in ("status", "wait"):
+                with self.subTest(shared=shared, held=held, listed=listed, command=command):
+                    self.history(shared, held, listed)
+                    code, out = self.run_main(bump, command=command)
+                    self.assertEqual(0, code, out)
+                    self.assertNotIn("CLOSING_", out)
+
+    def test_a_head_whose_history_does_not_answer_holds_as_unread(self) -> None:
+        """A failed read never says that no closing set is owed, whichever read failed."""
+        cut = promotion(headRefName="promote/resync-example")
+        branch = '["refs/heads/develop"]'
+        for shared, held, listed in (
+            (None, "ahead", branch),
+            (None, "ahead", None),
+            ("e" * 40, "", branch),
+            ("", "ahead", branch),
+            ("", "ahead", None),
+        ):
+            for command in ("status", "wait"):
+                with self.subTest(shared=shared, held=held, listed=listed, command=command):
+                    self.history(shared, held, listed)
+                    code, out = self.run_main(cut, command=command)
+                    self.assertEqual(50, code, out)
+                    self.assertIn(f"status={closing.UNREAD} ", out)
+
+    def test_a_pull_request_into_develop_costs_no_history_read(self) -> None:
+        asked = self.history("e" * 40, "diverged")
+        feature = promotion(headRefName="feature/x", baseRefName="develop")
+        for command in ("status", "wait"):
+            with self.subTest(command=command):
+                self.assertNotIn("CLOSING_", self.run_main(feature, command=command)[1])
+        self.assertEqual([], [path for path in asked if "compare" in path or "refs" in path])
 
     def test_a_feature_pull_request_is_never_read(self) -> None:
         code, out = self.run_main(fixtures.payload([fixtures.review()]))

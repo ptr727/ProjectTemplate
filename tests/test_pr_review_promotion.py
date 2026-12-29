@@ -192,6 +192,11 @@ def pager(*pages: dict) -> mock.MagicMock:
     return mock.MagicMock(side_effect=lambda *_: iter(pages))
 
 
+def no_cut(_: dict) -> bool:
+    """The history read of a head that is no conflicted-promotion cut."""
+    return False
+
+
 def walks(follow: mock.MagicMock) -> list[str]:
     """The query each walk `follow` was asked for, in order."""
     return [c.args[0] for c in follow.call_args_list]
@@ -207,7 +212,7 @@ class TestAttach(unittest.TestCase):
     def test_a_promotion_reading_none_is_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         follow = self.follow(page(landed(BUMP, ["uv.lock"])))
-        self.assertIs(pr, promotion.attach(pr, "o", "r", 7, follow))
+        self.assertIs(pr, promotion.attach(pr, "o", "r", 7, follow, no_cut))
         self.assertEqual(
             [
                 mock.call(promotion.Q_CONSTITUENTS, "o", "r", 7, "commits"),
@@ -223,7 +228,7 @@ class TestAttach(unittest.TestCase):
             with self.subTest(change=change):
                 pr = {**promotion_pr(["uv.lock"]), **change}
                 follow = self.follow()
-                promotion.attach(pr, "o", "r", 7, follow)
+                promotion.attach(pr, "o", "r", 7, follow, no_cut)
                 follow.assert_not_called()
                 self.assertNotIn(promotion.BUMPS_KEY, pr)
                 self.assertNotIn(closing.CLOSING_KEY, pr)
@@ -231,40 +236,40 @@ class TestAttach(unittest.TestCase):
     def test_a_covered_head_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"], table=["uv.lock"])
         follow = self.follow()
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         self.assert_no_bump_walk(follow)
 
     def test_a_head_with_no_round_is_not_walked(self) -> None:
         pr = {**promotion_pr(["uv.lock"]), "reviews": {"nodes": [], "pageInfo": {}}}
         follow = self.follow()
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         self.assert_no_bump_walk(follow)
 
     def test_a_truncated_review_history_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["reviews"]["pageInfo"]["hasPreviousPage"] = True
         follow = self.follow()
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         self.assert_no_bump_walk(follow)
 
     def test_an_unread_file_list_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["files"]["unread"] = "the head moved while the list was paged"
         follow = self.follow()
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         self.assert_no_bump_walk(follow)
 
     def test_a_cut_file_list_is_not_walked(self) -> None:
         pr = promotion_pr(["uv.lock"])
         pr["files"]["pageInfo"]["hasNextPage"] = True
         follow = self.follow()
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         self.assert_no_bump_walk(follow)
 
     def test_a_head_that_moved_while_paging_counts_nothing(self) -> None:
         pr = promotion_pr(["uv.lock"])
         promotion.attach(
-            pr, "o", "r", 7, self.follow(page(landed(BUMP, ["uv.lock"]), head="f" * 40))
+            pr, "o", "r", 7, self.follow(page(landed(BUMP, ["uv.lock"]), head="f" * 40)), no_cut
         )
         bumps = pr[promotion.BUMPS_KEY]
         self.assertEqual(frozenset(), bumps.paths)
@@ -273,7 +278,7 @@ class TestAttach(unittest.TestCase):
     def test_a_failed_read_counts_nothing_and_does_not_end_the_run(self) -> None:
         pr = promotion_pr(["uv.lock"])
         follow = mock.MagicMock(side_effect=SystemExit("GraphQL request failed"))
-        promotion.attach(pr, "o", "r", 7, follow)
+        promotion.attach(pr, "o", "r", 7, follow, no_cut)
         bumps = pr[promotion.BUMPS_KEY]
         self.assertEqual(frozenset(), bumps.paths)
         self.assertIn("its commits could not be read", bumps.why)
@@ -282,12 +287,14 @@ class TestAttach(unittest.TestCase):
         pr = promotion_pr(["uv.lock"])
         newer = page(landed(FEATURE, ["uv.lock"], number=12), total=2, parent=BUMP)
         older = page(landed(BUMP, ["uv.lock"]), total=2)
-        promotion.attach(pr, "o", "r", 7, self.follow(newer, older))
+        promotion.attach(pr, "o", "r", 7, self.follow(newer, older), no_cut)
         self.assertEqual((("uv.lock", 12),), pr[promotion.BUMPS_KEY].last)
 
     def test_a_commit_list_github_cut_short_counts_nothing(self) -> None:
         pr = promotion_pr(["uv.lock"])
-        promotion.attach(pr, "o", "r", 7, self.follow(page(landed(BUMP, ["uv.lock"]), total=251)))
+        promotion.attach(
+            pr, "o", "r", 7, self.follow(page(landed(BUMP, ["uv.lock"]), total=251)), no_cut
+        )
         self.assertIn("cut short", pr[promotion.BUMPS_KEY].why)
 
 

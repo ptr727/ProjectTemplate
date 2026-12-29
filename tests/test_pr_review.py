@@ -97,6 +97,7 @@ GATE_SOURCES = (
     "pr_review_payload.py",
     "pr_review_promotion.py",
     "pr_review_closing.py",
+    "pr_review_range.py",
     "pr_review_settle.py",
     "pr_review_hold.py",
     "pr_review_summary.py",
@@ -127,6 +128,7 @@ READER_IMPORTS = frozenset(
         "pr_review_notes",
         "pr_review_payload",
         "pr_review_promotion",
+        "pr_review_range",
         "pr_review_references",
         "pr_review_rounds",
         "pr_review_settle",
@@ -145,6 +147,7 @@ READER_FLOORS = {
     "pr_review_payload": "typing",
     "pr_review_promotion": "pr_review_rounds",
     "pr_review_closing": "pr_review_rounds",
+    "pr_review_range": "pr_review_rounds",
     "pr_review_settle": "pr_review_closing",
     "pr_review_hold": "pr_review_checks",
     "pr_review_summary": "pr_review_rounds",
@@ -3597,7 +3600,9 @@ class TestPullRequestNotOpen(GqlCase):
 
 class TestCli(GqlCase):
     def setUp(self) -> None:
+        """No head here is a conflicted-promotion cut, whose read `test_pr_review_closing` drives."""
         super().setUp()
+        self.enterContext(mock.patch.object(pr_review, "carries_develop", return_value=False))
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def cli(self, argv: list[str]) -> int:
@@ -6548,13 +6553,14 @@ class TestCli(GqlCase):
         whatever base reaches it. The title is the payload's own, read on every query.
         """
         missing = pr_review_closing.Closing(((25, "#45"),))
-        self.enterContext(
-            mock.patch.object(
-                pr_review.promotion.closing,
-                "attach",
-                side_effect=lambda read, *_: {**read, pr_review_closing.CLOSING_KEY: missing},
+        for name in ("attach", "fill"):
+            self.enterContext(
+                mock.patch.object(
+                    pr_review_closing,
+                    name,
+                    side_effect=lambda read, *_: {**read, pr_review_closing.CLOSING_KEY: missing},
+                )
             )
-        )
         return {**pr, "title": "Fix the thing."}
 
     def assert_holds_printed(self, code: int, status: str, argv: list[str]) -> None:
@@ -7326,7 +7332,9 @@ class TestReplyConfirmsBeforeResolving(ReplyCase):
         self.wire(page([rthread("t1")]), reply={"id": "c1", "url": None, "body": ""})
         self.assertEqual(62, self.run_reply("--resolve"))
         self.assertFalse(self.resolved_a_thread())
-        self.assertIn("REPLY_NOT_CONFIRMED", self.out.getvalue())
+        self.assertRegex(
+            self.out.getvalue(), r"REPLY_NOT_CONFIRMED .*response below.*\n  response: "
+        )
 
     def test_a_reply_whose_body_came_back_empty_leaves_the_thread_open(self) -> None:
         """A url alone says a comment exists, not that it carries the answer."""
