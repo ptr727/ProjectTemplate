@@ -124,7 +124,11 @@ blocker stands.
    that, it checks whether a later change has already overtaken the issue, which is a cheap
    history check rather than research. The check reads `git log refs/remotes/origin/main` and
    `git log refs/remotes/origin/develop` on the files the issue names. It also reads the state of
-   any child issues the issue tracks, and any later comment recording a decision. A fix merged
+   any child issues the issue tracks, and any later comment recording a decision. The latest
+   decision recorded on the issue settles its question. So classify the work that remains, and
+   return `OVERTAKEN` only where no work does. Return `ASK` or `SPLIT` naming the decision instead
+   where a researcher has to check that it still holds. That is a decision recorded only elsewhere,
+   one whose grounds have since changed, or a "not yet" that nothing has lifted. A fix merged
    into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
    `OVERTAKEN`. An `**Owed action:**` issue, as "Needs the Maintainer" defines one, skips the
    `git log` reads, since git records no step taken.
@@ -135,7 +139,8 @@ blocker stands.
    already. A request that the maintainer make the fix is not such a question. Once it has cleared,
    classify the issue like any other, and say so on its line. The triaging session then removes the
    `blocked` label and comments the evidence, whatever the line's class.
-   The queued `decision` issues get the same check and no classification beyond it.
+   The queued `decision` issues get the same check and no classification beyond it. A decision
+   recorded on one is left to the researcher.
    The classifier returns one line per issue in the form "Return Lines" below.
    Each batch also carries the `deferred` issues to re-check, which get no classification. The
    classifier reads the comment stating the condition the work waits for, from an account with
@@ -155,12 +160,11 @@ blocker stands.
    A researcher reads each issue with all of its comments, the rule text it touches, and the
    code. It checks each option against the rule text before offering it, per "Needs the
    Maintainer". It also looks for a past decision by the maintainer on each question. It checks what
-   has changed since that decision, and since a queued question was filed. A past decision that
-   still holds, per "Communicating with the User" below, comes back as `OVERTAKEN`. That line states
-   the past answer and links where it was given. One that does not hold is stated in the question
-   as that section requires. The researcher returns in the form "Return Lines" below. It writes only
-   to the scratch directory its brief names. A queued question a later change has already answered
-   or overtaken comes back as `OVERTAKEN` rather than as options. A fix counts as that change only once it is on
+   has changed since that decision, and since a queued question was filed. Whether the decision
+   still holds is judged per "Communicating with the User" below. The researcher returns in the form
+   "Return Lines" below. It writes only to the scratch directory its brief names. A queued
+   question a later change has already answered or overtaken comes back as `OVERTAKEN` rather than
+   as options. A fix counts as that change only once it is on
    `refs/remotes/origin/main`. The triaging session repeats step 2's fetch before dispatching,
    under the same stop. Outside the hub, it also prepares one hub checkout of its own then, per
    `AGENTS.md` "Fleet Bootstrap", with the freshly fetched `main` checked out. It stops and reports
@@ -173,21 +177,18 @@ blocker stands.
      Do the same where a change since it was filed makes the stated ones wrong.
    - For each pull request a `BLOCKS` line names, comment the `decision` issue on it. That comment
      is what holds a promotion the question blocks, per `backlog-burndown` "Away Mode".
-   - For an `OVERTAKEN` one that a past decision still answers, from either seat, apply that answer
-     per step 7 rather than asking. The comment states the past answer and links where it was given.
-     For a `SPLIT`, it goes on the new issue filed above. The issue skips step 6 while the answer
-     leaves it any work, a "not yet" included.
-   - For any other `OVERTAKEN` one, from either seat, take it out of the queue as "Communicating with
+   - For an `OVERTAKEN` one, from either seat, take it out of the queue as "Communicating with
      the User" below states, recording the reason. It is not asked. Do the same for a queued
      `decision` issue the history check returned as `HELD` awaiting promotion. That issue skips
      step 6 and stays open until a promotion lands. The first triage after it then returns the
      issue as `OVERTAKEN`.
 
-   The comment states the question, then the options, the recommended one first, each with its
-   reason. It names the evidence and what each option does to any work in flight.
+   The comment states the question, any past answer with its link, then the options, the recommended
+   one first, each with its reason. It names the evidence and what each option does to any work in flight.
 5. **Ask the whole queue** as "Communicating with the User" below states, every question rather
-   than only the top of the queue. Fill each prompt with as many questions as it carries, and
-   repeat until each question has been put once. Keep the longest-waited order, except that questions which
+   than only the top of the queue. The exception is a question whose past answer still holds. Do not
+   ask it, and apply that answer per step 7 as if just given, linking where it was given. Fill each
+   prompt with as many questions as it carries, and repeat until each question has been put once. Keep the longest-waited order, except that questions which
    settle each other go in the same prompt. Those are questions linked through a `BLOCKS` line,
    and questions whose fixes would edit the same section of the same file. Such a group takes the
    place its longest-waited member holds. A group larger than one prompt carries splits in that
@@ -232,8 +233,8 @@ blocker stands.
 | classifier | `OVERTAKEN #<n> <what answered or overtook it>` | a later change already settled it, found by the history check |
 | classifier | `LIFT #<n> <open or settled> <the condition and the evidence that it holds>` | a `deferred` issue whose checkable condition now holds |
 | classifier | `KEEP #<n> <the condition it still waits on>` | a `deferred` issue that stays deferred |
-| researcher | per question, a block of `QUESTION #<n>`, `OPTION` lines with the recommended one first, `EVIDENCE`, and `BLOCKS` | the researched question, each option with its reason, and each issue and pull request it blocks |
-| researcher | `OVERTAKEN #<n> <what answered or overtook it>` | a question already answered or overtaken |
+| researcher | per question, a block of `QUESTION #<n>`, a `PAST` line where the maintainer decided it before, `OPTION` lines with the recommended one first, `EVIDENCE`, and `BLOCKS` | the researched question, any past answer with its link and whether it holds, each option's reason, and each issue and pull request it blocks |
+| researcher | `OVERTAKEN #<n> <what answered or overtook it>` | a queued question no longer open |
 
 A classifier's line for a `blocked` issue whose blocker has cleared, per "When a Blocker Clears",
 ends with `, blocker cleared: <the evidence>`.
