@@ -45,9 +45,8 @@ _TOC_CORE = (
     / "markdown_toc.py"
 )
 
-_DESTINATION = re.compile(
-    r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*\n?[ \t>]*(?:<((?:[^<>\n\\]|\\.)*)>|(\S+))"
-)
+_BEFORE_DESTINATION = re.compile(r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*\n?[ \t>]*")
+_DESTINATION = re.compile(_BEFORE_DESTINATION.pattern + r"(?:<((?:[^<>\n\\]|\\.)*)>|(\S+))")
 
 
 @functools.lru_cache(maxsize=16)
@@ -162,6 +161,9 @@ def link_definitions(text: str) -> list[LinkDefinition]:
     is stored normalized, so that is read from the lines the parser placed the definition on.
     `text` is expected with its line endings normalized, so a definition's line indexes
     `text.split("\\n")`.
+
+    The parser takes a no-break space, or another space outside ASCII, as the start of a
+    destination, and this does not. Such a definition raises ValueError naming what to fix.
     """
     lines = text.split("\n")
     found: list[LinkDefinition] = []
@@ -170,13 +172,20 @@ def link_definitions(text: str) -> list[LinkDefinition]:
         if t.type != "definition" or t.meta["id"] in seen:
             continue
         seen.add(t.meta["id"])
-        # The parser places every definition on its lines, and each one holds a destination.
-        assert t.map is not None
+        label: str = t.meta["label"]
+        assert t.map is not None, f"the parser placed the definition {label!r} on no line"
         start, end = t.map
-        m = _DESTINATION.search("\n".join(lines[start:end]))
-        assert m is not None
+        source = "\n".join(lines[start:end])
+        m = _DESTINATION.search(source)
+        if m is None:
+            before = _BEFORE_DESTINATION.search(source)
+            unread = source[before.end() :][:1] if before else ""
+            raise ValueError(
+                f"the definition {label!r} on line {start + 1} has a destination that cannot be "
+                f"read, since it opens with the character {unread!a}"
+            )
         url: str = m.group(2) if m.group(1) is None else m.group(1)
-        found.append(LinkDefinition(t.meta["label"], url, start, end))
+        found.append(LinkDefinition(label, url, start, end))
     return found
 
 
