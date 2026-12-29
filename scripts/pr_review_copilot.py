@@ -1133,9 +1133,9 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool, whole: bool = True
 ) -> tuple[int, list[str]]:
-    """How many items match no read Copilot thread, and each item marked.
+    """How many items naming a line or path that counts match no read Copilot thread.
 
-    A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
+    Each item is returned marked. A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
     so it hides no path beside it. Pass False where `span_paths` reads None.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
