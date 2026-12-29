@@ -927,7 +927,7 @@ def _selftest() -> int:
         return 0, ""
 
     def unasked(*args: str) -> NoReturn:
-        raise AssertionError(f"systemctl was asked: {args}")
+        raise AssertionError("a case that asks systemctl nothing asked it")
 
     session_scopes(["b", "a", "a", ""], runner=recording)
     checks += [

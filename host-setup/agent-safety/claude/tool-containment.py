@@ -573,7 +573,7 @@ def _selftest() -> int:
         return ""
 
     def uncalled(*args: object) -> NoReturn:
-        raise AssertionError(f"called with {args}")
+        raise AssertionError("a case that runs nothing made a call")
 
     root_run, root_extra, root_notes = decide(
         tool, env, "60", RUN, lambda: True, which=fake_which, ensure=fine, agent=4242
