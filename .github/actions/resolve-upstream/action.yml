@@ -32,6 +32,7 @@ runs:
             exit 1
           fi
         }
+        trap 'rm -f "$RUNNER_TEMP/python.json" "$RUNNER_TEMP/dotnet.json"' EXIT
         fetch "$PYTHON_URL" "$RUNNER_TEMP/python.json"
         fetch "$DOTNET_URL" "$RUNNER_TEMP/dotnet.json"
         if ! python="$(jq -r -f "$GITHUB_ACTION_PATH/python.jq" "$RUNNER_TEMP/python.json")" \
