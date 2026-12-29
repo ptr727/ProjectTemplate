@@ -311,6 +311,7 @@ With `--checkout` set to a primary clone, a local half follows a remote half tha
 uv run --no-project --script scripts/pr_review.py merge 123 --repo ptr727/ProjectTemplate
 uv run --no-project --script scripts/pr_review.py merge 123 --repo ptr727/ProjectTemplate --cleanup --checkout ~/repos/ProjectTemplate
 uv run --no-project --script scripts/pr_review.py merge 123 --repo ptr727/ProjectTemplate --expect-head "<full-head-sha>"
+uv run --no-project --script scripts/pr_review.py merge 123 --repo ptr727/ProjectTemplate --open-promotions
 ```
 
 Claude Code's auto-mode classifier refuses a hand-typed `gh pr merge --squash` on a pull request whose gate is met. It refuses most often inside a subagent, which sees neither the review nor the maintainer's go-ahead. A command matching the allow rule is settled before that classifier runs, so every check the merge needs lives here. Whether the merge is authorized stays with the skill that runs it. What the code checks is the Merge Gate's mechanically readable items, and that the merge is current, in the owner, and into `develop` only. The items no code reads stay the driver's per `pr-review-conduct`'s Merge Gate.
@@ -319,7 +320,7 @@ Before any read it runs the write-scope check `cleanup` runs, so a `--cleanup` a
 
 With `--cleanup`, a `status=MERGED` line means the merge landed, and the exit is then `cleanup`'s own. Otherwise exit `0` is merged and confirmed. Exit `1` is a run that merged nothing. That is a refusal, a moved head, an unmet item, a registry refusal, or a merge `gh` refused. It is also a pull request another hand already merged, which still owes cleanup. Exit `2` is a read that did not answer or a usage error. It is also a merge call the read back could not settle, which may have happened on the server. Exit `64` is the owner check. Any other code is the gate's, from the `pr_review.py` exit codes above, and nothing was merged.
 
-A refusal inside the write scope that routes to `redrive` or the maintainer prints a `pending=` line before `next=`. It names each check on the head that has neither passed nor failed, or `none`, or reads `UNREAD` with why the checks did not answer. Every run ends on one `next=` line, so a skill follows that field rather than listing every status line. `pr_review_answers.py` decides it from one table naming each `status=` line this run or `wait`'s gate prints, and a test pins each line to its route. A line the table does not name routes to the maintainer.
+A refusal inside the write scope that routes to `redrive` or the maintainer prints a `pending=` line before `next=`. It names each check on the head that has neither passed nor failed, or `none`, or reads `UNREAD` with why the checks did not answer. Every run that may merge ends on one `next=` line, so a skill follows that field rather than listing every status line. `pr_review_answers.py` decides it from one table naming each `status=` line this run or `wait`'s gate prints, and a test pins each line to its route. A line the table does not name routes to the maintainer.
 
 | Route | What it asks |
 | --- | --- |
@@ -331,6 +332,8 @@ A refusal inside the write scope that routes to `redrive` or the maintainer prin
 | `maintainer` | Nothing this seat does clears it. Report each status line, and name each counted finding's outcome. |
 
 A run naming several routes takes the first of `readback`, `cleanup`, `redrive`, `retry`, and `maintainer`, so what the seat can clear goes first. One rerun after `redrive` or `retry` is the bound, and what still stands then goes to the maintainer. A confirmed merge whose `cleanup` stopped routes to the maintainer.
+
+`--open-promotions` is a read that never merges, for the check `drive-pr` step 4 makes before a merge. `pr_merge_promotions.py`, a library with no command line, makes it. It prints one `promotion=#<number> head=<branch>` line for each open promotion from the repository itself into the default branch, or `promotion=none`. The line says what merging into `develop` does to it. A promotion headed on `develop` has its head moved. A conflicted-promotion cut keeps its head and goes stale, since it lacks the change. History decides a cut, never the branch's name. Its merge base with `develop` is a commit the default branch's history lacks. So an ordinary branch cut from the default branch, such as a dependency bump, is not listed. It prints no `next=` line, and it refuses `--cleanup` and `--expect-head`. Exit `0` is a whole read. Exit `2` is a usage error or a read that did not answer, and prints no `promotion=` line. A full page of 100 open pull requests is one, since a promotion may sit past it.
 
 ## `handoff.py`
 
