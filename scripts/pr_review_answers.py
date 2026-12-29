@@ -142,7 +142,11 @@ def owed(pr: dict) -> tuple[int, list[str]]:
     found = reading(newest, pr=pr)
     threads, files = pr["reviewThreads"]["nodes"], (pr.get("files") or {}).get("nodes") or []
     unmatched, marked = adapter.listed_lines(
-        found.listed_items, threads, files, threads_truncated(pr)
+        found.listed_items,
+        threads,
+        files,
+        threads_truncated(pr),
+        adapter.span_paths(pr) is not None,
     )
     return max(found.unthreaded, unmatched), marked
 

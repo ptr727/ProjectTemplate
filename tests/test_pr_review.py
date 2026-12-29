@@ -3201,15 +3201,22 @@ class TestReadingsThroughTheAdapter(GqlCase):
             1,
         )
         threads = [thread("T1", path="src/y.py", line=40, cid="4000000001")]
-        for cut, mark in (
-            (False, "no Copilot thread at its line"),
-            (True, "thread page cut, unknown"),
+        at_line = "no Copilot thread at its line"
+        for files, more_files, cut, mark in (
+            (["src/x.py"], False, False, at_line),
+            (["src/x.py"], False, True, "thread page cut, unknown"),
+            (["src/y.py"], True, False, at_line),
+            ([], False, False, at_line),
         ):
-            with self.subTest(cut=cut):
+            with self.subTest(files=files, more_files=more_files, cut=cut):
                 self.out.seek(0)
                 self.out.truncate()
                 pr = payload(
-                    [review(body=text)], threads=threads, files=["src/x.py"], more_threads=cut
+                    [review(body=text)],
+                    threads=threads,
+                    files=files,
+                    more_files=more_files,
+                    more_threads=cut,
                 )
                 self.assertEqual(0, self.status(pr))
                 out = self.out.getvalue()

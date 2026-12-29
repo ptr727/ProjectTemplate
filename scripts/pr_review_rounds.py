@@ -336,9 +336,7 @@ def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapte
     """The adapter's reading of one body, by the vocabulary for its author's login."""
     threads = thread_ids(pr) if pr is not None else None
     nodes = ((pr or {}).get("reviewThreads") or {}).get("nodes") or []
-    changed, cut = changed_paths(pr or {})
-    whole = changed and not cut and not threads_truncated(pr or {})
-    known = adapter.known_paths(nodes, changed) if whole else None
+    known = adapter.span_paths(pr or {})
     name, carriers = adapter.LOGINS.get(login, "copilot"), adapter.carriers(nodes, login)
     return adapter.read(node.get("body") or "", name, threads, carriers, known)
 

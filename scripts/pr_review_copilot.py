@@ -1089,6 +1089,18 @@ def known_paths(threads: list[dict], changed: Iterable[str]) -> frozenset[str]:
     return frozenset(p for p in (*changed, *threaded) if p)
 
 
+def span_paths(pr: dict) -> frozenset[str] | None:
+    """`known_paths` over `pr`, None where its changed files or threads are not read whole.
+
+    None drops no span, since a span's path can be among those unread.
+    """
+    files, threads = pr.get("files") or {}, pr.get("reviewThreads") or {}
+    nodes = files.get("nodes") or []
+    if not nodes or any((c.get("pageInfo") or {}).get("hasNextPage") for c in (files, threads)):
+        return None
+    return known_paths(threads.get("nodes") or [], (n.get("path") or "" for n in nodes))
+
+
 def on_known(items: Iterable[Item], known: frozenset[str]) -> tuple[Item, ...]:
     """Each item with its spans on a path outside `known` dropped, so `node:20` is no line."""
     return tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
@@ -1119,12 +1131,12 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 
 
 def listed_lines(
-    items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
+    items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool, whole: bool = True
 ) -> tuple[int, list[str]]:
     """How many items naming a known path match no read Copilot thread, and each item marked.
 
-    A path is known per `known_paths`, and a span on any other is dropped per `on_known`, so it
-    hides no path beside it.
+    A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
+    so it hides no path beside it. Pass False where `span_paths` reads None.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
@@ -1133,7 +1145,7 @@ def listed_lines(
     """
     login = VOCABULARIES["copilot"]["login"]
     known = known_paths(threads, (n.get("path") or "" for n in files))
-    items = on_known(items, known)
+    items = on_known(items, known) if whole else items
     threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
