@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -3354,7 +3355,7 @@ class DroppedTreeCase(unittest.TestCase):
 
     PINS = frozenset({"lib/kept", "lib/gone"})
 
-    def errors(self, targets: list[str], fleet: dict[str, str]) -> list[str]:
+    def errors(self, targets: list[str], fleet: Mapping[str, object]) -> list[str]:
         return validate.dropped_tree_errors(targets, fleet, self.PINS)
 
     def test_a_declared_target_with_no_pin_errors(self) -> None:

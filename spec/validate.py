@@ -27,7 +27,10 @@ import posixpath
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
+from types import ModuleType
+from typing import Any, TypeGuard
 
 import secret_names  # sibling, standard library only
 
@@ -268,10 +271,9 @@ def driftnote_check_ids(note: str, is_known: Callable[[str], bool]) -> list[str]
     Otherwise it is a file name where its last segment is a file extension, and an id for any other ending.
     So a known id ending in an extension stays an id, and a misspelled id still fails.
     """
+    named: list[str] = CHECK_ID_RE.findall(note)
     return [
-        cid
-        for cid in CHECK_ID_RE.findall(note)
-        if is_known(cid) or cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
+        cid for cid in named if is_known(cid) or cid.rsplit(".", 1)[-1] not in FILE_NAME_EXTENSIONS
     ]
 
 
@@ -282,9 +284,9 @@ CHECK_ARITY = {"repo": 1, "baseline": 2, "file": 2}
 
 
 @functools.cache
-def _parsed_functions(path):
+def _parsed_functions(path: pathlib.Path) -> dict[str, list[tuple[str, str]]]:
     """`{name: [(parameter, kind)]}` for each top-level function in the file at `path`, kind being posonly, positional, or kwonly."""
-    out = {}
+    out: dict[str, list[tuple[str, str]]] = {}
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.FunctionDef):
             out[node.name] = [(a.arg, "posonly") for a in node.args.posonlyargs]
@@ -293,7 +295,7 @@ def _parsed_functions(path):
     return out
 
 
-def spec_functions(module):
+def spec_functions(module: str) -> dict[str, list[tuple[str, str]]] | None:
     """Each top-level function spec/<module>.py defines with its parameters, read without importing it.
 
     None where no such file exists, so a registry naming a module that is absent is reported, not raised.
@@ -304,7 +306,7 @@ def spec_functions(module):
     return _parsed_functions(path.resolve())
 
 
-def check_callable(check):
+def check_callable(check: dict[str, Any]) -> tuple[Any, Any]:
     """`(module, function)` a checks.json entry names, spec/audit.py's check_function and the shape check both reading it here.
 
     An absent module is `audit`, spec/audit.py itself. An absent function is `check_<id>`, each dot and hyphen as an underscore.
@@ -313,8 +315,15 @@ def check_callable(check):
     return check.get("module", "audit"), check.get("function", derived)
 
 
-def check_callable_errors(check, where, functions=spec_functions):
+def check_callable_errors(
+    check: dict[str, Any],
+    where: str,
+    functions: Callable[[str], dict[str, list[tuple[str, str]]] | None] = spec_functions,
+) -> list[str]:
     """A checks.json entry's module, function, and helpers, each resolving as spec/audit.py's check_function reads them."""
+    module: object
+    name: object
+    cid: object
     (module, name), cid = check_callable(check), check.get("id")
     if (
         not isinstance(module, str)
@@ -334,7 +343,7 @@ def check_callable_errors(check, where, functions=spec_functions):
         return [f"{where} function must be a Python identifier"]
     if name not in defined:
         return [f"{where} names function '{name}', which spec/{module}.py does not define"]
-    helpers = check.get("helpers", [])
+    helpers: object = check.get("helpers", [])
     if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
         return [f"{where} helpers must be a list of spec/audit.py function names"]
     if helpers and "module" not in check:
@@ -349,7 +358,7 @@ def check_callable_errors(check, where, functions=spec_functions):
             return [
                 f"{where} helper '{helper}' is positional-only in {name}, so no keyword reaches it"
             ]
-    scope = check.get("scope")
+    scope: object = check.get("scope")
     arity = CHECK_ARITY.get(scope) if isinstance(scope, str) else None
     positional = [a for a, kind in defined[name] if kind != "kwonly"]
     rest = [a for a in kinds if a not in helpers]
@@ -364,12 +373,12 @@ def check_callable_errors(check, where, functions=spec_functions):
 TEMPLATE_REPOSITORY_URL = "https://github.com/ptr727/ProjectTemplate"
 
 
-def is_sentence(text):
+def is_sentence(text: str) -> bool:
     """True where text opens with a capital and closes with a full stop, the form a tool description takes."""
     return text[0].isupper() and text.endswith(".")
 
 
-def _bracket_matches(text, open_char, close_char):
+def _bracket_matches(text: str, open_char: str, close_char: str) -> dict[int, int]:
     """Map from each open_char index in text to the index just past its balanced close_char.
 
     A character class like `[^\\]]*` cannot count depth. It stops at the first close and misses a link
@@ -385,8 +394,8 @@ def _bracket_matches(text, open_char, close_char):
     matching Markdown's own escaping rule. So a literal bracket inside a label does not corrupt the nesting
     count.
     """
-    stack = []
-    matches = {}
+    stack: list[int] = []
+    matches: dict[int, int] = {}
     escaped = False
     for i, c in enumerate(text):
         if escaped:
@@ -400,7 +409,7 @@ def _bracket_matches(text, open_char, close_char):
     return matches
 
 
-def contains_description_markdown_link(text):
+def contains_description_markdown_link(text: str) -> bool:
     """Whether `text` carries a `[text](url)` or `[text][ref]` use, brackets/parens balanced.
 
     A description-shaped link use inside one short string, not the carried-link regexes above, which find a
@@ -428,22 +437,22 @@ def contains_description_markdown_link(text):
     return False
 
 
-def load(rel):
+def load(rel: str) -> Any:
     return json.loads((ROOT / rel).read_text(encoding="utf-8"))
 
 
-def is_str_list(v):
+def is_str_list(v: object) -> TypeGuard[list[str]]:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
-def investigate_tracking_errors(label, entry):
+def investigate_tracking_errors(label: str, entry: dict[str, Any]) -> list[str]:
     """Require a tracking value on an `investigate` disposition, the one disposition that names no outcome.
 
     Every other value in the vocabulary states what happens to the divergence, where this one states that nobody has decided yet. With `tracking` null beside it the ledger records a decision as owed while naming nowhere it is being made. The deferral therefore reads as an omission instead. The field stays optional under every other disposition, which already names its own outcome.
     """
     if entry.get("disposition") != "investigate":
         return []
-    tracking = entry.get("tracking")
+    tracking: object = entry.get("tracking")
     if isinstance(tracking, str) and tracking.strip():
         return []
     return [
@@ -451,7 +460,7 @@ def investigate_tracking_errors(label, entry):
     ]
 
 
-def escapes_repo_root(value):
+def escapes_repo_root(value: str) -> bool:
     """Whether `ROOT / value` could resolve outside ROOT on some host.
 
     `PurePosixPath` alone misses a backslash (Windows treats it as a separator, though POSIX reads it as one filename). It also misses a Windows drive letter such as `C:`.
@@ -468,7 +477,7 @@ def escapes_repo_root(value):
     )
 
 
-def reduces_to_repo_root(value):
+def reduces_to_repo_root(value: str) -> bool:
     """Whether `value` reduces to the repository root under POSIX path rules.
 
     A raw-string compare against "." accepts "./" and ".///.", which the schema also allows and which `scripts/carry.py` then refuses. So a manifest author gets a green validator and a failing carrier. Backslash and drive-letter spellings are `escapes_repo_root`'s subject and are not read here.
@@ -476,7 +485,7 @@ def reduces_to_repo_root(value):
     return pathlib.PurePosixPath(value) == pathlib.PurePosixPath(".")
 
 
-def symlinked_component(root, value):
+def symlinked_component(root: pathlib.Path, value: str) -> str | None:
     """The first component of `root / value`, as a path relative to `root`, that is a symlink, or None.
 
     `scripts/carry.py` refuses a tree path with any symlinked component, while `is_dir()` follows one. So without this the validator accepts a source the carrier refuses on every host.
@@ -489,7 +498,7 @@ def symlinked_component(root, value):
     return None
 
 
-def canonical_file_in_root(rel_path):
+def canonical_file_in_root(rel_path: str) -> bool:
     """Whether `ROOT / rel_path` resolves, symlinks followed, to an existing file under ROOT.
 
     A tracked symlink whose target escapes ROOT passes a bare `Path.is_file()` the same way a real file would, since both follow the link.
@@ -501,7 +510,7 @@ def canonical_file_in_root(rel_path):
     return resolved.is_file() and resolved.is_relative_to(ROOT)
 
 
-def scripts_module(name):
+def scripts_module(name: str) -> ModuleType:
     """The hub's `scripts/<name>.py`, imported on first use rather than at module import.
 
     Lazily, because the scripts directory is not on the path of a plain `python3 spec/resolve_description.py`.
@@ -512,12 +521,12 @@ def scripts_module(name):
     return importlib.import_module(name)
 
 
-def agent_policy_module():
+def agent_policy_module() -> ModuleType:
     """`scripts/agent_policy.py`, through scripts_module."""
     return scripts_module("agent_policy")
 
 
-def agent_policy_errors_for_repo(repo, name, model):
+def agent_policy_errors_for_repo(repo: dict[str, Any], name: str, model: str) -> list[str]:
     """The renderer's refusal for a registry entry's optional `agentPolicy`, which repo-config/configure.sh would otherwise meet at apply time.
 
     Presence is the test rather than truthiness, so a declared null reaches the renderer and is refused there.
@@ -534,7 +543,7 @@ def agent_policy_errors_for_repo(repo, name, model):
     return []
 
 
-def environment_errors_for_repo(repo, name):
+def environment_errors_for_repo(repo: dict[str, Any], name: str) -> list[str]:
     """Shape errors for a registry entry's optional `environments` (a repo using no deployment environment declares none).
 
     Absence is not checked, since most of the fleet uses no environment. What is checked is that:
@@ -554,17 +563,17 @@ def environment_errors_for_repo(repo, name):
     """
     if "environments" not in repo:
         return []
-    envs = repo["environments"]
+    envs: object = repo["environments"]
     if not isinstance(envs, list):
         return [f"{name}: environments must be a list"]
-    errors = []
-    seen = set()
+    errors: list[str] = []
+    seen: set[str] = set()
     for i, env in enumerate(envs):
         where = f"{name}: environments[{i}]"
         if not isinstance(env, dict):
             errors.append(f"{where} must be an object")
             continue
-        env_name = env.get("name")
+        env_name: object = env.get("name")
         if not isinstance(env_name, str) or not env_name:
             errors.append(f"{where} missing or empty 'name'")
         # The grammar rather than a padding test, per ENVIRONMENT_NAME_PATTERN, because what reaches the consumer depends on which padding it is.
@@ -589,13 +598,13 @@ def environment_errors_for_repo(repo, name):
         if "branchPolicy" not in env:
             errors.append(f"{where} missing 'branchPolicy' (expected {', '.join(BRANCH_POLICIES)})")
             continue
-        policy = env["branchPolicy"]
+        policy: object = env["branchPolicy"]
         if policy not in BRANCH_POLICIES:
             errors.append(
                 f"{where} branchPolicy {policy!r} invalid (expected {', '.join(BRANCH_POLICIES)})"
             )
             continue
-        branches = env.get("branches")
+        branches: object = env.get("branches")
         if policy == "custom":
             if "branches" not in env:
                 errors.append(f"{where} branchPolicy custom must declare 'branches'")
@@ -623,7 +632,7 @@ def environment_errors_for_repo(repo, name):
     return errors
 
 
-def name_list_errors(names, label, kind):
+def name_list_errors(names: object, label: str, kind: str) -> list[str]:
     """Shape errors for one declared list of GitHub secret or variable names, which `label` names."""
     if not isinstance(names, list):
         return [f"{label} must be an array of {kind} names"]
@@ -634,13 +643,13 @@ def name_list_errors(names, label, kind):
     ]
 
 
-def forbidden_environment_names(repo, forbids):
+def forbidden_environment_names(repo: dict[str, Any], forbids: Iterable[str]) -> list[str]:
     """Each forbidden name a registry entry's environment lists declare, sorted.
 
     spec/audit_environments.py reports such a name missing until it is stored, and forbidden once it is.
     A declaration naming one can never pass, so it is refused here, as a requiredSecrets one is.
     """
-    envs = repo.get("environments")
+    envs: object = repo.get("environments")
     declared = {
         s
         for env in (envs if isinstance(envs, list) else [])
@@ -653,7 +662,7 @@ def forbidden_environment_names(repo, forbids):
     return sorted(declared & set(forbids))
 
 
-def environment_name_list_errors(env, where):
+def environment_name_list_errors(env: dict[str, Any], where: str) -> list[str]:
     """Shape errors for one environment entry's optional `secrets` and `variables` name lists.
 
     spec/audit_environments.py compares each list exactly against the names the environment's store holds.
@@ -661,7 +670,7 @@ def environment_name_list_errors(env, where):
     GitHub names a variable by the rules it names a secret by, so SECRET_NAME_PATTERN shapes both lists.
     Presence is the test, for the reason requiredSecrets gives: absence declares that the store holds nothing.
     """
-    errors = []
+    errors: list[str] = []
     for key, kind in (("secrets", "secret"), ("variables", "variable")):
         if key not in env:
             continue
@@ -669,7 +678,7 @@ def environment_name_list_errors(env, where):
     return errors
 
 
-def ground_truth_branch_errors_for_repo(repo, name):
+def ground_truth_branch_errors_for_repo(repo: Any, name: str) -> list[str]:
     """Shape errors for a registry entry's optional `groundTruthBranch` (a repo reading "main" declares none).
 
     Presence is the test rather than truthiness, matching description_errors_for_repo.
@@ -683,14 +692,14 @@ def ground_truth_branch_errors_for_repo(repo, name):
     """
     if "groundTruthBranch" not in repo:
         return []
-    ground = repo["groundTruthBranch"]
+    ground: object = repo["groundTruthBranch"]
     if not isinstance(ground, str) or not GROUND_TRUTH_BRANCH_RE.search(ground):
         shape = GROUND_TRUTH_BRANCH_SHAPE
         return [f"{name}: groundTruthBranch {ground!r} does not address unencoded ({shape})"]
     return []
 
 
-def in_place_consumer_errors_for_repo(repo, name, model):
+def in_place_consumer_errors_for_repo(repo: dict[str, Any], name: str, model: object) -> list[str]:
     """Errors in a registry entry's `inPlaceConsumer`, which an operational repo owes and no other repo declares.
 
     A service or a tool carries the `name` spec/audit.py looks for in the repo's own declaration.
@@ -705,7 +714,7 @@ def in_place_consumer_errors_for_repo(repo, name, model):
     kinds = " or ".join(IN_PLACE_CONSUMER_KINDS)
     if "inPlaceConsumer" not in repo:
         return [f"{name}: operational repo must declare inPlaceConsumer (kind {kinds})"]
-    consumer = repo["inPlaceConsumer"]
+    consumer: object = repo["inPlaceConsumer"]
     if not isinstance(consumer, dict) or consumer.get("kind") not in IN_PLACE_CONSUMER_KINDS:
         return [f"{name}: inPlaceConsumer {consumer!r} must be an object whose kind is {kinds}"]
     if consumer["kind"] == "maintainer":
@@ -714,7 +723,7 @@ def in_place_consumer_errors_for_repo(repo, name, model):
             if set(consumer) != {"kind"}
             else []
         )
-    label = consumer.get("name")
+    label: object = consumer.get("name")
     if set(consumer) != {"kind", "name"} or not isinstance(label, str) or not label.strip():
         return [
             f"{name}: inPlaceConsumer of kind {consumer['kind']} takes a non-empty name and no other key"
@@ -722,15 +731,17 @@ def in_place_consumer_errors_for_repo(repo, name, model):
     return []
 
 
-def check_registry_errors(registry, types, repos):
+def check_registry_errors(
+    registry: object, types: dict[str, Any], repos: dict[str, Any]
+) -> list[str]:
     """spec/checks.json's shape, and every check id a driftNote names resolving against it or the catalog."""
-    checks = registry.get("checks") if isinstance(registry, dict) else None
+    checks: object = registry.get("checks") if isinstance(registry, dict) else None
     if not isinstance(checks, list):
         return ["checks.json: 'checks' must be an array"]
-    errors = []
-    ids = set()
+    errors: list[str] = []
+    ids: set[str] = set()
     # A file check runs only on what a baseline check before it in its run has read, on the hub's filtered run too.
-    unread = {}
+    unread: dict[int, str] = {}
     for hub_run in (False, True):
         read = False
         for i, check in enumerate(checks):
@@ -748,7 +759,7 @@ def check_registry_errors(registry, types, repos):
         if not isinstance(check, dict):
             errors.append(f"{where} must be an object")
             continue
-        cid = check.get("id")
+        cid: object = check.get("id")
         if not isinstance(cid, str) or not CHECK_ID_RE.fullmatch(f"({cid})"):
             errors.append(f"{where} id {cid!r} is not a dotted lowercase check id")
         elif cid in ids:
@@ -756,7 +767,7 @@ def check_registry_errors(registry, types, repos):
         else:
             ids.add(cid)
         for key in ("family", "description", "spec"):
-            value = check.get(key)
+            value: object = check.get(key)
             if not isinstance(value, str) or not value.strip() or "\n" in value:
                 errors.append(f"{where} {key} must be a one-line, non-empty string")
         if isinstance(check.get("spec"), str) and not (ROOT / check["spec"]).is_file():
@@ -773,17 +784,19 @@ def check_registry_errors(registry, types, repos):
         if unknown:
             errors.append(f"{where} carries unknown key(s) {', '.join(unknown)}")
         errors.extend(check_callable_errors(check, where))
-        suppression = check.get("suppression")
-        ending = suppression.get("endsWithType", 0) if isinstance(suppression, dict) else 0
+        suppression: object = check.get("suppression")
+        ending: object = suppression.get("endsWithType", 0) if isinstance(suppression, dict) else 0
         named = isinstance(ending, str) and ending in types.get("types", {})
         if "suppression" in check and not (ending is None or named):
             errors.append(f"{where} suppression.endsWithType must name a project type or be null")
-    catalog = {c.get("id") for t in types.get("types", {}).values() for c in t.get("checks", [])}
+    catalog: set[object] = {
+        c.get("id") for t in types.get("types", {}).values() for c in t.get("checks", [])
+    }
     catalog |= {
         c.get("id") for d in types.get("crossCutting", {}).values() for c in d.get("checks", [])
     }
     for repo in repos.get("repos", []):
-        notes = repo.get("driftNotes") if isinstance(repo, dict) else None
+        notes: object = repo.get("driftNotes") if isinstance(repo, dict) else None
         for note in notes if isinstance(notes, list) else []:
             for cid in driftnote_check_ids(
                 note if isinstance(note, str) else "", (ids | catalog).__contains__
@@ -795,7 +808,7 @@ def check_registry_errors(registry, types, repos):
     return errors
 
 
-def python_directories_errors_for_repo(repo, name):
+def python_directories_errors_for_repo(repo: dict[str, Any], name: str) -> list[str]:
     """Shape errors for a registry entry's optional `pythonDirectories` (a repo declaring none passes none).
 
     Each entry must already be the canonical, repository-relative form that
@@ -812,11 +825,11 @@ def python_directories_errors_for_repo(repo, name):
     """
     if "pythonDirectories" not in repo:
         return []
-    dirs = repo["pythonDirectories"]
+    dirs: object = repo["pythonDirectories"]
     if not isinstance(dirs, list) or not dirs:
         return [f"{name}: pythonDirectories must be a non-empty array of directory paths"]
-    errors = []
-    seen = set()
+    errors: list[str] = []
+    seen: set[str] = set()
     for d in dirs:
         if not isinstance(d, str) or not d.strip():
             errors.append(f"{name}: pythonDirectories entry {d!r} must be a non-empty string")
@@ -848,14 +861,14 @@ def python_directories_errors_for_repo(repo, name):
             errors.append(f"{name}: pythonDirectories entry '{d}' is declared more than once")
             continue
         seen.add(d)
-    types_decl = repo.get("types")
+    types_decl: object = repo.get("types")
     types_list = types_decl if isinstance(types_decl, list) else []
     if "python" not in types_list:
         errors.append(f"{name}: pythonDirectories declared but types does not include 'python'")
     return errors
 
 
-def description_errors_for_repo(repo, name):
+def description_errors_for_repo(repo: dict[str, Any], name: str) -> list[str]:
     """The per-repo optional-field guard: an explicit `"description": null` is declared-but-invalid, not absent.
 
     Presence (`"description" in repo`) is the test, not `repo.get("description") is not None`, so a `null` reaches
@@ -866,7 +879,9 @@ def description_errors_for_repo(repo, name):
     return description_errors(name, repo["description"])
 
 
-def profile_errors(name, profiles_decl, repo_types, type_defs):
+def profile_errors(
+    name: str, profiles_decl: object, repo_types: Container[str], type_defs: Any
+) -> list[str]:
     """Errors for a cataloged entry's `profiles`, each naming one of the repo's types and a profile it allows.
 
     Python is refused by name rather than by its empty allowed list, per spec/type-model.md. Its profile belongs to
@@ -878,7 +893,7 @@ def profile_errors(name, profiles_decl, repo_types, type_defs):
         return [f"{name}: profiles must be an object mapping a type to its profile"]
     errors = []
     for tname, prof in profiles_decl.items():
-        allowed = type_defs.get(tname, {}).get("profiles", [])
+        allowed: Any = type_defs.get(tname, {}).get("profiles", [])
         if tname == "python":
             errors.append(
                 f"{name}: profiles declares 'python', but a Python profile belongs to each pythonDirectories "
@@ -893,7 +908,7 @@ def profile_errors(name, profiles_decl, repo_types, type_defs):
     return errors
 
 
-def description_errors(name, desc):
+def description_errors(name: str, desc: object) -> list[str]:
     """Shape errors for a registry entry's optional `description` (GOVERNANCE.md "Repository Details").
 
     Absence is not checked here, since the field is optional. `desc` is only passed in once a repo declares it.
@@ -920,7 +935,7 @@ def description_errors(name, desc):
     return []
 
 
-def github_identity(url):
+def github_identity(url: object) -> str | None:
     """The `<owner>/<repo>` spec/audit.py addresses, or None where the url is not one this fleet can address.
 
     One definition rather than two. spec/audit.py's repo_slug() took the last two path segments of the raw value.
@@ -953,7 +968,7 @@ def github_identity(url):
     return f"{owner}/{repo}"
 
 
-def fidelity_text_module():
+def fidelity_text_module() -> ModuleType:
     """`spec/fidelity_text.py`, imported on first use rather than at module import.
 
     Lazily, because it imports markdown-it-py and spec/resolve_description.py imports this module
@@ -964,15 +979,15 @@ def fidelity_text_module():
     return fidelity_text
 
 
-def markdown_section(text, name):
+def markdown_section(text: str, name: str) -> str:
     """Return one level-two Markdown section, excluding its heading, or "" where `text` has none."""
-    span = fidelity_text_module().section_span(text, name)
+    span: tuple[int, int | None] | None = fidelity_text_module().section_span(text, name)
     if span is None:
         return ""
     return "\n".join(text.split("\n")[span[0] + 1 : span[1]])
 
 
-def carried_link_errors(root, baseline):
+def carried_link_errors(root: pathlib.Path, baseline: Collection[object]) -> list[str]:
     """Reject links that stop being truthful when their Markdown source is carried.
 
     The text read is the hub copy a carrier adapts, and its links resolve where the carried file lands.
@@ -988,25 +1003,26 @@ def carried_link_errors(root, baseline):
     for item in baseline:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             continue
-        source = item["path"]
+        source: str = item["path"]
         read = hub_copy(item, source)
         path = root / read
         if not source.endswith(".md") or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        sections = item.get("sections", [])
-        regions = []
+        sections: object = item.get("sections", [])
+        regions: list[tuple[str, str]] = []
         if item.get("fidelity") in ("intent", "verbatim") and (
             item.get("whole") is True or not sections
         ):
             regions.append(("whole file", text))
         for section in sections if isinstance(sections, list) else []:
             if isinstance(section, dict) and section.get("fidelity") == "verbatim":
-                name = section.get("name")
+                name: object = section.get("name")
                 if isinstance(name, str):
                     regions.append((f"section '{name}'", markdown_section(text, name)))
         for region, body in regions:
-            for target in fidelity_text_module().link_targets(body):
+            targets: list[str] = fidelity_text_module().link_targets(body)
+            for target in targets:
                 repository_target = target.split("#", 1)[0]
                 is_template_link = (
                     repository_target == TEMPLATE_REPOSITORY_URL
@@ -1036,13 +1052,13 @@ def carried_link_errors(root, baseline):
     return errors
 
 
-def hub_copy(item, path):
+def hub_copy(item: dict[str, Any], path: str) -> str:
     """The hub file a carrier adapts for this entry, its `reference` where it names one and otherwise its own path."""
-    reference = item.get("reference")
+    reference: object = item.get("reference")
     return reference if isinstance(reference, str) and reference else path
 
 
-def placeholder_errors(root, baseline):
+def placeholder_errors(root: pathlib.Path, baseline: Iterable[object]) -> list[str]:
     """Reject a declared placeholder its canonical file does not contain.
 
     A carrier fills each declared token per repository, so a token the hub's text has dropped asks for a substitution nothing can make.
@@ -1052,10 +1068,10 @@ def placeholder_errors(root, baseline):
     for item in baseline:
         if not isinstance(item, dict) or "placeholders" not in item:
             continue
-        path = item.get("path")
+        path: object = item.get("path")
         if not isinstance(path, str):
             continue
-        declared = item["placeholders"]
+        declared: object = item["placeholders"]
         if not is_str_list(declared):
             errors.append(f"files.json: {path} placeholders must be an array of strings")
             continue
@@ -1073,7 +1089,7 @@ def placeholder_errors(root, baseline):
     return errors
 
 
-def version_literal_errors(root):
+def version_literal_errors(root: pathlib.Path) -> list[str]:
     """Reject a three-part version or commit SHA anywhere in the hub's own instruction documents.
 
     Verbatim sections are scanned too, since spec/audit.py excises them on every downstream run and
@@ -1084,7 +1100,7 @@ def version_literal_errors(root):
         path = root / source
         if not path.is_file():
             continue
-        literals = sorted(
+        literals: list[str] = sorted(
             set(VERSION_LITERAL.findall(path.read_text(encoding="utf-8", errors="replace")))
         )
         if literals:
@@ -1096,7 +1112,7 @@ def version_literal_errors(root):
     return errors
 
 
-def model_tier_errors(root):
+def model_tier_errors(root: pathlib.Path) -> list[str]:
     """Hold spec/model-tiers.json to its own invariants and AGENTS.md's tier table to it.
 
     The table is prose a session reads, and the JSON is data the model-tier-guard hook reads. A
@@ -1105,11 +1121,11 @@ def model_tier_errors(root):
     a generated include region, and an equality check is what keeps the two in step instead.
     """
     try:
-        config = json.loads((root / "spec/model-tiers.json").read_text(encoding="utf-8"))
-        tiers = config["tiers"]
-        reserved = config["maintainerOnly"]
-        default = config["defaultTier"]
-        tools = config["tools"]
+        config: Any = json.loads((root / "spec/model-tiers.json").read_text(encoding="utf-8"))
+        tiers: object = config["tiers"]
+        reserved: object = config["maintainerOnly"]
+        default: object = config["defaultTier"]
+        tools: object = config["tools"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return [
             f"spec/model-tiers.json: cannot read tiers, maintainerOnly, defaultTier, and tools ({exc})"
@@ -1134,7 +1150,7 @@ def model_tier_errors(root):
         if not isinstance(entry, dict):
             errors.append(f"spec/model-tiers.json: tool {tool!r} needs a name and a models object")
             continue
-        models = entry.get("models")
+        models: object = entry.get("models")
         if not isinstance(models, dict) or not isinstance(entry.get("name"), str):
             errors.append(f"spec/model-tiers.json: tool {tool!r} needs a name and a models object")
             continue
@@ -1161,7 +1177,7 @@ def model_tier_errors(root):
                 f"spec/model-tiers.json: tool {tool!r} must give maintainerOnly a model no other tier shares"
             )
             continue
-        inheriting = entry.get("inheritingAgentTypes", [])
+        inheriting: object = entry.get("inheritingAgentTypes", [])
         if (
             not is_str_list(inheriting)
             or not all(inheriting)
@@ -1206,13 +1222,13 @@ def utf8_console() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
-def secret_scope_errors(secrets, repos):
+def secret_scope_errors(secrets: dict[str, Any], repos: dict[str, Any]) -> list[str]:
     """Each secret name a baseline, a mechanism, or a registry requiredSecrets list requires has a declared scope.
 
     A name with none is an error, so a new secret is classified explicitly and never by a silent default.
     A scope outside secret_names.SECRET_SCOPES is an error too, since configure.sh derives a file name from it.
     """
-    scopes = secrets.get("secretScopes")
+    scopes: object = secrets.get("secretScopes")
     if not isinstance(scopes, dict):
         return ["secrets.json: 'secretScopes' is not an object"]
     errors = [
@@ -1220,22 +1236,22 @@ def secret_scope_errors(secrets, repos):
         for name, scope in scopes.items()
         if scope not in secret_names.SECRET_SCOPES
     ]
-    required = {}
-    sets = [("baseline", secrets.get("baseline"))]
-    mechanisms = secrets.get("mechanisms")
+    required: dict[str, str] = {}
+    sets: list[tuple[str, object]] = [("baseline", secrets.get("baseline"))]
+    mechanisms: object = secrets.get("mechanisms")
     sets += [
         (f"mechanism '{m}'", v)
         for m, v in (mechanisms if isinstance(mechanisms, dict) else {}).items()
     ]
     for label, entry in sets:
-        requires = entry.get("requires") if isinstance(entry, dict) else None
+        requires: object = entry.get("requires") if isinstance(entry, dict) else None
         for name in requires if isinstance(requires, list) else []:
             if isinstance(name, str):
                 required.setdefault(name, label)
-    repo_list = repos.get("repos")
+    repo_list: object = repos.get("repos")
     for repo in repo_list if isinstance(repo_list, list) else []:
         # A malformed list is reported by the per-entry checks, so it is skipped here rather than raised on.
-        declared = repo.get("requiredSecrets") if isinstance(repo, dict) else None
+        declared: object = repo.get("requiredSecrets") if isinstance(repo, dict) else None
         for name in declared if isinstance(declared, list) else []:
             if isinstance(name, str):
                 required.setdefault(name, f"registry entry {repo.get('name')} requiredSecrets")
@@ -1257,7 +1273,7 @@ def secret_scope_errors(secrets, repos):
         # A malformed requiredSecrets or publish is reported by the per-entry checks, so it is skipped here.
         # The plan reads both fields bare, so it would raise rather than add to the error list.
         declared = repo.get("requiredSecrets", [])
-        publish = repo.get("publish", [])
+        publish: object = repo.get("publish", [])
         if not is_str_list(declared):
             continue
         if not isinstance(publish, list) or not all(isinstance(p, dict) for p in publish):
@@ -1269,7 +1285,7 @@ def secret_scope_errors(secrets, repos):
     return errors
 
 
-def repos_errors(label, repos, repo_names):
+def repos_errors(label: str, repos: object, repo_names: Container[object]) -> list[str]:
     """A ledger row's `repos` is a non-empty array of registry names."""
     if not is_str_list(repos) or not repos:
         return [f"divergences.json: {label} repos must be a non-empty array of strings"]
@@ -1280,19 +1296,21 @@ def repos_errors(label, repos, repo_names):
     ]
 
 
-def gap_scope_errors(gaps, repo_names, cataloged):
+def gap_scope_errors(
+    gaps: Iterable[object], repo_names: Container[object], cataloged: Container[object]
+) -> tuple[list[str], dict[str, object]]:
     """Errors in the `gaps` rows' scoping, and each path's fleet-wide disposition.
 
     A row scoped by `repos` records those repositories keeping their own copy, so it may only accept.
     It names cataloged repositories only, since the audit reads no other repository's copy.
     A path holds at most one fleet-wide row, since the audit reads one disposition per path.
     """
-    errors = []
-    fleet = {}
+    errors: list[str] = []
+    fleet: dict[str, object] = {}
     for g in gaps:
         if not isinstance(g, dict) or not isinstance(g.get("path"), str):
             continue  # the ledger loop already reports a malformed row
-        gp = g["path"]
+        gp: str = g["path"]
         if "repos" not in g:
             if gp in fleet:
                 errors.append(f"divergences.json: gap '{gp}' has more than one fleet-wide row")
@@ -1312,7 +1330,7 @@ def gap_scope_errors(gaps, repo_names, cataloged):
     return errors, fleet
 
 
-def hub_tracked_paths(root):
+def hub_tracked_paths(root: pathlib.Path) -> set[str] | None:
     """Every regular file git tracks at `root`, the files the audit reads, or None where git cannot list them.
 
     A shallow clone still lists its one commit's tree, which is all this needs.
@@ -1335,12 +1353,14 @@ def hub_tracked_paths(root):
     return paths
 
 
-def tree_carrying(trees, path, end="target"):
+def tree_carrying(
+    trees: Iterable[dict[str, Any]], path: str, end: str = "target"
+) -> dict[str, Any] | None:
     """The declared tree whose `end` root and include patterns cover `path`, or None."""
     candidate = pathlib.PurePosixPath(path)
     for tree in trees:
         target_root = pathlib.PurePosixPath(tree[end])
-        include = tree.get("include")
+        include: object = tree.get("include")
         if target_root not in candidate.parents or not is_str_list(include):
             continue
         relative = candidate.relative_to(target_root).as_posix()
@@ -1354,7 +1374,14 @@ def tree_carrying(trees, path, end="target"):
     return None
 
 
-def dropped_carry_errors(baseline_paths, fleet_gaps, tracked, trees, owned_roots, pins=None):
+def dropped_carry_errors(
+    baseline_paths: AbstractSet[str],
+    fleet_gaps: Mapping[str, object],
+    tracked: AbstractSet[str],
+    trees: Collection[dict[str, Any]],
+    owned_roots: Collection[str],
+    pins: AbstractSet[str] | None = None,
+) -> list[str]:
     """Each baseline path is pinned, and each pinned path the manifest dropped and the audit cannot see is settled.
 
     The audit sees a tracked regular file outside every tree source and every repo-owned tree.
@@ -1395,7 +1422,11 @@ def dropped_carry_errors(baseline_paths, fleet_gaps, tracked, trees, owned_roots
     return errors
 
 
-def dropped_tree_errors(tree_targets, fleet_gaps, pins=None):
+def dropped_tree_errors(
+    tree_targets: Collection[str],
+    fleet_gaps: Mapping[str, object],
+    pins: AbstractSet[str] | None = None,
+) -> list[str]:
     """Each declared tree target is pinned, and each pinned target the manifest dropped has an `accepted` row.
 
     A dropped declaration ends the pruning of its target.
@@ -1425,13 +1456,15 @@ def dropped_tree_errors(tree_targets, fleet_gaps, pins=None):
     return errors
 
 
-def under_owned_root(path, owned_roots):
+def under_owned_root(path: str, owned_roots: Iterable[str]) -> bool:
     """Whether `path` lies below a repo-owned tree's source root."""
     parents = pathlib.PurePosixPath(path).parents
     return any(pathlib.PurePosixPath(r) in parents for r in owned_roots)
 
 
-def audit_visible_paths(tracked, trees, owned_roots):
+def audit_visible_paths(
+    tracked: Iterable[str], trees: Collection[dict[str, Any]], owned_roots: Collection[str]
+) -> set[str]:
     """The tracked paths the audit reads, those outside every tree source and every repo-owned tree."""
     return {
         p
@@ -1440,7 +1473,14 @@ def audit_visible_paths(tracked, trees, owned_roots):
     }
 
 
-def retired_path_errors(gaps, fleet_gaps, baseline_paths, tracked, trees, owned_roots):
+def retired_path_errors(
+    gaps: Iterable[object],
+    fleet_gaps: Mapping[str, object],
+    baseline_paths: AbstractSet[str],
+    tracked: AbstractSet[str],
+    trees: Collection[dict[str, Any]],
+    owned_roots: Collection[str],
+) -> list[str]:
     """The `gaps` rows whose disposition the audit would misread or never act on.
 
     A fleet-wide `retire` row has carriers delete the path, so a path a tree carries needs `accepted`.
@@ -1478,19 +1518,21 @@ def retired_path_errors(gaps, fleet_gaps, baseline_paths, tracked, trees, owned_
     return errors
 
 
-def short_name_errors(repo_list, pins=None):
+def short_name_errors(
+    repo_list: Iterable[object], pins: Mapping[str, str] | None = None
+) -> list[str]:
     """Each registry entry's shortName has the owner-token shape, is free of collisions, and matches its pin."""
     pins = SHORT_NAME_PINS if pins is None else pins
     named = [r for r in repo_list if isinstance(r, dict) and isinstance(r.get("name"), str)]
     lowered_names = {r["name"].lower() for r in named}
     errors = []
-    first_holder = {}
+    first_holder: dict[str, str] = {}
     for repo in named:
-        name = repo["name"]
+        name: str = repo["name"]
         if "shortName" not in repo:
             errors.append(f"{name}: missing 'shortName'")
             continue
-        short = repo["shortName"]
+        short: object = repo["shortName"]
         if not isinstance(short, str) or SHORT_NAME_RE.search(short) is None:
             errors.append(f"{name}: shortName {short!r} must be {SHORT_NAME_SHAPE}")
             continue
@@ -1512,7 +1554,7 @@ def short_name_errors(repo_list, pins=None):
     return errors
 
 
-def json_leaves(value, prefix=""):
+def json_leaves(value: object, prefix: str = "") -> Iterator[tuple[str, object]]:
     """Each `(dotted path, value)` leaf of a parsed JSON object, an array or scalar being a leaf."""
     if not isinstance(value, dict):
         yield prefix, value
@@ -1521,7 +1563,9 @@ def json_leaves(value, prefix=""):
         yield from json_leaves(child, f"{prefix}.{key}" if prefix else key)
 
 
-def fleet_owned_differences(item, canon_text, down_text):
+def fleet_owned_differences(
+    item: dict[str, Any], canon_text: str | None, down_text: str
+) -> list[str] | None:
     """The leaves where a unit's copy differs from its JSON canonical, or None where the two cannot be compared.
 
     That is a leaf outside `repoOwnedKeys` held differently or lacked, an owned array lacking an entry,
@@ -1532,7 +1576,7 @@ def fleet_owned_differences(item, canon_text, down_text):
     The repository then states no value of its own.
     A leaf the canonical drops from an object it keeps reads as an added leaf.
     """
-    owned = item.get("repoOwnedKeys")
+    owned: list[str] | None = item.get("repoOwnedKeys")
     if not owned or canon_text is None:
         return None
     try:
@@ -1541,10 +1585,10 @@ def fleet_owned_differences(item, canon_text, down_text):
     except ValueError:
         return None
 
-    def key(value):
+    def key(value: object) -> str:
         return json.dumps(value, sort_keys=True)
 
-    def above(k):
+    def above(k: str) -> set[str]:
         parts = k.split(".")
         return {".".join(parts[:i]) for i in range(1, len(parts))}
 
@@ -1561,14 +1605,14 @@ def fleet_owned_differences(item, canon_text, down_text):
             trails = k not in held or key(mine) != key(v)
         if trails:
             differences.append(k)
-    objects = set().union(*map(above, canon))
+    objects: set[str] = set().union(*map(above, canon))
     differences.extend(
         k for k in held if k not in canon and above(k) & objects and not above(k) & canon.keys()
     )
     return differences
 
 
-def repo_owned_errors(path, fid, ref, owned):
+def repo_owned_errors(path: str, fid: object, ref: object, owned: object) -> list[str]:
     """What is wrong with a files.json unit's repoOwnedKeys, which only a JSON intent reference can carry."""
     if not (is_str_list(owned) and owned and all(owned)):
         return [f"files.json: {path} repoOwnedKeys must be a non-empty array of dotted key paths"]
@@ -1585,15 +1629,16 @@ def repo_owned_errors(path, fid, ref, owned):
     ]
 
 
-def main(argv=()):
+def main(argv: Iterable[str] = ()) -> int:
     argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None).parse_args(
         list(argv)
     )
     utf8_console()
     errors = []
-    repos = load("registry/repos.json")
-    types = load("spec/project-types.json")
-    secrets = load("spec/secrets.json")
+    # Each may hold any JSON value, since an array reads below as lacking the required keys.
+    repos: Any = load("registry/repos.json")
+    types: Any = load("spec/project-types.json")
+    secrets: Any = load("spec/secrets.json")
 
     for key, obj, fname in [
         ("repos", repos, "repos.json"),
@@ -1610,17 +1655,17 @@ def main(argv=()):
             print(f"  - {err}")
         return 1
 
-    known_types = set(types["types"])
-    target_mech = secrets["targetMechanisms"]
-    mechanisms = secrets["mechanisms"]
+    known_types: set[Any] = set(types["types"])
+    target_mech: Any = secrets["targetMechanisms"]
+    mechanisms: Any = secrets["mechanisms"]
 
     # CI runs no JSON-schema validation, so shape-check secrets.json here to fail with a clear message rather than crash the cross-reference loops below.
-    def check_secret_set(label, entry, need_kind):
+    def check_secret_set(label: str, entry: object, need_kind: bool) -> None:
         if not isinstance(entry, dict):
             errors.append(f"secrets.json: {label} is not an object")
             return
         for field in ("requires", "forbids"):
-            val = entry.get(field)
+            val: object = entry.get(field)
             if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
                 errors.append(f"secrets.json: {label} '{field}' must be an array of strings")
         if need_kind:
@@ -1635,7 +1680,7 @@ def main(argv=()):
     # The schema marks each one required, but CI runs no JSON-schema validation, so the guard that actually runs is this one.
     # Checked as a set rather than one key at a time.
     # This is because guarding only the keys a review happened to name is how the other four came to be unguarded.
-    readme_model = load("spec/readme-sections.json")
+    readme_model: object = load("spec/readme-sections.json")
     if not isinstance(readme_model, dict):
         errors.append("readme-sections.json: top level is not an object")
     else:
@@ -1647,7 +1692,7 @@ def main(argv=()):
             ("canonicalLinks", list),
             ("distribution", dict),
         ):
-            value = readme_model.get(key)
+            value: object = readme_model.get(key)
             if not isinstance(value, want) or not value:
                 errors.append(
                     f"readme-sections.json: '{key}' must be a non-empty {'array' if want is list else 'object'}, and spec/audit.py indexes it directly"
@@ -1655,7 +1700,7 @@ def main(argv=()):
         # The distribution prefixes are what tell a repo's own URLs from a third party's.
         # Their absence fails open rather than loud.
         # In that case link_kind would classify every own URL as external, canonical naming would quietly stop being enforced, and the audit would still report green.
-        prefixes = (
+        prefixes: object = (
             readme_model.get("distribution", {}).get("urlPrefixes")
             if isinstance(readme_model.get("distribution"), dict)
             else None
@@ -1691,7 +1736,7 @@ def main(argv=()):
     # Half the fleet is then measured against a description nobody can see.
     # The top level is read defensively rather than assumed: a malformed file (a bare array, say) would raise
     # AttributeError off .get and crash the run, which is the opposite of what shape-checking here is for.
-    catalog = load("spec/third-party-tools.json")
+    catalog: object = load("spec/third-party-tools.json")
     if not isinstance(catalog, dict):
         # One diagnostic, naming the outermost thing that is wrong.
         # Reporting the missing 'tools' as well would describe a consequence of this as if it were a second defect.
@@ -1699,10 +1744,10 @@ def main(argv=()):
     elif not isinstance(catalog.get("tools"), list) or not catalog["tools"]:
         errors.append("third-party-tools.json: 'tools' must be a non-empty array")
     else:
-        tools = catalog["tools"]
+        tools: list[object] = catalog["tools"]
         seen = set()
         for t in tools:
-            name = t.get("name") if isinstance(t, dict) else None
+            name: Any = t.get("name") if isinstance(t, dict) else None
             if not isinstance(t, dict) or not all(
                 isinstance(t.get(f), str) and t.get(f) for f in ("name", "link", "description")
             ):
@@ -1715,19 +1760,21 @@ def main(argv=()):
                     f"third-party-tools.json: duplicate tool name '{name}' - the audit keys on it, so the second entry would shadow the first"
                 )
             seen.add(name.lower())
-            desc = t["description"]
+            desc: str = t["description"]
             if not is_sentence(desc):
                 errors.append(
                     f"third-party-tools.json: '{name}' description {desc!r} is not a sentence - open with a capital and close with a full stop"
                 )
-        names = [t["name"] for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str)]
+        names: list[str] = [
+            t["name"] for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str)
+        ]
         if names != sorted(names, key=str.lower):
             errors.append(
                 "third-party-tools.json: 'tools' is not sorted by name, which is how a reader finds an entry to copy"
             )
     # Shape-checked here rather than left to the gate, because a malformed entry is a silently skipped tool.
     # A floor nobody can compare against reports nothing, which reads exactly like a host that passed.
-    host_tools = load("spec/host-tools.json")
+    host_tools: object = load("spec/host-tools.json")
     if not isinstance(host_tools, dict):
         errors.append("host-tools.json: top level is not an object")
     elif not isinstance(host_tools.get("tools"), list) or not host_tools["tools"]:
@@ -1753,6 +1800,7 @@ def main(argv=()):
             # Type-checked rather than read for truthiness, since the string "false" is true and would fail every host on a tool nobody requires.
             # CI runs no JSON-schema validation, so this file is the only thing that reads the declaration before the gate trusts it.
             if "required" in t:
+                problem: str | None
                 for problem in host_gate.field_problems({"required": t["required"]}):
                     errors.append(f"host-tools.json: '{name}' {problem}")
             # Compiled rather than only type-checked, since scripts/host_gate.py names this file as what covers the hub declaration.
@@ -1765,7 +1813,7 @@ def main(argv=()):
                 problem = host_gate.pattern_problem(t["pattern"])
                 if problem:
                     errors.append(f"host-tools.json: '{name}' {problem}")
-            probes = t.get("probes")
+            probes: object = t.get("probes")
             # The emptiness of each argument is read as well as its type, so this says what it claims and agrees with the gate's own check.
             # An empty argument passes a type test and produces a probe that cannot execute.
             if host_gate.field_problems({"probes": probes}):
@@ -1774,6 +1822,7 @@ def main(argv=()):
                 )
             # Presence is read as presence, since a sentinel default cannot tell a missing key from one holding that same value.
             # A declared "minimum": false would otherwise be reported as undeclared, sending the reader to add a field that is already there.
+            floor: object
             if "minimum" not in t:
                 errors.append(
                     f"host-tools.json: '{name}' must declare 'minimum', using null where no floor has been measured"
@@ -1793,9 +1842,9 @@ def main(argv=()):
                 else:
                     # The keys are read by platform, so a misspelled one drops the remedy on that platform while the object stays non-empty.
                     # Requiring the object and not its contents is the shape of guard this repo keeps finding: present, and asserting nothing.
-                    stray = host_gate.stray_platforms(t["source"])
-                    if stray:
-                        errors.append(f"host-tools.json: '{name}' source {stray}")
+                    stray_names: str | None = host_gate.stray_platforms(t["source"])
+                    if stray_names:
+                        errors.append(f"host-tools.json: '{name}' source {stray_names}")
                     for plat, where in t["source"].items():
                         if not isinstance(where, str) or not where:
                             errors.append(
@@ -1808,15 +1857,15 @@ def main(argv=()):
                             f"host-tools.json: '{name}' declares a floor and no 'remedy', so a below-floor failure names no command that fixes it"
                         )
                     else:
-                        stray = host_gate.stray_platforms(t["remedy"])
-                        if stray:
-                            errors.append(f"host-tools.json: '{name}' remedy {stray}")
+                        stray_names = host_gate.stray_platforms(t["remedy"])
+                        if stray_names:
+                            errors.append(f"host-tools.json: '{name}' remedy {stray_names}")
                         for plat, command in t["remedy"].items():
                             if not isinstance(command, str) or not command:
                                 errors.append(
                                     f"host-tools.json: '{name}' remedy.{plat} must be a non-empty string"
                                 )
-        ht_names = [
+        ht_names: list[str] = [
             t["name"]
             for t in host_tools["tools"]
             if isinstance(t, dict) and isinstance(t.get("name"), str)
@@ -1838,7 +1887,7 @@ def main(argv=()):
                 errors.append(
                     f"secrets.json: targetMechanisms['{t}'] must be a mechanism name or null"
                 )
-    feature_mech = secrets.get("featureMechanisms", {})
+    feature_mech: object = secrets.get("featureMechanisms", {})
     if not isinstance(feature_mech, dict):
         errors.append("secrets.json: 'featureMechanisms' is not an object")
     else:
@@ -1847,7 +1896,7 @@ def main(argv=()):
                 errors.append(
                     f"secrets.json: featureMechanisms['{f}'] must be a mechanism name or null"
                 )
-    type_mech = secrets.get("typeMechanisms", {})
+    type_mech: object = secrets.get("typeMechanisms", {})
     if not isinstance(type_mech, dict):
         errors.append("secrets.json: 'typeMechanisms' is not an object")
     else:
@@ -1862,7 +1911,7 @@ def main(argv=()):
             print(f"  - {err}")
         return 1
 
-    reg_defaults = repos.get("defaults", {})
+    reg_defaults: Any = repos.get("defaults", {})
     # Checked here because registry/repos.schema.json holds this key to the same grammar the per-repo field uses.
     # An advisory schema stricter than the gate is the direction an earlier attempt was reverted for.
     errors.extend(ground_truth_branch_errors_for_repo(reg_defaults, "defaults"))
@@ -1883,8 +1932,10 @@ def main(argv=()):
     # An absent or unopenable file raises OSError.
     # Bytes that are not valid UTF-8 or not valid JSON each raise a ValueError, JSONDecodeError and UnicodeDecodeError both being one.
     # ValueError is named rather than its two subclasses, so a third way of being undecodable does not escape by not having been enumerated.
+    repo_keys: set[str] | None
+    defaults_keys: set[str] | None
     try:
-        schema = load("registry/repos.schema.json")
+        schema: Any = load("registry/repos.schema.json")
         repo_keys = set(schema["$defs"]["repo"]["properties"])
         defaults_keys = set(schema["properties"]["defaults"]["properties"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -1899,8 +1950,8 @@ def main(argv=()):
                 f"defaults: unknown key(s) {', '.join(stray)} - registry/repos.schema.json declares none of them, so nothing reads the value"
             )
 
-    seen_identities = set()
-    seen_names = {}
+    seen_identities: set[str] = set()
+    seen_names: dict[str, str] = {}
     for i, repo in enumerate(repos["repos"]):
         if not isinstance(repo, dict):
             errors.append(f"repo #{i} is not an object")
@@ -1979,13 +2030,13 @@ def main(argv=()):
         # These fields are facts about the repo itself, not about its audit scope.
         # The schema's operational-needs-lineEndings rule (registry/repos.schema.json) binds regardless of status.
         # Checked here, before the status branch, so every status shares one check rather than each non-cataloged branch needing its own copy.
-        model = repo.get("workflowModel")
+        model: object = repo.get("workflowModel")
         if model is not None and model not in WORKFLOW_MODELS:
             errors.append(
                 f"{name}: workflowModel '{model}' invalid (expected {' or '.join(WORKFLOW_MODELS)})"
             )
         errors.extend(ground_truth_branch_errors_for_repo(repo, name))
-        eol = repo.get("lineEndings")
+        eol: object = repo.get("lineEndings")
         if eol is not None and eol not in ("lf", "crlf"):
             errors.append(f"{name}: lineEndings '{eol}' invalid (expected lf or crlf)")
         # An operational repo's endings follow the consuming app's platform, so they must be declared.
@@ -2021,14 +2072,14 @@ def main(argv=()):
         # SECRET_NAME_PATTERN there is the one statement of what it admits.
         # Presence is the test rather than `is not None`, since a declared null is a value of the wrong type and not an undeclared field.
         # The key is read by spec/audit.py as `entry.get("requiredSecrets", [])`, which returns the null rather than the default, so a null reaches set() there and raises.
-        secrets_decl = repo.get("requiredSecrets")
+        secrets_decl: object = repo.get("requiredSecrets")
         if "requiredSecrets" in repo:
             errors.extend(name_list_errors(secrets_decl, f"{name}: requiredSecrets", "secret"))
         # Each note is sliced and run through a regex by spec/audit.py to resolve the check ids it names.
         # So a non-string element raises there mid-run rather than reporting.
         # An audit that raises reports nothing at all, where the malformed note it choked on would have been one line.
         # Presence rather than `is not None`, for the reason requiredSecrets gives above: `entry.get("driftNotes", [])` returns a declared null, which is then iterated.
-        notes_decl = repo.get("driftNotes")
+        notes_decl: object = repo.get("driftNotes")
         if "driftNotes" in repo:
             if not isinstance(notes_decl, list):
                 errors.append(f"{name}: driftNotes must be an array of notes")
@@ -2056,7 +2107,7 @@ def main(argv=()):
             )
         )
 
-        status = repo.get("status")
+        status: object = repo.get("status")
         if status is None:
             errors.append(f"{name}: missing 'status'")
             continue
@@ -2069,7 +2120,7 @@ def main(argv=()):
             # The entry only needs to exist, so spec/audit.py's fleet membership check has something to match it against.
             continue
         if status == "excluded":
-            reason = repo.get("exclusionReason")
+            reason: object = repo.get("exclusionReason")
             if not isinstance(reason, str) or not reason.strip():
                 errors.append(f"{name}: excluded repo without a non-empty exclusionReason")
             continue
@@ -2077,7 +2128,7 @@ def main(argv=()):
             errors.append(f"{name}: unknown status '{status}'")
             continue
 
-        declared = repo.get("types")
+        declared: object = repo.get("types")
         # CI runs no JSON-schema validation, so the shape is checked here before anything iterates it.
         repo_types = (
             [t for t in declared if isinstance(t, str)] if isinstance(declared, list) else []
@@ -2099,7 +2150,7 @@ def main(argv=()):
             )
         # The releaseTrigger field is a scope selector, per spec/scope-model.md, with no fleet default, since none of the publishing models is a safe guess.
         # So a cataloged repo must declare it, or a releaseTrigger-scoped file such as the publisher would fail open there, never matching.
-        trigger = repo.get("releaseTrigger")
+        trigger: object = repo.get("releaseTrigger")
         if trigger not in RELEASE_TRIGGERS:
             errors.append(
                 f"{name}: releaseTrigger '{trigger}' invalid or missing (expected one of {', '.join(RELEASE_TRIGGERS)})"
@@ -2107,7 +2158,7 @@ def main(argv=()):
 
         # The consumerModel field is a scope selector, per spec/scope-model.md, so a cataloged repo must declare it.
         # Otherwise a push-scoped or pull-scoped section would fail open on that repo, never matching.
-        cm = repo.get("consumerModel")
+        cm: object = repo.get("consumerModel")
         if cm not in CONSUMER_MODELS:
             errors.append(
                 f"{name}: consumerModel '{cm}' invalid or missing (expected {' or '.join(CONSUMER_MODELS)})"
@@ -2134,7 +2185,7 @@ def main(argv=()):
             if isinstance(secrets_decl, list)
             else set()
         )
-        publish_decl = repo.get("publish", [])
+        publish_decl: object = repo.get("publish", [])
         if not isinstance(publish_decl, list):
             errors.append(f"{name}: publish must be an array of publish entries")
             publish_decl = []
@@ -2142,17 +2193,19 @@ def main(argv=()):
             if not isinstance(pub, dict) or "target" not in pub or "mechanism" not in pub:
                 errors.append(f"{name}: publish entry missing 'target'/'mechanism'")
                 continue
+            target: object
+            mech: object
             target, mech = pub["target"], pub["mechanism"]
             if target not in target_mech:
                 errors.append(f"{name}: publish target '{target}' unknown")
                 continue
-            mech_key = target_mech[target]
+            mech_key: str | None = target_mech[target]
             if mech_key is None:
                 continue
             if mech_key not in mechanisms:
                 errors.append(f"{name}: target '{target}' maps to undefined mechanism '{mech_key}'")
                 continue
-            spec_mech = mechanisms[mech_key]
+            spec_mech: dict[str, Any] = mechanisms[mech_key]
             # A docker or static-secret target must carry its required secrets.
             for req in spec_mech.get("requires", []):
                 if req not in required:
@@ -2169,7 +2222,7 @@ def main(argv=()):
             # An OIDC mechanism may still require a non-secret stored value, NUGET_USERNAME for a NuGet login being one.
             # So an empty requires list is not the signal.
             # The match is on the explicit kind instead.
-            kind = spec_mech.get("kind")
+            kind: str | None = spec_mech.get("kind")
             if kind and mech != kind:
                 errors.append(f"{name}: {target} labeled '{mech}' but its mechanism is '{kind}'")
 
@@ -2189,13 +2242,13 @@ def main(argv=()):
         )
     universe = known_types | reserved
 
-    def check_selector(where, applies_to):
+    def check_selector(where: str, applies_to: object) -> None:
         if isinstance(applies_to, list) and not applies_to:
             errors.append(
                 f'files.json: {where} appliesTo is an empty list (use "*" for all repos, or list selectors) - it would apply nowhere'
             )
             return
-        tokens = (
+        tokens: list[object] = (
             []
             if applies_to == "*"
             else (applies_to if isinstance(applies_to, list) else [applies_to])
@@ -2210,24 +2263,24 @@ def main(argv=()):
 
     # CI runs no JSON-schema validation, so shape-check files.json here rather than crash on a malformed entry.
     # The shapes that reach this are a non-object baseline item, a non-array sections, and a section that is neither string nor object.
-    files = load("spec/files.json")
-    baseline = files.get("baseline", [])
+    files: dict[str, Any] = load("spec/files.json")
+    baseline: object = files.get("baseline", [])
     if not isinstance(baseline, list):
         errors.append("files.json: 'baseline' must be an array")
         baseline = []
 
     if "trees" not in files:
         errors.append("files.json: missing required 'trees' array")
-    trees = files.get("trees", [])
+    trees: object = files.get("trees", [])
     if not isinstance(trees, list):
         errors.append("files.json: 'trees' must be an array")
         trees = []
-    validated_trees = []
+    validated_trees: list[dict[str, Any]] = []
     for tree in trees:
         if not isinstance(tree, dict):
             errors.append(f"files.json: tree declaration {tree!r} is not an object")
             continue
-        source = tree.get("source")
+        source: object = tree.get("source")
         target = tree.get("target")
         if not isinstance(source, str) or not source:
             errors.append(f"files.json: tree declaration has an invalid source: {tree!r}")
@@ -2252,7 +2305,7 @@ def main(argv=()):
             errors.append(f"files.json: tree {source} is missing required appliesTo")
         else:
             check_selector(f"tree {source}", tree["appliesTo"])
-        include = tree.get("include")
+        include: object = tree.get("include")
         if not is_str_list(include) or not include:
             errors.append(f"files.json: tree {source} include must be a non-empty array of strings")
         if not isinstance(tree.get("prune"), bool):
@@ -2279,7 +2332,7 @@ def main(argv=()):
                     f"files.json: tree targets {left_target} and {right_target} have overlapping ownership"
                 )
 
-    owned_trees = files.get("repoOwnedTrees", [])
+    owned_trees: object = files.get("repoOwnedTrees", [])
     if not isinstance(owned_trees, list):
         errors.append("files.json: 'repoOwnedTrees' must be an array")
         owned_trees = []
@@ -2335,9 +2388,10 @@ def main(argv=()):
     except OSError as exc:
         errors.append(f"files.json: cannot read {copilot_path.relative_to(ROOT)}: {exc}")
         copilot_instructions = ""
-    named_skills = set(
+    named_skills: set[str] = set(
         re.findall(r"\.github/skills/[A-Za-z0-9_-]+/SKILL\.md", copilot_instructions)
     )
+    path: object
     for path in sorted(named_skills):
         if not (ROOT / path).is_file():
             errors.append(f"files.json: Copilot instructions reference missing skill path {path}")
@@ -2358,7 +2412,7 @@ def main(argv=()):
         # The fidelity field governs how faithfully the unit is checked, per spec/fidelity-model.md.
         # CI runs no schema validation, so shape-check the fidelity fields here.
         # A malformed contract or an outside-root reference would otherwise slip through and crash a later check.
-        fid = item.get("fidelity", "presence")
+        fid: object = item.get("fidelity", "presence")
         if fid not in FIDELITIES:
             errors.append(
                 f"files.json: {path} fidelity '{fid}' invalid (expected one of {', '.join(FIDELITIES)})"
@@ -2371,7 +2425,7 @@ def main(argv=()):
         if fid == "interface" and not has_contract:
             errors.append(f"files.json: {path} fidelity 'interface' requires a contract")
         if has_contract:
-            contract = item["contract"]
+            contract: object = item["contract"]
             if not isinstance(contract, dict):
                 errors.append(f"files.json: {path} contract must be an object")
             else:
@@ -2398,7 +2452,7 @@ def main(argv=()):
                         errors.append(
                             f"files.json: {path} contract.{k} must be an object of job name to array of strings"
                         )
-        ref = item.get("reference")
+        ref: object = item.get("reference")
         if ref is not None and not isinstance(ref, str):
             errors.append(f"files.json: {path} reference must be a string")
             ref = None
@@ -2421,7 +2475,7 @@ def main(argv=()):
                 )
 
         # The audit engine's intent_ref() trusts this is a string once validated, the same way it trusts reference above.
-        intent_ref = item.get("intentRef")
+        intent_ref: object = item.get("intentRef")
         if intent_ref is not None and not isinstance(intent_ref, str):
             errors.append(f"files.json: {path} intentRef must be a string")
         elif isinstance(intent_ref, str):
@@ -2438,7 +2492,7 @@ def main(argv=()):
                     f"files.json: {path} intentRef '{intent_ref}' canonical {intent_path} is not a file in this checkout"
                 )
 
-        sections = item.get("sections", [])
+        sections: object = item.get("sections", [])
         if not isinstance(sections, list):
             errors.append(f"files.json: {path} sections must be an array")
             continue
@@ -2454,7 +2508,7 @@ def main(argv=()):
                 # A section may carry its own fidelity, defaulting to intent, or verbatim for a universal rule block checked byte-for-byte.
                 # Verbatim is meaningful only on a Markdown file, where the heading delimits the region.
                 # The hub's own file is the canonical, so no reference is needed.
-                sfid = elt.get("fidelity", "intent")
+                sfid: object = elt.get("fidelity", "intent")
                 if sfid not in ("intent", "verbatim"):
                     errors.append(
                         f"files.json: {path} section '{elt.get('name', '?')}' fidelity '{sfid}' invalid (expected intent or verbatim)"
@@ -2475,7 +2529,9 @@ def main(argv=()):
         # This is Markdown only, and only where the hub ships the file.
         if path.endswith(".md") and (ROOT / path).exists():
             hub_text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
-            headings = {h.text for h in fidelity_text_module().headings(hub_text) if h.level == 2}
+            headings: set[str] = {
+                h.text for h in fidelity_text_module().headings(hub_text) if h.level == 2
+            }
             for elt in sections:
                 name = elt.get("name") if isinstance(elt, dict) else elt
                 # Exact, not section_key(), on purpose: the declared name is the verbatim "path > section" disposition label, so it must stay byte-equal to the heading.
@@ -2491,12 +2547,12 @@ def main(argv=()):
 
     # Validate the divergence ledger in spec/divergences.json when present, so a mistyped repo name or disposition fails CI rather than silently dropping a burn-down row.
     dispositions = ("re-vendor", "track", "accepted", "upstream-candidate", "investigate", "retire")
-    fleet_gaps = {}
-    div_gaps = []
+    fleet_gaps: dict[str, object] = {}
+    div_gaps: list[object] = []
     if (ROOT / "spec/divergences.json").exists():
-        div = load("spec/divergences.json")
-        repo_names = {r.get("name") for r in repos["repos"] if isinstance(r, dict)}
-        manifest_paths = {i.get("path") for i in baseline if isinstance(i, dict)}
+        div: object = load("spec/divergences.json")
+        repo_names: set[object] = {r.get("name") for r in repos["repos"] if isinstance(r, dict)}
+        manifest_paths: set[object] = {i.get("path") for i in baseline if isinstance(i, dict)}
         # A verbatim section is an addressable unit too, labeled "path > section" to match fidelity_honesty's SECTION_SEP, so a section-scoped divergence can carry its own disposition.
         # Only well-formed section entries produce a label, since a malformed one is already reported by the files.json checks above.
         for i in baseline:
@@ -2518,19 +2574,20 @@ def main(argv=()):
         if not isinstance(div, dict):
             errors.append("divergences.json: root must be an object")
             div = {}
-        div_dispositions = div.get("dispositions", [])
+        div_dispositions: object = div.get("dispositions", [])
         if not isinstance(div_dispositions, list):
             errors.append("divergences.json: 'dispositions' must be an array")
             div_dispositions = []
-        div_gaps = div.get("gaps", [])
-        if not isinstance(div_gaps, list):
+        declared_gaps: object = div.get("gaps", [])
+        if not isinstance(declared_gaps, list):
             errors.append("divergences.json: 'gaps' must be an array")
-            div_gaps = []
+            declared_gaps = []
+        div_gaps = declared_gaps
         for d in div_dispositions:
             if not isinstance(d, dict):
                 errors.append(f"divergences.json: disposition {d!r} is not an object")
                 continue
-            p = d.get("path")
+            p: object = d.get("path")
             # The isinstance guard comes first, since a non-string path is unhashable and would crash the membership test.
             if not isinstance(p, str):
                 errors.append(f"divergences.json: disposition path {p!r} must be a string")
@@ -2550,7 +2607,7 @@ def main(argv=()):
             if not isinstance(g, dict):
                 errors.append(f"divergences.json: gap {g!r} is not an object")
                 continue
-            gp = g.get("path")
+            gp: object = g.get("path")
             # The isinstance guard comes first, since a non-string path is unhashable and would crash the membership test.
             if not isinstance(gp, str):
                 errors.append(f"divergences.json: gap path {gp!r} must be a string")
@@ -2567,12 +2624,12 @@ def main(argv=()):
             if not (g.get("tracking") is None or isinstance(g.get("tracking"), str)):
                 errors.append(f"divergences.json: gap '{gp}' tracking must be a string or null")
             errors.extend(investigate_tracking_errors(f"gap '{gp}'", g))
-        cataloged = {
+        cataloged_names: set[object] = {
             r.get("name")
             for r in repos["repos"]
             if isinstance(r, dict) and r.get("status") == "cataloged"
         }
-        scope_errors, fleet_gaps = gap_scope_errors(div_gaps, repo_names, cataloged)
+        scope_errors, fleet_gaps = gap_scope_errors(div_gaps, repo_names, cataloged_names)
         errors.extend(scope_errors)
 
     tracked = hub_tracked_paths(ROOT)
@@ -2581,10 +2638,10 @@ def main(argv=()):
             "files.json: could not list the hub's tracked files with git ls-files, so no dropped carry was checked"
         )
     else:
-        baseline_paths = {
+        baseline_paths: set[str] = {
             i["path"] for i in baseline if isinstance(i, dict) and isinstance(i.get("path"), str)
         }
-        owned_roots = [
+        owned_roots: list[str] = [
             o["source"]
             for o in owned_trees
             if isinstance(o, dict) and isinstance(o.get("source"), str)

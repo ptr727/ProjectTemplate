@@ -66,6 +66,7 @@ class FidelityPassReadCase(unittest.TestCase):
         self.assertEqual(reads, [f"repos/{SLUG}/contents/.codecov.yml?ref=main"])
         self.assertEqual(unit["path"], ".codecov.yml")
         self.assertIsNotNone(spread)
+        assert spread is not None
         self.assertEqual(spread["match"], ["Fixture"])
         self.assertEqual(spread["unavailable"], [])
 

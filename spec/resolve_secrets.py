@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -136,7 +137,7 @@ def resolve_names(
 def ground_branch(entry: dict[str, Any], registry: Any) -> str:
     """The ground branch the audit reads for ENTRY, raising when the registry declares an unusable one."""
     defaults = registry.get("defaults") if isinstance(registry, dict) else None
-    branch = secret_names.ground_branch_of(
+    branch: object = secret_names.ground_branch_of(
         entry, None, defaults if isinstance(defaults, dict) else None
     )
     if not isinstance(branch, str) or not branch.strip():
@@ -183,11 +184,12 @@ def gh_run(command: list[str], slug: str) -> str:
     """
     module = gh_graphql_module()
     try:
-        code, out, err = module.run_read(command)
+        answer: tuple[int, str, str] = module.run_read(command)
+        code, out, err = answer
     except module.GraphQLError as e:
         raise ResolveError(f"{slug}: {e}") from e
     if code != 0:
-        status = module.HTTP_STATUS.search(err)
+        status: re.Match[str] | None = module.HTTP_STATUS.search(err)
         raise GhStatusError(
             f"{slug}: {' '.join(command)} failed: {err.strip()}",
             status.group(1) if status else None,
@@ -244,7 +246,7 @@ def fleet_expectations(
     for entry in registry["repos"]:
         if not isinstance(entry, dict) or entry.get("status") != "cataloged":
             continue
-        name = entry.get("name")
+        name: object = entry.get("name")
         slug = validate.github_identity(entry.get("url"))
         if not isinstance(name, str) or slug is None:
             raise ResolveError(f"registry entry {name!r} has no name or no GitHub url")
@@ -332,8 +334,8 @@ def print_list(title: str, items: list[str]) -> None:
 
 def run_names(args: argparse.Namespace) -> int:
     try:
-        secrets = json.loads(Path(args.secrets_json).read_text(encoding="utf-8"))
-        registry = json.loads(Path(args.registry).read_text(encoding="utf-8"))
+        secrets: dict[str, Any] = json.loads(Path(args.secrets_json).read_text(encoding="utf-8"))
+        registry: object = json.loads(Path(args.registry).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         print(f"Failed to read the secrets spec or the registry: {e}", file=sys.stderr)
         return 1
@@ -356,8 +358,12 @@ def run_names(args: argparse.Namespace) -> int:
 def run_scaffold(args: argparse.Namespace) -> int:
     directory = Path(args.secrets_dir) if args.secrets_dir else Path.home() / ".secrets"
     try:
-        secrets = json.loads((ROOT / "spec" / "secrets.json").read_text(encoding="utf-8"))
-        registry = json.loads((ROOT / "registry" / "repos.json").read_text(encoding="utf-8"))
+        secrets: dict[str, Any] = json.loads(
+            (ROOT / "spec" / "secrets.json").read_text(encoding="utf-8")
+        )
+        registry: object = json.loads(
+            (ROOT / "registry" / "repos.json").read_text(encoding="utf-8")
+        )
         created, present, strays, unclaimed, skipped = scaffold(
             secrets, registry, directory, args.dry_run, read_tree
         )
