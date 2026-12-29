@@ -39,6 +39,7 @@ WORKFLOW_MODELS = ("release", "operational")
 RELEASE_TRIGGERS = ("dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push")
 CONSUMER_MODELS = ("push", "pull")
 PUBLIC_INTERACTIONS = ("collaborators", "issues", "community")
+IN_PLACE_CONSUMER_KINDS = ("service", "tool", "maintainer")
 # The deployment-branch-policy forms a repo's `environments` entry may declare, kept in sync with the $defs in registry/repos.schema.json.
 # This is not a scope selector: it names no audit scope and selects nothing in spec/files.json, so it sits outside the disjointness rule above.
 # GitHub's "protected branches only" form is deliberately absent, since it counts classic branch protection and this fleet configures rulesets instead.
@@ -686,6 +687,38 @@ def ground_truth_branch_errors_for_repo(repo, name):
     if not isinstance(ground, str) or not GROUND_TRUTH_BRANCH_RE.search(ground):
         shape = GROUND_TRUTH_BRANCH_SHAPE
         return [f"{name}: groundTruthBranch {ground!r} does not address unencoded ({shape})"]
+    return []
+
+
+def in_place_consumer_errors_for_repo(repo, name, model):
+    """Errors in a registry entry's `inPlaceConsumer`, which an operational repo owes and no other repo declares.
+
+    A service or a tool carries the `name` spec/audit.py looks for in the repo's own declaration.
+    The maintainer kind names itself, so it carries none.
+    """
+    if model != "operational":
+        if "inPlaceConsumer" in repo:
+            return [
+                f"{name}: inPlaceConsumer is declared on a {model} repo, and only an operational one is used in place"
+            ]
+        return []
+    kinds = " or ".join(IN_PLACE_CONSUMER_KINDS)
+    if "inPlaceConsumer" not in repo:
+        return [f"{name}: operational repo must declare inPlaceConsumer (kind {kinds})"]
+    consumer = repo["inPlaceConsumer"]
+    if not isinstance(consumer, dict) or consumer.get("kind") not in IN_PLACE_CONSUMER_KINDS:
+        return [f"{name}: inPlaceConsumer {consumer!r} must be an object whose kind is {kinds}"]
+    if consumer["kind"] == "maintainer":
+        return (
+            [f"{name}: inPlaceConsumer of kind maintainer takes no key but kind"]
+            if set(consumer) != {"kind"}
+            else []
+        )
+    label = consumer.get("name")
+    if set(consumer) != {"kind", "name"} or not isinstance(label, str) or not label.strip():
+        return [
+            f"{name}: inPlaceConsumer of kind {consumer['kind']} takes a non-empty name and no other key"
+        ]
     return []
 
 
@@ -1970,6 +2003,7 @@ def main(argv=()):
         effective_model = model or default_model or "release"
         if effective_model == "operational" and eol is None:
             errors.append(f"{name}: operational repo must declare lineEndings (lf or crlf)")
+        errors.extend(in_place_consumer_errors_for_repo(repo, name, effective_model))
         # Read by spec/audit.py as `bool(entry.get("hasDevelop"))` and compared against the live branch.
         # So the coercion decides the answer wherever the declared value is not already a boolean.
         # The string "no" reads as True and an empty list reads as False.

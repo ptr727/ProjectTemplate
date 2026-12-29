@@ -332,6 +332,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "service", "name": "ESPHome dashboard" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -354,6 +355,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "service", "name": "Home Assistant" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": [],
@@ -370,7 +372,7 @@
             "driftNotes": [
                 "Home Assistant CONFIGURATION (configuration.yaml + automations/blueprints), NOT a HACS integration (no custom_components/manifest.json, no hacs.json).",
                 "groundTruthBranch intentionally main: develop is the working branch (direct signed commits), main the promoted stable snapshot the audit targets - deliberately not flipped to develop (ptr727/ProjectTemplate#340).",
-                "Private, deployed by git pull into the HA config dir.",
+                "Private. Its checkout is the config directory Home Assistant loads.",
                 "Two incidental Python helpers sit at the root, resize_snapshot.py (a shell_command that imports Pillow from the Home Assistant environment, which Home Assistant runs at runtime with its bundled interpreter) and rename_entities.py (a stdlib-only command-line tool for bulk entity renames, run by hand). They are not a Python project, with no pyproject, no declared dependencies, and no tests, so the python type is not declared (python.directories.declared)."
             ]
         },
@@ -440,6 +442,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "tool", "name": "Design Center" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -472,6 +475,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "tool", "name": "xLights" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -529,6 +533,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "maintainer" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -544,7 +549,7 @@
                 }
             },
             "driftNotes": [
-                "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
+                "Private document repository the maintainer edits directly on develop. The maintainer ruled that it stays operational, although no service or tool reads it, since a person editing documents in the checkout is the same in nature as a tool editing its files there (#4675). Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
                 "(python.directories.coverage) Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. The one holding Python, `Resume/Archive`, is retired, neither run nor maintained any more, so the maintainer kept it outside pythonDirectories (2026-12-24) and it owes no type check.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
                 "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped.",

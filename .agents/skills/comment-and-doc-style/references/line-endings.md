@@ -1,7 +1,7 @@
 # Line Ending Policy
 
 Full detail for the "Line endings" rule in `SKILL.md`. Load this when choosing an ending for a
-new file type or working in an operational (config) repo. Also load it when pinning an
+new file type or working in an operational repo. Also load it when pinning an
 extensionless executable or auditing a repo's endings. An ordinary content edit
 to an existing file is not a reason to load this. The SKILL.md summary covers that case: preserve the existing ending and
 verify with a byte scan.
@@ -39,16 +39,16 @@ tool-owned format that writes LF on every platform. No distinction is needed bet
 non-workflow YAML, now that both are LF. The paired override under "Scripts and extensionless
 executables" names the other exceptions.
 
-## Operational (config) repos
+## Operational repos
 
 The global default follows the consuming application's native platform, not the fleet LF default.
-A config repo (registry `workflowModel: operational`) is a view into an application's
-configuration directory, often the exact tree mounted into that app's container. So its files use
-the ending the app itself reads and writes. Forcing the fleet LF default would fight an app
+`GOVERNANCE.md` "Operational Repositories" defines an operational repo (registry
+`workflowModel: operational`). A service or a tool uses such a checkout in place, so its files use
+the ending that app itself reads and writes. Forcing the fleet LF default would fight an app
 that needs CRLF. Set the `[*] end_of_line` default to the app's native ending and record it in the
 registry `lineEndings` field (`lf` or `crlf`). The field is required for every operational repo
-because a config repo's ending is a load-bearing decision tied to its consuming app. A
-Linux-native app or container config uses the `lf` fleet default. A Windows-native app that uses
+because its ending is a load-bearing decision tied to its consumer. A
+Linux-native app or container config, or a repo only the maintainer uses, takes the `lf` fleet default. A Windows-native app that uses
 CRLF requires `[*] end_of_line = crlf` and
 `* text=auto eol=crlf`. `release` repos keep the LF fleet defaults above. Do not re-normalize an
 operational repo to

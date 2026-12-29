@@ -17,7 +17,7 @@ flowchart LR
   main -.->|no back-merge| develop
 ```
 
-`operational` repos (live-service config, `workflowModel: operational`) commit directly to `develop` and promote a known-good snapshot to `main` via an occasional PR:
+`operational` repos (`workflowModel: operational`, defined in `GOVERNANCE.md` "Operational Repositories") commit directly to `develop` and promote a known-good snapshot to `main` via an occasional PR:
 
 ```mermaid
 flowchart LR

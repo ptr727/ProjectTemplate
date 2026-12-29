@@ -1907,6 +1907,33 @@ class RegistryEntryGateCase(unittest.TestCase):
         )
         self.assertIn("defaults: unknown key(s) releaseTrigger", output)
 
+    def test_an_operational_repo_names_what_uses_its_checkout(self) -> None:
+        """Each shape is judged by the helper, and the gate reports one refusal, which proves the wiring."""
+        service = {"kind": "service", "name": "Acme Dashboard"}
+        for label, model, declared, expected in (
+            ("service", "operational", service, ""),
+            ("tool", "operational", {"kind": "tool", "name": "Acme Editor"}, ""),
+            ("maintainer", "operational", {"kind": "maintainer"}, ""),
+            ("release", "release", None, ""),
+            ("absent", "operational", None, "must declare inPlaceConsumer"),
+            ("not an object", "operational", "Acme Dashboard", "must be an object"),
+            ("unknown kind", "operational", {"kind": "robot"}, "must be an object"),
+            ("no name", "operational", {"kind": "tool"}, "takes a non-empty name"),
+            ("blank name", "operational", {"kind": "tool", "name": " "}, "takes a non-empty name"),
+            ("stray key", "operational", {**service, "path": "x"}, "takes a non-empty name"),
+            ("named maintainer", "operational", {**service, "kind": "maintainer"}, "no key but"),
+            ("release with one", "release", service, "is declared on a release repo"),
+        ):
+            with self.subTest(label):
+                repo = {} if declared is None else {"inPlaceConsumer": declared}
+                errors = validate.in_place_consumer_errors_for_repo(repo, "Fixture", model)
+                self.assertEqual(len(errors), 1 if expected else 0, errors)
+                self.assertIn(expected, "".join(errors))
+        output = self.run_against(
+            self.entry(lineEndings="lf"), defaults={"workflowModel": "operational"}
+        )
+        self.assertIn("Fixture: operational repo must declare inPlaceConsumer", output)
+
     def cataloged(self, **overrides: object) -> dict:
         fields: dict[str, object] = {
             "status": "cataloged",
@@ -2595,6 +2622,8 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
         self.assertEqual(
             self.props["publicInteraction"]["enum"], list(validate.PUBLIC_INTERACTIONS)
         )
+        kind = self.props["inPlaceConsumer"]["properties"]["kind"]
+        self.assertEqual(kind["enum"], list(validate.IN_PLACE_CONSUMER_KINDS))
 
     def test_the_schema_declares_no_retired_key(self) -> None:
         """configLayout was retired rather than wired, and the gate's unknown-key check reads this list.

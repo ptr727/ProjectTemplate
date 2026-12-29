@@ -23,6 +23,7 @@ CEILINGS = {
     "audit_develop.py": 100,
     "audit_replaced.py": 100,
     "audit_unselected.py": 100,
+    "audit_workflow_model.py": 100,
     "audit_hooks.py": 50,
 }
 

@@ -137,7 +137,7 @@ Keeping a fleet of repositories consistent has always been a tax paid in review 
   - approving every merge
   - every judgment about the domain a repo actually serves
 
-  The agent takes the mechanical scale-out, which is the part that does not benefit from human attention and degrades under it. A repo's own knowledge also has a declared destination rather than an improvised one, chosen by what the content is. The destinations are `CODESTYLE.md` for conventions beyond the carried rules and `ARCHITECTURE.md` for how a code repo is built. They are also `OPERATIONS.md` for how a live-service repo is run and `TODO.md` for its backlog. Which of those a repo carries follows from what it is, so this hub holds the two that apply to it. Domain expertise therefore lands somewhere declared instead of being diluted into a carried file that the next re-vendor overwrites.
+  The agent takes the mechanical scale-out, which is the part that does not benefit from human attention and degrades under it. A repo's own knowledge also has a declared destination rather than an improvised one, chosen by what the content is. The destinations are `CODESTYLE.md` for conventions beyond the carried rules and `ARCHITECTURE.md` for how a code repo is built. They are also `OPERATIONS.md` for how a repo is run and `TODO.md` for its backlog. Which of those a repo carries follows from what it is, so this hub holds the two that apply to it. Domain expertise therefore lands somewhere declared instead of being diluted into a carried file that the next re-vendor overwrites.
 
 ## How This Repo Operates
 
@@ -162,7 +162,7 @@ The full entry-point map behind these doors, with the gap register and the roadm
 
 Within this repo, day-to-day development follows the same branching, CI, review, and release model it documents for the fleet:
 
-- **Branching.** Persistent `main` and `develop`, each with its own ruleset. This repo uses the default `release` workflow model: commit on feature branches only, and a feature branch to `develop` is squash-merged. In that model, promotion from `develop` to `main` is a merge commit, and `develop` is forward-only (no `main -> develop` back-merges). Live-service config repos instead use the `operational` model (registry `workflowModel`), with direct signed commits to `develop`, promoted to `main` by an occasional PR. See [GOVERNANCE.md "Branching Model"][governance-branching-model].
+- **Branching.** Persistent `main` and `develop`, each with its own ruleset. This repo uses the default `release` workflow model: commit on feature branches only, and a feature branch to `develop` is squash-merged. In that model, promotion from `develop` to `main` is a merge commit, and `develop` is forward-only (no `main -> develop` back-merges). Repos on the `operational` model instead take direct signed commits to `develop`, promoted to `main` by an occasional PR. See [GOVERNANCE.md "Branching Model"][governance-branching-model], and its ["Operational Repositories"][governance-operational-repositories] for which repos those are.
 - **CI lints and tests, and builds nothing.** The PR gate calls the fleet's reusable validator, `.github/workflows/validate-task.yml`. Among its jobs is the unit-test job that runs the Python suite under `tests/` with coverage uploaded to Codecov. The hub's own validate hook, `.github/actions/validate/action.yml`, adds the registry and spec checks and the self-tests outside that suite. The ruleset-bound `Check pull request workflow status job` aggregator gates the merge. The same lint configs (`.markdownlint-cli2.jsonc`, `cspell.json`) drive the editor extensions, the CLI, and CI.
 - **Review loop.** Every PR enters the GitHub Copilot review loop and must reach a green review result before merging. The agent drives that loop and merges only with explicit maintainer permission. CodeRabbit and Qodo remain advisory candidates under the measured [pull request reviewer evaluation][pr-reviewer-evaluation]. The [reviewer reference][pr-reviewer-reference] records how each reviewer behaves and which repositories it covers. See [GOVERNANCE.md "PR Review Etiquette"][governance-pr-review-etiquette].
 - **Release.** A `develop -> main` merge is promoted through a GitHub release (tag plus a source zip, README, and LICENSE). Versioning is NBGV-driven from [version.json][version]. See [WORKFLOW.md][workflow].
@@ -411,6 +411,7 @@ Licensed under the [MIT License][license]\
 [governance-branching-model]: ./GOVERNANCE.md#branching-model
 [governance-communicating-with-the-user]: ./GOVERNANCE.md#communicating-with-the-user
 [governance-hub-hosted-tooling]: ./GOVERNANCE.md#hub-hosted-tooling
+[governance-operational-repositories]: ./GOVERNANCE.md#operational-repositories
 [governance-pr-review-etiquette]: ./GOVERNANCE.md#pr-review-etiquette
 [governance-repository-onboarding-and-conformance]: ./GOVERNANCE.md#repository-onboarding-and-conformance
 [governance-running-the-linters-locally-known-working-invocations]: ./GOVERNANCE.md#running-the-linters-locally-known-working-invocations
