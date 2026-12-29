@@ -272,7 +272,7 @@ report
         notes = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 1)
         self.assertTrue(notes[0].startswith("~/.local/bin/jq "), notes[0])
-        self.assertTrue(notes[0].endswith("rm ~/.local/bin/jq"), notes[0])
+        self.assertIn("rm ~/.local/bin/jq", notes[0])
 
     def test_hide_home_only_rewrites_a_whole_leading_home_component(self) -> None:
         cases = {
@@ -1015,6 +1015,16 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
         path.chmod(0o755)
         return path
 
+    def broken(self, directory: Path, name: str) -> Path:
+        path = directory / name
+        path.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def by_hand(self, copy: Path, *, named: bool = False) -> str:
+        """The advice for a copy outside the directories a direct download lands in."""
+        return f'by hand {f"{copy} " if named else ""}through the package manager that did the install, or with "rm {copy}" where none did'
+
     def drive(self, body: str, owned: int = 1) -> subprocess.CompletedProcess[str]:
         """Run `body` with both directories first on PATH and dpkg answering `owned` for every path."""
         return self.run_bash(
@@ -1046,7 +1056,7 @@ apply""")
                 self.assertTrue(copy.exists())
                 self.assertIn("Failed: uv", result.stderr)
                 self.assertIn(f"{copy} (1.0) comes first on the PATH", result.stderr)
-                self.assertIn(f"No managed copy is in place at {self.managed}/uv", result.stderr)
+                self.assertIn(f"{self.managed}/uv holds no copy of its own", result.stderr)
                 self.assertNotIn("rm ", result.stderr)
 
     def test_the_managed_copy_lands_beside_the_other_one_which_is_named_for_removal(self) -> None:
@@ -1057,7 +1067,7 @@ apply""")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(copy.exists())
                 self.assertIn("uv - -> 2.0", result.stdout)
-                self.assertIn(f"remove the other one by hand with: rm {copy}\n", result.stderr)
+                self.assertIn(f"remove the other one {self.by_hand(copy)}\n", result.stderr)
                 for name in ("uv", "uvx"):
                     (self.managed / name).unlink()
 
@@ -1068,7 +1078,7 @@ apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("DOWNLOADED", result.stdout)
         self.assertIn("uv: current at 2.0", result.stdout)
-        self.assertIn(f"rm {copy}\n", result.stderr)
+        self.assertIn(f"{self.by_hand(copy)}\n", result.stderr)
 
     def test_an_outdated_managed_copy_is_upgraded_behind_a_newer_one(self) -> None:
         copy = self.program(self.ahead, "uv", "3.0")
@@ -1093,12 +1103,12 @@ apply""")
 git_restore_mtime_version() {{ git-restore-mtime | awk '{{ print $2 }}'; }}
 tool_ahead_findings {tool}""")
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        runs = f"{copy} ({ahead if readable else unread}) comes first on the PATH, so it is the {name} that runs. "
+                        runs = f"{copy} ({ahead if readable else unread}) comes first on the PATH, so a call to {name} reaches it. "
                         rest = (
-                            f"The managed copy is {other} ({managed}), and this script leaves both alone. "
-                            f"To use the managed copy instead, remove the other one by hand with: rm {copy}\n"
+                            f"The managed copy is {other} ({managed}). "
+                            f"To call it directly, remove the other one {self.by_hand(copy)}\n"
                             if managed
-                            else f"No managed copy is in place at {other}, and this script leaves the other one alone\n"
+                            else f"{other} holds no copy of its own, and this script leaves the other one alone\n"
                         )
                         self.assertEqual(result.stdout, runs + rest)
                         copy.unlink()
@@ -1113,7 +1123,7 @@ tool_ahead_findings {tool}""")
                 link.symlink_to(copy)
                 result = self.apply_uv(mode, download=False)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("No managed copy is in place", result.stderr)
+                self.assertIn(f"{link} holds no copy of its own", result.stderr)
 
                 body = f"""MODE={mode}
 SELECTED=(uv)
@@ -1123,7 +1133,7 @@ apply"""
                 result = self.drive(body)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(link.is_symlink())
-                self.assertIn(f"by hand with: rm {copy}\n", result.stderr)
+                self.assertIn(f"{self.by_hand(copy)}\n", result.stderr)
                 self.assertTrue(copy.exists())
 
     def test_a_link_ahead_to_the_managed_copy_is_named_for_removal(self) -> None:
@@ -1132,7 +1142,7 @@ apply"""
         result = self.drive("tool_applied_version uv; echo; tool_ahead_findings uv")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[0], "2.0")
-        self.assertIn(f"by hand with: rm {self.ahead}/uv\n", result.stdout)
+        self.assertIn(f"{self.by_hand(self.ahead / 'uv')}\n", result.stdout)
 
     def test_a_distro_copy_ahead_leaves_the_managed_copy_judged_on_its_own(self) -> None:
         self.program(self.ahead, "jq", "1.0")
@@ -1147,7 +1157,7 @@ apply"""
                 first = self.drive(f"MODE={mode}\n{body}", owned=0)
                 self.assertEqual(first.returncode, 0, first.stderr)
                 self.assertIn("jq - -> 2.0", first.stdout)
-                self.assertIn("belongs to a distro package", first.stderr)
+                self.assertIn("The other one belongs to a distro package", first.stderr)
                 second = self.drive(f"MODE={mode}\n{body}", owned=0)
                 self.assertEqual(second.returncode, 0, second.stderr)
                 self.assertNotIn("DOWNLOADED", second.stdout)
@@ -1158,7 +1168,7 @@ apply"""
         self.program(self.managed, "uvx")
         result = self.drive("tool_ahead_findings uv")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"rm {copy}\n", result.stdout)
+        self.assertIn(f"{self.by_hand(copy)}\n", result.stdout)
 
     def test_a_file_a_distro_package_owns_gets_the_path_order_and_no_removal(self) -> None:
         copy = self.program(self.ahead, "jq")
@@ -1169,7 +1179,7 @@ apply"""
         self.assertNotIn("rm ", result.stdout)
         self.assertTrue(
             result.stdout.endswith(
-                f"It belongs to a distro package, so to use the managed copy instead, put {self.managed} ahead of its directory on the PATH\n"
+                f"The other one belongs to a distro package, so to call the managed copy directly, put {self.managed} ahead of {self.ahead} on the PATH\n"
             )
         )
 
@@ -1221,23 +1231,23 @@ apply""")
                     for version in ("", "1.0-1"):
                         with self.subTest(tool=tool, text=text, mode=mode, version=version):
                             result = self.apply_package(tool, mode, version)
-                            # An install leaves an installed package alone before any copy matters.
-                            expected = 0 if mode == "install" and version else status
-                            self.assertEqual(result.returncode, expected, result.stderr)
+                            self.assertEqual(result.returncode, status, result.stderr)
                             self.assertNotIn("CALLED", result.stdout)
-                            self.assertEqual(f"Failed: {tool}" in result.stderr, bool(expected))
+                            self.assertEqual(f"Failed: {tool}\n" in result.stderr, bool(status))
                             banner = text.split()[-1] if text[-1] == "0" else "version not readable"
-                            only = (
-                                ""
+                            broken = "It does not run. " if status else ""
+                            by_hand = f'remove by hand {copy} with "rm {copy}"'
+                            state = (
+                                f"To use the installed package alone, {by_hand}\n"
                                 if version
-                                else f"It may be the only copy, so this host has no {command} from its removal until the install succeeds. "
+                                else f"To switch to the package, {by_hand}, then run: install-tools.sh --install {tool}. "
+                                f"This host can be without a working {command} until that install succeeds\n"
                             )
                             self.assertIn(
-                                f"WARNING: {tool}: The {command} that runs is {copy} ({banner}), which no package owns, so the {package} package is not installed or upgraded. "
-                                f'{only}To switch to the package, remove it by hand with "rm {copy}", then run the install again\n',
+                                f"WARNING: {tool}: A call to {command} reaches {copy} ({banner}), which no apt package owns. {broken}While {copy} is there, this script skips the {package} package. {state}",
                                 result.stderr,
                             )
-                            self.assertEqual(result.stderr.count("To switch"), 1)
+                            self.assertEqual(result.stderr.count("remove by hand"), 1)
                             self.assertTrue(copy.exists())
             copy.unlink()
 
@@ -1265,28 +1275,107 @@ apply""")
         result = self.apply_package(
             "powershell",
             "install",
-            stubs="unowned_command_path() { :; }\nanswering_version() { return 1; }",
+            stubs="unowned_command_path() { :; }\ncopy_runs() { return 1; }",
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Failed: powershell", result.stderr)
-        self.assertIn(f"{self.tree} holds a pwsh, which no package owns", result.stderr)
-        self.assertIn(f'by hand with "rm -r {self.tree}"', result.stderr)
+        self.assertIn(
+            f"{self.tree} holds a pwsh that no apt package owns. A call to pwsh reaches none that runs. While {self.tree} is there",
+            result.stderr,
+        )
+        self.assertIn(f'remove by hand {self.tree} with "rm -r {self.tree}", then', result.stderr)
         self.assertNotIn("CALLED", result.stdout)
 
         link = self.managed / "pwsh"
         link.symlink_to(self.tree / "pwsh")
         result = self.apply_package("powershell", "install")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"The pwsh that runs is {link} (7.4.6)", result.stderr)
-        self.assertIn(f'by hand with "rm -r {link} {self.tree}"', result.stderr)
+        self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
+        self.assertIn(
+            f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
+        )
 
-    def test_a_powershell_from_elsewhere_gets_no_removal_command(self) -> None:
-        copy = self.program(self.ahead, "pwsh", "7.4.6")
+    def test_a_package_tool_from_elsewhere_can_belong_to_another_package_manager(self) -> None:
+        for tool, command in (("ripgrep", "rg"), ("powershell", "pwsh")):
+            with self.subTest(tool=tool):
+                copy = self.program(self.ahead, command, "7.4.6")
+                result = self.apply_package(tool, "install")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"A call to {command} reaches {copy} (7.4.6)", result.stderr)
+                self.assertIn(f"{self.by_hand(copy, named=True)}, then", result.stderr)
+
+    def test_a_link_from_elsewhere_to_the_powershell_download_names_both_to_remove(self) -> None:
+        """An archive install by hand links the download from a directory of the user's choice."""
+        self.tree.mkdir()
+        self.program(self.tree, "pwsh", "7.4.6")
+        link = self.ahead / "pwsh"
+        link.symlink_to(self.tree / "pwsh")
         result = self.apply_package("powershell", "install")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"The pwsh that runs is {copy} (7.4.6)", result.stderr)
-        self.assertIn("remove it by hand with whatever installed it, then", result.stderr)
-        self.assertNotIn("rm ", result.stderr)
+        self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
+        self.assertIn(
+            f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
+        )
+
+    def test_a_managers_powershell_and_an_unowned_tree_each_get_their_own_advice(self) -> None:
+        self.tree.mkdir()
+        self.program(self.tree, "pwsh", "7.4.6")
+        copy = self.program(self.ahead, "pwsh", "7.5.0")
+        result = self.apply_package("powershell", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f'{self.by_hand(copy, named=True)}, and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
+        )
+        self.assertIn(f"While {copy} or {self.tree} is there", result.stderr)
+
+    def test_a_copy_ahead_that_does_not_run_fails_a_tool_already_current(self) -> None:
+        for tool, name in (("jq", "jq"), ("uv", "uv"), ("uv", "uvx"), ("git-restore-mtime",) * 2):
+            for managed in ("uv", "uvx", name):
+                self.program(self.managed, managed, "2.0")
+            copy = self.broken(self.ahead, name)
+            for owned in (0, 1):
+                for mode in ("install", "upgrade"):
+                    with self.subTest(name=name, owned=owned, mode=mode):
+                        function = tool.replace("-", "_")
+                        result = self.drive(
+                            f"""MODE={mode}
+SELECTED=({tool})
+{function}_target() {{ printf '2.0'; }}
+tool_applied_version() {{ printf '2.0'; }}
+{function}_install() {{ echo CALLED; }}
+apply""",
+                            owned=owned,
+                        )
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(f"{tool}: current at 2.0", result.stdout)
+                        self.assertNotIn("CALLED", result.stdout)
+                        self.assertIn(
+                            f"a call to {name} reaches it. It does not run. ", result.stderr
+                        )
+                        self.assertIn(f"{copy} (", result.stderr)
+                        self.assertIn(f"Failed: {tool}\n", result.stderr)
+            copy.unlink()
+
+    def test_a_git_restore_mtime_that_refuses_a_version_flag_still_runs(self) -> None:
+        copy = self.ahead / "git-restore-mtime"
+        copy.write_text('#!/bin/sh\n[ "$1" = --help ]\n', encoding="utf-8")
+        copy.chmod(0o755)
+        result = self.drive('copy_runs "$BIN_DIR/../ahead/git-restore-mtime" && echo RUNS')
+        self.assertEqual(result.stdout, "RUNS\n", result.stderr)
+
+    def test_an_outdated_tool_an_install_leaves_promises_no_upgrade(self) -> None:
+        self.program(self.managed, "op", "1.0")
+        result = self.apply_package("op", "install", "1.0-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "op: at 1.0-1, upstream carries 2.0-1, leaving it alone\n",
+            result.stdout,
+        )
+        self.assertIn("this script skips the 1password-cli package", result.stderr)
+        self.assertNotIn("--upgrade", result.stdout + result.stderr)
 
     def test_an_architecture_without_a_package_gets_no_finding(self) -> None:
         self.program(self.managed, "op", "2.0")
@@ -1304,6 +1393,39 @@ op_install""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "APT\n")
 
+    def test_an_op_elsewhere_that_does_not_run_fails_the_tool(self) -> None:
+        copy = self.broken(self.ahead, "op")
+        for version in ("1.0-1", "2.0-1"):
+            with self.subTest(version=version):
+                result = self.apply_package("op", "install", version)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"{copy} belongs to no apt package, comes first on the PATH, and does not run",
+                    result.stderr,
+                )
+                self.assertIn("Failed: op\n", result.stderr)
+
+    def test_a_wrapper_waiting_for_the_op_package_fails_nothing(self) -> None:
+        """A dry run installs nothing, so the wrapper it finds has nothing to run yet."""
+        copy = self.broken(self.ahead, "op")
+        result = self.apply_package("op", "install", stubs="DRY_RUN=true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CALLED", result.stdout)
+        self.assertIn(
+            f"{copy} belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs "
+            "the 1password-cli package, so this copy fails op only if it still does not run once that package is installed\n",
+            result.stderr,
+        )
+
+    def test_a_failed_op_install_beside_a_waiting_wrapper_blames_the_install(self) -> None:
+        copy = self.broken(self.ahead, "op")
+        result = self.apply_package("op", "install", stubs="register_apt_source() { return 1; }")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("WARNING: op failed\n", result.stderr)
+        self.assertIn(f"{copy} belongs to no apt package", result.stderr)
+        self.assertIn("so this copy fails op only if it still does not run", result.stderr)
+        self.assertIn("Failed: op\n", result.stderr)
+
     def test_an_op_elsewhere_gets_no_removal_command(self) -> None:
         self.program(self.ahead, "op")
         result = self.drive("tool_ahead_findings op")
@@ -1320,7 +1442,7 @@ ripgrep_target() { printf '1.0-1'; }
 apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ripgrep: current at 1.0-1", result.stdout)
-        self.assertIn(f"WARNING: ripgrep: The rg that runs is {copy}", result.stderr)
+        self.assertIn(f"WARNING: ripgrep: A call to rg reaches {copy}", result.stderr)
         self.assertTrue(copy.exists())
 
     def test_the_removal_command_takes_sudo_only_where_it_is_needed(self) -> None:

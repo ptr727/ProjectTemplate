@@ -513,16 +513,12 @@ unowned_command_path() {
     fi
 }
 
-# The command that removes paths by hand, with sudo where this user cannot write one of their directories.
+# The command that removes a path by hand, with sudo where this user cannot write its directory.
 removal_command() {
-    local path elevate="" recurse="" quoted="" word
-    for path in "$@"; do
-        [[ -w ${path%/*} ]] || elevate="sudo "
-        [[ ! -d $path || -L $path ]] || recurse=" -r"
-        word=$(printf '%q' "$path")
-        quoted+=" $(hide_home "$word")"
-    done
-    printf '%srm%s%s' "$elevate" "$recurse" "$quoted"
+    local path="$1" elevate="" recurse=""
+    [[ -w ${path%/*} ]] || elevate="sudo "
+    [[ ! -d $path || -L $path ]] || recurse=" -r"
+    printf '%srm%s %s' "$elevate" "$recurse" "$(hide_home "$(printf '%q' "$path")")"
 }
 
 # Install a package that displaces distro packages, asking apt what it would remove and putting that in front of the operator first.
@@ -1428,12 +1424,61 @@ tool_ahead_findings() {
     op)
         resolved=$(unowned_command_path op) || exit 1
         if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
-            printf '%s belongs to no package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
+            if copy_runs "$resolved"; then
+                printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
+            elif op_wrapper_waits; then
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs the 1password-cli package, so this copy fails op only if it still does not run once that package is installed\n' "$(hide_home "$resolved")"
+            else
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
+            fi
         fi
         unpackaged_copy_finding op
         ;;
     *) unpackaged_copy_finding "$tool" ;;
     esac
+}
+
+# Whether a copy, named by path or by command, runs.
+# A git-restore-mtime from before 2022.07 refuses --version, so that one is asked for its help.
+copy_runs() {
+    local flag="--version"
+    [[ ${1##*/} != "git-restore-mtime" ]] || flag="--help"
+    "$1" "$flag" >/dev/null 2>&1 </dev/null
+}
+
+# An op elsewhere can be a wrapper around the package's own, so one that does not run is judged only once the package is installed.
+op_wrapper_waits() {
+    [[ $(type -P op || true) != "$BIN_DIR/op" && -z $(op_version) ]]
+}
+
+# Whether every command of a tool that a copy answers ahead of the managed one runs, for a tool with a finding.
+copies_ahead_run() {
+    local tool="$1" name path
+    local -a names
+    [[ $tool != "op" ]] || ! op_wrapper_waits || return 0
+    names=("$(tool_command "$tool")")
+    [[ $tool != "uv" ]] || names+=(uvx)
+    for name in "${names[@]}"; do
+        path="$name"
+        if [[ $(tool_mechanism "$tool") == "binary" ]]; then
+            path=$(tool_shadow_path "$name")
+            [[ -n $path ]] || continue
+        fi
+        copy_runs "$path" || return 1
+    done
+}
+
+# How to remove one copy by hand.
+# A direct download lands in one of two directories here, and a copy anywhere else can belong to a package manager dpkg knows nothing of.
+# A plain removal would leave that manager's record behind, and its next upgrade could put the copy back.
+removal_advice() {
+    local command
+    command=$(removal_command "$1")
+    if [[ $1 == "$BIN_DIR/"* || $1 == "$POWERSHELL_DIR" || $1 -ef "$POWERSHELL_DIR/pwsh" ]]; then
+        printf 'with "%s"' "$command"
+    else
+        printf 'through the package manager that did the install, or with "%s" where none did' "$command"
+    fi
 }
 
 # The version of one copy of a binary tool, read with that copy first on PATH.
@@ -1451,25 +1496,26 @@ copy_version() {
 managed_ahead_finding() {
     local tool="$1" name="$2" path="$3" managed="$BIN_DIR/$2" version correction=""
     version=$(copy_version "$tool" "$path")
-    printf '%s (%s) comes first on the PATH, so it is the %s that runs. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    printf '%s (%s) comes first on the PATH, so a call to %s reaches it. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    copy_runs "$path" || printf 'It does not run. '
     # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
     if ! path_is_unowned "$path"; then
-        correction="It belongs to a distro package, so to use the managed copy instead, put $BIN_DIR ahead of its directory on the PATH"
+        correction="The other one belongs to a distro package, so to call the managed copy directly, put $BIN_DIR ahead of ${path%/*} on the PATH"
     fi
     if ! managed_copy_stands_alone "$name" "$path"; then
-        printf 'No managed copy is in place at %s, and this script leaves the other one alone\n' "$managed"
+        printf '%s holds no copy of its own, and this script leaves the other one alone\n' "$managed"
         return 0
     fi
     version=$(copy_version "$tool" "$managed")
-    printf 'The managed copy is %s (%s), and this script leaves both alone. %s\n' "$managed" "${version:-version not readable}" \
-        "${correction:-To use the managed copy instead, remove the other one by hand with: $(removal_command "$path")}"
+    printf 'The managed copy is %s (%s). %s\n' "$managed" "${version:-version not readable}" \
+        "${correction:-To call it directly, remove the other one by hand $(removal_advice "$path")}"
 }
 
 # What stops the apt package of a tool, a copy no package owns that answers ahead of it, or empty without one.
 # The package is not installed beside such a copy, since the copy would keep answering.
 # PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
 unpackaged_copy_finding() {
-    local tool="$1" command package="$1" resolved version removal
+    local tool="$1" command package="$1" resolved version broken="" path shown places="" steps=""
     local -a paths=()
     case "$tool" in
     ripgrep) ;;
@@ -1493,22 +1539,25 @@ unpackaged_copy_finding() {
     fi
     [[ ${#paths[@]} -gt 0 ]] || return 0
 
-    removal="with \"$(removal_command "${paths[@]}")\""
-    # Another package manager may own a pwsh found elsewhere, which dpkg cannot say, so no command is named for it.
-    if [[ $tool == "powershell" && -n $resolved && $resolved != "$BIN_DIR/pwsh" && $resolved != "$POWERSHELL_DIR/pwsh" ]]; then
-        removal="with whatever installed it"
-    fi
-
     if [[ -n $resolved ]]; then
-        version=$(answering_version "$command") || version=""
-        printf 'The %s that runs is %s (%s)' "$command" "$(hide_home "$resolved")" "${version:-version not readable}"
+        version=$(answering_version "$command") || broken="It does not run. "
+        printf 'A call to %s reaches %s (%s), which no apt package owns. %s' "$command" "$(hide_home "$resolved")" "${version:-version not readable}" "$broken"
     else
-        printf '%s holds a %s' "${paths[0]}" "$command"
+        printf '%s holds a %s that no apt package owns. ' "${paths[0]}" "$command"
+        copy_runs "$command" || printf 'A call to %s reaches none that runs. ' "$command"
     fi
-    printf ', which no package owns, so the %s package is not installed or upgraded. ' "$package"
-    [[ -n $("$(tool_function "$tool" version)") ]] ||
-        printf 'It may be the only copy, so this host has no %s from its removal until the install succeeds. ' "$command"
-    printf 'To switch to the package, remove it by hand %s, then run the install again\n' "$removal"
+    for path in "${paths[@]}"; do
+        shown=$(hide_home "$path")
+        places+="${places:+ or }$shown"
+        steps+="${steps:+, and }$shown $(removal_advice "$path")"
+    done
+    printf 'While %s is there, this script skips the %s package. ' "$places" "$package"
+    if [[ -n $("$(tool_function "$tool" version)") ]]; then
+        printf 'To use the installed package alone, remove by hand %s\n' "$steps"
+    else
+        printf 'To switch to the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
+        printf 'This host can be without a working %s until that install succeeds\n' "$command"
+    fi
 }
 
 # The version the command on PATH gives, failing where it does not run.
@@ -1774,7 +1823,7 @@ apply_tool() {
             return 0
         fi
         if [[ $MODE == "install" && $status == "outdated" ]]; then
-            log "$tool: at ${installed}, upstream carries ${target}, --upgrade moves it"
+            log "$tool: at ${installed}, upstream carries ${target}, leaving it alone"
             return 0
         fi
     fi
@@ -1797,7 +1846,7 @@ apply_tool() {
         log "$tool: ${status}${target:+, upstream carries $target}"
     fi
 
-    # The copy is named by apply once this returns, so this only decides whether the host still has a tool that runs.
+    # Once this returns, apply names the copy, and fails the tool where that copy does not run.
     local kept
     kept=$(unpackaged_copy_finding "$tool") || exit 1
     if [[ -n $kept ]]; then
@@ -1806,7 +1855,6 @@ apply_tool() {
             kept=$(one_line_source_finding "$(tool_sources_stem op)")
             [[ -z $kept ]] || warn "op: $kept"
         fi
-        answering_version "$(tool_command "$tool")" >/dev/null || FAILED+=("$tool")
         return 0
     fi
 
@@ -1844,6 +1892,10 @@ apply() {
         while IFS= read -r finding; do
             [[ -z $finding ]] || warn "$tool: $finding"
         done <<<"$findings"
+        # Checked here rather than in apply_tool, so a tool left alone as current fails too.
+        if [[ -n $findings && " ${FAILED[*]} " != *" $tool "* ]] && ! copies_ahead_run "$tool"; then
+            FAILED+=("$tool")
+        fi
     done
 
     log ""
