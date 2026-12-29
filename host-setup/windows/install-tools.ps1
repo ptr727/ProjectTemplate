@@ -132,7 +132,7 @@ Options:
   -n, -DryRun       Print the commands instead of running them
   -y, -Yes          Do not prompt before changing the host
   -o, -Optional     Include the optional tools and the optional package sets, where a tool has one,
-                    the older dotnet majors only where dotnet is also named
+                    the other dotnet majors only where dotnet is also named
       -Scope        Name a scope, either user or machine, for the copy to act on
       -Repo PATH    Include winget packages declared by PATH\host-tools.json
 
@@ -287,6 +287,14 @@ function Get-WingetInstalled {
     return , (Read-WingetTable -Text $text -Id $Id)
 }
 
+# Whether winget lists a package as installed, or null where it did not answer.
+function Test-WingetListed {
+    param([Parameter(Mandatory)][string]$Id)
+    $rows = Get-WingetInstalled -Id $Id
+    if ($null -eq $rows) { return $null }
+    return $rows.Count -gt 0
+}
+
 # Whether a Version column token is a version, rather than the Unknown winget prints for an entry recording none.
 # A bare < or > left by winget's range forms is likewise not a version.
 function Test-WingetVersion {
@@ -329,6 +337,14 @@ function Get-WingetAvailable {
         return $Matches[1]
     }
     return $null
+}
+
+# Whether the source answered that it carries no such package.
+# Get-WingetAvailable reads nothing on every failure, so only the exit code tells an uncarried package from an unread one.
+function Test-WingetUncarried {
+    param([Parameter(Mandatory)][string]$Id)
+    & winget show --id $Id --exact --source winget --disable-interactivity 2>&1 | Out-Null
+    return $LASTEXITCODE -eq $script:NOT_FOUND
 }
 
 # Which scopes carry a copy, as a sorted list.
@@ -694,7 +710,7 @@ $TOOLS = @(
     @{ Name = 'uv'; Package = 'astral-sh.uv'; Probe = 'uv'; Optional = @(); Family = '' }
     @{ Name = 'docker'; Package = 'Docker.DockerDesktop'; Probe = 'docker'; Optional = @(); Family = '' }
     @{ Name = 'node'; Package = 'OpenJS.NodeJS.LTS'; Probe = 'node'; Optional = @(); Family = 'OpenJS.NodeJS' }
-    @{ Name = 'dotnet'; Package = "Microsoft.DotNet.SDK.$DOTNET_MAJOR"; Probe = 'dotnet'; Optional = @("Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 2)"); Family = '' }
+    @{ Name = 'dotnet'; Package = "Microsoft.DotNet.SDK.$DOTNET_MAJOR"; Probe = 'dotnet'; Optional = @("Microsoft.DotNet.SDK.$($DOTNET_MAJOR + 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 2)"); Family = '' }
     @{ Name = 'op'; Package = 'AgileBits.1Password.CLI'; Probe = 'op'; Optional = @(); Family = '' }
 )
 
@@ -818,7 +834,11 @@ function Get-ToolStatus {
     if (-not $State.Readable) { return 'unreadable' }
     if ($State.Rows.Count -eq 0) {
         # A tool answering on PATH that winget knows no package for is one winget cannot manage at all.
-        if (Get-Command $Tool.Probe -ErrorAction SilentlyContinue) { return 'unmanaged' }
+        # One that an optional package put there is not that case, so its own package reads as not installed.
+        if (Get-Command $Tool.Probe -ErrorAction SilentlyContinue) {
+            $listed = @($Tool.Optional | ForEach-Object { Test-WingetListed -Id $_ })
+            if ($listed -notcontains $true) { return $(if ($listed -contains $null) { 'unreadable' } else { 'unmanaged' }) }
+        }
         if (-not $State.Available) { return 'unavailable' }
         return 'missing'
     }
@@ -885,9 +905,9 @@ function Add-ToolNote {
         note 'dotnet' "optional set not selected: $($Tool.Optional -join ', ')"
     }
     if ($Tool.Name -eq 'dotnet') {
-        $untracked = Get-UntrackedDotnetSdk -Installed $State.Installed -Sdk (Get-DotnetSdk)
+        $untracked = Get-UntrackedDotnetSdk -Installed $State.Installed -Sdk (Get-DotnetSdk) -Optional $Tool.Optional
         if ($untracked) {
-            note 'dotnet' "dotnet --list-sdks holds $untracked, newer than the $($State.Installed) winget installed, so something other than $($State.Package), such as Visual Studio, put it there. dotnet runs it wherever no global.json pins another, and the status compares $($State.Package) alone"
+            note 'dotnet' "dotnet --list-sdks holds $untracked, newer than the $($State.Installed) winget installed, so something other than $($State.Package), such as Visual Studio, put it there. dotnet runs the newest SDK it holds wherever no global.json pins another, and the status compares $($State.Package) alone"
         }
     }
     if ($Tool.Name -eq 'docker') {
@@ -912,15 +932,21 @@ function Get-DotnetSdk {
     return Read-DotnetSdkList -Line $lines
 }
 
-# The newest SDK above the version winget installed, which is the one a caller runs wherever no global.json pins another.
+# The newest SDK above the version winget installed, leaving out each major winget lists under an optional id.
 # A prerelease compares equal to its own release, so on an equal key the release wins.
 # Between two prereleases the later one wins, since dotnet lists in ascending order.
 function Get-UntrackedDotnetSdk {
-    param([string]$Installed, [string[]]$Sdk)
+    param([string]$Installed, [string[]]$Sdk, [string[]]$Optional)
     if (-not $Installed) { return $null }
+    $newer = @($Sdk | Where-Object { (Compare-HostVersion $_ $Installed) -gt 0 })
+    $majors = @($newer | ForEach-Object { (Get-VersionKey $_)[0] } | Sort-Object -Unique)
+    $tracked = @(foreach ($major in $majors) {
+            $package = $Optional | Where-Object { $_ -like "*.$major" } | Select-Object -First 1
+            if ($package -and (Test-WingetListed -Id $package)) { $major }
+        })
     $newest = $null
-    foreach ($version in $Sdk) {
-        if ((Compare-HostVersion $version $Installed) -le 0) { continue }
+    foreach ($version in $newer) {
+        if ($tracked -contains (Get-VersionKey $version)[0]) { continue }
         $order = if ($newest) { Compare-HostVersion $version $newest } else { 1 }
         if ($order -gt 0 -or ($order -eq 0 -and ($version -notmatch '-' -or $newest -match '-'))) { $newest = $version }
     }
@@ -1742,7 +1768,9 @@ function Invoke-ToolApply {
         }
         # No rows is asked rather than the status, which reads unmanaged for an absent package while the tool answers on PATH.
         $absent = $extra.Rows.Count -eq 0
-        if ($absent) {
+        if ($absent -and -not $extra.Available -and (Test-WingetUncarried -Id $package)) {
+            log "${ToolName}: winget carries no $package, skipping it"
+        } elseif ($absent) {
             $queue += @{ Id = $package; Upgrade = $false; Before = $extra.Installed; Absent = $absent }
         } elseif ($script:MODE -eq 'upgrade' -and $extra.Status -in 'outdated', 'unknown') {
             Assert-ScopeMatch -Label $package -State $extra -Remedy "Remove the existing copy first with: winget uninstall --id $package --exact"
@@ -1802,9 +1830,9 @@ function Invoke-ToolApply {
             }
             Write-InstallFailure -ToolName $ToolName -Package $package -Code $code -Since $started -Probe $record.Probe -Executable $executable
             if ($script:FAILED -notcontains $ToolName) { $script:FAILED += $ToolName }
-            # Owed regardless of how this returns: Enter-DockerMaintenance stopped Docker Desktop for this attempt, and a failed install is not a reason to leave it down.
-            if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
-            return
+            # A failed optional package leaves the rest to be tried, and a failed default ends the tool's turn, as on Linux.
+            if ($package -ne $target) { continue }
+            break
         }
         # Recorded as each one lands, so a later failure does not drop what already moved.
         $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
@@ -1816,6 +1844,7 @@ function Invoke-ToolApply {
         }
     }
 
+    # Owed after a failed install too, since Enter-DockerMaintenance stopped Docker Desktop for this attempt.
     if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
 }
 

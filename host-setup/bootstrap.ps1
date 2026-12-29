@@ -130,7 +130,7 @@ Actions, name one, default -Report:
   -r, -Report       Report what each tool would do, change nothing
       -Host         Upgrade packages, install the tools, configure git and GitHub, set up the coding
                     agents as -AgentSetup does
-      -Dev          As -Host, and add the optional host tools, the older dotnet majors aside,
+      -Dev          As -Host, and add the optional host tools, the other dotnet majors aside,
                     and the claude, herdr, and cswap coding-agent tools where they are missing
       -Upgrade      Upgrade the packages winget manages, and this user's coding-agent tools
                     that are already installed

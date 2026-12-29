@@ -2666,6 +2666,11 @@ class TestWindowsOptionalTools(unittest.TestCase):
         self.assertNotIn("(optional tool)", rows["gh"])
 
 
+SDK11 = "Microsoft.DotNet.SDK.11"
+SDK10 = "Microsoft.DotNet.SDK.10"
+SDK9 = "Microsoft.DotNet.SDK.9"
+SDK8 = "Microsoft.DotNet.SDK.8"
+
 DOTNET_SDK_HARNESS = r"""
 param([string]$Installer, [string]$Cases)
 $ErrorActionPreference = 'Stop'
@@ -2677,10 +2682,13 @@ $wanted = @('Read-DotnetSdkList', 'Get-UntrackedDotnetSdk', 'Get-VersionKey', 'C
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+$optional = @('Microsoft.DotNet.SDK.11', 'Microsoft.DotNet.SDK.9')
 $results = [ordered]@{}
 foreach ($case in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json).PSObject.Properties) {
+    $answers = $case.Value.PSObject.Properties['listed']
+    function Test-WingetListed { param([string]$Id) if ($answers) { return $answers.Value.$Id } return $false }
     $sdk = Read-DotnetSdkList -Line @($case.Value.listing)
-    $results[$case.Name] = [ordered]@{ sdk = $sdk; untracked = (Get-UntrackedDotnetSdk -Installed $case.Value.installed -Sdk $sdk) }
+    $results[$case.Name] = [ordered]@{ sdk = $sdk; untracked = (Get-UntrackedDotnetSdk -Installed $case.Value.installed -Sdk $sdk -Optional $optional) }
 }
 $results | ConvertTo-Json -Depth 4
 """
@@ -2735,6 +2743,26 @@ class TestWindowsUntrackedDotnetSdk(unittest.TestCase):
                 "installed": "10.0.303",
                 "listing": ["", "No .NET SDKs were found."],
             },
+            "winget lists the newer major": {
+                "installed": "10.0.303",
+                "listing": dotnet_sdks("10.0.303", "11.0.100-rc.1", "11.0.101"),
+                "listed": {SDK11: True},
+            },
+            "winget lists the newer major and not a newer build of its own": {
+                "installed": "10.0.303",
+                "listing": dotnet_sdks("10.0.303", "10.0.400", "11.0.101"),
+                "listed": {SDK11: True},
+            },
+            "winget lists another major": {
+                "installed": "10.0.303",
+                "listing": dotnet_sdks("10.0.303", "11.0.101", "12.0.100-preview.1"),
+                "listed": {SDK11: True},
+            },
+            "winget does not answer for the newer major": {
+                "installed": "10.0.303",
+                "listing": dotnet_sdks("10.0.303", "11.0.101"),
+                "listed": {SDK11: None},
+            },
         }
         result = run_pwsh_harness(DOTNET_SDK_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2750,6 +2778,10 @@ class TestWindowsUntrackedDotnetSdk(unittest.TestCase):
                 "a preview of winget's own release": None,
                 "winget version unread": None,
                 "listing carries no sdk": None,
+                "winget lists the newer major": None,
+                "winget lists the newer major and not a newer build of its own": "10.0.400",
+                "winget lists another major": "12.0.100-preview.1",
+                "winget does not answer for the newer major": "11.0.101",
             },
         )
 
@@ -2768,13 +2800,14 @@ $PSNativeCommandUseErrorActionPreference = $false
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Add-ToolNote', 'note', 'Get-DotnetSdk', 'Read-DotnetSdkList', 'Get-UntrackedDotnetSdk', 'Get-VersionKey', 'Compare-HostVersion')
+$wanted = @('Add-ToolNote', 'note', 'Get-DotnetSdk', 'Read-DotnetSdkList', 'Get-UntrackedDotnetSdk', 'Get-VersionKey', 'Compare-HostVersion', 'Test-WingetListed')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+function Get-WingetInstalled { param([string]$Id) if ($Id -eq $case.Value.listed) { return , @('Unknown') } return , @() }
 $WITH_OPTIONAL = $true
 $WANT_TOOLS = @('dotnet')
-$tool = @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet'; Optional = @() }
+$tool = @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'dotnet'; Optional = @('Microsoft.DotNet.SDK.11') }
 $results = [ordered]@{}
 foreach ($case in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json).PSObject.Properties) {
     $env:PATH = $case.Value.path
@@ -2821,17 +2854,22 @@ class TestWindowsUntrackedDotnetNote(unittest.TestCase):
 
     def test_the_note_follows_what_dotnet_lists(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            paths = {name: Path(directory, name) for name in ("newer", "failing", "absent")}
+            paths = {name: Path(directory, name) for name in ("newer", "failing", "absent", "next")}
             for path in paths.values():
                 path.mkdir()
             write_dotnet_stub(paths["newer"], 0, "10.0.303", "10.0.400-preview.0.1", "10.0.400")
             write_dotnet_stub(paths["failing"], 3, "10.0.400")
+            write_dotnet_stub(paths["next"], 0, "10.0.303", "11.0.101")
             cases = {
                 "newer": {"path": str(paths["newer"]), "installed": "10.0.303"},
                 "failing": {"path": str(paths["failing"]), "installed": "10.0.303"},
                 "absent": {"path": str(paths["absent"]), "installed": "10.0.303"},
                 "unread": {"path": str(paths["newer"]), "installed": ""},
+                "next": {"path": str(paths["next"]), "installed": "10.0.303"},
+                "listed next": {"path": str(paths["next"]), "installed": "10.0.303"},
             }
+            for name, case in cases.items():
+                case["listed"] = SDK11 if name == "listed next" else ""
             result = run_pwsh_harness(DOTNET_NOTE_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
         notes = json.loads(result.stdout)
@@ -2839,9 +2877,10 @@ class TestWindowsUntrackedDotnetNote(unittest.TestCase):
         self.assertTrue(notes["newer"][0].startswith("dotnet: dotnet --list-sdks holds 10.0.400,"))
         self.assertIn("newer than the 10.0.303 winget installed", notes["newer"][0])
         self.assertIn("other than Microsoft.DotNet.SDK.10", notes["newer"][0])
+        self.assertTrue(notes["next"][0].startswith("dotnet: dotnet --list-sdks holds 11.0.101,"))
         self.assertEqual(
-            {name: notes[name] for name in ("failing", "absent", "unread")},
-            {"failing": [], "absent": [], "unread": []},
+            {name: notes[name] for name in ("failing", "absent", "unread", "listed next")},
+            {"failing": [], "absent": [], "unread": [], "listed next": []},
         )
 
 
@@ -3671,10 +3710,18 @@ $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
 $wanted = @('Invoke-Apply', 'Invoke-ToolApply', 'Assert-ScopeMatch', 'Test-ToolHeldBack', 'Get-ToolState',
     'Get-ToolStatus', 'Resolve-ToolPackage', 'Resolve-InstalledVersion', 'Test-WingetVersion',
-    'Compare-HostVersion', 'Get-VersionKey')
+    'Compare-HostVersion', 'Get-VersionKey', 'Get-Tool', 'Get-WingetAvailable', 'Test-WingetListed',
+    'Test-WingetUncarried')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+$DOTNET_MAJOR = 10
+foreach ($statement in $ast.EndBlock.Statements) {
+    if ($statement -is [System.Management.Automation.Language.AssignmentStatementAst] -and @('TOOLS', 'NOT_FOUND') -contains $statement.Left.VariablePath.UserPath) {
+        . ([scriptblock]::Create($statement.Extent.Text))
+    }
+}
+foreach ($tool in $TOOLS) { $tool.Probe = 'harness-tool' }
 $case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json -AsHashtable
 function log { param([string]$Message = '') Write-Host "LOG $Message" }
 function info { param([string]$Message) Write-Host "INFO $Message" }
@@ -3682,21 +3729,26 @@ function step { param([string]$Message) Write-Host "STEP $Message" }
 function warn { param([string]$Message) Write-Host "WARN $Message" }
 function die { param([string]$Message) throw $Message }
 function confirm { param([string]$Question) return $true }
-if ($case.onPath) { function harness-dotnet { } }
+if ($case.onPath) { function harness-tool { } }
 function Enable-DeveloperMode { }
 function Add-PathLengthNote { }
-function Get-Tool {
-    param([string]$Name)
-    @{ Name = 'dotnet'; Package = 'Microsoft.DotNet.SDK.10'; Probe = 'harness-dotnet'; Optional = @('Microsoft.DotNet.SDK.9', 'Microsoft.DotNet.SDK.8'); Family = '' }
-}
 function Get-WingetInstalled {
     param([string]$Id)
     if (-not $case.installed.ContainsKey($Id)) { return , @() }
     if ($null -eq $case.installed[$Id]) { return $null }
     return , @($case.installed[$Id])
 }
-function Get-WingetAvailable { param([string]$Id) return $case.available[$Id] }
+function winget {
+    if ($args[0] -ne 'show') { throw "unexpected winget $args" }
+    $id = $args[$args.IndexOf('--id') + 1]
+    $global:LASTEXITCODE = if ($case.unanswered -contains $id) { 1 } elseif ($case.available[$id]) { 0 } else { $NOT_FOUND }
+    if ($LASTEXITCODE -eq 0) { "Version: $($case.available[$id])" }
+}
 function Get-WingetScope { param([string]$Id) return , @('machine') }
+function Test-DockerDesktopRunning { return $true }
+function Test-WslReadyForDocker { return $null }
+function Enter-DockerMaintenance { param([bool]$WasRunning, [string]$WslProblem) return @{ Proceed = $true; Stopped = $true } }
+function Exit-DockerMaintenance { param([bool]$Stopped) Write-Host "RESTART $Stopped" }
 function Get-ExplicitUpgrade { return , @($case.selfUpdating) }
 function Get-ToolHolder {
     param([string]$Probe, [string]$Executable, [switch]$PortableOnly)
@@ -3718,10 +3770,9 @@ function Invoke-WingetInstall {
 function Invoke-WingetUpgrade { param([string]$Id) Write-Host "UPGRADE $Id"; Set-Fake $Id; return 0 }
 function Invoke-WingetRemove { param([string]$Id, [string]$InScope) Write-Host "REMOVE $Id"; $case.installed.Remove($Id); return 0 }
 function Write-InstallFailure { }
-$NOT_FOUND = 1
 $NOTES = @()
 $ELEVATED = $false
-$SELECTED = @('dotnet')
+$SELECTED = @($case.tool)
 $FAILED = @()
 $HELD = @()
 $CHANGED = @()
@@ -3736,23 +3787,22 @@ foreach ($entry in $CHANGED) { Write-Host "CHANGED $entry" }
 Write-Host "EXIT $code"
 """
 
-SDK10 = "Microsoft.DotNet.SDK.10"
-SDK9 = "Microsoft.DotNet.SDK.9"
-SDK8 = "Microsoft.DotNet.SDK.8"
-
 
 @unittest.skipUnless(
     shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
 )
 class TestWindowsDotnetOptionalSet(unittest.TestCase):
-    """The older dotnet majors join an apply only under -Optional with dotnet named, as on Linux."""
+    """The other dotnet majors join an apply only under -Optional with dotnet named, as on Linux.
+
+    `AVAILABLE` carries no next major, so every case that adds none also covers winget not carrying it.
+    """
 
     AVAILABLE: ClassVar[dict[str, str]] = {SDK10: "10.0.2", SDK9: "9.0.2", SDK8: "8.0.2"}
     DEFAULTS: ClassVar[dict[str, list[str] | None]] = {
         "current": ["10.0.2"],
         "outdated": ["10.0.1"],
         "multiple": ["10.0.2", "11.0.1"],
-        "unmanaged": [],
+        "absent": [],
         "missing": [],
         "self-updating": ["10.0.2"],
         "unknown": ["Unknown"],
@@ -3773,6 +3823,8 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         case = {
             "installed": installed,
             "available": self.AVAILABLE,
+            "unanswered": [],
+            "tool": "dotnet",
             "mode": mode,
             "optional": optional,
             "want": list(want),
@@ -3800,7 +3852,7 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             ("current", []),
             ("outdated", [f"UPGRADE {SDK10}"]),
             ("multiple", []),
-            ("unmanaged", []),
+            ("absent", [f"INSTALL {SDK10}"]),
             ("missing", [f"INSTALL {SDK10}"]),
             ("self-updating", []),
             ("unknown", [f"UPGRADE {SDK10}"]),
@@ -3831,7 +3883,7 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         for default in self.DEFAULTS:
             with self.subTest(default=default):
                 result = self.apply({SDK9: ["9.0.1"]}, default, "install")
-                first = [f"INSTALL {SDK10}"] if default == "missing" else []
+                first = [f"INSTALL {SDK10}"] if default in ("absent", "missing") else []
                 self.assertEqual(self.calls(result), [*first, f"INSTALL {SDK8}"])
 
     def test_reinstall_leaves_an_installed_older_major_and_installs_an_absent_one(self) -> None:
@@ -3853,13 +3905,61 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         self.assertEqual(self.lines(result, "CHANGED"), [])
 
     def test_an_unreadable_default_leaves_the_older_majors_untouched(self) -> None:
-        result = self.apply({SDK10: None, SDK9: ["9.0.1"]}, "unmanaged")
+        result = self.apply({SDK10: None, SDK9: ["9.0.1"]}, "absent")
         self.assertEqual(self.calls(result), [])
         self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
 
     def test_reinstall_of_an_unmanaged_dotnet_runs_nothing(self) -> None:
-        result = self.apply({SDK9: ["9.0.1"]}, "unmanaged", "reinstall")
+        result = self.apply({}, "absent", "reinstall")
         self.assertEqual(self.lines(result, "REMOVE", "INSTALL", "UPGRADE"), [])
+
+    def test_another_major_alone_gets_the_default_beside_it_in_every_mode(self) -> None:
+        for other in ({SDK9: ["9.0.1"]}, {SDK11: ["11.0.1"]}, {SDK9: ["Unknown"]}):
+            for mode in ("install", "upgrade", "reinstall"):
+                with self.subTest(other=other, mode=mode):
+                    result = self.apply(other, "absent", mode, optional=False, want=())
+                    self.assertEqual(
+                        self.lines(result, "REMOVE", "INSTALL", "UPGRADE", "CHANGED", "EXIT"),
+                        [f"INSTALL {SDK10}", "CHANGED dotnet - -> 10.0.2", "EXIT 0"],
+                    )
+
+    def test_a_dotnet_winget_lists_no_package_for_stays_unmanaged(self) -> None:
+        for optional, calls in ((False, []), (True, [f"INSTALL {SDK9}", f"INSTALL {SDK8}"])):
+            for mode in ("install", "upgrade"):
+                with self.subTest(optional=optional, mode=mode):
+                    result = self.apply({}, "absent", mode, optional=optional)
+                    self.assertEqual(self.calls(result), calls)
+                    self.assertIn("LOG dotnet: answers on PATH and winget knows", result.stdout)
+                    self.assertEqual(self.lines(result, "EXIT"), ["EXIT 0"])
+
+    def test_an_unread_other_major_is_not_taken_for_an_unmanaged_dotnet(self) -> None:
+        result = self.apply({SDK9: None}, "absent")
+        self.assertEqual(self.calls(result), [])
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
+
+        result = self.apply({SDK9: None, SDK8: ["8.0.1"]}, "absent", optional=False)
+        self.assertEqual(self.calls(result), [f"INSTALL {SDK10}"])
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 0"])
+
+    def test_the_next_major_is_installed_where_winget_carries_it(self) -> None:
+        result = self.apply(
+            {SDK9: ["9.0.2"], SDK8: ["8.0.2"]}, available=self.AVAILABLE | {SDK11: "11.0.1"}
+        )
+        self.assertEqual(self.calls(result), [f"INSTALL {SDK11}"])
+        self.assertEqual(self.lines(result, "CHANGED"), [f"CHANGED {SDK11} - -> 11.0.1"])
+
+    def test_the_next_major_is_skipped_only_where_winget_answers_it_carries_none(self) -> None:
+        older = {SDK9: ["9.0.2"], SDK8: ["8.0.2"]}
+        skipped = f"LOG dotnet: winget carries no {SDK11}, skipping it"
+        result = self.apply(older)
+        self.assertEqual(self.calls(result), [])
+        self.assertIn(skipped, result.stdout.splitlines())
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 0"])
+
+        result = self.apply(older, unanswered=[SDK11], failing=[SDK11])
+        self.assertEqual(self.calls(result), [f"INSTALL {SDK11}"])
+        self.assertNotIn(skipped, result.stdout.splitlines())
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
 
     def test_an_installed_default_the_list_does_not_answer_for_is_still_listed(self) -> None:
         result = self.apply(
@@ -3897,6 +3997,34 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
                 "EXIT 1",
             ],
         )
+
+    def test_a_failed_other_major_leaves_the_rest_to_be_tried(self) -> None:
+        result = self.apply({}, failing=[SDK9])
+        self.assertEqual(
+            self.lines(result, "INSTALL", "CHANGED", "EXIT"),
+            [f"INSTALL {SDK9}", f"INSTALL {SDK8}", f"CHANGED {SDK8} - -> 8.0.2", "EXIT 1"],
+        )
+
+    def test_a_failed_default_ends_the_tools_turn(self) -> None:
+        result = self.apply({}, "missing", "install", failing=[SDK10])
+        self.assertEqual(self.lines(result, "INSTALL", "EXIT"), [f"INSTALL {SDK10}", "EXIT 1"])
+
+    def test_docker_desktop_is_restarted_once_whether_or_not_the_install_failed(self) -> None:
+        docker = "Docker.DockerDesktop"
+        for failing, status in (([], "EXIT 0"), ([docker], "EXIT 1")):
+            with self.subTest(failing=failing):
+                result = self.apply(
+                    {},
+                    "missing",
+                    "install",
+                    tool="docker",
+                    available={docker: "4.1"},
+                    failing=failing,
+                )
+                self.assertEqual(
+                    self.lines(result, "INSTALL", "RESTART", "EXIT"),
+                    [f"INSTALL {docker}", "RESTART True", status],
+                )
 
     def test_a_held_dotnet_runs_nothing(self) -> None:
         result = self.apply({SDK9: ["9.0.1"]}, holders=[{"name": "example", "id": 11}])
