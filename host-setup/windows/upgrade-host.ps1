@@ -138,8 +138,10 @@ as a folder is recorded, and is not reinstalled again until a new version of it 
 A new shortcut can run ahead of another copy of the same command installed elsewhere, and winget may
 keep the folder on Path or drop it, depending on its version. So before a reinstall, each .exe in the
 package's folders on Path is looked up on the stored Path, machine half first, under every PATHEXT
-extension and .ps1. The package is skipped where either change would alter which copy runs, and is
-listed with both paths and the winget uninstall command for it. It is skipped too where a folder that
+extension and .ps1. The package is skipped where another copy is ahead of its folder or of
+WinGet\Links, whether that copy already runs today or would run after the change, and is listed with
+both paths and the winget uninstall command for it. It is skipped, with no such command, where a
+re-link would replace a shortcut in WinGet\Links that is not its own. It is skipped too where a folder that
 cannot be read sits where it could hold such a copy. A shortcut under another name, and a program
 winget would link from a folder of the package that is not on Path, are not looked up.
 
@@ -677,29 +679,47 @@ function Get-PackageFolderId {
     return $null
 }
 
-# Whether adding a package's WinGet\Links shortcuts, or dropping its folder from Path, would change which copy of one of its commands runs.
-# Returns nothing where it would not, and otherwise either the other copy or the Problem that leaves this unknown.
+# Finds what stands in the way of adding a package's WinGet\Links shortcuts, or of dropping its folder from Path.
+# Returns nothing, or the other copy, or a shortcut in Links that is not the package's, or the Problem that leaves this unknown.
 # Each command has three places in the searched entries, in their order.
 #   - The first of the package's own folders on Path that holds it.
 #   - The Links directory, which winget appends at the end where it is not on Path.
 #   - The first other copy.
 # A re-link fills the Links place, and winget may keep the folder entry or drop it, depending on its version.
-# So a re-link is held back by another copy ahead of either place.
+# So a re-link is held back by another copy ahead of either place, one ahead of both included, since that one already runs today.
 # A cleanup drops the folder entry, so only a copy ahead of the Links shortcut counts.
 # A folder that could not be read counts only between those two places, since anywhere else it cannot change the answer.
 # A cleanup counts it only where the folder comes first, since a shortcut already ahead of it wins.
 function Find-OtherCopy {
-    param([string[]]$Program, [string[]]$SearchEntry, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Links, [switch]$Cleanup)
+    param([string[]]$Program, [string[]]$SearchEntry, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Links, [switch]$Cleanup, [string[]]$Listed = @())
     # A command may be named keys or count, so these tables are read only by index and method, never by property.
     $own = @{}
     foreach ($path in $Program) {
         $name = $path.Split('\')[-1] -replace '\.exe$', ''
         if (-not $own.ContainsKey($name)) { $own[$name] = $path }
     }
+    # Program is what is judged, and Listed the rest of the package, which is only reported as having no other copy.
+    $judged = @($own.get_Keys() | Sort-Object)
+    foreach ($path in $Listed) {
+        $name = $path.Split('\')[-1] -replace '\.exe$', ''
+        if (-not $own.ContainsKey($name)) { $own[$name] = $path }
+    }
     $names = @($own.get_Keys() | Sort-Object)
     $extensions = Get-CommandExtension
     $linksFolder = Get-NormalizedFolder -Target $Links
-    $allLinks = @(Get-PackageLocation | ForEach-Object { $_ } | ForEach-Object { Get-NormalizedFolder -Target $_.Links })
+    $inventory = Get-LinkEntryList -Links $linksFolder
+    $shortcuts = @($inventory | Where-Object { $_ })
+    # A shortcut leading anywhere into the package is the package's own, a broken one included.
+    $mine = @($shortcuts | Where-Object { $_.Target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Name })
+    # A re-link replaces whatever holds a program's own name in Links, so anything else there stops it wherever Links sits.
+    $held = Get-FolderFile -Path $linksFolder
+    foreach ($name in $judged) {
+        if ("$name.exe" -iin $mine) { continue }
+        $shortcut = @($shortcuts | Where-Object { $_.Name -ieq "$name.exe" }) | Select-Object -First 1
+        if ($shortcut -or "$name.exe" -iin @($held | ForEach-Object { $_ })) {
+            return @{ Problem = $null; Name = $name; Shortcut = "$linksFolder\$name.exe"; Target = $(if ($shortcut) { $shortcut.Target }) }
+        }
+    }
     $linksAt = [int]::MaxValue
     $packageAt = @{}
     $copyAt = @{}
@@ -710,6 +730,8 @@ function Find-OtherCopy {
         $at++
         if (-not $entry.Trim()) { continue }
         $target = Get-PathEntryTarget -Entry $entry
+        # An entry of nothing but quotes names no folder.
+        if (-not $target.Trim()) { continue }
         $folder = Get-NormalizedFolder -Target $target
         $inPackage = "$folder\".StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)
         if (-not $inPackage -and (Test-StaleVariable -Entry $entry)) {
@@ -720,11 +742,8 @@ function Find-OtherCopy {
         $state = Get-PathEntryState -Target $target
         if ($state -in 'dead', 'file', 'relative', 'unexpanded') { continue }
         $files = if ($state -eq 'present') { Get-FolderFile -Path $(if ($folder.EndsWith(':')) { "$folder\" } else { $folder }) }
-        $isLinks = $folder -iin $allLinks
         if ($null -eq $files) {
-            $text = "the Path folder $target could not be read. Make it readable, or remove that Path entry if it is stale, and run this again"
-            if ($isLinks) { return @{ Problem = $text } }
-            $unread += @{ At = $at; Text = $text }
+            $unread += @{ At = $at; Text = "the Path folder $target could not be read. Make it readable, or remove that Path entry if it is stale, and run this again" }
             continue
         }
         $present = @{}
@@ -739,12 +758,7 @@ function Find-OtherCopy {
                 if (-not $packageAt.ContainsKey($name)) { $packageAt[$name] = $at }
                 continue
             }
-            # A shortcut leading anywhere into the package is the package's own, a broken one included.
-            if ($isLinks) {
-                $inventory = Get-LinkEntryList -Links $folder
-                if ($null -eq $inventory) { return @{ Problem = "the shortcuts in $folder could not be read. Make them readable and run this again" } }
-                if (@($inventory | Where-Object { $_.Name -ieq $found -and $_.Target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
-            }
+            if ($folder -ieq $linksFolder -and $found -iin $mine) { continue }
             if (-not $copyAt.ContainsKey($name)) { $copyAt[$name] = $at; $copy[$name] = "$folder\$found" }
         }
     }
@@ -753,18 +767,18 @@ function Find-OtherCopy {
         $package = if ($packageAt.ContainsKey($name)) { $packageAt[$name] } else { [int]::MaxValue }
         $places[$name] = @{
             Package = $package
-            From    = if ($Cleanup) { $package } else { [Math]::Min($package, $linksAt) }
+            From    = [Math]::Min($package, $linksAt)
             To      = if ($Cleanup) { $linksAt } else { [Math]::Max($package, $linksAt) }
         }
     }
-    foreach ($name in $names) {
+    foreach ($name in $judged) {
         # A copy in the Links directory itself is one the shortcut does not run ahead of.
         if ($copyAt.ContainsKey($name) -and $copyAt[$name] -le $places[$name].To) {
             $only = @($names | Where-Object { -not $copyAt.ContainsKey($_) })
-            return @{ Problem = $null; Name = $name; Other = $copy[$name]; Own = $own[$name]; RunsToday = ($copyAt[$name] -lt $places[$name].Package); Only = $only }
+            return @{ Problem = $null; Shortcut = $null; Name = $name; Other = $copy[$name]; Own = $own[$name]; RunsToday = ($copyAt[$name] -lt $places[$name].Package); Only = $only }
         }
     }
-    foreach ($name in $names) {
+    foreach ($name in $judged) {
         foreach ($doubt in $unread) {
             if ($doubt.At -gt $places[$name].From -and $doubt.At -lt $places[$name].To) { return @{ Problem = $doubt.Text } }
         }
@@ -774,10 +788,10 @@ function Find-OtherCopy {
 
 # What to say about removing the winget copy of a package that another copy stands in the way of.
 function Get-CopyAdvice {
-    param([Parameter(Mandatory)]$Copy)
+    param([Parameter(Mandatory)]$Copy, [string]$Searched = 'Path')
     "To remove the winget copy: winget uninstall --id $($Copy.Id) --exact"
     'That removes the whole package, so first check that the other copy works'
-    if (@($Copy.Only).Count -gt 0) { "No other copy was found on Path for: $($Copy.Only -join ', ')" }
+    if (@($Copy.Only).Count -gt 0) { "No other copy was found on $Searched for: $($Copy.Only -join ', ')" }
 }
 
 # Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
@@ -811,7 +825,16 @@ function Test-LinkedPackageEntry {
             if (@($links | Where-Object { $_.Name -ieq $program -and $_.Target -ieq "$folder\$program" }).Count -eq 0) { return $false }
         }
         $package = $folder.Substring($location.Packages.Length + 1).Split('\')[0]
-        $copy = Find-OtherCopy -Program @($programs | ForEach-Object { "$folder\$_" }) -SearchEntry $SearchEntry -Root "$($location.Packages)\$package" -Links $location.Links -Cleanup
+        $root = "$($location.Packages)\$package"
+        $listed = @(foreach ($entry in $SearchEntry) {
+                $target = if ($entry.Trim()) { Get-PathEntryTarget -Entry $entry }
+                if (-not "$target".Trim()) { continue }
+                $each = Get-NormalizedFolder -Target $target
+                if (-not "$each\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $held = Get-FolderFile -Path $each
+                $held | Where-Object { $_ -like '*.exe' } | ForEach-Object { "$each\$_" }
+            })
+        $copy = Find-OtherCopy -Program @($programs | ForEach-Object { "$folder\$_" }) -SearchEntry $SearchEntry -Root $root -Links $location.Links -Cleanup -Listed $listed
         if ($copy) {
             $copy.Id = Get-PackageFolderId -Name $package
             if ($Shadow) { $Shadow.Value = $copy }
@@ -882,11 +905,12 @@ function Get-PathCleanup {
             }
             $kept.Add($entry)
             if ($shadow) {
+                $searched = if ($scope -eq 'Machine') { 'the machine Path' } else { 'Path' }
                 $reason = if ($shadow.Problem) {
                     "another copy of one of its commands could not be ruled out, since $($shadow.Problem)"
                 } else {
                     $lead = if ($shadow.RunsToday) { "another copy of $($shadow.Name) already runs today" } else { "another copy of $($shadow.Name) would run without this entry" }
-                    $advice = if ($shadow.Id) { ". $((Get-CopyAdvice -Copy $shadow) -join '. ')" }
+                    $advice = if ($shadow.Id) { ". $((Get-CopyAdvice -Copy $shadow -Searched $searched) -join '. ')" }
                     "${lead}: $($shadow.Other), in place of $($shadow.Own)$advice"
                 }
                 $unjudged.Add(@{ Entry = $entry; Reason = $reason })
@@ -2174,7 +2198,21 @@ function Invoke-PackageRelink {
         info "Not re-linked (a reinstall at the installed version left its folder on Path before, and a new version gets one more attempt): $(($split.Recorded | ForEach-Object { $_.Id }) -join ', ')"
         info "  To reinstall one again at this version, remove its entry from $(Get-RelinkRecordPath)"
     }
-    $copies = @($split.Shadowed | Where-Object { -not $_.Problem })
+    $taken = @($split.Shadowed | Where-Object { -not $_.Problem -and $_.Shortcut })
+    if ($taken.Count -gt 0) {
+        info "Not re-linked, $($taken.Count) package(s) where a re-link would replace a shortcut in WinGet\Links that is not theirs:"
+        foreach ($copy in $taken) {
+            info "  $($copy.Id)"
+            if ($copy.Target) {
+                info "    The shortcut $($copy.Shortcut) leads to $($copy.Target), so it belongs to another package, and a re-link would replace it"
+                info "    Two packages provide $($copy.Name), so decide which of them to keep"
+            } else {
+                info "    $($copy.Shortcut) is not a shortcut of this package, and a re-link would replace it"
+                info "    Decide whether to keep that file"
+            }
+        }
+    }
+    $copies = @($split.Shadowed | Where-Object { -not $_.Problem -and -not $_.Shortcut })
     if ($copies.Count -gt 0) {
         info "Not re-linked, $($copies.Count) package(s) with another copy of a command:"
         foreach ($copy in $copies) {

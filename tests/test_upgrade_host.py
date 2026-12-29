@@ -1603,7 +1603,7 @@ class TestPackageRelink(unittest.TestCase):
                     holder_id=self.ONE,
                     links={f"{LINKS}\\one.exe": target},
                 )["found"]
-                self.assertEqual(found and found["Other"], expected)
+                self.assertEqual(found and found["Shortcut"], expected)
 
     def test_a_links_shortcut_of_another_program_is_another_copy(self) -> None:
         result = self.shadow(
@@ -1612,7 +1612,102 @@ class TestPackageRelink(unittest.TestCase):
             links={f"{LINKS}\\one.exe": "C:\\Elsewhere\\one.exe"},
         )
         self.assertFalse(self.reinstalled(result))
-        self.assertIn(f"Runs today as one: {LINKS}\\one.exe", "\n".join(result["lines"]))
+        text = "\n".join(result["lines"])
+        self.assertIn(
+            f"The shortcut {LINKS}\\one.exe leads to C:\\Elsewhere\\one.exe, so it belongs to another",
+            text,
+        )
+        self.assertIn("Two packages provide one, so decide which of them to keep", text)
+        self.assertNotIn("winget uninstall", text)
+
+    def test_a_shortcut_of_another_package_stops_a_relink_wherever_links_sits(self) -> None:
+        for path in ([self.ONE, LINKS], [self.OTHER, self.ONE, LINKS], [self.ONE]):
+            with self.subTest(path=path):
+                result = self.shadow(
+                    "Invoke-PackageRelink",
+                    path,
+                    links={f"{LINKS}\\one.exe": "C:\\Elsewhere\\one.exe"},
+                )
+                self.assertFalse(self.reinstalled(result))
+                text = "\n".join(result["lines"])
+                self.assertIn("belongs to another package", text)
+                self.assertNotIn("winget uninstall", text)
+
+    def test_a_file_in_links_that_is_no_shortcut_stops_a_relink(self) -> None:
+        result = self.shadow(
+            "Invoke-PackageRelink",
+            [self.ONE, LINKS],
+            folders={self.ONE: ["one.exe"], LINKS: ["one.exe"]},
+        )
+        self.assertFalse(self.reinstalled(result))
+        self.assertIn("is not a shortcut of this package", "\n".join(result["lines"]))
+
+    def test_another_command_file_in_links_behind_the_folder_skips_the_package(self) -> None:
+        result = self.shadow(
+            "Invoke-PackageRelink",
+            [self.ONE, LINKS],
+            folders={self.ONE: ["one.exe"], LINKS: ["one.ps1"]},
+        )
+        self.assertFalse(self.reinstalled(result))
+        self.assertIn(f"{LINKS}\\one.ps1", "\n".join(result["lines"]))
+
+    def test_the_first_of_several_other_copies_decides(self) -> None:
+        first, last = "C:\\X", "C:\\Y"
+        result = self.shadow(
+            "Invoke-PackageRelink",
+            [first, self.ONE, LINKS, last],
+            folders={self.ONE: ["one.exe"], first: ["one.exe"], last: ["one.exe"]},
+        )
+        self.assertFalse(self.reinstalled(result))
+        self.assertIn(f"Runs today as one: {first}\\one.exe", "\n".join(result["lines"]))
+
+    def test_a_package_folder_that_cannot_be_read_skips_the_package(self) -> None:
+        result = self.shadow(
+            "Invoke-PackageRelink", [self.ONE, LINKS], unreadable_folders=[self.ONE]
+        )
+        self.assertFalse(self.reinstalled(result))
+        self.assertIn("its folder", "\n".join(result["lines"]))
+
+    def test_an_unreadable_links_folder_of_the_other_scope_counts_as_any_folder(self) -> None:
+        machine = "C:\\Program Files\\WinGet\\Links"
+        for label, path, relinked in (
+            ("ahead of both", [machine, self.ONE, LINKS], True),
+            ("behind both", [self.ONE, LINKS, machine], True),
+            ("between", [self.ONE, machine, LINKS], False),
+        ):
+            with self.subTest(label=label):
+                result = self.shadow("Invoke-PackageRelink", path, unreadable_folders=[machine])
+                self.assertEqual(self.reinstalled(result), relinked, result["lines"])
+
+    def test_an_entry_of_nothing_but_quotes_is_skipped_by_a_relink(self) -> None:
+        result = self.shadow("Invoke-PackageRelink", ['""', self.ONE, LINKS])
+        self.assertTrue(self.reinstalled(result), result["lines"])
+
+    def test_cleanup_names_every_program_of_the_package_with_no_other_copy(self) -> None:
+        a, b = f"{self.ONE}\\a", f"{self.ONE}\\b"
+        plan = self.cleanup(
+            [a, b, self.OTHER, LINKS],
+            folders={a: ["one.exe"], b: ["two.exe"], self.OTHER: ["one.exe"]},
+            links={"one.exe": f"{a}\\one.exe", "two.exe": f"{b}\\two.exe"},
+        )
+        reasons = {row["Entry"]: row["Reason"] for row in plan["User"]["Unjudged"]}
+        self.assertIn("No other copy was found on Path for: two", reasons[a])
+
+    def test_cleanup_of_a_machine_entry_says_only_the_machine_path_was_searched(self) -> None:
+        folder = f"C:\\Program Files\\WinGet\\Packages\\Vendor.Mach_{SOURCE_SUFFIX}"
+        links = "C:\\Program Files\\WinGet\\Links"
+        plan = drive(
+            "plan",
+            machine=f"{folder};{self.OTHER};{links}",
+            directories=dict.fromkeys([folder, self.OTHER, links], "present"),
+            environment=self.ENVIRONMENT,
+            folders={folder: ["one.exe", "two.exe"], self.OTHER: ["one.exe"]},
+            links={f"{links}\\{name}": f"{folder}\\{name}" for name in ("one.exe", "two.exe")},
+        )["plan"]
+        self.assertIn(
+            "No other copy was found on the machine Path for: two",
+            plan["Machine"]["Unjudged"][0]["Reason"],
+        )
 
     def test_a_path_entry_that_changed_since_the_terminal_started_skips_the_package(self) -> None:
         result = self.shadow(
