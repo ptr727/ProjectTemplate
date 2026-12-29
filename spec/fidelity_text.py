@@ -192,10 +192,7 @@ def link_definitions(text: str) -> list[LinkDefinition]:
         source: str = t.meta["source"]
         line = source.removeprefix(f"[{label}]:").lstrip(" \t\n").split("\n", 1)[0]
         read = parseLinkDestination(line, 0, len(line))
-        if not read.ok:
-            raise ValueError(
-                f"the definition {label!r} on line {start + 1} has a destination that cannot be read"
-            )
+        assert read.ok, f"the parser took the definition {label!r} and refused its destination"
         url = line[: read.pos]
         if url.startswith("<"):
             url = url[1:-1]

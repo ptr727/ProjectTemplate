@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import sys
 import unittest
-import unittest.mock
 from pathlib import Path
 from typing import Any
 
@@ -180,16 +179,12 @@ class LinkCase(unittest.TestCase):
                     parser.normalizeLink(unescapeAll(url)), env["references"]["A"]["href"]
                 )
 
-    def test_a_destination_that_cannot_be_read_raises_naming_its_line(self) -> None:
-        """No document reaches this, so the parser's reader is made to refuse one it took."""
-        refused = unittest.mock.Mock(return_value=unittest.mock.Mock(ok=False))
-        with (
-            unittest.mock.patch.object(fidelity_text, "parseLinkDestination", refused),
-            self.assertRaises(ValueError) as caught,
-        ):
-            fidelity_text.link_definitions("# T\n\n[docs]: d.md\n")
-        for part in ("'docs'", "line 3"):
-            self.assertIn(part, str(caught.exception))
+    def test_an_indented_or_listed_definition_is_read_past_its_indent(self) -> None:
+        for text in ("  [a]: x\n", "- [a]: x\n"):
+            with self.subTest(text):
+                self.assertEqual(
+                    [(d.label, d.url) for d in fidelity_text.link_definitions(text)], [("a", "x")]
+                )
 
     def test_a_quote_marker_is_told_apart_from_a_destination(self) -> None:
         text = (
