@@ -21,7 +21,7 @@ from pathlib import Path
 from types import FrameType
 from typing import IO
 
-PSSCRIPTANALYZER_VERSION = "1.23.0"
+PSSCRIPTANALYZER_VERSION = "1.25.0"
 PSSCRIPTANALYZER_VOLUME = f"projecttemplate-psscriptanalyzer-{PSSCRIPTANALYZER_VERSION}"
 MAX_FILE_ARGUMENT_BYTES = 16 * 1024
 SNAPSHOT_PREFIX = "docker-lint-snapshot-"
