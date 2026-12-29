@@ -2301,27 +2301,6 @@ class HubStampCase(GitRepoCase):
                 outputs.append(out.getvalue())
         return outputs[0], outputs[1]
 
-    def test_a_definition_the_reader_cannot_read_is_named_on_the_error_line(self) -> None:
-        """The audit prints only the exception's text, so an empty one would leave a bare ERROR."""
-        _, checkout = self.make_hub()
-
-        def read_readme(entry: object, spec: object, branch: object = None) -> None:
-            audit_markdown.definitions("[docs]:\u00a0https://example.test/docs\n")
-
-        self.addCleanup(audit._hub_main_fetch.cache_clear)
-        audit._hub_main_fetch.cache_clear()
-        out = io.StringIO()
-        with (
-            mock.patch.object(audit, "ROOT", checkout),
-            mock.patch.object(audit, "audit_repo", read_readme),
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(io.StringIO()),
-        ):
-            audit.main([self.name])
-        [line] = [ln for ln in out.getvalue().splitlines() if ln.split()[:1] == ["ERROR"]]
-        for part in ("'docs'", "line 1", r"'\xa0'"):
-            self.assertIn(part, line)
-
     def test_stamp_names_fetched_main_where_head_trails_it(self) -> None:
         upstream, checkout = self.make_hub()
         head = self.short(checkout, "HEAD")

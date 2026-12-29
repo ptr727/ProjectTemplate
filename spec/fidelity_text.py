@@ -14,6 +14,8 @@ from typing import Any, NamedTuple
 
 import markdown_it
 from markdown_it.common.utils import normalizeReference
+from markdown_it.helpers import parseLinkDestination
+from markdown_it.rules_block import StateBlock, reference
 from markdown_it.token import Token
 
 # A `uses: <action>@<40-hex sha>` pin plus an optional version-shaped comment, which Dependabot bumps per repo.
@@ -45,12 +47,23 @@ _TOC_CORE = (
     / "markdown_toc.py"
 )
 
-# On the line after the label, a `>` reads as a quote marker only where text follows it.
-# The parser can take a last one as the destination itself.
-_BEFORE_DESTINATION = re.compile(
-    r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*(?:\n[ \t]*(?:>(?=[ \t>]*[^ \t>\n])[ \t]*)*)?"
-)
-_DESTINATION = re.compile(r"<((?:[^<>\n\\]|\\.)*)>|(\S+)")
+
+def _reference(state: StateBlock, start_line: int, end_line: int, silent: bool) -> bool:
+    """The parser's definition rule, which also keeps on the token the lines it read.
+
+    Only the parser knows whether a `>` opening a line is a quote marker or text. So each line is
+    kept from where the parser starts reading it.
+    """
+    found: bool = reference(state, start_line, end_line, silent)
+    if found and not silent:
+        state.tokens[-1].meta["source"] = "\n".join(
+            state.src[state.bMarks[i] + state.tShift[i] : state.eMarks[i]]
+            for i in range(start_line, state.line)
+        )
+    return found
+
+
+_BLOCKS.block.ruler.at("reference", _reference)
 
 
 @functools.lru_cache(maxsize=16)
@@ -162,14 +175,11 @@ def link_definitions(text: str) -> list[LinkDefinition]:
     The parser decides which lines are definitions. So one inside a code block is content, and so is
     one that would interrupt a paragraph. Of two whose labels fold together the first wins, as it
     does when GitHub renders the document. The parser keeps each label as written. Its destination
-    is stored normalized, so that is read from the lines the parser placed the definition on.
-    `text` is expected with its line endings normalized, so a definition's line indexes
-    `text.split("\\n")`.
-
-    The parser takes a no-break space, or another space outside ASCII, as the start of a
-    destination, and this does not. Such a definition raises ValueError naming what to fix.
+    is stored normalized. So its own destination reader runs again here on the line that holds the
+    destination, to say where that ends. The destination comes back as written, without the `<>`
+    around it, and a space outside ASCII stays in it. `text` is expected with its line endings
+    normalized, so a definition's line indexes `text.split("\\n")`.
     """
-    lines = text.split("\n")
     found: list[LinkDefinition] = []
     seen: set[str] = set()
     for t in _tokens(text):
@@ -179,16 +189,13 @@ def link_definitions(text: str) -> list[LinkDefinition]:
         label: str = t.meta["label"]
         assert t.map is not None, f"the parser placed the definition {label!r} on no line"
         start, end = t.map
-        source = "\n".join(lines[start:end])
-        before = _BEFORE_DESTINATION.search(source)
-        m = _DESTINATION.match(source, before.end()) if before else None
-        if m is None:
-            unread = source[before.end() :][:1] if before else ""
-            raise ValueError(
-                f"the definition {label!r} on line {start + 1} has a destination that cannot be "
-                f"read, since it opens with the character {unread!a}"
-            )
-        url: str = m.group(2) if m.group(1) is None else m.group(1)
+        source: str = t.meta["source"]
+        line = source.removeprefix(f"[{label}]:").lstrip(" \t\n").split("\n", 1)[0]
+        read = parseLinkDestination(line, 0, len(line))
+        assert read.ok, f"the parser took the definition {label!r} and refused its destination"
+        url = line[: read.pos]
+        if url.startswith("<"):
+            url = url[1:-1]
         found.append(LinkDefinition(label, url, start, end))
     return found
 

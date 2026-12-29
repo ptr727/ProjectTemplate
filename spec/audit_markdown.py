@@ -11,7 +11,7 @@ import urllib.request
 import fidelity_text
 import markdown_it
 import validate
-from fidelity_text import extract_section, normalize, section_key, strip_sections
+from fidelity_text import extract_section, normalize, section_key, strip_sections, toc_core
 
 VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
 
@@ -30,11 +30,6 @@ DEVCONTAINER_PATH = re.compile(
 FRAGMENT_LEFTOVERS = {
     "python.jsonc": (("[python]", "editor.codeActionsOnSave", "source.organizeImports"),),
 }
-
-
-def toc_core():
-    """The action-owned Table of Contents module, as `fidelity_text` loads it, so the audit holds one copy."""
-    return fidelity_text.toc_core()
 
 
 def toc_findings(text, levels):

@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "spec"))
 import audit
 import audit_markdown as md
+import fidelity_text
 
 sys.path.remove(str(REPO / "spec"))
 
@@ -225,9 +226,9 @@ class LeftoverKeyCase(unittest.TestCase):
     )
 
     def workspace(self, actions: dict[str, Any]) -> str:
-        doc = json.loads(json.dumps(md.toc_core().workspace_settings(BASE_WORKSPACE)))
+        doc = json.loads(json.dumps(fidelity_text.toc_core().workspace_settings(BASE_WORKSPACE)))
         text = md.checkout_fragment("catalog/snippets/vscode/python.jsonc") or ""
-        python = md.toc_core().workspace_settings(text) or {}
+        python = fidelity_text.toc_core().workspace_settings(text) or {}
         doc["settings"]["[python]"] = json.loads(json.dumps(python["settings"]["[python]"]))
         doc["settings"]["[python]"]["editor.codeActionsOnSave"].update(actions)
         doc["extensions"]["recommendations"] += python["extensions"]["recommendations"]

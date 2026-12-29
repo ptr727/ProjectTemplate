@@ -6,8 +6,11 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import unescapeAll
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
 import fidelity_text
@@ -155,28 +158,50 @@ class LinkCase(unittest.TestCase):
         self.assertEqual([(d.label, d.url) for d in found], [("empty", ""), ("two\nlines", "t.md")])
         self.assertEqual(fidelity_text.reference_key(found[1].label), "TWO LINES")
 
-    def test_a_destination_opening_with_a_space_outside_ascii_raises_naming_it(self) -> None:
-        """The parser reads each as a definition, so passing over it would hide the line to fix.
-
-        Neither a quote marker nor a bracket in the title stands in for the destination.
-        """
-        url = "https://example.test/docs"
-        for definition, shown in (
-            (f"[docs]:\u00a0{url}", r"'\xa0'"),
-            (f"[docs]:\u3000{url}", r"'\u3000'"),
-            (f"> [docs]:\n> \u00a0{url}", r"'\xa0'"),
-            (f'[docs]:\u00a0{url} "[b]: c"', r"'\xa0'"),
+    def test_a_destination_ends_where_the_parser_ends_it(self) -> None:
+        """Each is read as written, and names the target the parser links to."""
+        for written, url in (
+            ("x\u00a0y", "x\u00a0y"),
+            ("x\\\ty", "x\\\ty"),
+            ("x\\\ny", "x\\"),
+            ("x\\)y 'title'", "x\\)y"),
+            ("<x\u00a0\\> y>", "x\u00a0\\> y"),
+            ("\u00a0https://example.test/docs", "\u00a0https://example.test/docs"),
+            ("\u3000x '[b]: c'", "\u3000x"),
         ):
-            with self.subTest(definition), self.assertRaises(ValueError) as caught:
-                fidelity_text.link_definitions(f"# T\n\n{definition}\n")
-            for part in ("'docs'", "line 3", shown):
-                self.assertIn(part, str(caught.exception))
+            text = f"[a]: {written}\n"
+            with self.subTest(text):
+                self.assertEqual([d.url for d in fidelity_text.link_definitions(text)], [url])
+                env: dict[str, Any] = {}
+                parser = MarkdownIt("commonmark")
+                parser.parse(text, env)
+                self.assertEqual(
+                    parser.normalizeLink(unescapeAll(url)), env["references"]["A"]["href"]
+                )
+
+    def test_an_indented_or_listed_definition_is_read_past_its_indent(self) -> None:
+        for text in ("  [a]: x\n", "- [a]: x\n"):
+            with self.subTest(text):
+                self.assertEqual(
+                    [(d.label, d.url) for d in fidelity_text.link_definitions(text)], [("a", "x")]
+                )
 
     def test_a_quote_marker_is_told_apart_from_a_destination(self) -> None:
-        text = "[a]: >x\n\n> [b]:\n> y\n\n[c]:\n    >\n"
+        text = (
+            "[a]: >x\n\n> [b]:\n> y\n\n[c]:\n    >\n\n[d]:\n    >x\n\n"
+            "[e]:\n    > 'title'\n\n> [f]:\n> \u00a0y\n\n> [g]:\n>     >x\n"
+        )
         self.assertEqual(
             [(d.label, d.url) for d in fidelity_text.link_definitions(text)],
-            [("a", ">x"), ("b", "y"), ("c", ">")],
+            [
+                ("a", ">x"),
+                ("b", "y"),
+                ("c", ">"),
+                ("d", ">x"),
+                ("e", ">"),
+                ("f", "\u00a0y"),
+                ("g", ">x"),
+            ],
         )
 
     def test_a_duplicate_definition_is_still_a_target(self) -> None:
