@@ -94,11 +94,13 @@ section 3 describes.
    `spec/divergences.json` authorizes removing a file. A retired `CLAUDE.md` is one, since Claude
    Code reads `AGENTS.md` itself. A `hub-only:` finding also authorizes it by saying that no selector
    matches the repository and that the copy matches a hub version. Confirm the registry entry is
-   right before acting on that one. Nothing else authorizes a removal. The audit's finding says
-   whether the copy matches one of the hub's past versions. Run it with `--branch develop` too, since
-   the deletion branches from there and that copy can hold edits `main` lacks. Delete the file only
-   where both runs say it matches, and report any other copy to the maintainer rather than deleting
-   it. The removal is swept tree-wide, per RESYNC.md section 4, before the deletion counts as done.
+   right before acting on that one. Nothing else authorizes a removal. A finding on a file the fleet
+   retired outright, or on one no selector matches, says whether the copy matches a hub version. Run
+   the audit with `--branch develop` too, since the deletion branches from there and that copy can
+   hold edits `main` lacks. Delete such a file only where both runs say it matches, and report any
+   other copy of it to the maintainer rather than deleting it. A finding on a file the hub hosts
+   compares nothing, and its `retire` row alone authorizes the deletion. The removal is swept
+   tree-wide, per RESYNC.md section 4, before the deletion counts as done.
 3. **Verbatim re-vendors** for every verbatim finding, the four instruction files only once step 1's
    probe cleared them. A finding classified modified rather than stale gets its diff read before being overwritten.
    The reason is that it may be an improvement the hub should adopt instead of a mistake to erase.
