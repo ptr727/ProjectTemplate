@@ -67,6 +67,12 @@ class WorkflowModelCase(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertEqual(out, "operational\n")
 
+    def test_a_repo_the_registry_does_not_list_resolves_to_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = self.run_region(tmp, json.dumps({"repos": [{"name": "Other"}]}), False)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out, "release\n")
+
     def test_a_registry_that_will_not_parse_fails_with_the_guards_own_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             code, _, err = self.run_region(tmp, "not json", False)

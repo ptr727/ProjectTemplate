@@ -10,18 +10,18 @@ rather than a fact a downstream repo's own docs need to carry.
 
 **Maintenance rule.** This file is hub-only, so a downstream repo's own conversion PR cannot edit
 it. The audit that judges `parity.hooks` is always hub-authored, never a repo's own report of
-itself, per `AUDIT.md`. Once the hub's post-merge audit reports a repo's `parity.hooks` operational,
+itself, per `AUDIT.md`. Once the hub's post-merge audit reports a repo's `parity.hooks` conformant,
 the hub opens that repo's own small hub-side PR.
 That PR is the next step of the same `resync-a-repo` pass, and the hub checks the repo's box below in it. A repo's box stays unchecked while that follow-up PR is
 pending, which is expected, not stale. It is stale only once the audit has confirmed
-`parity.hooks` operational and no follow-up PR exists to show for it.
+`parity.hooks` conformant and no follow-up PR exists to show for it.
 
 ## What Changed
 
 `spec/project-types.json`'s `crossCutting.linter-parity` dimension gained `parity.hooks`, judged
 by hand during an `AUDIT.md` run like every sibling check in that dimension, never by
 `spec/audit.py` itself. A repo with no local hook mechanism wired at all is a `linter-parity`
-defect, the same severity a missing markdownlint config already gets. A repo mid-convergence stays operational, per the existing carve-out in
+defect, the same severity a missing markdownlint config already gets. A repo mid-convergence stays conformant, per the existing carve-out in
 GOVERNANCE.md. Such a repo has the doc-gate half wired and the language-format half not yet because its own corpus does not pass it clean. Two catalog snippets carry
 the canonical shape. One is Husky.Net
 (`catalog/snippets/husky/`, for a repo already keeping a .NET tool manifest declaring it). The other
@@ -48,13 +48,13 @@ A repo whose corpus does not yet pass its language formatter clean ships the doc
 It adds the language half once its corpus does, per the mid-convergence carve-out. That partial state is
 not a reason to leave the box unchecked, since the doc-gate half alone already satisfies
 `parity.hooks`' intent tier. After the downstream PR merges and the hub's post-merge audit
-confirms `parity.hooks` operational, open the small hub-side PR the maintenance rule above
+confirms `parity.hooks` conformant, open the small hub-side PR the maintenance rule above
 describes. Check the box below in it.
 
 A repo declaring neither `csharp` nor `python` in `registry/repos.json` has no language-format half to add.
 That includes an `eda` repo with no
 Python, and any repo with no fleet-covered language. The
-doc-gate half alone is the complete, operational state for that repo, not an incomplete one a
+doc-gate half alone is the complete, conformant state for that repo, not an incomplete one a
 later resync should mistake for unfinished work.
 
 ## Rollout Checklist

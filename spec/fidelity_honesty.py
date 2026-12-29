@@ -111,7 +111,7 @@ def fidelity_pass(spec):
         )
         spread = {"match": [], "stale": [], "differs": [], "absent": [], "unavailable": []}
         for r in repos:
-            sel = audit.repo_selectors(r, defaults)
+            sel = audit.repo_selectors(r)
             if not (audit.applies(ent_ap, sel) and audit.applies(sec_ap, sel)):
                 continue
             text = fetch(

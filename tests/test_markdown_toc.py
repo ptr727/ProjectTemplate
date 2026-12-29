@@ -797,7 +797,7 @@ class TestWorkspaceFragments(unittest.TestCase):
     def test_the_hub_workspace_conforms_for_the_hub_types(self) -> None:
         registry = json.loads((REPO / "registry" / "repos.json").read_text(encoding="utf-8"))
         entry = next(e for e in registry["repos"] if e["name"] == "ProjectTemplate")
-        sel = self.audit.repo_selectors(entry, registry.get("defaults", {}))
+        sel = self.audit.repo_selectors(entry)
         text = (REPO / "ProjectTemplate.code-workspace").read_text(encoding="utf-8")
         self.assertEqual([], self.md.workspace_fragment_findings(text, sel, self.audit.applies))
 

@@ -1408,7 +1408,7 @@ class RegistryNameUniquenessCase(unittest.TestCase):
             # Keying that proof on the names under test would leave the absence assertion below passing on a run that never reached them.
             marker = {"name": "LoopMarker", "url": "not-a-url", "status": "backlog"}
             fixture = {
-                "defaults": {"workflowModel": "release"},
+                "defaults": {"groundTruthBranch": "main"},
                 "repos": [
                     {
                         "name": n,
@@ -1851,9 +1851,7 @@ class RegistryEntryGateCase(unittest.TestCase):
             )
             # One deliberate defect the loop always reports, which is how each case proves the loop ran at all.
             marker = {"name": "LoopMarker", "url": "not-a-url", "status": "backlog"}
-            base = {"workflowModel": "release"}
-            base.update(defaults or {})
-            fixture = {"defaults": base, "repos": [entry, marker]}
+            fixture = {"defaults": defaults or {}, "repos": [entry, marker]}
             (root / "registry" / "repos.json").write_text(json.dumps(fixture), encoding="utf-8")
             if ansi_console:
                 result = gate_on_an_ansi_console(root)
@@ -1906,6 +1904,41 @@ class RegistryEntryGateCase(unittest.TestCase):
             self.cataloged(releaseTrigger="bot-push"), defaults={"releaseTrigger": "bot-push"}
         )
         self.assertIn("defaults: unknown key(s) releaseTrigger", output)
+
+    def test_an_operational_repo_names_what_uses_its_checkout(self) -> None:
+        """Each shape is judged by the helper, and the gate reports one refusal, which proves the wiring."""
+        service = {"kind": "service", "name": "Acme Dashboard"}
+        for label, model, declared, expected in (
+            ("service", "operational", service, ""),
+            ("tool", "operational", {"kind": "tool", "name": "Acme Lighting"}, ""),
+            ("maintainer", "operational", {"kind": "maintainer"}, ""),
+            ("release", "release", None, ""),
+            ("absent", "operational", None, "must declare inPlaceConsumer"),
+            ("not an object", "operational", "Acme Dashboard", "must be an object"),
+            ("unknown kind", "operational", {"kind": "robot"}, "must be an object"),
+            ("no name", "operational", {"kind": "tool"}, "takes a non-empty name"),
+            ("blank name", "operational", {"kind": "tool", "name": " "}, "takes a non-empty name"),
+            ("stray key", "operational", {**service, "path": "x"}, "takes a non-empty name"),
+            ("named maintainer", "operational", {**service, "kind": "maintainer"}, "no key but"),
+            ("release with one", "release", service, "is declared with workflowModel 'release'"),
+        ):
+            with self.subTest(label):
+                repo = {} if declared is None else {"inPlaceConsumer": declared}
+                errors = validate.in_place_consumer_errors_for_repo(repo, "Fixture", model)
+                self.assertEqual(len(errors), 1 if expected else 0, errors)
+                self.assertIn(expected, "".join(errors))
+        output = self.run_against(self.entry(lineEndings="lf", workflowModel="operational"))
+        self.assertIn("Fixture: operational repo must declare inPlaceConsumer", output)
+
+    def test_a_cataloged_repo_declares_its_workflow_model(self) -> None:
+        missing = "Fixture: cataloged repo must declare workflowModel (release or operational)"
+        self.assertIn(missing, self.run_against(self.cataloged()))
+        output = self.run_against(self.cataloged(workflowModel="release"))
+        self.assertNotIn("workflowModel", output)
+
+    def test_a_fleet_default_workflow_model_is_refused(self) -> None:
+        output = self.run_against(self.cataloged(), defaults={"workflowModel": "release"})
+        self.assertIn("defaults: unknown key(s) workflowModel", output)
 
     def cataloged(self, **overrides: object) -> dict:
         fields: dict[str, object] = {
@@ -2509,7 +2542,7 @@ class ShortNameCase(unittest.TestCase):
     def test_the_gate_reports_a_refused_short_name_from_main(self) -> None:
         """Calling the helper proves the rules and leaves the wiring unproven, so the real script runs here."""
         fixture = {
-            "defaults": {"workflowModel": "release"},
+            "defaults": {"groundTruthBranch": "main"},
             "repos": [
                 {
                     "name": "Fixture",
@@ -2595,6 +2628,8 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
         self.assertEqual(
             self.props["publicInteraction"]["enum"], list(validate.PUBLIC_INTERACTIONS)
         )
+        kind = self.props["inPlaceConsumer"]["properties"]["kind"]
+        self.assertEqual(kind["enum"], list(validate.IN_PLACE_CONSUMER_KINDS))
 
     def test_the_schema_declares_no_retired_key(self) -> None:
         """configLayout was retired rather than wired, and the gate's unknown-key check reads this list.
@@ -3518,7 +3553,7 @@ class DroppedCarryWithoutLedgerCase(unittest.TestCase):
             (root / "registry" / "repos.json").write_text(
                 json.dumps(
                     {
-                        "defaults": {"workflowModel": "release"},
+                        "defaults": {"groundTruthBranch": "main"},
                         "repos": [
                             {
                                 "name": "Fixture",
@@ -3624,7 +3659,7 @@ class InvestigateTrackingWiringCase(unittest.TestCase):
             (root / "registry" / "repos.json").write_text(
                 json.dumps(
                     {
-                        "defaults": {"workflowModel": "release"},
+                        "defaults": {"groundTruthBranch": "main"},
                         "repos": [
                             {
                                 "name": "Fixture",
