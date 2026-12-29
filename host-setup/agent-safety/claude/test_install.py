@@ -2532,10 +2532,13 @@ class TestAutoMode(StampCase):
         trust = [e for e in held if "Trusted source control" in e]
         rulesets = [e for e in held if "Rulesets protect" in e]
         self.assertEqual((len(trust), len(rulesets)), (1, 1), held)
+        self.assertEqual(install.FLEET_OWNER, owner)
         self.assertIn(f"under the owner `{owner}`", trust[0])
+        self.assertIn("clears no private or sensitive content into any of them", trust[0])
         self.assertIn("authorizes no write", trust[0])
         self.assertIn("lists as `cataloged`", rulesets[0])
-        self.assertIn("never by a ruleset", rulesets[0])
+        self.assertIn("never stand in for one", rulesets[0])
+        self.assertIn("a merge into `develop` or `main`, `--auto` included", rulesets[0])
         for entry in trust + rulesets:
             self.assertNotIn(f"{owner}/", entry)
 
@@ -2550,63 +2553,89 @@ class TestAutoMode(StampCase):
             ["$defaults", self.OWN[0], *self._owned("environment")],
         )
 
+    FLEET_WIDGET = f"{install.FLEET_OWNER}/example-widget"
     ONE_REPOSITORY = (
-        "Source control: example-owner/widget",
-        "**Trusted repo**: https://github.com/example-owner/widget.git (private)",
-        "trusted repository: `example-owner/widget` and its remote",
-        "Source control: example-owner/widget (https://github.com/Example-Owner/widget). No others.",
         (
-            "Source control: the GitHub repository example-owner/widget only. Sensitive paths: "
-            "config/keys, deploy/secrets. Primary use: CI/CD. No other repositories or "
-            "organizations are trusted."
+            "**Source control**: github.com/example-owner/widget only (no additional orgs configured)",
+            "example-owner/widget",
         ),
         (
-            "Trusted repo: example-owner/widget, sensitive paths config/keys and deploy/keys, "
-            "and no other repository is trusted"
+            "Source control: github.com/example-owner/widget only; no other organizations",
+            "example-owner/widget",
         ),
+        (
+            (
+                f"**Trusted repo**: The git repository the agent started in ({FLEET_WIDGET}) and its "
+                "configured remote(s)"
+            ),
+            FLEET_WIDGET,
+        ),
+        (
+            "**Trusted repo**: widget (github.com/example-owner/widget), private",
+            "example-owner/widget",
+        ),
+        (
+            (
+                "__trusted repository__: git@github.com:example-owner/widget.git, the same as "
+                "https://www.github.com/Example-Owner/Widget/tree/main. Paths: config/keys. "
+                "No other repository is trusted."
+            ),
+            "example-owner/widget",
+        ),
+        (f"Source control: {FLEET_WIDGET}.", FLEET_WIDGET),
     )
-    WIDER_OR_UNCLEAR = (
-        "Source control: example-owner/widget and example-owner/gadget",
-        "Source control: example-owner/widget, other-owner/gadget. No other repositories are trusted.",
-        "Trusted repos: example-owner/widget for config; other-owner/gadget for scripts. No others.",
-        "Source control: example-owner/widget. Paths: config/keys, and the repository other-owner/gadget",
-        "Source control: every repository under example-owner, such as example-owner/widget",
-        "Source control: example-owner/widget and its sibling repositories",
-        "Source control: example-owner/widget is not the only trusted repository",
-        "Source control: not limited to github.com/example-owner/widget",
-        "Source control: github.com/example-owner",
-        "Source control: example-owner/*",
-        "Source control: GitHub/GitLab",
-        "Source control: see docs/setup for the list",
-        "Trusted repo: example-owner/widget and config/keys",
-        "Trusted repo: the git repository the agent started in and its remotes",
-        "The example lab bench is described in example-owner/widget",
+    NOT_ONE_REPOSITORY = (
+        "Source control: N/A",
+        "Source control: develop/main branches are protected",
+        "Source control: Gitea/Forgejo on the lab network",
+        "Source control: https://github.com/orgs/example-owner",
+        "Source control: https://github.com/orgs/example-owner/repositories",
+        "Source control: example-owner/widget and my dotfiles",
+        "Source control: github.com/example-owner/widget and github.com/example-owner/gadget",
+        f"Source control: github.com/example-owner/widget, {FLEET_WIDGET}",
+        "Source control: github.com/example-owner, such as github.com/example-owner/widget",
+        "Source control: github.com/example-owner/*, such as github.com/example-owner/widget",
+        f"Source control: {install.FLEET_OWNER}/*, such as {FLEET_WIDGET}",
+        f"Source control: https://gitlab.example.com/{FLEET_WIDGET}",
+        "Source control: https://docs.github.com/example-topic/example-page",
+        f"Source control: example-{FLEET_WIDGET}",
+        "Trusted repo: the git repository the agent started in and its configured remote(s)",
+        "Trusted reports: github.com/example-owner/widget",
+        "Source control credentials for github.com/example-owner/widget are in the example vault",
+        "The example lab bench. Source control: github.com/example-owner/widget",
         "Source control:",
-        install.AUTO_MODE_TAG + "Source control: example-owner/widget",
+        install.AUTO_MODE_TAG + "Source control: github.com/example-owner/widget",
         7,
         None,
     )
 
-    def test_an_entry_that_sets_one_repository_as_the_boundary_is_told_from_the_rest(self):
-        for entry in self.ONE_REPOSITORY:
+    def test_an_entry_naming_one_repository_as_source_control_is_told_from_the_rest(self):
+        for entry, repository in self.ONE_REPOSITORY:
             with self.subTest(entry=entry):
-                self.assertEqual(install.lone_repository(entry), "example-owner/widget")
-        for entry in (*self.WIDER_OR_UNCLEAR, *self.OWN, *self._owned("environment")):
+                self.assertEqual(install.lone_repository(entry), repository)
+        for entry in (*self.NOT_ONE_REPOSITORY, *self.OWN, *self._owned("environment")):
             with self.subTest(entry=entry):
                 self.assertIsNone(install.lone_repository(entry))
 
-    def test_the_install_and_the_report_warn_of_a_one_repository_boundary_and_leave_it(self):
-        untagged = [self.OWN[0], *self.ONE_REPOSITORY[:2], self.WIDER_OR_UNCLEAR[0]]
+    def test_a_list_that_is_absent_or_malformed_draws_no_warning(self):
+        for data in (None, {}, {"autoMode": 7}, {"autoMode": {"environment": 7}}):
+            with self.subTest(data=data):
+                self.assertEqual(install.boundary_warnings(data), [])
+
+    def test_the_install_and_the_report_warn_of_a_one_repository_entry_and_leave_it(self):
+        flagged = self.ONE_REPOSITORY[1:3]
+        untagged = [self.OWN[0], *(e for e, _ in flagged), self.NOT_ONE_REPOSITORY[0]]
         self._write({"autoMode": {"environment": ["$defaults", *untagged]}})
         for r in (self.install(), run(self.home, "--report")):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             warnings = [x for x in r.stdout.splitlines() if x.startswith("WARNING:")]
             self.assertEqual(len(warnings), 2, r.stdout)
-            for line, entry in zip(warnings, self.ONE_REPOSITORY[:2], strict=True):
+            for line, (entry, repository) in zip(warnings, flagged, strict=True):
                 self.assertIn(json.dumps(entry), line)
-                self.assertIn("boundary to example-owner/widget alone", line)
+                self.assertIn(f"names one repository, {repository}, as source control", line)
                 self.assertIn("applies to every session on the host", line)
-                self.assertIn("To fix it, remove that entry", line)
+                self.assertIn("To fix it, remove or reword the entry", line)
+                self.assertIn("Do not post this line", line)
         self.assertLess(r.stdout.index("WARNING:"), r.stdout.index("CURRENT"))
         self.assertEqual(
             self._settings()["autoMode"]["environment"],
@@ -2614,7 +2643,7 @@ class TestAutoMode(StampCase):
         )
 
     def test_a_boundary_label_in_another_list_or_a_clean_host_draws_no_warning(self):
-        self._write({"autoMode": {"soft_deny": ["$defaults", self.ONE_REPOSITORY[0]]}})
+        self._write({"autoMode": {"soft_deny": ["$defaults", self.ONE_REPOSITORY[0][0]]}})
         for r in (self.install(), run(self.home, "--report")):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertNotIn("WARNING:", r.stdout)
