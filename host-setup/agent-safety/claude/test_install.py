@@ -2524,21 +2524,31 @@ class TestAutoMode(StampCase):
             self.assertNotIn("worktree remove", rule)
             self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
 
-    def test_the_trust_boundary_rules_name_the_registry_owner_and_authorize_no_write(self):
+    def test_the_trust_boundary_rules_name_the_registry_owner_and_keep_their_limits(self):
         registry = INSTALL.parents[3] / "registry" / "repos.json"
         owner = json.loads(registry.read_text(encoding="utf-8"))["owner"]
         self.install()
         held = [e for e in self._settings()["autoMode"]["environment"] if install.tagged(e)]
-        trust = [e for e in held if "Trusted source control" in e]
+        trust = [e for e in held if "trusted source control" in e]
         rulesets = [e for e in held if "Rulesets protect" in e]
         self.assertEqual((len(trust), len(rulesets)), (1, 1), held)
         self.assertEqual(install.FLEET_OWNER, owner)
         self.assertIn(f"under the owner `{owner}`", trust[0])
-        self.assertIn("clears no private or sensitive content into any of them", trust[0])
-        self.assertIn("authorizes no write", trust[0])
+        for phrase in (
+            "Besides the repository a session starts in",
+            "Some of them are public",
+            "clears no private or sensitive content into a repository that content does not already",
+            "An outside contributor's code stays untrusted",
+            "neither allows nor refuses a write",
+        ):
+            self.assertIn(phrase, trust[0])
         self.assertIn("lists as `cataloged`", rulesets[0])
         self.assertIn("never stand in for one", rulesets[0])
-        self.assertIn("a merge into `develop` or `main`, `--auto` included", rulesets[0])
+        self.assertIn(
+            "never authorizes a merge into `develop` or `main`, `--auto` included, or a "
+            "force-push, publish, release, delete, or branch protection change",
+            rulesets[0],
+        )
         for entry in trust + rulesets:
             self.assertNotIn(f"{owner}/", entry)
 
@@ -2582,7 +2592,8 @@ class TestAutoMode(StampCase):
             ),
             "example-owner/widget",
         ),
-        (f"Source control: {FLEET_WIDGET}.", FLEET_WIDGET),
+        (f"Trusted repos: {FLEET_WIDGET}.", FLEET_WIDGET),
+        (f"Trusted repositories: {FLEET_WIDGET}, owned by {install.FLEET_OWNER}", FLEET_WIDGET),
         ("Source control: https://www.GitHub.com/example-owner/widget", "example-owner/widget"),
     )
     NOT_ONE_REPOSITORY = (
@@ -2590,7 +2601,7 @@ class TestAutoMode(StampCase):
         "Source control: develop/main branches are protected",
         "Source control: Gitea/Forgejo on the lab network",
         "Source control: https://github.com/orgs/example-owner",
-        "Source control: https://github.com/orgs/example-owner/repositories",
+        "Source control: https://github.com/Orgs/example-owner/repositories",
         "Source control: example-owner/widget and my dotfiles",
         "Source control: github.com/example-owner/widget and github.com/example-owner/gadget",
         f"Source control: github.com/example-owner/widget, {FLEET_WIDGET}",
@@ -2600,6 +2611,8 @@ class TestAutoMode(StampCase):
         f"Source control: https://gitlab.example.com/{FLEET_WIDGET}",
         "Source control: https://docs.github.com/example-topic/example-page",
         f"Source control: example-{FLEET_WIDGET}",
+        f"Source control: example.{FLEET_WIDGET}",
+        f"Source control: the example package @{FLEET_WIDGET}",
         "Trusted repo: the git repository the agent started in and its configured remote(s)",
         "Trusted reports: github.com/example-owner/widget",
         "Source control credentials for github.com/example-owner/widget are in the example vault",
@@ -2633,9 +2646,10 @@ class TestAutoMode(StampCase):
             self.assertEqual(len(warnings), 2, r.stdout)
             for line, (entry, repository) in zip(warnings, flagged, strict=True):
                 self.assertIn(json.dumps(entry), line)
-                self.assertIn(f"names one repository, {repository}, as source control", line)
+                self.assertIn(f"names one repository, {repository}.", line)
                 self.assertIn("applies to every session on the host", line)
-                self.assertIn("To fix it, remove or reword the entry", line)
+                self.assertIn("If it limits trust to that repository, remove or reword it", line)
+                self.assertIn("If it only points at that repository or adds it, leave it", line)
                 self.assertIn("Do not post this line", line)
         self.assertLess(r.stdout.index("WARNING:"), r.stdout.index("CURRENT"))
         self.assertEqual(
