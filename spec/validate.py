@@ -1946,6 +1946,7 @@ def main(argv=()):
         # The key and the identity must name the same repository.
         # This is because repo-config/configure.sh derives its lookup key from the repo argument, `name="${repo##*/}"`, rather than from the registry.
         # An entry whose name differs by more than letter case resolves to nothing there and the run continues.
+        # The workflow-model lookup falls back to release, so a repo declared operational is checked against the release ruleset payload.
         # The environment and description assertions are skipped while the run still reports no drift.
         # Each skipped assertion prints a note naming the repo it found no entry for, so a reader is told something.
         # What they are told reads as a repo declaring no environment and no description rather than as a registry that disagrees with itself.
