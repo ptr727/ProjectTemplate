@@ -9094,6 +9094,7 @@ class TestAttest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.outside_repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
         for args in (
             ["init", "-q", "-b", "feature"],
@@ -9136,8 +9137,8 @@ class TestAttest(unittest.TestCase):
 
     def run_attest(self, head: str, check_exit: int = 0, base: str | None = None) -> int:
         """Run `attest` with a stub `local_review.py` that records how it was called."""
-        record = Path(self.dir).parent / f"calls-{check_exit}.txt"
-        stub = Path(self.dir).parent / f"stub-{check_exit}.py"
+        record = self.outside_repo / f"calls-{check_exit}.txt"
+        stub = self.outside_repo / f"stub-{check_exit}.py"
         stub.write_text(
             "import json, os, sys\n"
             f"open({str(record)!r}, 'a').write(os.getcwd() + '|' + ' '.join(sys.argv[1:]) + '\\n')\n"
@@ -9146,8 +9147,6 @@ class TestAttest(unittest.TestCase):
             " 'findings': {'agent-skill': 2, 'coderabbit-cli': 1}}))\n"
             f"sys.exit({check_exit})\n"
         )
-        self.addCleanup(stub.unlink)
-        self.addCleanup(lambda: record.unlink(missing_ok=True))
         self.record = record
         target = {"headRefOid": head, "baseRefName": "develop"}
         merge_base = subprocess.CompletedProcess([], 0, (base or self.head) + "\n", "")
@@ -9192,12 +9191,11 @@ class TestAttest(unittest.TestCase):
             return remote if args[0] == "ls-remote" else original(checkout, *args)
 
         merge_base = subprocess.CompletedProcess([], 0, self.head + "\n", "")
-        stub = Path(self.dir).parent / "stub-lag.py"
+        stub = self.outside_repo / "stub-lag.py"
         stub.write_text(
             "import json, sys\n"
             "print(json.dumps({'covered': True, 'receiptProblems': [], 'findings': {'a': 0}}))\n"
         )
-        self.addCleanup(stub.unlink)
         with (
             mock.patch.object(pr_review, "gql", side_effect=gql),
             mock.patch.object(pr_review, "_git", side_effect=git),
