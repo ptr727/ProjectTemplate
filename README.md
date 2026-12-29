@@ -285,7 +285,8 @@ A human-readable index of the rules agents enforce, implement, and audit. The au
 
 ### If a Docker Image
 
-- Cache layers to a registry tag (never `type=gha`) and publish the size-limited Docker Hub README separately.
+- Cache layers to a registry tag (never `type=gha`).
+- Publish the Docker Hub README separately, as the mostly static page [spec/readme-structure.md][readme-structure] "Docker Hub README" defines.
 
 ### For a README or Human-Facing Doc
 

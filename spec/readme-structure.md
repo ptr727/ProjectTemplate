@@ -98,7 +98,20 @@ The rule lives in [`CODESTYLE.md`][codestyle] "Markdown and Spelling", which eve
 
 ## Docker Hub README
 
-Docker Hub has two text fields. One is a **short description** (the tagline, capped near 100 characters) that mirrors the README tagline (item 1). The other is the longer **overview**. A repo that publishes a Docker image keeps a **separate** `Docker/README.md` for the overview. Docker Hub's description has a much smaller size limit than a project README. So the separate file carries a trimmed overview, not the full README. It is published by the docker-readme workflow task, not copied from the root README.
+Docker Hub has two text fields. One is a **short description** (the tagline, capped near 100 characters) that mirrors the README tagline (item 1). The other is the longer **overview**. A repo that publishes a Docker image keeps a **separate** `Docker/README.md` for the overview. It is published by the docker-readme workflow task, not copied from the root README. The page is mostly static. It repeats a small part of the GitHub content on purpose, and points to GitHub for everything else.
+
+It holds:
+
+- The project description, word for word as the README tagline has it.
+- The image tags, with a short line on what each one means.
+- The platforms each tag supports.
+- Where one project publishes several images, the list of images and how they differ.
+- The license.
+- A link to GitHub for usage, installation, configuration, and support.
+
+It leaves out run commands, Compose files, setup steps, environment variables, permissions, feature lists, and tool versions. A short stable note, such as the rebuild schedule or a link to the releases, may stay.
+
+The page changes only when something it states changes, such as a tag, a platform, or the description. Any other README change needs no edit to the page. So a difference from the README is not a finding by itself, while a wrong tag or platform is one.
 
 The short description reaches Docker Hub from the **GitHub About panel**, which the docker-readme task reads as `github.event.repository.description`, rather than from the README. That keeps a Markdown parser out of a publish job. `repo-config/configure.sh apply` writes the About panel from `registry/repos.json`'s declared `description` once a repo has one. So that hop is a tool call rather than a hand edit for an adopting repo. A repo that has not declared the field still closes it by hand. Where About has drifted from the canonical value, the publish faithfully carries the drift onward. That is why the audit checks all three surfaces rather than only the two CI touches.
 
