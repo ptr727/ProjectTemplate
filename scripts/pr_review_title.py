@@ -1,11 +1,11 @@
 """A pull request title read against the fleet's title contract, for `status`, `wait`, and `merge`.
 
 This is a library module and has no command line, and nothing here makes a call. It reads the
-title off a payload `pr_review.py` already fetched. `pr_review.py` and three readers import it.
-`pr_review_answers.py` holds the gate's exit and `merge`'s refusal, and `pr_review_digest.py` prints
-the field and the fixes. `pr_review_routes.py` routes its status line. Its one printer,
-`exit_holds`, prints the title's, closing set's, and findings holds on a `wait` exit no verdict
-reached.
+title off a payload `pr_review.py` already fetched. `pr_review.py` imports it. So do
+`pr_review_answers.py`, which holds the gate's exit and `merge`'s refusal, and
+`pr_review_digest.py`, which prints the field and the fixes. `pr_review_routes.py` imports it to
+route its status line. Its one printer, `exit_holds`, prints the title's, closing set's, and
+findings holds on a `wait` exit no verdict reached.
 
 The contract is `comment-and-doc-style` "PR titles and commit messages". A squash merge into
 `develop` takes the title as the commit subject, so the title becomes history at the merge. This

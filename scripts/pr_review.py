@@ -270,6 +270,7 @@ import pr_review_promotion as promotion
 import pr_review_side as side
 from pr_review_answers import ack_lines, report_verdict
 from pr_review_base import report_moved
+from pr_review_bot import Bots
 from pr_review_checks import (
     CHECK_GRACE,
     CHECK_STALL,
@@ -559,9 +560,10 @@ def gql(query: str, owner: str, repo: str, num: int, policy: bool = True) -> Nod
     if data.get(WORKFLOW_KEYS_UNAVAILABLE) and isinstance(pr, dict):
         pr[WORKFLOW_KEYS_UNAVAILABLE] = True
     if policy and isinstance(pr, dict) and pr.get("baseRefName"):
-        pr[POLICY_KEY] = review_policy.policy_for(
+        rules: Bots = review_policy.policy_for(
             owner, repo, pr["baseRefName"], reread, answered_absent
         )
+        pr[POLICY_KEY] = rules
     pages = Q_REVIEWS_LIVE if query == Q_LIVE else Q_REVIEWS_HELD
     page_reviews(pr, functools.partial(follow, pages, owner, repo, num, "reviews", strict=True))
     return pr

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from pr_review_bot import covering_bot
 from pr_review_checks import (
     HOSTED_REVIEWERS,
     check_nodes,
@@ -28,7 +29,7 @@ from pr_review_checks import (
     runs_open,
     utc_instant,
 )
-from pr_review_payload import POLICY_KEY, Node, covering_bot, trusted_comment_nodes
+from pr_review_payload import POLICY_KEY, Node, trusted_comment_nodes
 from pr_review_rounds import READS_AS_REVIEWER
 
 

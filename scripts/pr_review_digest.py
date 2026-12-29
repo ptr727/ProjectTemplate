@@ -13,10 +13,11 @@ from datetime import datetime
 
 import pr_review_answers as answers
 import pr_review_copilot as adapter
+from pr_review_bot import covering_bot
 from pr_review_check_lines import check_lines
 from pr_review_checks import checks_stuck, checks_tally
 from pr_review_copilot import first_comment
-from pr_review_payload import Node, covering_bot
+from pr_review_payload import Node
 from pr_review_promotion import coverage
 from pr_review_rounds import (
     CODERABBIT_LOGIN,

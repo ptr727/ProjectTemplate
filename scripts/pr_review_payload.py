@@ -1,10 +1,8 @@
-"""The review policy's reads off a pull request payload, and the paging that fills one in.
+"""The reads off a pull request payload its readers share, and the paging that fills one in.
 
 This is a library module and has no command line. `gql` attaches the parsed policy to each payload
-it reads, under `POLICY_KEY`. A reader may not import `pr_review_policy`, which reads files and runs
-`gh`. So the key and the two reads every consumer of it repeats live here instead. The writer
-and the readers name this one constant, so they cannot disagree on it. The two pagers take the
-walk as a callable for the same reason, so nothing here makes a call.
+it reads, under `POLICY_KEY`. The writer and the readers name this one constant, so they cannot
+disagree on it. Each pager takes the walk as a callable, so nothing here makes a call.
 
 The one test for a conversation comment the gate trusts lives here too, as a read off the payload
 that needs nothing else. `pr_review_rounds` and `pr_review_hold` both build their comment readers
@@ -38,19 +36,6 @@ def trusted_comment_nodes(pr: Node) -> list[Node]:
 def default_branch(pr: Node) -> str:
     """The base repository's default branch off `pr`, empty where it was not read."""
     return ((pr.get("baseRepository") or {}).get("defaultBranchRef") or {}).get("name") or ""
-
-
-def bot_entry(pr: Node | None, name: str) -> Any:
-    """The policy's settings for bot `name` off `pr`, None where no policy rides the payload."""
-    policy = (pr or {}).get(POLICY_KEY)
-    return policy.bot(name) if policy is not None else None
-
-
-def covering_bot(pr: Node, name: str) -> Any:
-    """The policy's settings for bot `name` where they cover this pull request's base, else None."""
-    bot = bot_entry(pr, name)
-    covers = bot is not None and bot.covers(pr.get("baseRefName") or "", default_branch(pr))
-    return bot if covers else None
 
 
 def page_files(pr: Node, pages: Callable[[str], Iterable[Node]]) -> None:

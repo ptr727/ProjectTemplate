@@ -14,8 +14,9 @@ from collections.abc import Iterator
 
 import pr_review_copilot as adapter
 import pr_review_tables as tables
+from pr_review_bot import bot_entry
 from pr_review_copilot import first_comment
-from pr_review_payload import FILES_UNREAD, Node, bot_entry, default_branch, trusted_comment_nodes
+from pr_review_payload import FILES_UNREAD, Node, default_branch, trusted_comment_nodes
 
 # Read from the vocabulary, so a login rename is one edit that the reader and the queries share.
 REVIEWER: str = adapter.VOCABULARIES["copilot"]["login"]

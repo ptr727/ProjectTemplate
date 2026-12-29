@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from subprocess import CompletedProcess
 
-import pr_review_policy as review_policy
+from pr_review_bot import Bot, bot_entry, covering_bot
 from pr_review_checks import (
     age,
     check_nodes,
@@ -26,7 +26,7 @@ from pr_review_checks import (
     utc_instant,
 )
 from pr_review_hold import PUSHED_KEY, head_arrived, hosted_check, side_asks, side_command
-from pr_review_payload import Node, bot_entry, covering_bot
+from pr_review_payload import Node
 from pr_review_rounds import (
     CODERABBIT_LOGIN,
     QODO_LOGIN,
@@ -145,14 +145,14 @@ def side_answered(pr: Node, name: str) -> bool:
     return name == "coderabbit" and rabbit_on_head(pr)
 
 
-def side_reviewers(pr: Node) -> list[tuple[str, review_policy.BotPolicy, str]]:
+def side_reviewers(pr: Node) -> list[tuple[str, Bot, str]]:
     """Each comment-triggered reviewer the payload's policy covers this base for, with its request.
 
     Empty where no policy rides the payload, since a reviewer the gate never named stays unnamed.
     """
     found = []
     for name in SIDE_LOGINS:
-        bot: review_policy.BotPolicy | None = covering_bot(pr, name)
+        bot = covering_bot(pr, name)
         if bot is not None:
             found.append((name, bot, side_command(name, bot.command)))
     return found
@@ -236,13 +236,13 @@ def request_side_reviews(
     return lines
 
 
-def copilot_policy(pr: Node | None, requested: bool) -> review_policy.BotPolicy | None:
+def copilot_policy(pr: Node | None, requested: bool) -> Bot | None:
     """The policy's Copilot entry off `pr`, None where no policy rides it.
 
     A request can already be pending where the policy says Copilot is only asked explicitly. That
     draws a note, since unless a session or an earlier `wait` sent it, an automatic trigger is on.
     """
-    copilot: review_policy.BotPolicy | None = bot_entry(pr, "copilot")
+    copilot = bot_entry(pr, "copilot")
     if copilot is not None and copilot.trigger == "explicit" and requested:
         print(
             "note: a Copilot review was already requested when this wait started, while the "
@@ -253,7 +253,7 @@ def copilot_policy(pr: Node | None, requested: bool) -> review_policy.BotPolicy 
     return copilot
 
 
-def holds_for_checks(copilot: review_policy.BotPolicy | None, forced: bool) -> bool:
+def holds_for_checks(copilot: Bot | None, forced: bool) -> bool:
     """Whether the Copilot request waits for green checks, which `--request` skips."""
     return copilot is not None and copilot.waits_for_checks() and not forced
 
