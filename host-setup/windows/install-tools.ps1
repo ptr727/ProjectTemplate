@@ -145,7 +145,7 @@ that did not resolve to one, is null.
 Run this without elevation. No scope is passed unless -Scope names one, so winget acts on the copy
 it finds and an installer that needs administrator asks for it itself. Naming a scope that
 disagrees with the installed copy would add a second copy beside the first rather than replacing
-it, so an upgrade refuses that case and names -Reinstall, which removes the old copy first.
+it, so an upgrade refuses that case and names how to remove the old copy first.
 
 An install, upgrade or reinstall first turns on Developer Mode where it is off, behind one administrator
 prompt that a child process raises, since this script never elevates. Without it winget cannot link a
@@ -1728,8 +1728,7 @@ function Invoke-ToolApply {
         $leaveTool = $true
     }
 
-    # Each optional package is read on its own, as a Linux package set is, whatever became of the tool's own package.
-    # All are read before anything runs, so a -Scope refusal comes ahead of every change.
+    # Each optional package is read on its own, as a Linux package set is.
     $queue = @()
     if (-not $leaveTool) {
         $queue += @{ Id = $target; Upgrade = ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade'); Before = $state.Installed; Absent = $false }
@@ -1743,7 +1742,7 @@ function Invoke-ToolApply {
         }
         # No rows is asked rather than the status, which reads unmanaged for an absent package while the tool answers on PATH.
         $absent = $extra.Rows.Count -eq 0
-        if ($absent -or $script:MODE -eq 'reinstall') {
+        if ($absent) {
             $queue += @{ Id = $package; Upgrade = $false; Before = $extra.Installed; Absent = $absent }
         } elseif ($script:MODE -eq 'upgrade' -and $extra.Status -in 'outdated', 'unknown') {
             Assert-ScopeMatch -Label $package -State $extra -Remedy "Remove the existing copy first with: winget uninstall --id $package --exact"
@@ -1809,7 +1808,7 @@ function Invoke-ToolApply {
         }
         # Recorded as each one lands, so a later failure does not drop what already moved.
         $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
-        if ($now -ne $item.Before -or ($item.Absent -and $package -ne $target -and -not $script:DRY_RUN)) {
+        if ($now -ne $item.Before -or ($item.Absent -and -not $script:DRY_RUN)) {
             $name = if ($package -eq $target) { $ToolName } else { $package }
             $before = if ($item.Before) { $item.Before } else { '-' }
             $after = if ($now) { $now } else { '-' }
