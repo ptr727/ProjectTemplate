@@ -3697,13 +3697,17 @@ function Get-WingetInstalled {
 }
 function Get-WingetAvailable { param([string]$Id) return $case.available[$Id] }
 function Get-WingetScope { param([string]$Id) return , @('machine') }
-function Get-ExplicitUpgrade { return , @() }
+function Get-ExplicitUpgrade { return , @($case.selfUpdating) }
 function Get-ToolHolder {
     param([string]$Probe, [string]$Executable, [switch]$PortableOnly)
     return , @($case.holders | ForEach-Object { [pscustomobject]@{ ProcessName = $_.name; Id = $_.id } })
 }
 function Get-ParentProcessName { param([int]$ProcessId) return 'pwsh' }
-function Set-Fake { param([string]$Id) if (-not $DRY_RUN) { $case.installed[$Id] = @($case.available[$Id]) } }
+function Set-Fake {
+    param([string]$Id)
+    if ($DRY_RUN) { return }
+    $case.installed[$Id] = if ($case.unlisted -contains $Id) { $null } else { @($case.available[$Id]) }
+}
 function Invoke-WingetInstall {
     param([string]$Id)
     Write-Host "INSTALL $Id"
@@ -3750,6 +3754,8 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         "multiple": ["10.0.2", "11.0.1"],
         "unmanaged": [],
         "missing": [],
+        "self-updating": ["10.0.2"],
+        "unknown": ["Unknown"],
     }
 
     def apply(
@@ -3773,6 +3779,8 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             "scope": None,
             "holders": [],
             "failing": [],
+            "selfUpdating": [SDK10] if default == "self-updating" else [],
+            "unlisted": [],
             "dryRun": False,
             "onPath": default != "missing",
         } | extra
@@ -3793,6 +3801,8 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             ("multiple", []),
             ("unmanaged", []),
             ("missing", [f"INSTALL {SDK10}"]),
+            ("self-updating", []),
+            ("unknown", [f"UPGRADE {SDK10}"]),
         ):
             with self.subTest(default=default):
                 result = self.apply(older, default)
@@ -3839,6 +3849,21 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
         result = self.apply({}, dryRun=True)
         self.assertEqual(self.calls(result), [f"INSTALL {SDK9}", f"INSTALL {SDK8}"])
         self.assertEqual(self.lines(result, "CHANGED"), [])
+
+    def test_an_unreadable_default_leaves_the_older_majors_untouched(self) -> None:
+        result = self.apply({SDK10: None, SDK9: ["9.0.1"]}, "unmanaged")
+        self.assertEqual(self.calls(result), [])
+        self.assertEqual(self.lines(result, "EXIT"), ["EXIT 1"])
+
+    def test_reinstall_of_an_unmanaged_dotnet_runs_nothing(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"]}, "unmanaged", "reinstall")
+        self.assertEqual(self.lines(result, "REMOVE", "INSTALL", "UPGRADE"), [])
+
+    def test_an_installed_default_the_list_does_not_answer_for_is_still_listed(self) -> None:
+        result = self.apply(
+            {SDK9: ["9.0.2"], SDK8: ["8.0.2"]}, "missing", "install", unlisted=[SDK10]
+        )
+        self.assertEqual(self.lines(result, "CHANGED"), ["CHANGED dotnet - -> -"])
 
     def test_optional_alone_or_dotnet_named_alone_touches_no_older_major(self) -> None:
         for optional, want in ((True, ()), (True, ("jq",)), (False, ("dotnet",))):

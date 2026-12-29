@@ -1731,7 +1731,7 @@ function Invoke-ToolApply {
     # Each optional package is read on its own, as a Linux package set is.
     $queue = @()
     if (-not $leaveTool) {
-        $queue += @{ Id = $target; Upgrade = ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade'); Before = $state.Installed; Absent = $false }
+        $queue += @{ Id = $target; Upgrade = ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade'); Before = $state.Installed; Absent = ($state.Rows.Count -eq 0) }
     }
     foreach ($package in $optional) {
         $extra = Get-ToolState -Tool @{ Name = $ToolName; Package = $package; Probe = $record.Probe; Optional = @(); Family = '' }
