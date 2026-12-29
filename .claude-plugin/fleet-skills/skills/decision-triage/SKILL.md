@@ -131,8 +131,7 @@ blocker stands.
      is none. An open issue still carrying `decision` is unanswered.
    - **Any other answer recorded, whether it is open or closed.** That answer settles the question
      here. The reason it left the queue at triage counts as one.
-   - **Closed with no answer recorded.** The question is this issue's again. Name the closed issue in
-     the question on the return line.
+   - **Closed with no answer recorded.** The question is this issue's again.
 
    For a question no other issue holds, the latest decision here that addresses it settles it.
    Return `ASK` or `SPLIT` naming that decision instead where a researcher has to check that it still
@@ -193,8 +192,8 @@ blocker stands.
      step 6 and stays open until a promotion lands. The first triage after it then returns the
      issue as `OVERTAKEN`.
 
-   The comment states the question, any closed issue it came back from per step 2, and any past answer
-   with its link. The options follow, the recommended one first, each with its reason. It names the evidence and what each option does to any work in flight.
+   The comment states the question, any past answer with its link, then the options, the recommended
+   one first, each with its reason. It names the evidence and what each option does to any work in flight.
 5. **Ask the whole queue** as "Communicating with the User" below states, every question rather
    than only the top of the queue. The exception is a question whose past answer still holds. Do not
    ask it, and apply that answer per step 7 as if just given, linking where it was given. Fill each
@@ -215,10 +214,7 @@ blocker stands.
    is an answer, so the item leaves the queue. The issue stays open, because the answer leaves it
    holding work for later. The label comes off at the maintainer's word. A session lifts it alone
    only where the stated condition is checkable state, such as an issue closing. It then comments
-   the evidence. Where the question came back from a closed issue, comment a settling answer there
-   too, and leave that issue closed. The question's return line or comment names it. A reason step 4
-   records counts as a settling answer, and so does a "not yet" lifted with no question left open. A standing "not yet" does not,
-   since an answer there releases the group parked on it. Where the researcher's `BLOCKS` line names a parked
+   the evidence. Where the researcher's `BLOCKS` line names a parked
    group's issue, comment on that issue that its decision is answered. For a "not yet", that
    comment says the group stays parked until the stated condition holds. A question the
    maintainer skips keeps its label and stays in the queue. It is not put again in this triage, and
