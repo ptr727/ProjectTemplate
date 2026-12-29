@@ -21,6 +21,7 @@
       "outside the diff \\((?P<n>\\d+)\\)",
       "additional findings \\((?P<n>\\d+)\\)",
       "architecture findings",
+      "inline comments",
       "(?:&nbsp;\\s*)*\\[additional comments\\]\\s*(?P<n>\\d+)"
     ],
     "vetted": []
@@ -35,5 +36,5 @@
   "table_findings": "",
   "table_finding_marker": "",
   "table_unread_note": "",
-  "discussion_link": ""
+  "discussion_link": "(?:#finding-|cr-comment:v1:)(?P<id>[0-9a-f]+)"
 }

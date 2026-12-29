@@ -75,8 +75,9 @@ Closing it is the maintainer's call.
    polling threads alone reports a clean pass while they stand. The same holds for CodeRabbit's
    own findings outside any thread, `cr_outside_diff` in `pr_review.py`'s digest. Those are
    CodeRabbit's "outside diff range" comments and the entries under its `Architecture Findings`,
-   `Outside the diff`, and `Additional findings` headings. They also include CodeRabbit's group
-   badged `Additional comments` under its `Inline Comments` heading. Qodo's findings
+   `Outside the diff`, and `Additional findings` headings. They also include each finding under
+   its `Inline Comments` heading that no thread carries, as in a group badged
+   `Additional comments` or `Nitpick`. Qodo's findings
    (`qodo_open`) are counted from its findings comment, whether or not a thread exists for one.
    None of these CodeRabbit findings opens a `reviewThreads` entry, and a Qodo one counts until
    Qodo badges it. So
