@@ -991,12 +991,11 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
         self.managed = self.dir / "managed"
         for directory in (self.ahead, self.managed):
             directory.mkdir()
-        text = linux_functions()
-        old = 'readonly BIN_DIR="/usr/local/bin"'
-        self.assertIn(old, text)
-        self.functions.write_text(
-            text.replace(old, f'readonly BIN_DIR="{self.managed}"'), encoding="utf-8"
+        text, count = re.subn(
+            r"(?m)^readonly BIN_DIR=.*$", f'readonly BIN_DIR="{self.managed}"', linux_functions()
         )
+        self.assertEqual(count, 1)
+        self.functions.write_text(text, encoding="utf-8")
 
     def program(self, directory: Path, name: str, version: str = "") -> Path:
         path = directory / name
