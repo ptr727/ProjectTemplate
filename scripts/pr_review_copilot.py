@@ -1106,12 +1106,12 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
 ) -> tuple[int, list[str]]:
-    """How many items name a `path:line` no read Copilot thread sits on, and each item marked by that.
+    """How many items naming a `path:line` or a path match no read Copilot thread, and each marked.
 
     A span counts only where its path is a changed file or a thread's, so `node:20` is no line.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
-    that. Where `cut`, the thread page was cut, so an item no read Copilot thread sits on is unknown. An
+    that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
     item naming a path and no line is marked by `carried`. Only a thread Copilot opened marks an
     item, while any thread's path makes a span a line.
     """
@@ -1137,7 +1137,7 @@ def listed_lines(
         if n in held:
             mark = "thread on its path"
         elif not named and known.intersection(item.paths) and not item.spans:
-            mark = "thread page cut, unknown" if cut else "no Copilot thread on its path"
+            mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
         elif not named:
             mark = "no path:line code span"

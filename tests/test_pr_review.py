@@ -3165,7 +3165,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertRegex(out, r"FINDINGS WITH NO THREAD \(1\) \(?key=[0-9a-f]{12}")
         self.assertIn("    [thread on its path] `src/x.py`: **moderate**", out)
-        self.assertIn("    [no Copilot thread on its path] `docs/y.md`: **nit**", out)
+        self.assertIn("    [no Copilot thread matches it] `docs/y.md`: **nit**", out)
 
     def test_a_review_notes_finding_prints_under_no_thread_and_a_filler_row_is_nothing(
         self,
@@ -3189,7 +3189,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertIn("FINDINGS WITH NO THREAD (1)", out)
         self.assertIn(
-            "    [no Copilot thread on its path] `scripts/example.py`: [P1] Guard the empty input",
+            "    [no Copilot thread matches it] `scripts/example.py`: [P1] Guard the empty input",
             out,
         )
         self.assertNotIn("Reviewed.", out)

@@ -544,9 +544,7 @@ class TestOpenFindings(unittest.TestCase):
         unmatched, marks = adapter.listed_lines(items, threads, files, False)
         self.assertEqual(1, unmatched)
         self.assertTrue(marks[0].startswith("    [thread on its path] `src/example.py`"))
-        self.assertTrue(
-            marks[1].startswith("    [no Copilot thread on its path] `docs/example.md`")
-        )
+        self.assertTrue(marks[1].startswith("    [no Copilot thread matches it] `docs/example.md`"))
         cut = adapter.listed_lines(items, threads, files, True)[1][1]
         self.assertTrue(cut.startswith("    [thread page cut, unknown] `docs/example.md`"))
 
@@ -1766,6 +1764,7 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
 
     def test_an_inline_group_counts_only_the_findings_no_thread_carries(self) -> None:
         loose = cr_unthreaded("nitpick", CR_LOG)
+        over = cr_group("minor", 1, cr_item("a1") + cr_item("a2"))
         mixed = cr_group("minor", 2, f"{cr_item('a1')}<li><div>{CR_LOG}</div></li>\n")
         for name, group, threads, want in (
             ("one thread each", cr_linked("minor", "a1", "a2"), CR_THREADS, []),
@@ -1776,6 +1775,7 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
             ("another's thread", cr_linked("minor", "a1"), [cr_thread("a1", login="someone")], [1]),
             ("another's on a nitpick", loose, [cr_thread("b00", login="someone")], [1]),
             ("one threaded, one with no id", mixed, [cr_thread("a1")], [1]),
+            ("more ids than its count", over, [cr_thread("a1")], [1]),
             ("no id", cr_unthreaded("nitpick", CR_LOG, mark=False), CR_THREADS, [1]),
         ):
             with self.subTest(name=name):

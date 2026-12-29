@@ -278,8 +278,8 @@ def render(
     if owed:
         lines.append(
             f"  {NO_THREAD} ({owed}){keyed.get(NO_THREAD, '')}: the round covering the head names more findings "
-            "than its open entries link to threads on this pull request, or lists one no "
-            f"Copilot thread sits on, so {owed} {'is' if owed == 1 else 'are'} raised where polling "
+            "than its open entries link to threads on this pull request, or lists one "
+            f"matching no Copilot thread, so {owed} {'is' if owed == 1 else 'are'} raised where polling "
             "threads cannot see them. Read the review body and give each the triage a suppressed "
             "finding gets. A thread past the hundred read here counts too, and `threads=` "
             "carries a trailing `+` where that page was cut"

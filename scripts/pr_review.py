@@ -133,9 +133,9 @@ Subcommands
            where that comment can sit behind the window. `overview=T/M` is the open findings the
            round covering the head states beside the threads that round opened, `?` where it
            states no count. A count it cannot believe reads `?` too. `FINDINGS WITH NO THREAD`
-           names findings the round names that no Copilot thread on the pull request carries. Each
-           findings list item prints beneath it, marked by whether a read Copilot thread sits on a
-           `path:line` its code spans name. Each of these is owed the triage a suppressed finding
+           names findings the round names that match no Copilot thread on the pull request. Each
+           findings list item prints beneath it, marked by whether a read Copilot thread matches
+           it, by line or by path and wording. Each of these is owed the triage a suppressed finding
            gets, and none decides an exit code. `merge` refuses until a `comment --ack` answers
            each, and each noted part, by the `key=` printed beside it. On a pull request no longer open, `pr=` is
            followed by `state=` with `merged_at=` and `merge_commit=`, or with `closed_at=`. Its `merge=UNKNOWN` never clears.
