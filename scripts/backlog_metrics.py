@@ -85,7 +85,8 @@ from pr_review_checks import (
     head_commit,
     utc_instant,
 )
-from pr_review_copilot import VOCABULARIES
+from pr_review_copilot import VOCABULARIES, first_comment
+from pr_review_hold import side_asks, side_command
 from pr_review_policy import BOTS, COMMANDS, POLICY_PATH, PolicyError, fetch
 
 REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "repos.json"
@@ -454,10 +455,10 @@ def review_pr(pr: Mapping[str, Any], result: ReviewMetrics, default_branch: str 
         for command in (
             COMMANDS if name == "coderabbit" else (("review",) if name == "qodo" else ())
         ):
-            asks += side.side_asks(dict(pr), side.side_command(name, command))
+            asks += side_asks(dict(pr), side_command(name, command))
         stats.requests_by_user += len(asks)
         if name == "qodo":
-            total = side.side_rounds(dict(pr), name, side.side_command(name))
+            total = side.side_rounds(dict(pr), name, side_command(name))
             if total > 0:
                 stats.rounds.append(total)
         elif heads:
@@ -468,7 +469,7 @@ def review_pr(pr: Mapping[str, Any], result: ReviewMetrics, default_branch: str 
         for thread in nodes_of(pr.get("reviewThreads")):
             if rounds.thread_author(dict(thread)) != login:
                 continue
-            opening = rounds.first_comment(dict(thread))
+            opening = first_comment(dict(thread))
             head = str((opening.get("originalCommit") or {}).get("oid"))
             stats.findings += 1
             if attested.get(head) == "0":
@@ -615,7 +616,7 @@ REVIEW_REPO_HEADERS = (
 )
 
 
-def cell(value: Any) -> str:
+def cell(value: object) -> str:
     """One JSON figure as the Markdown prints it, `n/a` for a null and one decimal for a ratio."""
     return ratio_text(value) if value is None or isinstance(value, float) else str(value)
 
@@ -625,7 +626,8 @@ def shown_trigger(r: ReviewMetrics, figures: Mapping[str, Any]) -> str:
         return "error"
     if figures["policy_trigger"] is None:
         return "n/a"
-    return figures["policy_trigger"] + (" (default)" if figures["policy_from_default"] else "")
+    trigger: str = figures["policy_trigger"]
+    return trigger + (" (default)" if figures["policy_from_default"] else "")
 
 
 def review_bot_rows(reviews: Sequence[ReviewMetrics]) -> list[list[str]]:
@@ -634,8 +636,8 @@ def review_bot_rows(reviews: Sequence[ReviewMetrics]) -> list[list[str]]:
     for r in reviews:
         data = review_data(r)
         for bot, figures in data["bots"].items():
-            counted = [v for k, v in figures.items() if not k.startswith("policy_")]
-            branch = data["policy_branch"] or "n/a"
+            counted: list[object] = [v for k, v in figures.items() if not k.startswith("policy_")]
+            branch: str = data["policy_branch"] or "n/a"
             rows.append([r.name, bot, shown_trigger(r, figures), branch, *map(cell, counted)])
     return rows
 
@@ -811,21 +813,22 @@ def collect(owner: str, name: str, since: datetime.date) -> RepoMetrics:
     repo = f"{owner}/{name}"
     date = since.isoformat()
 
-    def issues(state: str, search: str | None, fields: str) -> Any:
+    def issues(state: str, search: str | None, fields: str) -> Items:
         args = ["issue", "list", "--repo", repo, "--state", state, "--limit", str(LIST_LIMIT)]
         if search:
             args += ["--search", search]
-        return run_gh([*args, "--json", fields])
+        found: Items = run_gh([*args, "--json", fields])
+        return found
 
     fields = "number,title,url,labels"
     opened = issues("all", f"created:>={date}", fields)
     closed = issues("closed", f"closed:>={date}", fields)
     open_now = issues("open", None, fields)
-    merged = run_gh(
+    merged: Items = run_gh(
         ["pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:>={date}"]
         + ["--limit", str(LIST_LIMIT), "--json", "number,title,url"]
     )
-    runs = run_gh(
+    runs: Items = run_gh(
         ["run", "list", "--repo", repo, "--created", f">={date}", "--limit", str(LIST_LIMIT)]
         + ["--json", "databaseId,name,url"]
     )
@@ -893,8 +896,8 @@ def graphql(
 
 
 def walked(
-    fetch: Callable[[str | None], dict], path: Sequence[str] = ("search",)
-) -> Iterator[dict]:
+    fetch: Callable[[str | None], dict[str, Any]], path: Sequence[str] = ("search",)
+) -> Iterator[dict[str, Any]]:
     """Each page of the connection at `path`, a walk's own `GraphQLError` raised as a `GhError`.
 
     The walk raises for a page claiming another without a moving cursor, as `request` raises for
@@ -930,7 +933,7 @@ def fetch_policy(owner: str, name: str, ref: str) -> tuple[dict[str, str], bool,
     def read(owner: str, repo: str, path: str, ref: str) -> str | None:
         quoted = urllib.parse.quote(ref, safe="")
         try:
-            payload = run_gh(["api", f"repos/{owner}/{repo}/contents/{path}?ref={quoted}"])
+            payload: object = run_gh(["api", f"repos/{owner}/{repo}/contents/{path}?ref={quoted}"])
         except GhError as error:
             if said_absent(str(error)):
                 return None
@@ -962,7 +965,7 @@ def fetch_policy_changes(
         }
     )
     try:
-        commits = run_gh(["api", f"repos/{owner}/{name}/commits?{query}"])
+        commits: object = run_gh(["api", f"repos/{owner}/{name}/commits?{query}"])
     except GhError as error:
         return [], str(error)
     if not isinstance(commits, list):
@@ -980,7 +983,7 @@ def collect_reviews(owner: str, name: str, since: datetime.date) -> ReviewMetric
     """Read the window's merged pull requests, newest first, up to `PR_CAP`."""
     search = f"repo:{owner}/{name} is:pr is:merged merged:>={since.isoformat()} sort:created-desc"
 
-    def fetch(after: str | None) -> dict:
+    def fetch(after: str | None) -> dict[str, Any]:
         variables: dict[str, object] = {"search": search, "owner": owner, "name": name}
         if after is not None:
             variables["after"] = after
@@ -996,7 +999,7 @@ def collect_reviews(owner: str, name: str, since: datetime.date) -> ReviewMetric
         branch = str(
             ((page.get("repository") or {}).get("defaultBranchRef") or {}).get("name") or ""
         )
-        connection = page["search"]
+        connection: dict[str, Any] = page["search"]
         for pr in connection.get("nodes") or []:
             if pr.get("number") in numbers:
                 result.duplicates_skipped += 1
@@ -1167,7 +1170,7 @@ def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
     started since the list from naming another attempt's jobs.
     """
     path = f"repos/{owner}/{name}/actions/runs/{run.get('databaseId')}"
-    pages = run_gh(
+    pages: list[Mapping[str, Any]] = run_gh(
         ["api", f"{path}/attempts/{run.get('attempt')}/jobs?per_page=100", "--paginate", "--slurp"]
     )
     return [job for page in pages for job in page.get("jobs") or []]
@@ -1180,7 +1183,7 @@ def actions_runs(
 
     A list cut at the limit is noted in `truncated` under `label`.
     """
-    runs = run_gh(
+    runs: Items = run_gh(
         ["run", "list", "--repo", f"{owner}/{name}", *selector]
         + ["--limit", str(ATTENTION_RUN_LIMIT), "--json", fields]
     )
@@ -1213,7 +1216,7 @@ def active_workflows(owner: str, name: str) -> set[str]:
     A disabled or deleted workflow is absent, and so is one whose file is gone.
     """
     path = f"repos/{owner}/{name}/actions/workflows?per_page=100"
-    pages = run_gh(["api", path, "--paginate", "--slurp"])
+    pages: list[Mapping[str, Any]] = run_gh(["api", path, "--paginate", "--slurp"])
     return {
         str(w.get("id"))
         for page in pages
@@ -1228,7 +1231,7 @@ def branch_attention(
     since: datetime.date,
     active: Collection[str],
     not_before: datetime.datetime,
-) -> tuple[list, list]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """The workflows whose latest completed run on `branch` failed, and those that recovered.
 
     `runs` is newest first, as `gh run list` prints it. A cancelled, skipped, or neutral run
@@ -1253,7 +1256,8 @@ def branch_attention(
         latest.setdefault(key, run)
         if run["conclusion"] in FAILING_RUNS and str(run.get("createdAt") or "")[:10] >= str(since):
             failed.setdefault(key, []).append(run)
-    still, recovered = [], []
+    still: list[dict[str, object]] = []
+    recovered: list[dict[str, object]] = []
     for key, run in latest.items():
         created = utc_instant(str(run.get("createdAt") or ""))
         if key not in active or (created is not None and created < not_before):
@@ -1318,7 +1322,7 @@ def collect_attention(
     lean = False
     unkeyed: set[object] = set()
 
-    def fetch(after: str | None) -> dict:
+    def fetch(after: str | None) -> dict[str, Any]:
         nonlocal lean, unkeyed
         variables: dict[str, object] = {"owner": owner, "name": name}
         if after is not None:
@@ -1417,14 +1421,15 @@ def collect_attention(
 def fetch_billing(owner: str, today: datetime.date) -> tuple[Mapping[str, Any] | None, str]:
     path = f"/users/{owner}/settings/billing/usage?year={today.year}&month={today.month:02d}"
     try:
-        return run_gh(["api", path]), ""
+        usage: Mapping[str, Any] = run_gh(["api", path])
     except GhError as error:
         return None, str(error)
+    return usage, ""
 
 
 def registry_defaults() -> tuple[str, list[str]]:
-    data = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    names = [r["name"] for r in data["repos"] if r.get("status") == "cataloged"]
+    data: dict[str, Any] = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    names: list[str] = [r["name"] for r in data["repos"] if r.get("status") == "cataloged"]
     return str(data["owner"]), names
 
 
@@ -1472,8 +1477,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     default_owner, default_names = registry_defaults()
-    owner = args.owner or default_owner
-    names = args.repo or default_names
+    owner: str = args.owner or default_owner
+    names: list[str] = args.repo or default_names
     now = datetime.datetime.now(datetime.UTC)
     end = now.date()
     start = window_start(end, args.days)

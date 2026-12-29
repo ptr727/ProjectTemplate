@@ -126,6 +126,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
 from git_env import GIT_LOCATION_VARS
@@ -727,7 +728,7 @@ def receipt_problems(receipt: object) -> list[str]:
     return out
 
 
-def read_receipt(root: Path) -> tuple[dict | None, list[str]]:
+def read_receipt(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
     """The receipt on disk and what is wrong with it, or (None, []) where there is none.
 
     A receipt that cannot be read off disk at all, rather than one that parses into something
@@ -745,7 +746,7 @@ def read_receipt(root: Path) -> tuple[dict | None, list[str]]:
     # A non-UTF-8 receipt is unusable content, which is a verdict, not a file this process failed to read.
     # Decoding inside the block above would raise UnicodeDecodeError past both handlers and report the boundary code.
     try:
-        data = json.loads(raw.decode("utf-8") or "{}")
+        data: dict[str, Any] = json.loads(raw.decode("utf-8") or "{}")
     # ValueError rather than JSONDecodeError, since it also covers UnicodeDecodeError.
     except ValueError as e:
         return None, [f"the receipt does not parse ({e})"]
@@ -771,7 +772,9 @@ def same_target(a: str, b: str) -> bool:
     return a.removeprefix("origin/") == b.removeprefix("origin/")
 
 
-def covering_passes(receipt: dict | None, base: str, digest: str, target: str) -> list[dict]:
+def covering_passes(
+    receipt: dict[str, Any] | None, base: str, digest: str, target: str
+) -> list[dict[str, Any]]:
     """The passes in `receipt` that actually cover the current content, which may be none.
 
     A pass covers the content only when the receipt agrees on all three of target, merge base, and
@@ -859,7 +862,7 @@ def write_pass(
     reviewer: str,
     findings: int | None,
     report_sha256: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Add one backend's pass to the receipt, dropping any pass that no longer covers the content.
 
     Passes accumulate so a sequence of backends over one unchanged diff builds up on one receipt. A
@@ -886,11 +889,11 @@ def _write_pass_locked(
     reviewer: str,
     findings: int | None,
     report_sha256: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """The read, merge, and replace that `write_pass` holds the lock around."""
     receipt, _ = read_receipt(root)
     kept = [p for p in covering_passes(receipt, base, digest, target) if p["reviewer"] != reviewer]
-    entry: dict = {
+    entry: dict[str, Any] = {
         "reviewer": reviewer,
         "recordedUtc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "findings": findings,
@@ -973,7 +976,7 @@ def run_coderabbit(base: str, root: Path) -> tuple[int, str]:
         if not line.startswith("{"):
             continue
         try:
-            event = json.loads(line)
+            event: object = json.loads(line)
         except ValueError:
             continue
         if not isinstance(event, dict):
@@ -1045,15 +1048,17 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_record(args: argparse.Namespace) -> int:
-    backend = BACKENDS.get(args.reviewer)
+    reviewer: str = args.reviewer
+    expected: str = args.expect_digest
+    backend = BACKENDS.get(reviewer)
     if backend is None:
         known = ", ".join(sorted(BACKENDS))
-        emit(f"unknown reviewer '{args.reviewer}'. Known backends: {known}", sys.stderr)
+        emit(f"unknown reviewer '{reviewer}'. Known backends: {known}", sys.stderr)
         return EXIT_CANNOT_RUN
     if backend["headless"]:
         emit(
-            f"'{args.reviewer}' is headless, so it is recorded by running it rather than by hand."
-            f" Use: run --backend {args.reviewer}",
+            f"'{reviewer}' is headless, so it is recorded by running it rather than by hand."
+            f" Use: run --backend {reviewer}",
             sys.stderr,
         )
         return EXIT_CANNOT_RUN
@@ -1067,21 +1072,21 @@ def cmd_record(args: argparse.Namespace) -> int:
     # A mismatch is the content having moved rather than an answer about coverage.
     # The flag is required rather than optional, since an optional guard is the one a caller omits.
     # That omission looks exactly like a pass that was properly bound to its review.
-    if args.expect_digest != digest:
+    if expected != digest:
         emit(
             "the content changed between the review and this record, so nothing was recorded.\n"
-            f"  reviewed  {args.expect_digest[:12]}\n"
+            f"  reviewed  {expected[:12]}\n"
             f"  now       {digest[:12]}\n"
             "Re-run the review over the current content.",
             sys.stderr,
         )
         return EXIT_CANNOT_RUN
     sha256, findings = read_report(Path(args.report), digest)
-    out = write_pass(root, target, base, digest, args.reviewer, findings, sha256)
+    out = write_pass(root, target, base, digest, reviewer, findings, sha256)
     prune_reports(root, report_path(root, digest))
     reviewers = ", ".join(p["reviewer"] for p in out["passes"])
     emit(
-        f"recorded {args.reviewer} over {changed} changed path(s) against {target}"
+        f"recorded {reviewer} over {changed} changed path(s) against {target}"
         f" at {digest[:12]}, {findings} finding(s) from its report. Passes now: {reviewers}"
     )
     return EXIT_COVERED
@@ -1164,14 +1169,15 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    backend = BACKENDS.get(args.backend)
+    name: str = args.backend
+    backend = BACKENDS.get(name)
     if backend is None:
         known = ", ".join(sorted(k for k, v in BACKENDS.items() if v["headless"]))
-        emit(f"unknown backend '{args.backend}'. Headless backends: {known}", sys.stderr)
+        emit(f"unknown backend '{name}'. Headless backends: {known}", sys.stderr)
         return EXIT_CANNOT_RUN
     if not backend["headless"]:
         emit(
-            f"'{args.backend}' is {backend['why']}, which only a live agent session can run."
+            f"'{name}' is {backend['why']}, which only a live agent session can run."
             " Run the pass, then record it with the record subcommand.",
             sys.stderr,
         )
@@ -1181,23 +1187,23 @@ def cmd_run(args: argparse.Namespace) -> int:
     base, digest, _ = current_state(target, root)
     findings, error = run_coderabbit(base, root)
     if error:
-        emit(f"{args.backend} did not complete, so no pass was recorded: {error}", sys.stderr)
+        emit(f"{name} did not complete, so no pass was recorded: {error}", sys.stderr)
         return EXIT_CANNOT_RUN
     # Re-read the content the backend actually finished against.
     # An edit during a run that takes minutes would otherwise be recorded as reviewed.
     after_base, after_digest, _ = current_state(target, root)
     if (after_base, after_digest) != (base, digest):
         emit(
-            f"{args.backend} finished but the content changed during the run,"
+            f"{name} finished but the content changed during the run,"
             " so no pass was recorded. Re-run it.",
             sys.stderr,
         )
         # The check ran and the honest answer is that nothing covers the content now.
         # Reporting the boundary code would let a gate that warns and continues on 2 wave it through.
         return EXIT_NOT_COVERED
-    write_pass(root, target, base, digest, args.backend, findings)
+    write_pass(root, target, base, digest, name, findings)
     emit(
-        f"recorded {args.backend} against {target} at {digest[:12]}, {findings} finding(s)."
+        f"recorded {name} against {target} at {digest[:12]}, {findings} finding(s)."
         " A pass records that a review ran, never that the content is clean."
     )
     return EXIT_COVERED

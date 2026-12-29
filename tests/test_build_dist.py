@@ -1075,7 +1075,7 @@ class DescriptionCase(TreeCase):
     def test_a_description_at_the_limit_regenerates_and_one_past_it_is_refused(self) -> None:
         limit = build_dist.DESCRIPTION_LIMIT
         self.make_skill("foo", self.frontmatter(self.sized(limit)))
-        self.assertEqual(len(build_dist.skill_description("foo")), limit)
+        self.assertEqual(len(build_dist.skill_description("foo") or ""), limit)
         build_dist.regenerate()
         self.make_skill("foo", self.frontmatter(self.sized(limit + 1)))
         with self.assertRaisesRegex(ValueError, rf"foo \({limit + 1}\)"):

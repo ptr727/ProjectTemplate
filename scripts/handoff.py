@@ -125,9 +125,10 @@ import json
 import re
 import sys
 import tempfile
-import typing
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, NamedTuple, NoReturn
 
 import gh_graphql as graphql
 from carry import normalize_eol
@@ -227,7 +228,7 @@ class Parser(argparse.ArgumentParser):
     apart, which is the whole reason this script separates them.
     """
 
-    def error(self, message: str) -> typing.NoReturn:
+    def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
         sys.stderr.write(f"refused: {self.prog}: {message}\n")
         raise SystemExit(1)
@@ -299,12 +300,13 @@ def gh_json(argv: list[str]) -> object:
     """Run one `gh` command whose output is JSON and parse it, naming the parse failure as one."""
     out = gh(argv)
     try:
-        return json.loads(out)
+        data: object = json.loads(out)
     except json.JSONDecodeError as exc:
         raise Execution(f"gh returned output that is not JSON: {exc}") from exc
+    return data
 
 
-def rows_of(data: object, what: str, field: str) -> list[dict]:
+def rows_of(data: object, what: str, field: str) -> list[dict[str, Any]]:
     """`data` as a list of rows each carrying `field`, refusing every other shape.
 
     A row that is not an object, or one missing the field its reader asks `gh` for, would
@@ -351,9 +353,9 @@ def registry() -> tuple[str, set[str]]:
     as empty would move every fleet repository onto the warning path.
     """
     try:
-        data = json.loads(REGISTRY.read_text(encoding="utf-8"))
-        owner = data["owner"]
-        names = {row["name"].lower() for row in data["repos"]}
+        data: dict[str, Any] = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        owner: object = data["owner"]
+        names: set[str] = {row["name"].lower() for row in data["repos"]}
         if not isinstance(owner, str):
             raise TypeError(f"owner is {owner!r}, not a string")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -367,15 +369,16 @@ def repo_flags(a: argparse.Namespace) -> dict[str, bool]:
     The write scope and the missing-label path both ask, so the answer rides on the parsed
     arguments rather than costing a second request.
     """
-    cached = getattr(a, "repo_flags", None)
+    cached: dict[str, bool] | None = getattr(a, "repo_flags", None)
     if cached is not None:
         return cached
     data = gh_json(["repo", "view", a.repo, "--json", "hasIssuesEnabled,isFork"])
     fields = ("hasIssuesEnabled", "isFork")
     if not isinstance(data, dict) or not all(isinstance(data.get(f), bool) for f in fields):
         raise Execution(f"repo view for {a.repo} returned no {' and '.join(fields)}: {data!r}")
-    a.repo_flags = {field: data[field] for field in fields}
-    return a.repo_flags
+    flags: dict[str, bool] = {field: data[field] for field in fields}
+    a.repo_flags = flags
+    return flags
 
 
 def require_write_scope(a: argparse.Namespace) -> None:
@@ -387,10 +390,11 @@ def require_write_scope(a: argparse.Namespace) -> None:
     if a.cmd in READS:
         return
     owner, names = registry()
-    repo_owner, _, name = a.repo.partition("/")
+    repo: str = a.repo
+    repo_owner, _, name = repo.partition("/")
     if repo_owner.lower() != owner:
         raise Refusal(
-            f"{a.repo} is not under {owner}, so this script writes nothing there. A different "
+            f"{repo} is not under {owner}, so this script writes nothing there. A different "
             "owner goes through the runbook's own `gh` path, where the write guard reads the "
             "maintainer's grant."
         )
@@ -398,7 +402,7 @@ def require_write_scope(a: argparse.Namespace) -> None:
         return
     if not repo_flags(a)["isFork"]:
         raise Refusal(
-            f"{a.repo} is neither in registry/repos.json nor a fork, so it is registry drift "
+            f"{repo} is neither in registry/repos.json nor a fork, so it is registry drift "
             "rather than a fork keeping state, and this script writes nothing there. Register it, "
             f"then apply the fleet label set: {APPLY}"
         )
@@ -411,9 +415,10 @@ def label_definition() -> tuple[str, str]:
     repository it lands on join the fleet later.
     """
     try:
-        rows = json.loads(LABELS.read_text(encoding="utf-8"))
+        rows: list[dict[str, Any]] = json.loads(LABELS.read_text(encoding="utf-8"))
         row = next(row for row in rows if row["name"] == LABEL)
-        color, description = row["color"], row["description"]
+        color: object = row["color"]
+        description: object = row["description"]
         if not isinstance(color, str) or not isinstance(description, str):
             raise TypeError(f"the `{LABEL}` entry is {row!r}")
     except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
@@ -464,8 +469,8 @@ def without_label(a: argparse.Namespace) -> int | None:
     write. So does an unregistered one of the owner's that is not a fork. `require_write_scope`
     runs first.
     """
-    repo = a.repo
-    create = getattr(a, "create_label", False)
+    repo: str = a.repo
+    create: bool = getattr(a, "create_label", False)
     owner, names = registry()
     repo_owner, _, name = repo.partition("/")
     missing = f"{repo} carries no `{LABEL}` label, so no handoff can be found or filed there."
@@ -528,7 +533,7 @@ def parse_marker(body: str, number: int) -> dict[str, str] | None:
     More than one block is a refusal rather than a pick. That is because the two can disagree about
     the track and nothing else in the body decides between them.
     """
-    found = MARKER.findall(body or "")
+    found: list[tuple[str, str, str]] = MARKER.findall(body or "")
     if not found:
         return None
     if len(found) > 1:
@@ -567,7 +572,7 @@ def archived_text(comment_body: str) -> str:
     return rest.strip() if ROUND_HEADING.match(first) else text
 
 
-def round_mark(comment_body: str) -> dict | None:
+def round_mark(comment_body: str) -> dict[str, str] | None:
     """A comment's round, as its mark's fields and its title, where it is shaped as a round.
 
     A comment of any other shape is None. A mark line alone is not a round. A maintainer answering
@@ -586,7 +591,7 @@ def round_mark(comment_body: str) -> dict | None:
     return {**mark.groupdict(), "title": heading["title"]}
 
 
-def rounds_of(comments: list[dict], track: str) -> list[dict]:
+def rounds_of(comments: list[dict[str, Any]], track: str) -> list[dict[str, Any]]:
     """The archived rounds on `track` among an issue's comments, newest first.
 
     A comment not shaped as an archived round is not a round. It is an ordinary comment, such as a
@@ -621,7 +626,7 @@ def with_marker(body: str, track: str, round_: int, previous: int | None) -> str
     return f"{stripped}\n\n{render_marker(track, round_, previous)}\n"
 
 
-def issue(repo: str, number: int, *, comments: bool = False) -> dict:
+def issue(repo: str, number: int, *, comments: bool = False) -> dict[str, Any]:
     """One issue read live, which is where every identifier a later write consumes comes from.
 
     `comments` adds every comment, oldest first, which is where the archived rounds sit.
@@ -645,7 +650,7 @@ def issue(repo: str, number: int, *, comments: bool = False) -> dict:
     return data
 
 
-def labeled(repo: str, state: str, limit: int, what: str) -> list[dict]:
+def labeled(repo: str, state: str, limit: int, what: str) -> list[dict[str, Any]]:
     """Up to `limit` issues in `state` carrying the label, newest first, read per `LIST_QUERY`.
 
     This reads the repository's own issue connection rather than `gh issue list --label`. That
@@ -659,9 +664,9 @@ def labeled(repo: str, state: str, limit: int, what: str) -> list[dict]:
     That is refused here, as `gh issue list` refused it, rather than read as a chain never started.
     """
     owner, _, name = repo.partition("/")
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
 
-    def fetch(after: str | None) -> dict:
+    def fetch(after: str | None) -> dict[str, Any]:
         variables: dict[str, object] = {
             "owner": owner,
             "name": name,
@@ -700,7 +705,7 @@ def gh_runner(argv: list[str]) -> tuple[int, str, str]:
     return 0, run_gh(argv[1:]), ""
 
 
-def open_handoffs(repo: str) -> list[dict]:
+def open_handoffs(repo: str) -> list[dict[str, Any]]:
     """Every open issue carrying the label, newest first, with its metadata block parsed.
 
     A window that fills is reported as truncated rather than treated as whole. An open handoff past
@@ -724,7 +729,7 @@ def open_handoffs(repo: str) -> list[dict]:
     return rows
 
 
-def require_marked(rows: list[dict]) -> None:
+def require_marked(rows: list[dict[str, Any]]) -> None:
     """Refuse while any open handoff carries no metadata block.
 
     Such an issue belongs to an unknown track. So it could be the one the caller asked about, and
@@ -745,7 +750,7 @@ def require_marked(rows: list[dict]) -> None:
         )
 
 
-def on_track(rows: list[dict], track: str) -> dict | None:
+def on_track(rows: list[dict[str, Any]], track: str) -> dict[str, Any] | None:
     """The one open handoff for a track, or None, refusing where there is more than one."""
     matches = [row for row in rows if row["marker"] and row["marker"]["track"] == track]
     if len(matches) > 1:
@@ -757,7 +762,7 @@ def on_track(rows: list[dict], track: str) -> dict | None:
     return matches[0] if matches else None
 
 
-def current_or_refuse(repo: str, track: str) -> tuple[dict, list[str]]:
+def current_or_refuse(repo: str, track: str) -> tuple[dict[str, Any], list[str]]:
     """The open handoff on `track`, with each reason `head_doubts` gives that it is not the head."""
     rows = open_handoffs(repo)
     require_marked(rows)
@@ -772,7 +777,7 @@ def current_or_refuse(repo: str, track: str) -> tuple[dict, list[str]]:
 
 def walk(
     repo: str, start: int, limit: int, cap: str, *, skip_body: bool = False
-) -> tuple[list[dict], str | None]:
+) -> tuple[list[dict[str, Any]], str | None]:
     """The track's rounds from issue `start` backwards, at most `limit` of them.
 
     Each issue gives its body, which is the round it holds now, then its archived rounds newest
@@ -800,7 +805,7 @@ def walk(
     Each returns its own phrase rather than the clean end's None. That is because all five leave
     links unread and only the first is a number the caller chose.
     """
-    links: list[dict] = []
+    links: list[dict[str, Any]] = []
     seen: set[int] = set()
     number = start
     # `number` starts as an int and is only reassigned from a `\d+` capture.
@@ -828,7 +833,7 @@ def walk(
             return links, f"#{number}, whose block cannot be read: {exc}"
         if not (skip_body and number == start):
             links.append(data)
-        marker = data["marker"]
+        marker: dict[str, str] | None = data["marker"]
         if marker is None:
             return links, (
                 f"#{number}, whose body carries no metadata block, so nothing names what "
@@ -866,7 +871,7 @@ def day(stamp: str | None) -> str:
     return (stamp or "")[:10] or "-"
 
 
-def describe(link: dict) -> str:
+def describe(link: dict[str, Any]) -> str:
     """One walked round as a line, carrying its own track.
 
     The track is printed rather than assumed from the track the walk started on. That is because
@@ -874,9 +879,9 @@ def describe(link: dict) -> str:
     predecessor on another lane. Printing it is what makes that visible to the reader. An
     archived round reads `ROUND` in the state column and its close date in the date column.
     """
-    marker = link.get("marker")
+    marker: dict[str, str] | None = link.get("marker")
     round_ = f"{marker['track']} round {marker['round']}" if marker else "unmarked"
-    state = link.get("state", "OPEN")
+    state: str = link.get("state", "OPEN")
     return (
         f"#{link['number']:<6} {state:<6} {day(link.get('createdAt'))}  "
         f"{round_:<24} {link['title']}"
@@ -916,7 +921,7 @@ def body_from(path: Path) -> str:
 
 
 @contextlib.contextmanager
-def body_arg(body: str, dry_run: bool):
+def body_arg(body: str, dry_run: bool) -> Iterator[str]:
     """The `--body-file` argument for one write, as a real temporary file or as a placeholder.
 
     A dry run writes no file, because the path it would print names a temporary directory the
@@ -990,7 +995,7 @@ def close(repo: str, number: int, dry_run: bool) -> None:
     if dry_run:
         return
     print(f"  closed: {out or f'#{number}'}")
-    state = issue(repo, number).get("state")
+    state: object = issue(repo, number).get("state")
     if state != "CLOSED":
         raise Execution(
             f"#{number} still reads {state} after the close, so the close is not confirmed. "
@@ -1022,7 +1027,7 @@ def edit_issue(repo: str, number: int, title: str, body: str, dry_run: bool) -> 
 
 def cmd_current(a: argparse.Namespace) -> int:
     found, doubts = current_or_refuse(a.repo, a.track)
-    marker = found["marker"]
+    marker: dict[str, str] = found["marker"]
     print(f"#{found['number']} {found['url']}")
     print(f"track={marker['track']} round={marker['round']} previous={marker['previous']}")
     print(found["title"])
@@ -1052,8 +1057,9 @@ def cmd_resume(a: argparse.Namespace) -> int:
 
 
 def cmd_chain(a: argparse.Namespace) -> int:
+    grep: str | None = a.grep
     try:
-        pattern = re.compile(a.grep, re.IGNORECASE) if a.grep else None
+        pattern = re.compile(grep, re.IGNORECASE) if grep else None
     except re.error as exc:
         raise Refusal(f"--grep is not a valid regular expression: {exc}") from exc
     rows = open_handoffs(a.repo)
@@ -1076,7 +1082,7 @@ def cmd_chain(a: argparse.Namespace) -> int:
         shown += 1
         print(describe(link))
     if pattern is not None:
-        print(f"{shown} of {len(links)} rounds walked match /{a.grep}/")
+        print(f"{shown} of {len(links)} rounds walked match /{grep}/")
     strayed = {
         link["number"]: link["marker"]["track"]
         for link in links
@@ -1112,12 +1118,14 @@ def cut(text: str) -> str:
     return f"{text[:STDERR_CAP]} ... {len(text) - STDERR_CAP} more character(s) not shown."
 
 
-def read_closed(repo: str) -> list[dict]:
+def read_closed(repo: str) -> list[dict[str, Any]]:
     """The closed `handoff` issues, up to `CLOSED_WINDOW`, with their bodies."""
     return labeled(repo, "CLOSED", CLOSED_WINDOW, f"closed handoff list for {repo}")
 
 
-def newest_closed(repo: str, track: str, closed: list[dict] | None = None) -> dict | None:
+def newest_closed(
+    repo: str, track: str, closed: list[dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
     """The newest closed handoff on a track, or None where the track has never had one.
 
     A track with no open handoff is either one that has never had a handoff or one whose lane was
@@ -1139,7 +1147,7 @@ def newest_closed(repo: str, track: str, closed: list[dict] | None = None) -> di
     rows = closed if closed is not None else read_closed(repo)
     malformed: list[str] = []
     bare: list[str] = []
-    found: list[dict] = []
+    found: list[dict[str, Any]] = []
     for row in rows:
         try:
             marker = parse_marker(row.get("body") or "", row["number"])
@@ -1210,7 +1218,7 @@ def cmd_tracks(a: argparse.Namespace) -> int:
         print(f"(no open `{LABEL}` issues in {a.repo})")
         return 0
     for row in rows:
-        marker = row["marker"]
+        marker: dict[str, str] | None = row["marker"]
         track = (
             marker["track"] if marker else ("(malformed)" if row.get("malformed") else "(unmarked)")
         )
@@ -1236,7 +1244,7 @@ def cmd_new(a: argparse.Namespace) -> int:
     sits on no issue yet. So no chain read is made. That also keeps a dry run from querying a label
     it never created.
     """
-    body = getattr(a, "body", None)
+    body: str | None = getattr(a, "body", None)
     if body is None:
         body = body_from(Path(a.body_file))
     title = TITLE.format(track=a.track, subject=a.title)
@@ -1271,7 +1279,7 @@ def cmd_new(a: argparse.Namespace) -> int:
     return replace_round(a, head, title, body)
 
 
-def replace_round(a: argparse.Namespace, head: dict, title: str, body: str) -> int:
+def replace_round(a: argparse.Namespace, head: dict[str, Any], title: str, body: str) -> int:
     """Archive the head's outgoing round as a comment, then write the next round over its body.
 
     Every identifier written to is the head's own number, read in this run. The outgoing body
@@ -1279,13 +1287,13 @@ def replace_round(a: argparse.Namespace, head: dict, title: str, body: str) -> i
     """
     number = int(head["number"])
     fresh = issue(a.repo, number, comments=True)
-    outgoing = fresh.get("body") or ""
+    outgoing: str = fresh.get("body") or ""
     if not same_text(outgoing, head.get("body") or ""):
         raise Refusal(
             f"#{number}'s body changed since this run listed the track, so the round it would "
             "archive is not the one it read. Re-run to work from the current text."
         )
-    marker = head["marker"]
+    marker: dict[str, str] = head["marker"]
     round_ = int(marker["round"])
     if same_text(round_text(outgoing), body):
         print(f"#{number} already holds this body as round {round_}, so nothing is written")
@@ -1312,9 +1320,11 @@ def replace_round(a: argparse.Namespace, head: dict, title: str, body: str) -> i
     if kept:
         print(f"1. round {round_} is already archived at {kept[0].get('url')}, so not again")
     else:
-        stamp = head.get("lastEditedAt") or head.get("createdAt") or fresh.get("createdAt")
+        stamp: str | None = (
+            head.get("lastEditedAt") or head.get("createdAt") or fresh.get("createdAt")
+        )
         print(f"1. archive round {round_} as a comment on #{number}")
-        title_then = fresh.get("title") or ""
+        title_then: str = fresh.get("title") or ""
         comment(
             a.repo, number, archive(outgoing, a.track, round_, day(stamp), title_then), a.dry_run
         )
@@ -1364,7 +1374,7 @@ def cmd_close(a: argparse.Namespace) -> int:
             )
         )
     number = int(found["number"])
-    comments = issue(a.repo, number, comments=True)["comments"]
+    comments: list[dict[str, Any]] = issue(a.repo, number, comments=True)["comments"]
     newest = comments[-1] if comments else {}
     trusted = newest.get("authorAssociation") in WRITERS and not newest.get("isMinimized")
     if trusted and same_text(newest.get("body") or "", text):
@@ -1378,15 +1388,17 @@ def cmd_close(a: argparse.Namespace) -> int:
     return 0
 
 
-class Lane(typing.NamedTuple):
+class Lane(NamedTuple):
     """Every readable link on one track, and what kept that read from being whole."""
 
-    links: list[dict]
+    links: list[dict[str, Any]]
     unreadable: list[str]
     full: bool
 
 
-def track_links(repo: str, track: str, rows: list[dict], closed: list[dict] | None = None) -> Lane:
+def track_links(
+    repo: str, track: str, rows: list[dict[str, Any]], closed: list[dict[str, Any]] | None = None
+) -> Lane:
     """The links on `track`, the open ones taken from `rows` and the closed ones from `closed`.
 
     A row whose block is absent or cannot be read could be on this track, so it is named in
@@ -1396,10 +1408,10 @@ def track_links(repo: str, track: str, rows: list[dict], closed: list[dict] | No
     """
     if closed is None:
         closed = read_closed(repo)
-    links: list[dict] = []
+    links: list[dict[str, Any]] = []
     unreadable: list[str] = []
     for row in [*rows, *closed]:
-        marker = row.get("marker")
+        marker: dict[str, str] | None = row.get("marker")
         if marker is None:
             try:
                 marker = parse_marker(row.get("body") or "", row["number"])
@@ -1418,7 +1430,7 @@ def track_links(repo: str, track: str, rows: list[dict], closed: list[dict] | No
     return Lane(links, unreadable, len(closed) >= CLOSED_WINDOW)
 
 
-def head_doubts(head: dict, lane: Lane) -> list[str]:
+def head_doubts(head: dict[str, Any], lane: Lane) -> list[str]:
     """Each reason `head` may not be its track's head, one sentence apiece, empty where none.
 
     `on_track` takes an open link whatever round it holds, and `newest_closed` breaks a tie on one
@@ -1449,7 +1461,7 @@ def head_doubts(head: dict, lane: Lane) -> list[str]:
     return doubts
 
 
-def doubt_notice(head: dict, track: str, doubts: list[str]) -> str:
+def doubt_notice(head: dict[str, Any], track: str, doubts: list[str]) -> str:
     """The line a read prints over a head `head_doubts` questioned, bounded like a refusal."""
     return cut(
         f"(#{head['number']} may not be the head of track {track!r}, so this read may miss the "
@@ -1571,9 +1583,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     # A bare name is the near-miss a required argument still admits.
     # Unpacking it raises a ValueError traceback rather than saying which half is missing.
-    owner, _, name = a.repo.partition("/")
+    repo: str = a.repo
+    owner, _, name = repo.partition("/")
     if not owner or not name or "/" in name:
-        ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
+        ap.error(f"--repo takes OWNER/NAME, not {repo!r}")
     if getattr(a, "track", None) is not None and not TRACK.fullmatch(a.track):
         ap.error(f"--track takes a kebab-case slug, not {a.track!r}")
     for flag in ("history", "limit"):
