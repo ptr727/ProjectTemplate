@@ -46,6 +46,12 @@ class DeclarationCase(unittest.TestCase):
         for label, intro in (
             ("one line", DECLARED),
             ("wrapped", DECLARED.replace("**operational** ", "**operational**\n")),
+            ("underscore italic", DECLARED.replace("**operational**", "_operational_")),
+            ("underscore bold", DECLARED.replace("**operational**", "__operational__")),
+            (
+                "italic phrase",
+                DECLARED.replace("**operational** repository", "_operational repository_"),
+            ),
             ("wrapped name", DECLARED.replace("Acme Dashboard", "Acme\nDashboard")),
             ("CRLF", f"Widget.\r\n\r\n{DECLARED}"),
         ):
@@ -57,6 +63,7 @@ class DeclarationCase(unittest.TestCase):
             ("none", "**Widget** is a config Acme Dashboard loads."),
             ("no consumer", "This is an **operational** repository."),
             ("two paragraphs", "This is an operational repository.\n\nAcme Dashboard loads it."),
+            ("longer word", "An inoperational repository, since Acme Dashboard is retired."),
             ("other sense", "The operational runbook for Acme Dashboard is in OPERATIONS.md."),
         ):
             with self.subTest(label):

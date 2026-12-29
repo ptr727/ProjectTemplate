@@ -699,7 +699,7 @@ def in_place_consumer_errors_for_repo(repo, name, model):
     if model != "operational":
         if "inPlaceConsumer" in repo:
             return [
-                f"{name}: inPlaceConsumer is declared with workflowModel {model!r}, and only an operational repo is used in place"
+                f"{name}: inPlaceConsumer is declared with workflowModel {model!r}, and only an operational repo declares one"
             ]
         return []
     kinds = " or ".join(IN_PLACE_CONSUMER_KINDS)

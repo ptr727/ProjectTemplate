@@ -19,8 +19,8 @@ description: >-
 
 Two workflow models exist because the underlying repos are two different things. Most fleet repos
 ship versioned units of delivery, so they earn a feature -> `develop` -> `main` flow with real
-release gates. A handful of repos are instead consumed in place, from the checkout itself, with no
-delivery step after the commit. There the "release" is the content already committed,
+release gates. A handful of repos are operational instead, which `GOVERNANCE.md`
+"Operational Repositories" defines. There the "release" is the content already committed,
 not something built and shipped later. Applying the release model's ceremony to an operational
 repo is wrong there and correct in a release repo. Skipping the release model's gates on a repo
 that actually ships versioned artifacts is wrong there and correct in an operational repo. That is
@@ -173,8 +173,8 @@ rather than guessing from the repo's contents.
 ## Operational repositories (the complete delta)
 
 Everything above is the `release` model. An `operational` repo (registry `workflowModel:
-operational`) is one `GOVERNANCE.md` "Operational Repositories" defines, a checkout its consumer
-uses in place. It differs from the `release` model in exactly these ways, and everything not listed here
+operational`) is one `GOVERNANCE.md` "Operational Repositories" defines.
+It differs from the `release` model in exactly these ways, and everything not listed here
 stays the same:
 
 - **Commit configuration directly to `develop`.** There is no feature branch requirement, the

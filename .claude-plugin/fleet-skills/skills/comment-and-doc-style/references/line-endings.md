@@ -43,8 +43,8 @@ executables" names the other exceptions.
 
 The global default follows the consuming application's native platform, not the fleet LF default.
 `GOVERNANCE.md` "Operational Repositories" defines an operational repo (registry
-`workflowModel: operational`). A service or a tool uses such a checkout in place, so its files use
-the ending that app itself reads and writes. Forcing the fleet LF default would fight an app
+`workflowModel: operational`). Such a repo's files use
+the ending its service or tool itself reads and writes. Forcing the fleet LF default would fight an app
 that needs CRLF. Set the `[*] end_of_line` default to the app's native ending and record it in the
 registry `lineEndings` field (`lf` or `crlf`). The field is required for every operational repo
 because its ending is a load-bearing decision tied to its consumer. A

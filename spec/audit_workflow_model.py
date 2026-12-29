@@ -11,7 +11,9 @@ from typing import Any
 from fidelity_text import strip_sections
 
 DOCUMENT = "AGENTS.md"
-DECLARATION = re.compile(r"\boperational\b[*_`]*\s+(?:repository|repo)\b", re.IGNORECASE)
+DECLARATION = re.compile(
+    r"(?<![^\W_])operational[*_`]*\s+(?:repository|repo)(?![^\W_])", re.IGNORECASE
+)
 
 
 def declares(own: str, consumer: str) -> bool:
@@ -36,6 +38,6 @@ def findings(run: Any, path: str) -> list[tuple[str, str]]:
     return [
         (
             "DRIFT",
-            f"workflow-model: {path} declares no operational model - add one paragraph outside its carried sections that says this is an operational repository and names {consumer!r}, which uses the checkout in place (GOVERNANCE.md, Operational Repositories)",
+            f"workflow-model: {path} declares no operational model - add one paragraph outside its carried sections that says this is an operational repository and names its consumer, {consumer!r} (GOVERNANCE.md, Operational Repositories)",
         )
     ]
