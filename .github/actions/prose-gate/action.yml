@@ -1,9 +1,9 @@
 name: Fleet prose gate
-description: Check the lines a change touches against the fleet prose rules.
+description: Check the lines a change touches, and each touched Markdown file's Table of Contents, against the fleet prose rules.
 
 inputs:
   base:
-    description: Ref to diff against, so only lines the change touches are reported.
+    description: Ref to diff against, so only lines the change touches are reported, bar any toc finding and any a file move adds.
     required: true
   paths:
     description: Paths to scan.
