@@ -1003,7 +1003,7 @@ install_tool() {
         return 0
     fi
     if [[ -n $path ]]; then
-        log "$tool: already installed at $(hide_home "$path"), leaving it alone, --upgrade updates it"
+        log "$tool: already installed at $(hide_home "$path"), leaving it alone"
         return 0
     fi
     log "$tool: installing from $("$(tool_function "$tool" source)")"
