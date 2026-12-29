@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import inspect
 import io
+import json
 import os
 import re
 import subprocess
@@ -1136,6 +1137,129 @@ class TestCleanup(MergeCase):
         self.gate.return_value = 46
         self.assertEqual(46, self.run_merge(target(), extra=extra))
         self.cleanup.assert_not_called()
+
+
+class TestOpenPromotions(MergeCase):
+    """`--open-promotions` names each open promotion a merge touches, and never merges.
+
+    `MAIN` stands for the commits the default branch holds. Each pull request's merge base with
+    `develop` is either in it or not, which is all that tells a cut from an ordinary branch.
+    """
+
+    MAIN, UNPROMOTED = "d" * 40, "e" * 40
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.pulls: list[tuple[int, str, str | None, str]] = []
+        self.failing = ""
+        self.paths: list[str] = []
+        self.enterContext(mock.patch.object(pr_review, "READ_RETRY_DELAYS", ()))
+        self.enterContext(mock.patch.object(pr_review, "gh_rest", side_effect=self.rest))
+        self.merge = self.enterContext(mock.patch.object(pr_merge, "merge"))
+        self.send = self.enterContext(mock.patch.object(pr_merge_send, "send"))
+
+    def rest(self, path: str, jq: str = ".", *_: object) -> subprocess.CompletedProcess:
+        self.paths.append(path)
+        if self.failing and self.failing in path:
+            return subprocess.CompletedProcess([], 1, "", "gh: Server Error (HTTP 502)")
+        if "/pulls?" in path:
+            answer: object = [
+                {"number": number, "ref": ref, "sha": f"{number:040d}", "home": home}
+                for number, ref, home, _ in self.pulls
+            ]
+        elif "/compare/develop..." in path:
+            answer = [next(base for number, *_, base in self.pulls if f"{number:040d}" in path)]
+        else:
+            held = f"/compare/{self.MAIN}...main" in path
+            return subprocess.CompletedProcess([], 0, "ahead\n" if held else "diverged\n", "")
+        return subprocess.CompletedProcess([], 0, json.dumps(answer), "")
+
+    def read(self, *pulls: tuple[int, str, str | None, str]) -> tuple[int, list[str]]:
+        self.pulls = list(pulls)
+        code = self.run_merge(target(), extra=("--open-promotions",))
+        self.merge.assert_not_called()
+        self.send.assert_not_called()
+        self.assert_not_merged()
+        return code, self.out.getvalue().splitlines()
+
+    def test_a_promotion_headed_on_develop_is_named_as_moved(self) -> None:
+        code, out = self.read((7, "develop", "example/repo", self.UNPROMOTED))
+        self.assertEqual(0, code)
+        self.assertEqual(["promotion=#7 head=develop, whose head the merge moves"], out)
+
+    def test_a_cut_is_named_as_stale_whatever_its_branch_is_called(self) -> None:
+        for branch in ("promote/develop-to-main", "promote/resync-example"):
+            with self.subTest(branch):
+                self.out.truncate(self.out.seek(0))
+                code, out = self.read((8, branch, "Example/Repo", self.UNPROMOTED))
+                self.assertEqual(0, code)
+                self.assertEqual([f"promotion=#8 head={branch}, a cut the merge leaves stale"], out)
+
+    def test_every_open_promotion_is_named(self) -> None:
+        code, out = self.read(
+            (7, "develop", "example/repo", self.UNPROMOTED),
+            (8, "promote/resync-example", "example/repo", self.UNPROMOTED),
+        )
+        self.assertEqual((0, 2), (code, len(out)))
+
+    def test_a_branch_cut_from_main_is_no_promotion(self) -> None:
+        code, out = self.read((9, "dependabot/uv/example-1.2.3", "example/repo", self.MAIN))
+        self.assertEqual((0, ["promotion=none"]), (code, out))
+
+    def test_a_fork_is_no_promotion(self) -> None:
+        for home in ("someone/repo", None):
+            with self.subTest(home):
+                self.out.truncate(self.out.seek(0))
+                code, out = self.read((10, "develop", home, self.UNPROMOTED))
+                self.assertEqual((0, ["promotion=none"]), (code, out))
+
+    def test_no_open_pull_request_reads_none_on_the_live_default_branch(self) -> None:
+        self.default = "trunk"
+        self.assertEqual((0, ["promotion=none"]), self.read())
+        self.assertIn("base=trunk&", self.paths[0])
+
+    def test_a_failed_read_never_reads_as_none_open(self) -> None:
+        """A promotion already found is not printed either, since the list is not whole."""
+        for failing in ("/pulls?", "/compare/develop...", "...main"):
+            with self.subTest(failing):
+                self.out.truncate(self.out.seek(0))
+                self.failing = failing
+                code, out = self.read(
+                    (7, "develop", "example/repo", self.UNPROMOTED),
+                    (8, "promote/resync-example", "example/repo", self.UNPROMOTED),
+                )
+                self.assertEqual(2, code)
+                self.assertEqual(1, len(out))
+                self.assertTrue(out[0].startswith("status=UNREAD "), out)
+
+    def test_a_failed_pull_request_read_never_reads_as_none_open(self) -> None:
+        unread = pr_merge.pr_cleanup.shared.GraphQLError("no answer")
+        code = self.run_merge(unread, extra=("--open-promotions",))
+        self.assertEqual(2, code)
+        self.assertNotIn("promotion=", self.out.getvalue())
+
+    def test_a_full_page_is_unread_since_a_promotion_may_sit_past_it(self) -> None:
+        full = [(n, f"feature/{n}", "example/repo", self.MAIN) for n in range(100)]
+        code, out = self.read(*full)
+        self.assertEqual(2, code)
+        self.assertNotIn("promotion=", "\n".join(out))
+
+    def test_a_mistyped_or_mixed_flag_never_falls_through_to_a_merge(self) -> None:
+        for extra in (
+            ("--open-promotion-list",),
+            ("--open_promotions",),
+            ("--promotions",),
+            ("--open-promotions=1",),
+            ("--open-promotions", "--cleanup"),
+            ("--open-promotions", "--expect-head", HEAD),
+            ("--open-promotions", "--expect-head", ""),
+        ):
+            with self.subTest(extra), self.assertRaises(SystemExit) as caught:
+                self.run_merge(target(), extra=extra)
+            self.assertEqual(2, caught.exception.code)
+        self.merge.assert_not_called()
+        self.send.assert_not_called()
+        self.assert_not_merged()
 
 
 class TestArguments(MergeCase):
