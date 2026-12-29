@@ -236,12 +236,10 @@ It is ranked again once its parked question is answered, as a resuming group.
 Its file set is predicted again first, per "Grouping and File Claims".
 An answer is a comment from an account with write access that answers the parked question.
 One giving the reason the question left the queue at triage counts as an answer too.
-While the named issue is open, the question stays there, and only an answer on that issue counts.
-The question is unanswered while that open issue carries `decision` or `deferred`.
-Once the named issue is closed, an answer on it or on the group's own issue counts.
-The group's own issue is the one holding its parking comment, and `decision-triage` asks the question again there where the closed issue holds no answer.
-The latest answer that counts governs.
-Where that answer is a "not yet", the question stays unanswered until the "not yet" is lifted with no question left open.
+The latest answer on the named issue or on the group's own issue, the one holding its parking comment, governs.
+With no such answer the question is unanswered. A "not yet" leaves it unanswered too, until lifted with no question left open.
+An open named issue with no answer that still stands keeps the question, so nothing on the group's own issue answers it.
+That is one carrying `decision` or `deferred`, one with no answer, or one whose latest answer is a "not yet" nothing has lifted.
 `decision-triage` leaves an answered issue open where it still tracks work, so closing it is not the test.
 An open issue a claim comment names this way, holding nothing but its question, joins the resuming group's issues rather than ranking alone.
 A recorded answer never lifts the away-mode hold above on an edit under `host-setup/agent-safety/`. Such a group resumes only in an attended run, and the round's report names it as held.
@@ -369,14 +367,14 @@ for, and it binds harder than any throughput target.
   comments are what say which files each branch holds. That is because a branch name says nothing
   about a file set, and an unpushed branch has no pull request diff to read. Nor does any diff of
   any branch report the predicted set a claim records before the work is committed. **Exclude each
-  open promotion pull request from that enumeration, with its head branch and any worktree holding
-  that branch.** A conflicted-promotion cut is one. Its diff is the range it promotes, so counting it
-  claims nearly every file any earlier round touched.
+  open promotion pull request from that enumeration.** Its diff is the range it promotes, so counting
+  it claims nearly every file any earlier round touched. A conflicted-promotion cut is one, and its
+  branch and any worktree holding that branch are excluded with it. A checkout on `develop` is not.
   A round run during the freeze would then defer every group it formed. A predicted claim that
   collides with a real one is a group deferred to a later refill or the next round. It is never
   one dispatched hoping the overlap stays small.
-- **A branch no claim comment covers still has to yield a file set**, unless the promotion
-  exclusion above covers it. Never read any other as holding
+- **A branch no claim comment covers still has to yield a file set**, unless it is the
+  branch of an open cut excluded above. Never read any other as holding
   nothing, since that is the collision this section exists to prevent. Read what it has committed
   and what its worktree holds uncommitted, with the commands in `references/file-claims.md`. Where
   a read is unavailable the set is unknown, and an unknown set collides with every group.

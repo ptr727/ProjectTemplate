@@ -10,8 +10,8 @@ file or skill is named beside it.
 **A branch no claim comment covers still has to yield a file set.** The maintainer's own
 worktree and a hand-driven task's branch are in flight and carry no claim comment. So
 reading only the comments records them as holding nothing. That is the collision the file claims
-exist to prevent rather than the absence of one. The exception is the head branch of an open
-promotion, a conflicted-promotion cut included. "Grouping and File Claims" excludes it, so it claims no
+exist to prevent rather than the absence of one. The exception is the branch of an open
+conflicted-promotion cut. "Grouping and File Claims" excludes it, so it claims no
 file and none of these reads is run for it. Read any other such branch itself. This read
 lists what it has committed:
 

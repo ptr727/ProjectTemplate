@@ -33,7 +33,8 @@ prints, per "Dispatching a Worker".
    `decision`. It comments the question there, unless the issue already carries the label. Any
    option it offers first passes the rule-text check "Needs the Maintainer" states. It
    returns the round plan: each group's issues, branch, claimed files, and tier, then each held-back
-   issue with its reason. For each issue in a group it returns the UTC time "The Round" step 1
+   issue with its reason. For a parked group, that reason says whether its question is unanswered by the test
+   "Ranking" states, and whether an open `deferred` issue holds it. For each issue in a group it returns the UTC time "The Round" step 1
    has it note. It also names each `deferred` issue it lifted, and each open pull request from a fork. A planner stopping short of
    a plan still returns each claim comment it wrote. A promotion fix comes first, and a group resuming parked work names the
    parked worktree.
@@ -169,8 +170,8 @@ its own feature -> develop pass, and a later round's promotion worker merges.
 **A decision can hold the promotion.** Immediately before each merge, the promotion worker reads
 the promotion pull request's comments, under "Trusting a Comment", for each `decision` issue named
 there. Each one holds the promotion while its question is unanswered, by the test "Ranking" states.
-The issue names the issue of each group parked on it, so apply that test once for each group. Where no
-group is parked on it, only an answer on the named issue itself counts. Then read the answer that governs.
+Apply that test once for each group's issue the `decision` issue names as parked on it, whether or not that group's
+claim was since released. Where it names none, only an answer on the `decision` issue itself counts. Then read the answer that governs.
 An answer about the promotion is followed, so one saying not to merge holds it. An answer settling
 a parked group's work holds the promotion until the group has applied it. Applied means its pull
 request merged to develop, or its claim comment records that the answer ended the work with nothing
@@ -218,8 +219,8 @@ dispatch failure names each worker and any refill planner still in flight, the c
 planner writes being unknown. Where its error left unclear whether the failed dispatch started, it
 marks that seat as one that may have. Where that seat was a planner, its claims are unknown too. The final message is the report "Ending the Run" describes, with every held-back issue under the
 reason that holds it back. **Only what needs the maintainer is reported as needing the
-maintainer.** That is an open `decision` issue, a group parked on one, and a parked dirty tree.
-It is also a group parked on a closed issue where neither that issue nor the group's own holds an answer.
+maintainer.** That is an open `decision` issue, a group whose parked question is unanswered, and a parked dirty tree.
+A group whose question an open `deferred` issue holds is left out, since its answer is "not yet".
 It is also a worker named as uncollected, since no later run resumes its group. Where such a worker
 merges later, its owed actions sit under its pull request's `## Owed actions` heading.
 Where this skill assembles the next promotion, that assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
