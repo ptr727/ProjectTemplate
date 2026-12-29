@@ -1910,7 +1910,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         service = {"kind": "service", "name": "Acme Dashboard"}
         for label, model, declared, expected in (
             ("service", "operational", service, ""),
-            ("tool", "operational", {"kind": "tool", "name": "Acme Editor"}, ""),
+            ("tool", "operational", {"kind": "tool", "name": "Acme Lighting"}, ""),
             ("maintainer", "operational", {"kind": "maintainer"}, ""),
             ("release", "release", None, ""),
             ("absent", "operational", None, "must declare inPlaceConsumer"),

@@ -95,7 +95,7 @@ already cut, and wrapper-repo upstream-version tracking.
 A repository is **operational** when no delivery step stands between a commit and the repository's consumer. The checkout's working tree is the live surface, and the consumer reads or writes it in place. That consumer is one of these:
 
 - A running service that loads the checkout, such as one whose configuration directory is the checkout.
-- A desktop tool that opens the checkout's files and saves to them.
+- A desktop tool that keeps a live system's configuration in the checkout's files, unlike an editor, whose result still needs a build or a release.
 - The maintainer, where the repository is documents he works from directly and nothing else reads them.
 
 A change therefore exists in the tree before git records it, so a pull request cannot gate it beforehand. That is why the model commits directly to `develop` and keeps the promotion to `main` as its gate. A `git pull` in that checkout updates the live surface itself, so it is not a delivery step.

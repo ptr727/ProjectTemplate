@@ -110,7 +110,7 @@
                     "if": { "properties": { "kind": { "const": "maintainer" } }, "required": ["kind"] },
                     "then": { "not": { "required": ["name"] } },
                     "else": { "required": ["name"] },
-                    "$comment": "What reads or writes an operational repository's checkout in place, per GOVERNANCE.md \"Operational Repositories\". A service or a tool is named as the repository's AGENTS.md declaration names it, since spec/audit.py looks for that name there. The maintainer kind names itself, so it takes no name. spec/validate.py checks the value and refuses it on a release repository."
+                    "$comment": "What reads or writes an operational repository's checkout in place, per GOVERNANCE.md \"Operational Repositories\". A tool keeps a live system's configuration there, so an editor is not one. A service or a tool is named as the repository's AGENTS.md declaration names it, since spec/audit.py looks for that name there. The maintainer kind names itself, so it takes no name. spec/validate.py checks the value and refuses it on a release repository."
                 },
                 "hasDevelop": { "type": "boolean" },
                 "pullRequestCheck": {

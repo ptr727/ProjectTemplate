@@ -331,7 +331,7 @@
                     }
                 }
             },
-            "driftNotes": ["EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
+            "driftNotes": ["Stays release (#4675). KiCad is an editor under GOVERNANCE.md \"Operational Repositories\", since a board design still needs its fabrication outputs released.", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
         },
         {
             "name": "ESPHome-Config",

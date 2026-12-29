@@ -95,7 +95,7 @@ checked as **not applicable** rather than as converted. None currently do. `Vant
 one operational repo recording `crlf`. It has since converted to the fleet `lf` default with
 only its Design Center `.dc` exports pinned CRLF (ptr727/Vantage-Config#28). So its box below is
 checked as converted rather than not applicable. A repo in this case still carries both files. They carry
-the CRLF defaults [`references/line-endings.md`][line-endings] "Operational (config) repos" sets
+the CRLF defaults [`references/line-endings.md`][line-endings] "Operational repos" sets
 out and the LF overrides its "Scripts and extensionless executables" sets out for scripts the repo
 executes on POSIX. A missing one is added that way rather than through this procedure.
 
