@@ -124,8 +124,10 @@ blocker stands.
    that, it checks whether a later change has already overtaken the issue, which is a cheap
    history check rather than research. The check reads `git log refs/remotes/origin/main` and
    `git log refs/remotes/origin/develop` on the files the issue names. It also reads the state of
-   any child issues the issue tracks, and any later comment recording a decision. The latest
-   decision recorded on the issue settles its question. So classify the work that remains, and
+   any child issues the issue tracks, and any later comment recording a decision. A question
+   another issue holds, through a split or a parking comment, stays with that issue. This one is
+   `HELD` on it where all the work left here waits on that question. The latest decision recorded on
+   this issue settles any other question. So classify the work that remains here, and
    return `OVERTAKEN` only where no work does. Return `ASK` or `SPLIT` naming the decision instead
    where a researcher has to check that it still holds. That is a decision recorded only elsewhere,
    one whose grounds have since changed, or a "not yet" that nothing has lifted. A fix merged
@@ -245,7 +247,8 @@ reported as unclassified where it fails twice.
 ## Briefs
 
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
-quotes "Needs the Maintainer" and "When a Blocker Clears" whole and states the history check, the owed-action and `blocked` rules, and the `deferred` re-check in step 2. It lists its issue
+quotes "Needs the Maintainer" and "When a Blocker Clears" whole. From step 2 it states the history
+check, the held-question, owed-action, and `blocked` rules, and the `deferred` re-check. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
 it touches. It quotes the rule-text check in "Needs the Maintainer". It also quotes the
 past-decision bullet of "Communicating with the User". Outside the hub, it names the path of the hub
