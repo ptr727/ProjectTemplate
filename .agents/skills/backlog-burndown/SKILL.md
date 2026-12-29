@@ -176,12 +176,8 @@ An issue carrying the `blocked` label is counted and is not ranked while its blo
 records real work this repository owes, which is why it stays in the count. The label says the
 work cannot start yet, per `GOVERNANCE.md` "Durable Knowledge and Self-Improvement". So until the
 blocker clears it has no group, no worker, and no claim, and spends none of the round's four worker
-slots. Whether the blocker still stands is read from what its body names rather than from the
-label. That is because the label comes off by hand and lags the fix. It is also because a fix
-merged into `develop` leaves the issue it fixes open, per "Grouping and File Claims" below on
-closing keywords. Where the read cannot be made, from a private or deleted repository or an
-unreadable reference, the blocker stands rather than being assumed cleared. The round's report
-names every issue it held back this way and the blocker each one waits on. It names them because
+slots. "When a Blocker Clears" below says how to judge whether the blocker still stands. The
+round's report names every issue it held back this way and the blocker each one waits on. It names them because
 the maintainer reads the report rather than the issue bodies. Unnamed, a stuck issue reads as
 ordinary backlog that simply never moves.
 
@@ -836,6 +832,24 @@ that owns it. One carrying `deferred` has its answer already, which is "not yet"
 condition its answer comment states. An `**Owed action:**` issue is one an account with write
 access opened, its body opening with that marker. It waits on the step it names, per `backlog-burndown` "Ranking". A handoff link carrying the `handoff` label is not an issue
 of its own.
+
+<!-- /include -->
+
+## When a Blocker Clears
+
+`decision-triage` owns this test too, carried here whole as a generated include. The ranking
+applies it to every `blocked` issue.
+
+<!-- include: .agents/skills/decision-triage/SKILL.md > When a Blocker Clears -->
+
+A `blocked` issue is judged on what its body waits for, not on the label or on whether an issue it
+names is open. The blocker has cleared once that thing is done and this repository can use it. A fix
+is usable once it has landed on the branch or in the release this repository takes it from. A
+decision is usable once it is answered and nothing in the answer still waits. So a "not yet" stands
+as the blocker until its own condition holds. It clears once a re-check records that condition met
+and no question is left open. The evidence is the thing's own
+state, or a comment from an account with write access recording it. Where neither shows it, the
+blocker stands.
 
 <!-- /include -->
 
