@@ -99,11 +99,13 @@ Reachable means the tier this session can name when it dispatches the reviewer, 
 
 Commit first, then read the digest, then dispatch the subagent, then hand that same value back. Nothing may change the tree between the read and the record. Staging a modified tracked file is such a change, moving the digest although the content did not. A commit can move it too, since HEAD decides which paths are in the change set at all. Reading after the commit is what leaves neither of them between the read and the record.
 
+A shell variable does not carry from one tool call to the next, so each command below sets `engine` itself.
+
 ```sh
-engine="<hub-checkout>/scripts/local_review.py"   # in the hub itself, scripts/local_review.py
-python3 "$engine" status --target '<target>'      # JSON, take contentDigest and reportPath
+# in the hub itself, engine is scripts/local_review.py
+engine="<hub-checkout>/scripts/local_review.py" && python3 "$engine" status --target '<target>'   # JSON, take contentDigest and reportPath
 # run the pass above, and once its reviewer has completed, per "Running It":
-python3 "$engine" record --reviewer agent-skill --target '<target>' --expect-digest '<digest>' --report '<report-path>'
+engine="<hub-checkout>/scripts/local_review.py" && python3 "$engine" record --reviewer agent-skill --target '<target>' --expect-digest '<digest>' --report '<report-path>'
 ```
 
 Every subcommand here, `run --backend <name>` included, runs with the repository under review as the working directory. That holds whichever repository that is. The engine takes no `--repo` and reads whichever repository it is run in. So the path names where the script lives and the working directory names what it measures.
