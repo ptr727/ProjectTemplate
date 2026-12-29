@@ -156,12 +156,28 @@ class LinkCase(unittest.TestCase):
         self.assertEqual(fidelity_text.reference_key(found[1].label), "TWO LINES")
 
     def test_a_destination_opening_with_a_space_outside_ascii_raises_naming_it(self) -> None:
-        """The parser reads each as a definition, so passing over it would hide the line to fix."""
-        for space, shown in (("\u00a0", r"'\xa0'"), ("\u3000", r"'\u3000'")):
-            with self.subTest(shown), self.assertRaises(ValueError) as caught:
-                fidelity_text.link_definitions(f"# T\n\n[docs]:{space}https://example.test/docs\n")
+        """The parser reads each as a definition, so passing over it would hide the line to fix.
+
+        Neither a quote marker nor a bracket in the title stands in for the destination.
+        """
+        url = "https://example.test/docs"
+        for definition, shown in (
+            (f"[docs]:\u00a0{url}", r"'\xa0'"),
+            (f"[docs]:\u3000{url}", r"'\u3000'"),
+            (f"> [docs]:\n> \u00a0{url}", r"'\xa0'"),
+            (f'[docs]:\u00a0{url} "[b]: c"', r"'\xa0'"),
+        ):
+            with self.subTest(definition), self.assertRaises(ValueError) as caught:
+                fidelity_text.link_definitions(f"# T\n\n{definition}\n")
             for part in ("'docs'", "line 3", shown):
                 self.assertIn(part, str(caught.exception))
+
+    def test_a_quote_marker_is_told_apart_from_a_destination(self) -> None:
+        text = "[a]: >x\n\n> [b]:\n> y\n\n[c]:\n    >\n"
+        self.assertEqual(
+            [(d.label, d.url) for d in fidelity_text.link_definitions(text)],
+            [("a", ">x"), ("b", "y"), ("c", ">")],
+        )
 
     def test_a_duplicate_definition_is_still_a_target(self) -> None:
         text = "[notes]: ./ok.md\n[Notes]: ./hub-only.md\n"

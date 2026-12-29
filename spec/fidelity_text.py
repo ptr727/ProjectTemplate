@@ -45,8 +45,12 @@ _TOC_CORE = (
     / "markdown_toc.py"
 )
 
-_BEFORE_DESTINATION = re.compile(r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*\n?[ \t>]*")
-_DESTINATION = re.compile(_BEFORE_DESTINATION.pattern + r"(?:<((?:[^<>\n\\]|\\.)*)>|(\S+))")
+# On the line after the label, a `>` reads as a quote marker only where text follows it.
+# The parser can take a last one as the destination itself.
+_BEFORE_DESTINATION = re.compile(
+    r"\[(?:[^\[\]\\]|\\[\s\S])*\]:[ \t]*(?:\n[ \t]*(?:>(?=[ \t>]*[^ \t>\n])[ \t]*)*)?"
+)
+_DESTINATION = re.compile(r"<((?:[^<>\n\\]|\\.)*)>|(\S+)")
 
 
 @functools.lru_cache(maxsize=16)
@@ -176,9 +180,9 @@ def link_definitions(text: str) -> list[LinkDefinition]:
         assert t.map is not None, f"the parser placed the definition {label!r} on no line"
         start, end = t.map
         source = "\n".join(lines[start:end])
-        m = _DESTINATION.search(source)
+        before = _BEFORE_DESTINATION.search(source)
+        m = _DESTINATION.match(source, before.end()) if before else None
         if m is None:
-            before = _BEFORE_DESTINATION.search(source)
             unread = source[before.end() :][:1] if before else ""
             raise ValueError(
                 f"the definition {label!r} on line {start + 1} has a destination that cannot be "
