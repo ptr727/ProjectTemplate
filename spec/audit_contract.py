@@ -21,6 +21,8 @@ file's event types, which describe the hub task and bind only a file calling it.
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+WORKFLOW_DIR = ".github/workflows"
+
 PENDING_NOTE = (
     "A hub task the contract names and no job calls yet. The hub's docs/reusable-workflows.md "
     '"Rollout" stages each adoption, and a renamed job does not clear it.'
@@ -49,18 +51,27 @@ def _marked_view(view: str) -> str:
     return "\n" + "\n".join(marked)
 
 
+def workflow_target(uses: str, repo: str) -> str | None:
+    """What follows `<repo>/.github/workflows/` in a `uses:` value, or None for a call reaching elsewhere.
+
+    `repo` is `<owner>/<repo>`, matched without regard to case as GitHub matches it, or `.`.
+    """
+    root = f"{repo}/{WORKFLOW_DIR}/".casefold()
+    return uses[len(root) :] if uses.casefold().startswith(root) else None
+
+
 def hub_tasks(calls: Sequence[str], hub: str, is_hub: bool) -> set[str]:
     """The hub workflows the `uses:` values in `calls` reach, each by its file name.
 
     A call reaches the task under `hub`'s workflows, `<owner>/<repo>` matched without regard to
     case, and in the hub itself under `./`. A carried local copy elsewhere is not the hub task.
     """
-    roots = [f"{hub}/.github/workflows/".casefold()] + (["./.github/workflows/"] if is_hub else [])
+    repos = [hub] + (["."] if is_hub else [])
     return {
-        uses.split("@")[0][len(root) :]
+        target.split("@")[0]
         for uses in calls
-        for root in roots
-        if uses.casefold().startswith(root)
+        for repo in repos
+        if (target := workflow_target(uses, repo)) is not None
     }
 
 
