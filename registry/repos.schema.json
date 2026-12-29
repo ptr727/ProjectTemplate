@@ -12,8 +12,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" },
-                "workflowModel": { "$ref": "#/$defs/workflowModel" }
+                "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" }
             }
         },
         "repos": {
@@ -25,7 +24,8 @@
         "releaseTrigger": { "enum": ["dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push"], "$comment": "The publishing model, one per WORKFLOW.md \"Release Model\" row. It has no fleet default, so spec/validate.py requires it on every cataloged repo." },
         "workflowModel": {
             "enum": ["release", "operational"],
-            "description": "operational where no delivery step stands between a commit and the repository's consumer, which uses the checkout in place, and release otherwise, per GOVERNANCE.md \"Operational Repositories\"."
+            "description": "operational where no delivery step stands between a commit and the repository's consumer, which uses the checkout in place, and release otherwise, per GOVERNANCE.md \"Operational Repositories\".",
+            "$comment": "It has no fleet default, so spec/validate.py requires it on every cataloged repo."
         },
         "lineEndings": { "enum": ["lf", "crlf"] },
         "mechanism": { "enum": ["oidc", "static-secret", "none"] },

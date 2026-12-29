@@ -1081,18 +1081,12 @@ def repo_slug(entry):
     return f"{UNRESOLVED_OWNER}/{tail}"
 
 
-def workflow_model_of(entry, defaults):
-    """The registry's workflow model for entry, falling back to the defaults and then to release."""
-    return entry.get("workflowModel") or defaults.get("workflowModel") or "release"
+ENTRY_SELECTORS = ("workflowModel", "releaseTrigger", "consumerModel", "publicInteraction")
 
 
-ENTRY_SELECTORS = ("releaseTrigger", "consumerModel", "publicInteraction")
-
-
-def repo_selectors(entry, defaults):
+def repo_selectors(entry):
     """The scope-selector set a files.json appliesTo is matched against (see spec/scope-model.md)."""
     sel = set(declared_types(entry))
-    sel.add(workflow_model_of(entry, defaults))
     sel.update(v for v in (entry.get(k) for k in ENTRY_SELECTORS) if v)
     return sel
 
@@ -2022,7 +2016,7 @@ class Run:
 
     @functools.cached_property
     def sel(self):
-        return repo_selectors(self.entry, self.spec["registry"].get("defaults", {}))
+        return repo_selectors(self.entry)
 
     @functools.cached_property
     def blobs(self):
@@ -2247,8 +2241,9 @@ def stale_pull_request_check(entry, sources, read):
 
 
 def check_rulesets_payload(run):
-    model = workflow_model_of(run.entry, run.spec["registry"].get("defaults", {}))
-    sources, expect = expected_rulesets(run.spec["registry"], run.entry, model)
+    sources, expect = expected_rulesets(
+        run.spec["registry"], run.entry, run.entry.get("workflowModel")
+    )
     # A repo with no rulesets returns an empty list, so a 404 is a failed call and raises.
     live_list = gh(f"repos/{run.slug}/rulesets?per_page=100") or []
     findings = []
@@ -2348,7 +2343,7 @@ def check_interface_contract(run, path):
 def check_interface_workflow_model(run, path):
     if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
         return []
-    model = workflow_model_of(run.entry, run.spec["registry"].get("defaults", {}))
+    model = run.entry.get("workflowModel")
     return workflow_model_caller_findings(path, run.content[path], model, hub_slug(run), run.hub)
 
 
@@ -2910,7 +2905,7 @@ def main(argv=None):
         print()
 
     for entry in repos:
-        model = workflow_model_of(entry, reg_defaults)
+        model = entry.get("workflowModel")
         ground = ground_branch_of(entry, a.branch, reg_defaults)
         try:
             findings, audited_sha = audit_repo(entry, spec, a.branch)

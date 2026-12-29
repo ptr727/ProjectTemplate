@@ -32,7 +32,7 @@ are this skill's own content.
   the maintainer's own surface, so a session launched there isolates before writing rather than
   after noticing contention.
 - **An operational repository's live checkout is the exception.** There the standard is a
-  direct commit in place on `develop`, in the checkout the running service reads, per the
+  direct commit in place on `develop`, in the checkout its consumer uses, per the
   `branching-and-release-model` skill. A worktree stays available and is never required. The
   host write guard allows the in-place commit only where the repository's
   `.github/agent-policy.json` on `main` lists the checked-out branch. Staging stays by explicit

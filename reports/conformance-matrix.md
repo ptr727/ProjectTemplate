@@ -2,7 +2,7 @@
 
 Tracks, per supported repo **shape**, whether a **context-free agent stands it up cold** from the hub docs to an audit-passing state ([`STANDUP.md`][standup] "Self-Test"), and the date of the shape's most recent audit ([`AUDIT.md`][audit]). A shape is the project type(s) plus the workflow model, where `operational` is a `workflowModel` overlay rather than a `spec/project-types.json` type. The date is `YYYY-MM-DD`, and a `-` cell means not yet audited. A shape that cannot be stood up cold is a documentation defect rather than an agent failure, so iterate the docs until it can.
 
-`Cold-standup` values: `passing` (a fresh agent reaches operational), `gaps` (reaches partial, and the note records the first doc gap), `not-tested` (self-test not yet run for this shape).
+`Cold-standup` values: `passing` (a fresh agent reaches conformant), `gaps` (reaches partial, and the note records the first doc gap), `not-tested` (self-test not yet run for this shape).
 
 The primary shapes are stood up as whole repos. The **composable targets** (`nuget`, `pypi`, `docker`) layer a publish leaf onto a base repo and are exercised as part of a base shape's standup, not alone.
 
@@ -21,7 +21,7 @@ The primary shapes are stood up as whole repos. The **composable targets** (`nug
 | `codegen` | - | not-tested | - | Deterministic matrix over both branches. |
 | `docs` | ProjectTemplate | not-tested | - | Governance hub, and CI is lint-only. |
 | `host-secrets` overlay | - | not-tested | - | Layered onto a base shape, and carries the hub's `lib/sh` secret and env readers at `lib/fleet/sh` byte-for-byte. ProjectTemplate, Blog, and HomeAutomation-Config declare it, and ptr727/HomeAutomation-Config#1435 tracks HomeAutomation-Config's carry of the readers. |
-| `operational` config | - | not-tested | - | `workflowModel: operational`, direct signed commits to `develop`, promotion-PR gate. HomeAutomation-Config was the reference until its 2026-09-24 reclassification to `release`, and no remaining operational repository (ESPHome-Config, HomeAssistant-Config, Vantage-Config) has taken its place yet. |
+| `operational` config | - | not-tested | - | `workflowModel: operational`, direct signed commits to `develop`, promotion-PR gate. HomeAutomation-Config was the reference until its 2026-09-24 reclassification to `release`, and no remaining operational repository (ESPHome-Config, HomeAssistant-Config, Vantage-Config, HolidayLights, Employment) has taken its place yet. |
 
 ## Composable Targets
 

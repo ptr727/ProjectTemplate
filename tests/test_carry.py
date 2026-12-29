@@ -273,26 +273,28 @@ class CarryManifestTests(unittest.TestCase):
     def test_only_a_types_lists_string_elements_become_selectors(self) -> None:
         for value in ("python", {"python": 1}, None, ["python", 3]):
             with self.subTest(value=value):
-                selectors = carry.selector_set({"types": value}, {})
+                selectors = carry.selector_set({"types": value})
                 self.assertEqual(
-                    selectors - {"release"},
+                    selectors,
                     {"python"} if isinstance(value, list) else set(),
                 )
 
-    def test_the_release_trigger_is_the_entry_s_own_with_no_fleet_default(self) -> None:
-        """spec/validate.py requires releaseTrigger on a cataloged entry, so a missing one adds no guessed selector."""
-        defaults = {"workflowModel": "release", "releaseTrigger": "dispatch-only"}
-        self.assertEqual(carry.selector_set({"types": ["python"]}, defaults), {"python", "release"})
-        declared = {"types": ["python"], "releaseTrigger": "bot-push", "consumerModel": "pull"}
-        self.assertEqual(
-            carry.selector_set(declared, defaults), {"python", "release", "bot-push", "pull"}
-        )
+    def test_each_model_is_the_entry_s_own_with_no_fleet_default(self) -> None:
+        """spec/validate.py requires each model on a cataloged entry, so a missing one adds no guessed selector."""
+        self.assertEqual(carry.selector_set({"types": ["python"]}), {"python"})
+        declared = {
+            "types": ["python"],
+            "workflowModel": "release",
+            "releaseTrigger": "bot-push",
+            "consumerModel": "pull",
+        }
+        self.assertEqual(carry.selector_set(declared), {"python", "release", "bot-push", "pull"})
 
     def test_public_interaction_selects_only_where_declared(self) -> None:
         for declared, added in (({}, set()), ({"publicInteraction": "issues"}, {"issues"})):
             with self.subTest(declared=declared):
-                selectors = carry.selector_set({"types": ["python"], **declared}, {})
-                self.assertEqual(selectors, {"python", "release"} | added)
+                selectors = carry.selector_set({"types": ["python"], **declared})
+                self.assertEqual(selectors, {"python"} | added)
 
     def test_the_audit_resolves_the_same_selectors(self) -> None:
         entry = {
@@ -303,10 +305,10 @@ class CarryManifestTests(unittest.TestCase):
             "publicInteraction": "community",
         }
         self.assertEqual(
-            carry.selector_set(entry, {}),
+            carry.selector_set(entry),
             {"python", "operational", "bot-push", "pull", "community"},
         )
-        self.assertEqual(carry.selector_set(entry, {}), audit.repo_selectors(entry, {}))
+        self.assertEqual(carry.selector_set(entry), audit.repo_selectors(entry))
 
     def test_selector_excludes_inapplicable_declaration(self) -> None:
         self.assertFalse(carry.applicable(["python"], {"csharp", "release"}))

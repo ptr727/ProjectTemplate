@@ -13,7 +13,7 @@ Hub-only repository and branch configuration held as committed files, kept out o
 
 ## Rulesets
 
-Two workflow models share `main.json` but differ on `develop` (registry `workflowModel`, default `release`):
+Two workflow models share `main.json` but differ on `develop` (registry `workflowModel`):
 
 - **`release`** (`develop.json`): `develop` requires squash merges with linear history and a PR, the feature-branch pipeline.
 - **`operational`** (`operational/develop.json`): `develop` takes **direct signed pushes**, carrying only `deletion`, `non_fast_forward`, and `required_signatures`, with no PR and no status-check rule. CI runs on the push as advisory feedback. Read the dropped rules as an allowance rather than a prohibition. That is because a PR into `develop` remains legal and the lint workflow triggers on it. Its result is reported and not required (a required check here would gate the direct push as well). Which repos take this model is defined in [GOVERNANCE.md "Operational Repositories"][governance-operational-repositories]. They promote a known-good snapshot to `main` via an occasional PR.

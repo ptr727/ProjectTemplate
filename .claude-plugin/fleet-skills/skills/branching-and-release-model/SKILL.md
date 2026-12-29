@@ -29,7 +29,7 @@ other.
 
 ## Which model this repo uses
 
-Read the registry `workflowModel` field for this repo (`release`, the default, or `operational`).
+Read the registry `workflowModel` field for this repo (`release` or `operational`).
 `GOVERNANCE.md` "Operational Repositories" defines which repo is which.
 The rest of this skill's "Branching" and "Publishing" sections describe the `release` model. The
 "Operational repositories" section below is the complete delta for `operational` repos. Anything

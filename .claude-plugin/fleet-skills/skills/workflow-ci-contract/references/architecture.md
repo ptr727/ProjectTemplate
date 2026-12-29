@@ -8,7 +8,7 @@ The section below is `WORKFLOW.md` section 3, whole. The D-guarantees it cites b
 
 ### Branch Model
 
-Two workflow models, set per repo by the registry `workflowModel` field. `release` (default) is the feature-branch pipeline `WORKFLOW.md` specifies:
+Two workflow models, set per repo by the registry `workflowModel` field. `release` is the feature-branch pipeline `WORKFLOW.md` specifies:
 
 ```mermaid
 flowchart LR

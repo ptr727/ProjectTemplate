@@ -6062,15 +6062,6 @@ class WorkflowModelCallerFindingsCase(unittest.TestCase):
             "the snippet's call reaches the shipped hub's task",
         )
 
-    def test_the_model_falls_back_to_defaults_then_release(self) -> None:
-        self.assertEqual(
-            audit.workflow_model_of({"workflowModel": "operational"}, {}), "operational"
-        )
-        self.assertEqual(
-            audit.workflow_model_of({}, {"workflowModel": "operational"}), "operational"
-        )
-        self.assertEqual(audit.workflow_model_of({}, {}), "release")
-
 
 class ConcurrencyCallerFindingsCase(unittest.TestCase):
     """Holds the publisher and merge-bot concurrency group checks."""

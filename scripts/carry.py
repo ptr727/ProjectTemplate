@@ -885,11 +885,10 @@ def entry_types(entry: dict[str, Any]) -> list[str]:
     return [t for t in types if isinstance(t, str)] if isinstance(types, list) else []
 
 
-def selector_set(entry: dict[str, Any], defaults: dict[str, Any]) -> set[str]:
+def selector_set(entry: dict[str, Any]) -> set[str]:
     """The repository's applicability selectors: its types, workflow model, release trigger, consumer model, and public interaction."""
     selectors = set(entry_types(entry))
-    selectors.add(entry.get("workflowModel") or defaults.get("workflowModel") or "release")
-    fields = ("releaseTrigger", "consumerModel", "publicInteraction")
+    fields = ("workflowModel", "releaseTrigger", "consumerModel", "publicInteraction")
     selectors.update(v for v in (entry.get(field) for field in fields) if v)
     return selectors
 
@@ -1181,7 +1180,7 @@ def run_sections(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path =
     manifest = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
-    selectors = selector_set(entry, registry.get("defaults", {}))
+    selectors = selector_set(entry)
     units = section_units(manifest, selectors)
     # No owned root, unlike a tree carry.
     # A tree's root holds nothing but hub-owned content, so exempting it from the unrelated-changes check gives up nothing.
@@ -1221,7 +1220,7 @@ def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) ->
     manifest = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
-    selectors = selector_set(entry, registry.get("defaults", {}))
+    selectors = selector_set(entry)
     all_declarations = manifest.get("trees")
     if not isinstance(all_declarations, list):
         raise CarryError("manifest trees must be an array")

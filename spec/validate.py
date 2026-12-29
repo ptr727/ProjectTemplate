@@ -699,7 +699,7 @@ def in_place_consumer_errors_for_repo(repo, name, model):
     if model != "operational":
         if "inPlaceConsumer" in repo:
             return [
-                f"{name}: inPlaceConsumer is declared on a {model} repo, and only an operational one is used in place"
+                f"{name}: inPlaceConsumer is declared with workflowModel {model!r}, and only an operational repo is used in place"
             ]
         return []
     kinds = " or ".join(IN_PLACE_CONSUMER_KINDS)
@@ -1862,15 +1862,7 @@ def main(argv=()):
             print(f"  - {err}")
         return 1
 
-    # The workflowModel default feeds configure.sh's fallback and selector resolution.
-    # An invalid value there breaks the apply or scopes wrong while every per-repo entry still validates, so check it once.
     reg_defaults = repos.get("defaults", {})
-    default_model = reg_defaults.get("workflowModel")
-    if default_model is not None and default_model not in WORKFLOW_MODELS:
-        errors.append(
-            f"defaults.workflowModel '{default_model}' invalid (expected {' or '.join(WORKFLOW_MODELS)})"
-        )
-
     # Checked here because registry/repos.schema.json holds this key to the same grammar the per-repo field uses.
     # An advisory schema stricter than the gate is the direction an earlier attempt was reverted for.
     errors.extend(ground_truth_branch_errors_for_repo(reg_defaults, "defaults"))
@@ -1954,7 +1946,6 @@ def main(argv=()):
         # The key and the identity must name the same repository.
         # This is because repo-config/configure.sh derives its lookup key from the repo argument, `name="${repo##*/}"`, rather than from the registry.
         # An entry whose name differs by more than letter case resolves to nothing there and the run continues.
-        # The workflow-model lookup falls through to defaults.workflowModel, so a repo declared operational is checked against the release ruleset payload.
         # The environment and description assertions are skipped while the run still reports no drift.
         # Each skipped assertion prints a note naming the repo it found no entry for, so a reader is told something.
         # What they are told reads as a repo declaring no environment and no description rather than as a registry that disagrees with itself.
@@ -1998,12 +1989,9 @@ def main(argv=()):
             errors.append(f"{name}: lineEndings '{eol}' invalid (expected lf or crlf)")
         # An operational repo's endings follow the consuming app's platform, so they must be declared.
         # A release repo omits the field and takes the fleet LF default.
-        # Resolve the effective model the way configure.sh does, from the repo, then the defaults, then release.
-        # The requirement then holds even where a repo relies on an operational defaults.workflowModel rather than setting its own.
-        effective_model = model or default_model or "release"
-        if effective_model == "operational" and eol is None:
+        if model == "operational" and eol is None:
             errors.append(f"{name}: operational repo must declare lineEndings (lf or crlf)")
-        errors.extend(in_place_consumer_errors_for_repo(repo, name, effective_model))
+        errors.extend(in_place_consumer_errors_for_repo(repo, name, model))
         # Read by spec/audit.py as `bool(entry.get("hasDevelop"))` and compared against the live branch.
         # So the coercion decides the answer wherever the declared value is not already a boolean.
         # The string "no" reads as True and an empty list reads as False.
@@ -2063,7 +2051,7 @@ def main(argv=()):
         # The renderer's own refusal is reported here so a malformed override fails CI rather than an apply.
         errors.extend(
             agent_policy_errors_for_repo(
-                repo, name, effective_model if effective_model in WORKFLOW_MODELS else "release"
+                repo, name, model if model in WORKFLOW_MODELS else "release"
             )
         )
 
@@ -2104,6 +2092,10 @@ def main(argv=()):
                 errors.append(f"{name}: type '{t}' not defined in project-types.json")
         errors.extend(profile_errors(name, repo.get("profiles", {}), repo_types, types["types"]))
 
+        if model is None:
+            errors.append(
+                f"{name}: cataloged repo must declare workflowModel ({' or '.join(WORKFLOW_MODELS)})"
+            )
         # The releaseTrigger field is a scope selector, per spec/scope-model.md, with no fleet default, since none of the publishing models is a safe guess.
         # So a cataloged repo must declare it, or a releaseTrigger-scoped file such as the publisher would fail open there, never matching.
         trigger = repo.get("releaseTrigger")
