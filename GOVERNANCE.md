@@ -92,15 +92,15 @@ already cut, and wrapper-repo upstream-version tracking.
 
 ## Operational Repositories
 
-A repository is **operational** when no delivery step stands between a commit and the repository's consumer. The checkout's working tree is the live surface, and the consumer reads or writes it in place. That consumer is one of these:
+A repository is **operational** when no delivery step stands between a commit and the repository's consumer. The checkout's working tree is the live surface, and the consumer reads or writes it in place. That consumer is one of three kinds, and no other counts:
 
-- A running service that loads the checkout, such as one whose configuration directory is the checkout.
-- A desktop tool that keeps a live system's configuration in the checkout's files, unlike an editor, whose result still needs a build or a release.
+- A running service that reads the checkout, such as one whose configuration directory it is.
+- A desktop tool that keeps a live system's configuration in the checkout's files.
 - The maintainer, where the repository is documents he works from directly and nothing else reads them.
 
-A change therefore exists in the tree before git records it, so a pull request cannot gate it beforehand. That is why the model commits directly to `develop` and keeps the promotion to `main` as its gate. A `git pull` in that checkout updates the live surface itself, so it is not a delivery step.
+A change therefore exists in the tree before git records it, so a pull request cannot gate it beforehand. That is why the model commits directly to `develop` and keeps the promotion to `main` as its gate. The consumer is the service or tool itself, so its own upload to the system it configures is not a delivery step. Neither is a `git pull` in that checkout.
 
-A repository whose content reaches its consumer through an install, a deploy, or a publish is **release**. That holds even where the content is configuration, or where the repository's name ends in `-Config`. Neither the content nor the name is the criterion.
+Every other repository is **release**. Examples are scripts run from their checkout, dotfiles a shell loads, and content delivered by an install, a deploy, or a publish. Neither configuration as content nor a name ending in `-Config` changes that.
 
 The registry `workflowModel` field records the model, and every cataloged entry declares it. An operational repository's registry entry also names its consumer, in `inPlaceConsumer`. The repository declares itself as well, in one paragraph of its own part of `AGENTS.md`, meaning the text outside that file's carried sections. That paragraph calls it an operational repository and names the consumer as the registry does. An example is "This is an **operational** repository, since Acme Dashboard loads the checkout as its configuration directory." A release repository's `AGENTS.md` needs no such paragraph.
 

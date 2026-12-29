@@ -58,7 +58,7 @@ prevent, whichever direction the fleet default currently points.
 **Mixed-consumer config: prefer to split by platform into single-platform repos, not one mixed
 repo.** When a config repo would be consumed on two platforms (a Linux app plus a Windows-edited
 subtree), the clean answer is a repo per consumer. Each is single-platform with its own
-`lineEndings`. For example a controller config edited by a Windows-native editor lives in its own
+`lineEndings`. For example a controller config that a Windows-native tool keeps in place lives in its own
 CRLF repo. It does not live as a subtree inside a Linux `lf` config repo. Fallback only if a
 subtree genuinely cannot be split out. In that case keep the global default at the primary consumer. In
 that case also pin the odd subtree with an `.editorconfig` path override (for example `[<subtree>/**] end_of_line = crlf`) matching its

@@ -24,7 +24,7 @@
         "releaseTrigger": { "enum": ["dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push"], "$comment": "The publishing model, one per WORKFLOW.md \"Release Model\" row. It has no fleet default, so spec/validate.py requires it on every cataloged repo." },
         "workflowModel": {
             "enum": ["release", "operational"],
-            "description": "operational where no delivery step stands between a commit and the repository's consumer, which uses the checkout in place, and release otherwise, per GOVERNANCE.md \"Operational Repositories\".",
+            "description": "operational where a running service, a desktop tool, or the maintainer uses the checkout in place, and release otherwise, per GOVERNANCE.md \"Operational Repositories\".",
             "$comment": "It has no fleet default, so spec/validate.py requires it on every cataloged repo."
         },
         "lineEndings": { "enum": ["lf", "crlf"] },
@@ -110,7 +110,7 @@
                     "if": { "properties": { "kind": { "const": "maintainer" } }, "required": ["kind"] },
                     "then": { "not": { "required": ["name"] } },
                     "else": { "required": ["name"] },
-                    "$comment": "What reads or writes an operational repository's checkout in place, per GOVERNANCE.md \"Operational Repositories\". A tool keeps a live system's configuration there, so an editor is not one. A service or a tool is named as the repository's AGENTS.md declaration names it, since spec/audit.py looks for that name there. The maintainer kind names itself, so it takes no name. spec/validate.py checks the value and refuses it on a release repository."
+                    "$comment": "What reads or writes an operational repository's checkout in place, per GOVERNANCE.md \"Operational Repositories\". A service or a tool is named as the repository's AGENTS.md declaration names it, since spec/audit.py looks for that name there. The maintainer kind names itself, so it takes no name. spec/validate.py checks the value and refuses it on a release repository."
                 },
                 "hasDevelop": { "type": "boolean" },
                 "pullRequestCheck": {
