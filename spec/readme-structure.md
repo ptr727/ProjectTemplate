@@ -111,7 +111,7 @@ It holds:
 
 It leaves out run commands, Compose files, setup steps, environment variables, permissions, feature lists, and tool versions. A short stable note, such as the rebuild schedule or a link to the releases, may stay.
 
-The page changes only when something it states changes, such as a tag, a platform, or the description. Any other README change needs no edit to the page. A wrong tag, a wrong platform, or a description that is not the README tagline is a finding. Any other difference from the README is not one by itself.
+The page changes only when something it states changes, such as a tag, a platform, or the description. Any other README change needs no edit to the page. Setup or usage content is a finding, and so is a wrong tag, a wrong platform, or a description that is not the tagline. Any other difference from the README is not one by itself.
 
 The short description reaches Docker Hub from the **GitHub About panel**, which the docker-readme task reads as `github.event.repository.description`, rather than from the README. That keeps a Markdown parser out of a publish job. `repo-config/configure.sh apply` writes the About panel from `registry/repos.json`'s declared `description` once a repo has one. So that hop is a tool call rather than a hand edit for an adopting repo. A repo that has not declared the field still closes it by hand. Where About has drifted from the canonical value, the publish faithfully carries the drift onward. That is why the audit checks all three surfaces rather than only the two CI touches.
 
