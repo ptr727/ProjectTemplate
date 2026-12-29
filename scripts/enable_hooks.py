@@ -30,6 +30,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 PROG = "enable_hooks"
 HUSKY_DIR = ".husky"
@@ -135,9 +136,7 @@ def declares_husky_net(top: Path) -> bool:
         if not manifest.is_file():
             continue
         try:
-            data: dict[str, dict[str, object]] = json.loads(
-                manifest.read_text(encoding="utf-8-sig")
-            )
+            data: dict[str, Any] = json.loads(manifest.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise Refusal(f"could not read {relative}: {exc}") from exc
         if any(name.lower() == "husky" for name in data.get("tools", {})):

@@ -99,7 +99,7 @@ def override_bots(entry: dict[str, Any], name: str) -> dict[str, Any]:
 
 def render(registry_data: object, name: str, model: str) -> dict[str, Any]:
     """The policy file for `name`, or a Refusal naming the repo and the fault."""
-    default: dict[str, Any] = json.loads(policy_lib.DEFAULT_PATH.read_text(encoding="utf-8"))
+    default: Any = json.loads(policy_lib.DEFAULT_PATH.read_text(encoding="utf-8"))
     overrides = override_bots(entry_for(registry_data, name), name)
     bots: dict[str, dict[str, Any]] = {
         bot: {**raw, **overrides.get(bot, {})} for bot, raw in default["review"]["bots"].items()
@@ -152,7 +152,7 @@ def carried_globs(manifest_path: Path = MANIFEST_PATH) -> list[str]:
     Such a tree is the hub's text byte for byte, so a finding on it belongs at the hub's source.
     Every such tree is listed whatever its appliesTo, since skipping a path a repository lacks is harmless.
     """
-    trees: list[dict[str, Any]] = json.loads(manifest_path.read_text(encoding="utf-8"))["trees"]
+    trees: Any = json.loads(manifest_path.read_text(encoding="utf-8"))["trees"]
     return [f"{tree['target']}/**" for tree in trees if tree["fidelity"] == "verbatim-tree"]
 
 
@@ -202,7 +202,7 @@ def rulesets(
     repo-config/configure.sh applies and checks these, and spec/audit.py expects them.
     """
     sources = ruleset_sources(model, config_dir)
-    payloads: dict[str, dict[str, Any]] = {
+    payloads: dict[str, Any] = {
         branch: json.loads(path.read_text(encoding="utf-8")) for branch, path in sources.items()
     }
     copilot: list[dict[str, Any]] = [
@@ -628,7 +628,7 @@ def judge_yaml(want: dict[str, Any]) -> Callable[[str], list[tuple[bool, str]]]:
         from ruamel.yaml import YAML, YAMLError
 
         try:
-            doc: dict[str, Any] | None = YAML(typ="safe").load(text)
+            doc: Any = YAML(typ="safe").load(text)
         except YAMLError:
             return [(False, f"{YAML_PATH} does not parse as YAML")]
         auto = ((doc or {}).get("reviews") or {}).get("auto_review") or {}

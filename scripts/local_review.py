@@ -746,12 +746,12 @@ def read_receipt(root: Path) -> tuple[dict[str, Any] | None, list[str]]:
     # A non-UTF-8 receipt is unusable content, which is a verdict, not a file this process failed to read.
     # Decoding inside the block above would raise UnicodeDecodeError past both handlers and report the boundary code.
     try:
-        data: dict[str, Any] = json.loads(raw.decode("utf-8") or "{}")
+        data: object = json.loads(raw.decode("utf-8") or "{}")
     # ValueError rather than JSONDecodeError, since it also covers UnicodeDecodeError.
     except ValueError as e:
         return None, [f"the receipt does not parse ({e})"]
     problems = receipt_problems(data)
-    return (data if not problems else None), problems
+    return (data if isinstance(data, dict) and not problems else None), problems
 
 
 def current_state(target: str, root: Path) -> tuple[str, str, int]:

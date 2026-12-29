@@ -945,7 +945,7 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
         )
         return []
     try:
-        trees: list[dict[str, Any]] = carry.load_json(hub / "spec" / "files.json")["trees"]
+        trees: Any = carry.load_json(hub / "spec" / "files.json")["trees"]
     except Exception as error:  # noqa: BLE001
         NOTES.append(f"no carried tree was compared: {error}")
         return []

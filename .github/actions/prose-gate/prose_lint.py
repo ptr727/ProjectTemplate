@@ -80,7 +80,7 @@ if MISSING or not DATA_PATH.is_file():
         file=sys.stderr,
     )
     sys.exit(1)
-BASE: dict[str, Any] = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+BASE: Any = json.loads(DATA_PATH.read_text(encoding="utf-8"))
 OVERRIDE_NAME = ".prose-gate.json"
 RULES: dict[str, str] = {name: rule["summary"] for name, rule in BASE["rules"].items()}
 DEFAULT_RULES: frozenset[str] = frozenset(
@@ -1785,12 +1785,10 @@ def path_candidate(token: str, in_span: bool = True) -> str | None:
 def carried_paths(root: str) -> frozenset[str]:
     """Paths the manifest declares as carried, which docs name as fleet layout."""
     try:
-        data: dict[str, Any] = json.loads(
-            (Path(root) / "spec" / "files.json").read_text(encoding="utf-8")
-        )
+        data: Any = json.loads((Path(root) / "spec" / "files.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return frozenset()
-    entries: list[object] = data.get("baseline", [])
+    entries: Any = data.get("baseline", [])
     return frozenset(
         e["path"] for e in entries if isinstance(e, dict) and isinstance(e.get("path"), str)
     )

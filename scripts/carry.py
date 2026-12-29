@@ -304,8 +304,8 @@ def normalized_origin(value: str) -> str:
     return value
 
 
-def registry_at(hub: pathlib.Path, ref: str) -> dict[str, Any]:
-    return cast("dict[str, Any]", json.loads(git(hub, "show", f"{ref}:registry/repos.json")))
+def registry_at(hub: pathlib.Path, ref: str) -> Any:
+    return json.loads(git(hub, "show", f"{ref}:registry/repos.json"))
 
 
 def verify_hub(hub: pathlib.Path, registry: dict[str, Any], name: str) -> str:
@@ -941,8 +941,6 @@ def workspace_text(hub: pathlib.Path, selectors: set[str]) -> str:
         if not applicable(applies_to, selectors):
             continue
         fragment = (hub / "catalog/snippets/vscode" / name).read_text(encoding="utf-8")
-        want_settings: dict[str, Any]
-        want_recommendations: list[str]
         want_settings, want_recommendations = audit.fragment_requirements(fragment)
         merge_settings(settings, want_settings)
         recommendations.extend(r for r in want_recommendations if r not in recommendations)
@@ -1197,8 +1195,8 @@ def run_sections(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path =
     # It is also ahead because reporting a stale hub for an argument that could never be valid names the wrong problem.
     if name == HUB_NAME:
         raise CarryError("the hub's own copy is the canonical, so it is never a re-vendor target")
-    registry: dict[str, Any] = load_json(hub / "registry/repos.json")
-    manifest: dict[str, Any] = load_json(hub / "spec/files.json")
+    registry: Any = load_json(hub / "registry/repos.json")
+    manifest: Any = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
     selectors = selector_set(entry)
@@ -1237,8 +1235,8 @@ def refuse_hub_tree_target(name: str, declarations: list[dict[str, Any]]) -> Non
 
 
 def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) -> int:
-    registry: dict[str, Any] = load_json(hub / "registry/repos.json")
-    manifest: dict[str, Any] = load_json(hub / "spec/files.json")
+    registry: Any = load_json(hub / "registry/repos.json")
+    manifest: Any = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
     selectors = selector_set(entry)

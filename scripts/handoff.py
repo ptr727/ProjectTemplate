@@ -353,7 +353,7 @@ def registry() -> tuple[str, set[str]]:
     as empty would move every fleet repository onto the warning path.
     """
     try:
-        data: dict[str, Any] = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        data: Any = json.loads(REGISTRY.read_text(encoding="utf-8"))
         owner: object = data["owner"]
         names: set[str] = {row["name"].lower() for row in data["repos"]}
         if not isinstance(owner, str):
@@ -415,7 +415,7 @@ def label_definition() -> tuple[str, str]:
     repository it lands on join the fleet later.
     """
     try:
-        rows: list[dict[str, Any]] = json.loads(LABELS.read_text(encoding="utf-8"))
+        rows: Any = json.loads(LABELS.read_text(encoding="utf-8"))
         row = next(row for row in rows if row["name"] == LABEL)
         color: object = row["color"]
         description: object = row["description"]

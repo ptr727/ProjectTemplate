@@ -1170,7 +1170,7 @@ def run_jobs(owner: str, name: str, run: Mapping[str, Any]) -> Items:
     started since the list from naming another attempt's jobs.
     """
     path = f"repos/{owner}/{name}/actions/runs/{run.get('databaseId')}"
-    pages: list[Mapping[str, Any]] = run_gh(
+    pages: list[Any] = run_gh(
         ["api", f"{path}/attempts/{run.get('attempt')}/jobs?per_page=100", "--paginate", "--slurp"]
     )
     return [job for page in pages for job in page.get("jobs") or []]
@@ -1216,7 +1216,7 @@ def active_workflows(owner: str, name: str) -> set[str]:
     A disabled or deleted workflow is absent, and so is one whose file is gone.
     """
     path = f"repos/{owner}/{name}/actions/workflows?per_page=100"
-    pages: list[Mapping[str, Any]] = run_gh(["api", path, "--paginate", "--slurp"])
+    pages: list[Any] = run_gh(["api", path, "--paginate", "--slurp"])
     return {
         str(w.get("id"))
         for page in pages
@@ -1421,14 +1421,14 @@ def collect_attention(
 def fetch_billing(owner: str, today: datetime.date) -> tuple[Mapping[str, Any] | None, str]:
     path = f"/users/{owner}/settings/billing/usage?year={today.year}&month={today.month:02d}"
     try:
-        usage: Mapping[str, Any] = run_gh(["api", path])
+        usage: Any = run_gh(["api", path])
     except GhError as error:
         return None, str(error)
     return usage, ""
 
 
 def registry_defaults() -> tuple[str, list[str]]:
-    data: dict[str, Any] = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    data: Any = json.loads(REGISTRY.read_text(encoding="utf-8"))
     names: list[str] = [r["name"] for r in data["repos"] if r.get("status") == "cataloged"]
     return str(data["owner"]), names
 
