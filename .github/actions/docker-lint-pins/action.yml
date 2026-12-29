@@ -41,10 +41,10 @@ runs:
           args+=(--pin "$stage")
         done
         errors=$(mktemp)
+        trap 'rm -f "$errors"' EXIT
         if ! pins=$(python3 "$DOCKER_LINT" "${args[@]}" 2> "$errors"); then
           cat "$errors" >&2
           echo "::error::scripts/docker-lint-pins/Dockerfile could not be read for its lint pins: $(tail -n 1 "$errors")"
           exit 1
         fi
-        rm -f "$errors"
         echo "$pins" >> "$GITHUB_OUTPUT"

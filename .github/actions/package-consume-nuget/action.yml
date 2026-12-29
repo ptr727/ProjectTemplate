@@ -74,5 +74,6 @@ runs:
         set -Eeuo pipefail
         # The consumers live in the runner's temp folder, outside the checkout, so the caller's global.json and Directory.*.props do not apply.
         WORK_DIR="$(mktemp -d "$RUNNER_TEMP/package-consume.XXXXXX")"
+        trap 'rm -rf "$WORK_DIR" || :' EXIT
         export WORK_DIR
         python3 "$GITHUB_ACTION_PATH/package_consume_nuget.py"

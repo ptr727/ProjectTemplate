@@ -511,6 +511,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           error_file=$(mktemp)
+          trap 'rm -f "$error_file"' EXIT
           if gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2> "$error_file"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -585,6 +586,7 @@ jobs:
             exit 0
           fi
           error_file=$(mktemp)
+          trap 'rm -f "$error_file"' EXIT
           if current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> "$error_file"); then
             highest=$(printf '%s\n%s\n' "${current#v}" "${TAG#v}" | sort -V | tail -n 1)
             if [[ "$highest" == "${TAG#v}" ]]; then

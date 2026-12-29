@@ -401,6 +401,16 @@ A console app's entry point follows the sections below, carried from `CODESTYLE.
 `references/console-lifetime.md` holds a reference skeleton of the lifetime owner, the `Main`
 shape, and the tool runner. It also holds the stop matrix measured with a prototype of this design.
 
+## Temporary Files
+
+<!-- include: CODESTYLE.md > Temporary Files -->
+
+- **Code removes each temporary file and directory it makes once it is done with it, on success and on failure.** It never leaves that to background cleanup, a reboot, or the operating system.
+- **The removal runs on every way out.** The usual form is a `with tempfile.TemporaryDirectory()` block in Python, the `EXIT` trap in a shell script, and `try`/`finally` in .NET and PowerShell. `CODESTYLE.md` "Interrupts" covers a stop by signal.
+- **A killed process and output kept on purpose are the exceptions.** A killed process cannot clean up. Output kept on purpose is, for example, a failed test's files or a path the program reports to its user.
+
+<!-- /include -->
+
 ## Interrupts
 
 <!-- include: CODESTYLE.md > Interrupts -->

@@ -767,17 +767,21 @@ class ReleaseGuardCase(unittest.TestCase):
                 bin_dir.mkdir()
                 (bin_dir / "gh").write_text(gh, encoding="utf-8")
                 (bin_dir / "gh").chmod(0o755)
+                temp = Path(scratch) / "temp"
+                temp.mkdir()
                 code, stdout, stderr, written = run_step_script(
                     script,
                     Path(scratch),
                     {
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                        "TMPDIR": str(temp),
                         "BRANCH": branch,
                         "TAG": tag,
                         "GITHUB_REPOSITORY": "acme/widget",
                         **answer,
                     },
                 )
+                self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
                 if want is None:
                     self.assertEqual(1, code)
                     self.assertIn("::error::", stdout)
@@ -820,11 +824,14 @@ class ReleaseGuardCase(unittest.TestCase):
                 bin_dir.mkdir()
                 (bin_dir / "gh").write_text(gh, encoding="utf-8")
                 (bin_dir / "gh").chmod(0o755)
+                temp = Path(scratch) / "temp"
+                temp.mkdir()
                 code, stdout, stderr, written = run_step_script(
                     script,
                     Path(scratch),
                     {
                         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                        "TMPDIR": str(temp),
                         "TAG": "1.2.3",
                         "GITHUB_REPOSITORY": "acme/widget",
                         "GITHUB_EVENT_NAME": event,
@@ -832,6 +839,7 @@ class ReleaseGuardCase(unittest.TestCase):
                         **answer,
                     },
                 )
+                self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
                 self.assertEqual(
                     "api --silent repos/acme/widget/releases/tags/1.2.3\n",
                     (Path(scratch) / "gh.log").read_text(encoding="utf-8"),
@@ -1808,14 +1816,19 @@ gh() {
             pins.parent.mkdir(parents=True)
             pins.write_text(manifest, encoding="utf-8")
             shutil.copyfile(REPO / "scripts/docker_lint.py", hub / "scripts/docker_lint.py")
-        return run_step_script(
+        temp = root / "temp"
+        temp.mkdir()
+        result = run_step_script(
             step_script(definition, "Read Docker lint pins step"),
             root,
             {
+                "TMPDIR": str(temp),
                 "GITHUB_ACTION_PATH": str(hub / ".github/actions/docker-lint-pins"),
                 "DOCKER_LINT": str(hub / "scripts/docker_lint.py"),
             },
         )
+        self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
+        return result
 
     @unittest.skipUnless(
         shutil.which("python3") and os.name == "posix",
@@ -3503,6 +3516,7 @@ def dotnet_fixture_env(scratch: Path) -> tuple[dict[str, str], int]:
         raise unittest.SkipTest("no dotnet SDK on PATH to build the multi-targeted fixture with")
     env = {
         **os.environ,
+        "TMPDIR": str(scratch),
         "DOTNET_CLI_HOME": str(scratch / "home"),
         "NUGET_PACKAGES": str(scratch / "packages"),
         "DOTNET_NOLOGO": "1",

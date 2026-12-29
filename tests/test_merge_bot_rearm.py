@@ -73,6 +73,8 @@ class RearmPusherCase(unittest.TestCase):
                 encoding="utf-8",
             )
             (bin_dir / "gh").chmod(0o755)
+            temp = root / "temp"
+            temp.mkdir()
             result = run(
                 [bash_or_skip(), "-c", script],
                 check=False,
@@ -80,6 +82,7 @@ class RearmPusherCase(unittest.TestCase):
                 env={
                     **os.environ,
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "TMPDIR": str(temp),
                     "REPO": "example/widget",
                     "NUMBER": "7",
                     "PR_URL": "https://github.com/example/widget/pull/7",
@@ -98,6 +101,7 @@ class RearmPusherCase(unittest.TestCase):
                 encoding="utf-8",
                 timeout=60,
             )
+            self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
             lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return result, lines
 
