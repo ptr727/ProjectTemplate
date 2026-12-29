@@ -49,8 +49,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
   go-ahead. That go-ahead is to merge the promotion PR and to perform the scope chosen, for the one
   repo and PR in front of the agent. It is never a standing mode carried to the next PR. In the
   hub, a release scope also covers step 7's Skills refresh and kit install on this machine.
-  The go-ahead covers a `decision` hold only where the maintainer was told of that hold, so step 3
-  re-asks for any other.
+  The go-ahead covers a `decision` hold only where the maintainer was told of it and then gave or
+  renewed the go-ahead.
 - The one standing grant is a `backlog-burndown` away-mode run the maintainer invoked with scope
   `main` or `release`. That invocation names in advance each promotion that run makes, in that
   session only. A worker handing a promotion here under it asks no how-far question, since the scope
@@ -62,6 +62,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
 
 1. Identify the open develop -> main promotion PR for this repo, stop and report if none is open.
    Where a conflicted-promotion cut is open beside the pull request it superseded, the cut is the one to merge.
+   First finish its steps through the one closing the superseded pull request, as `branching-and-release-model`'s
+   `references/branch-protection-and-promotion.md` states them.
 2. Record the promotion's live head, `gh pr view "<number>" --repo owner/repo --json headRefOid
    --jq .headRefOid`. Then, from a hub checkout, `scripts/` is not carried into downstream repos,
    run `uv run --no-project --script scripts/pr_review.py status "<number>" --repo owner/repo` on it and confirm the
@@ -69,7 +71,7 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    `pr-review-conduct` "Expected review loop" says. Where the gate is not met, stop and report exactly what is missing rather than
    merging on a partial gate. A digest carrying `state=MERGED` is a promotion merged since step 1 found it
    open, whose `merge=UNKNOWN` never clears, so stop re-reading it. Confirm its `merge_commit=` per
-   step 4, run the ready-report comparison below against its `head=`, and report both. Dispatch
+   step 4, run the approved-head comparison below against its `head=`, and report both. Dispatch
    nothing on the chosen scope alone, since whoever merged it may have released it already. Where
    a release scope was chosen, look, then ask. Confirm the publisher exists as step 5 does. Read it
    at `<merge-sha>` below rather than at a tip step 4 confirmed, since `main` may have moved past
@@ -105,14 +107,15 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    go on only where the gate is still met.
    Confirm the digest's `head=` is a prefix of the recorded SHA. Where it is not, run this step again
    from its start, that wait included.
-   That way the SHA step 3 merges is the one the gate verified. Where drive-pr's ready report named a
-   head and it is not a prefix of the recorded one, stop and re-ask with the commits added,
-   `gh api "repos/owner/repo/compare/<reported>...<recorded>" --jq '.commits[] | .sha[:8] + " " +
-   (.commit.message | split("\n")[0])'`. The reason is that a feature PR squashed into `develop` after the
-   report moves the promotion's head onto content the maintainer never saw. Under an away-mode
+   That way the SHA step 3 merges is the one the gate verified. Take the head
+   the maintainer last approved, the one drive-pr's ready report named where he approved none later.
+   Where it is not a prefix of the recorded one, stop and re-ask with the commits added,
+   `gh api "repos/owner/repo/compare/<approved>...<recorded>" --jq '.commits[] | .sha[:8] + " " +
+   (.commit.message | split("\n")[0])'`. The reason is that a feature PR squashed into `develop` after that
+   approval moves the promotion's head onto content the maintainer never saw. Under an away-mode
    standing grant this comparison is skipped, even where the worker holds a ready report. Content
    another session merged meanwhile rides along, as `backlog-burndown` "Away Mode" accepts.
-   Where no report named a head, a promotion made ready by hand, the go-ahead covers the head
+   Where there is no such head, a promotion made ready by hand, the go-ahead covers the head
    this step recorded.
    Whichever case set it, run the closing-set check `branching-and-release-model` states in its
    negated-keyword bullet on the head step 3 merges. This step runs from a hub checkout, so read
@@ -127,19 +130,16 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
 3. Read the promotion's `decision` holds right before the merge, so one filed during step 2's waits
    is seen. From a hub checkout, list every open promotion, a cut included, with
    `uv run --no-project --script scripts/pr_review.py merge "<number>" --repo owner/repo --open-promotions`,
-   a read that never merges. Where it lists a cut and the pull request it superseded, first finish
-   the cut's steps through the one closing the superseded pull request. `branching-and-release-model`'s
-   `references/branch-protection-and-promotion.md` states them. Read the comments of each one listed
-   with the command `session-handoff` "Resuming" gives. "Promoting" in `backlog-burndown`'s
-   `references/away-mode.md` states when a `decision` issue named there holds the promotion. A read
-   that fails stops the merge and is reported, never taken as no hold. Under an away-mode grant,
-   "Promoting" also says what a hold does. Attended, stop and name each hold to the maintainer, then
-   re-ask. On his yes, start again at step 2, and re-ask only for a hold he was not told about.
-   With no hold left to raise, merge with
+   a read that never merges. Where it lists a pull request the cut superseded, go back to step 1.
+   Read the comments of each one listed with the command `session-handoff` "Resuming" gives.
+   "Promoting" in `backlog-burndown`'s `references/away-mode.md` states when a `decision` issue named
+   there holds the promotion. A read that fails stops the merge and is reported, never taken as no
+   hold. Under an away-mode grant, "Promoting" also says what a hold does. Attended, stop, name each
+   hold the go-ahead does not cover, per "What Invoking This Skill Authorizes", and re-ask. His yes
+   also approves the recorded head. On it, start again at step 2.
+   Where none of that stops the merge, run
    `gh pr merge "<number>" --merge --match-head-commit "<sha>" --repo owner/repo`, where `<sha>` is
-   the head the go-ahead covers. Attended, that is the head `drive-pr`'s ready report named, or
-   the moved head the maintainer approved after step 2's re-ask. Under an away-mode grant, or
-   where no report named a head, it is the head step 2 recorded. The server then
+   the head step 2 recorded. The server then
    refuses the merge if the head moved past that SHA. Never `--delete-branch`, the promotion
    PR's head is `develop`.
 4. Confirm the merge landed, `mergedAt` set, `main`'s tip matching the merge commit.
