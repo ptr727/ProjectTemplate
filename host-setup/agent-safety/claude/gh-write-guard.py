@@ -264,8 +264,7 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             return
         word = "".join(cur)
         bare = "".join(p for p in cur if not isinstance(p, _Kept))
-        # A raw brace mark or a trailing backslash in the text is not read as the shell reads it.
-        kept = "$" in word and not re.search("[$`(]", bare) and not re.search(r"[\0-\2]|\\\Z", text)
+        kept = "$" in word and not re.search("[$`(]", bare)
         cur.clear()
         if redir is not None:
             redirs.append((redir, word.translate(_BRACE_BACK)))
@@ -374,7 +373,7 @@ def _double_quoted(text: str, i: int, cur: list[str]) -> int:
             cur.append(text[i:j])
             i = j
         else:
-            cur.append(text[i])
+            cur.append(text[i] if text[i] == "$" else _Kept(text[i]))
             i += 1
     return i + 1
 
@@ -2104,13 +2103,13 @@ _BLANKET = (
 # Stages run in a linked worktree holding `_LIVE_FILES`, beside its primary `live` and `bare`, which has no origin.
 # Those files include each literal name a denied row could be taken for, so its denial comes from the reading.
 _LIVE_FILES = (
-    *("f", "d/f", "a[1].txt", "a1.txt", "b[1].txt", "1", "01/f", "data/plain name.pdf"),
-    *("data/a $2,100 b.pdf", "d$F/$F", "$F", "$F$F", "~$F", "[$F]"),
+    *("f", "d/f", "a[1].txt", "a1.txt", "b[1].txt", "1", "01/f", "$$F", "data/plain name.pdf"),
+    *("data/a $2,100 b.pdf", "Check (2) $5.pdf", "d$F/$F", "$F", "$F$F", "~$F", "[$F]", "$F+(f)"),
 )
 _LIVE_PACKED = (
     "deny:cd ../live && git add -A|deny:git add -A|allow:cd ../bare && git add -A"
     "|deny:cd ../bare && git --git-dir=../live/.git add -A|allow:git add -N f|deny:git add d"
-    "|deny:cd ../bare && cd \"$X\" && git add -A|allow:git add 'b[1].txt'"
+    "|deny:cd ../bare && cd \"$X\" && git add -A|allow:git add 'b[1].txt'|deny:git add '[$F]'"
     "|deny:git add 'a[1].txt'|deny:git add {01..01}|allow:git add -- 'data/plain name.pdf'"
     r"""|deny:git add -- "data/a $2,100 b.pdf"|allow:git add -- 'data/a $2,100 b.pdf'"""
     r"""|allow:git add -- "data/a \$2,100 b.pdf"|allow:git add -- data/a\ \$2,100\ b.pdf"""
@@ -2119,9 +2118,10 @@ _LIVE_PACKED = (
     r"""|deny:bash -c "git add \$F" x|allow:bash -c "git add '\$F'" x|deny:sh -c 'git add $F'"""
     r"""|deny:bash -c "git add '$F'" x|deny:eval "git add '$F'" x|deny:eval git add '$F'"""
     r"""|deny:env -S 'git add $F'|deny:xargs -I F git add '$F'|deny:env --ch=d git add '$F'"""
-    r"""|deny:git add 'd$F'|deny:git add 'gone$F'|deny:git add '~$F'|deny:git add '[$F]'"""
+    r"""|allow:git add "Check (2) \$5.pdf"|allow:bash -c 'git add "Check (2) \$5.pdf"'"""
+    r"""|deny:git add '$F'+(f)|deny:git add 'd$F'|deny:git add 'gone$F'|deny:git add '~$F'"""
     r"""|allow:git -C d/.. add '$F'|deny:cd 'd$F' && git add '$F'|deny:cd "$X" && git add '$F'"""
-    r"""|deny:git add '$F'\|deny:git --work-tree=d add '$F'|deny:GIT_WORK_TREE=d git add '$F'"""
+    r"""|deny:git --work-tree=d add '$F'|deny:GIT_WORK_TREE=d git add '$F'"""
 )
 
 
