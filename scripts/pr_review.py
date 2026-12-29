@@ -57,7 +57,8 @@ Subcommands
            reason. It squash-merges a pull request into `develop` only where the Merge Gate's
            mechanically readable items read met. The items no code here reads stay the driver's
            per `pr-review-conduct`'s Merge Gate.
-           It ends on one `next=` line naming the route its status lines decide.
+           A run that may merge ends on one `next=` line naming the route its status lines
+           decide. With `--open-promotions` it only reads, and prints none.
   status   One digest line, any unresolved threads, and any finding no thread carries. Read-only.
            Exit 0 = no Copilot review covers the head yet. 0 is also the exit where the review
            covering the head states no partial coverage and its verdict counts what it flags. 42 = the

@@ -187,8 +187,8 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    `qodo_open` owes, rather than a blocked merge for the maintainer. It squash-merges only an open pull request into `develop`, headed in
    that same repository on a branch that is not permanent. The merge is pinned to the head the gate
    read and confirmed by reading it back.
-   Every run ends on one `next=` line, and the drive follows it rather than reading each status
-   line's route here. The hub's `scripts/README.md` "`pr_merge.py`" gives each route in full.
+   Every run that may merge ends on one `next=` line, and the drive follows it rather than reading
+   each status line's route here. The hub's `scripts/README.md` "`pr_merge.py`" gives each route in full.
 
    - `next=done` is merged and cleaned up.
    - `next=cleanup` is a merge that landed with its cleanup still owed. Give its open findings the
