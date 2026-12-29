@@ -17,7 +17,9 @@ the same question in every mode.
 - `auto`: the bot starts on its own. For Copilot, which the gate waits on, `wait` still requests
   it where nothing is pending. So a missed automatic trigger is filled rather than waited out. For
   CodeRabbit and Qodo `wait` requests nothing.
-- `off`: the bot is never requested and never waited on.
+- `off`: the bot is never requested and no review of its is expected. A CodeRabbit or Qodo check
+  still running on the head holds the merge under any trigger, `off` included, per
+  `pr_review_checks.hosted_reviews_running`.
 
 The policy is read from the pull request's base branch rather than its head. So a pull request
 cannot change the policy its own review runs under. A payload carries its policy under
@@ -98,7 +100,7 @@ class BotPolicy:
         return self.max_rounds is None or done < self.max_rounds
 
     def never_waited_on(self) -> bool:
-        """Whether the merge never waits on this bot, so no round of its is coming to settle on."""
+        """Whether the merge requires no review of this bot's, so none is coming to settle on."""
         return self.trigger == "off" or not self.gate
 
     def waits_for_checks(self) -> bool:

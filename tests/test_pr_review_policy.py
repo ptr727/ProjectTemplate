@@ -33,6 +33,7 @@ import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
+import pr_review_answers as answers
 import pr_review_payload as payload
 import pr_review_policy as policy
 import pr_review_rounds as rounds
@@ -667,6 +668,25 @@ class TestUngatedSideReviewers(SideCase):
             ):
                 parsed(**{name: {"trigger": "explicit", "bases": [], "gate": True}})
 
+    def test_an_off_side_reviewer_s_running_check_still_holds_the_merge(self) -> None:
+        off = {"trigger": "off", "bases": []}
+        rules = parsed(coderabbit=off, qodo=off)
+        running = [
+            fixtures.check(
+                name=name, status="IN_PROGRESS", conclusion="", started=fixtures.EARLY, slug="x"
+            )
+            for name in ("CodeRabbit", "Qodo")
+        ]
+        held = (
+            "CHECKS_PENDING",
+            "a hosted review of the head is running: CodeRabbit, Qodo",
+        )
+        self.assertIn(held, answers.unmet(with_policy(checked(*running), rules), {}, []))
+        for name in ("coderabbit", "qodo"):
+            with self.subTest(name):
+                self.assertFalse(rules.bot(name).requests())
+                self.assertTrue(rules.bot(name).never_waited_on())
+
     def test_an_automatic_side_reviewer_is_never_asked(self) -> None:
         post = mock.MagicMock()
         pr = self.ruled(qodo={"trigger": "auto", "bases": ["^develop$"]})
@@ -912,7 +932,7 @@ class TestWaitHoldsForChecks(fixtures.GqlCase):
 
 
 class TestWaitAsksSideReviewers(fixtures.GqlCase):
-    """A side reviewer is asked whatever Copilot's own round has done, since nothing waits on it."""
+    """A side reviewer is asked whatever Copilot's own round has done."""
 
     def test_an_explicit_qodo_is_asked_on_a_head_copilot_already_covered(self) -> None:
         rules = parsed(qodo={"trigger": "explicit", "bases": ["^develop$"]})
