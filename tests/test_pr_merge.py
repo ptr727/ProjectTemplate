@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -25,15 +26,22 @@ from unittest import mock
 import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import gh_graphql as shared
+import handoff
+import pr_cleanup
 import pr_merge
 import pr_merge_send
 import pr_review
 import pr_review_answers as answers
+import pr_review_payload
+import pr_review_policy
+import pr_review_rounds
 import pr_review_routes as routes
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 _POLICY_PATCH = mock.patch.object(
-    pr_review.review_policy, "policy_for", return_value=pr_review.review_policy.load_default()
+    pr_review_policy, "policy_for", return_value=pr_review_policy.load_default()
 )
 
 
@@ -58,7 +66,7 @@ REAL_UNMET = pr_merge.unmet_items
 REAL_PENDING = pr_merge.pending
 
 
-def target(**overrides: object) -> dict:
+def target(**overrides: object) -> Node:
     """An open pull request into `develop` from a head in example/repo, every field overridable."""
     pr: dict[str, object] = {
         "state": "OPEN",
@@ -83,9 +91,9 @@ class MergeCase(unittest.TestCase):
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.err = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(mock.patch.object(pr_review, "origin_owner", return_value="example"))
-        cleanup = pr_merge.pr_cleanup
+        cleanup = pr_cleanup
         self.registry = self.enterContext(
-            mock.patch.object(cleanup.handoff, "registry", return_value=("example", {"repo"}))
+            mock.patch.object(handoff, "registry", return_value=("example", {"repo"}))
         )
         self.enterContext(mock.patch.object(cleanup, "DELETE_SETTLE_DELAYS", ()))
         self.rules = self.enterContext(mock.patch.object(cleanup, "branch_rules", return_value=[]))
@@ -99,25 +107,20 @@ class MergeCase(unittest.TestCase):
         self.pending = self.enterContext(
             mock.patch.object(pr_merge, "pending", return_value="pending=none")
         )
-        self.cleanup = self.enterContext(
-            mock.patch.object(pr_merge.pr_cleanup, "cleanup", return_value=0)
-        )
-        self.enterContext(
-            mock.patch.object(pr_merge.pr_cleanup, "cleanup_primary", return_value="/primary")
-        )
+        self.cleanup = self.enterContext(mock.patch.object(pr_cleanup, "cleanup", return_value=0))
+        self.enterContext(mock.patch.object(pr_cleanup, "cleanup_primary", return_value="/primary"))
         self.merge_rc = 0
         self.merge_err = "merge answer"
-        shared = pr_merge.pr_cleanup.shared
 
-        def fake_read(query: str, variables: dict, **_: object) -> shared.Response:
-            self.assertIs(pr_merge.pr_cleanup.Q_CLEANUP_TARGET, query)
+        def fake_read(query: str, variables: Node, **_: object) -> shared.Response:
+            self.assertIs(pr_cleanup.Q_CLEANUP_TARGET, query)
             answer = self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
             if isinstance(answer, Exception):
                 raise answer
             repository = {"defaultBranchRef": {"name": self.default}, "pullRequest": answer}
             return shared.Response({"repository": repository}, [])
 
-        def fake_run(argv: list[str], *_: object, **__: object) -> subprocess.CompletedProcess:
+        def fake_run(argv: list[str], *_: object, **__: object) -> subprocess.CompletedProcess[str]:
             self.calls.append(argv)
             return subprocess.CompletedProcess(argv, self.merge_rc, "", self.merge_err)
 
@@ -140,7 +143,9 @@ class TestMergeCallHost(unittest.TestCase):
         """`--repo OWNER/REPO` names no host, so `gh` would take GH_HOST's for the write."""
         hosts: list[str] = []
 
-        def run(argv: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess:
+        def run(
+            argv: list[str], timeout: float, **options: Any
+        ) -> subprocess.CompletedProcess[str]:
             hosts.append(options["env"]["GH_HOST"])
             return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -162,8 +167,8 @@ class TestRefusals(MergeCase):
         self.assert_not_merged()
 
     def test_an_unusable_checkout_is_refused_before_any_merge(self) -> None:
-        refused = pr_merge.pr_cleanup.CleanupRefused("BAD_CHECKOUT", "not a git checkout")
-        with mock.patch.object(pr_merge.pr_cleanup, "cleanup_primary", side_effect=refused):
+        refused = pr_cleanup.CleanupRefused("BAD_CHECKOUT", "not a git checkout")
+        with mock.patch.object(pr_cleanup, "cleanup_primary", side_effect=refused):
             code = self.run_merge(target(), extra=("--cleanup", "--checkout", "/nowhere"))
         self.assertEqual(1, code)
         self.assertIn("status=BAD_CHECKOUT nothing was merged", self.out.getvalue())
@@ -231,7 +236,7 @@ class TestRefusals(MergeCase):
         self.assert_not_merged()
 
     def test_an_unreadable_registry_is_unread_before_any_read(self) -> None:
-        self.registry.side_effect = pr_merge.pr_cleanup.handoff.Execution("no registry")
+        self.registry.side_effect = handoff.Execution("no registry")
         self.assertEqual(2, self.run_merge(target()))
         self.assertIn("status=UNREAD nothing was merged: no registry", self.out.getvalue())
         self.request.assert_not_called()
@@ -255,7 +260,7 @@ class TestRefusals(MergeCase):
         self.rules.assert_not_called()
 
     def test_an_unanswered_first_read_is_unread_rather_than_refused(self) -> None:
-        unread = pr_merge.pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        unread = shared.GraphQLError("gh graphql failed rc=1")
         self.assertEqual(2, self.run_merge(unread))
         self.assertIn("status=UNREAD nothing was merged", self.out.getvalue())
         self.assert_not_merged()
@@ -328,7 +333,7 @@ class TestGate(MergeCase):
 
     def test_an_unanswered_head_read_after_the_gate_refused_is_unread_not_unmoved(self) -> None:
         self.gate.side_effect = self.refuse_awaiting_a_pass
-        unread = pr_merge.pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        unread = shared.GraphQLError("gh graphql failed rc=1")
         self.assertEqual(2, self.run_merge(target(), unread, extra=("--expect-head", HEAD)))
         out = self.out.getvalue()
         self.assertIn("status=UNREAD nothing was merged: reading the head after the gate", out)
@@ -360,7 +365,9 @@ class TestGate(MergeCase):
     def test_the_gate_is_waits_own_and_requests_nothing(self) -> None:
         seen: list[tuple[argparse.Namespace, bool]] = []
 
-        def fake_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = True):
+        def fake_wait(
+            owner: str, repo: str, a: argparse.Namespace, may_request: bool = True
+        ) -> int:
             seen.append((a, may_request))
             return 0
 
@@ -389,10 +396,10 @@ class TestMerge(MergeCase):
         self.cleanup.assert_not_called()
 
     def test_a_merge_reading_open_for_a_moment_is_read_again(self) -> None:
-        cleanup = pr_merge.pr_cleanup
+        cleanup = pr_cleanup
         with (
             mock.patch.object(cleanup, "DELETE_SETTLE_DELAYS", (1,)),
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "sleep") as slept,
         ):
             self.assertEqual(0, self.run_merge(target(), target(), target(), MERGED))
         slept.assert_called_once_with(1)
@@ -479,7 +486,7 @@ class TestMerge(MergeCase):
                 self.cleanup.assert_not_called()
 
     def test_a_read_back_that_does_not_answer_says_the_merge_may_have_happened(self) -> None:
-        unread = pr_merge.pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        unread = shared.GraphQLError("gh graphql failed rc=1")
         self.assertEqual(2, self.run_merge(target(), target(), unread))
         self.assertIn("may have happened on the server", self.out.getvalue())
         self.assertEqual(1, len(self.calls))
@@ -491,7 +498,7 @@ class TestGateNamespace(unittest.TestCase):
 
     def test_every_argument_run_wait_reads_is_built(self) -> None:
         source = "".join(inspect.getsource(f) for f in (pr_review.run_wait, pr_review.run_status))
-        read = set(re.findall(r"\ba\.([a-z_]+)", source))
+        read: set[str] = set(re.findall(r"\ba\.([a-z_]+)", source))
         built: dict[str, argparse.Namespace] = {}
 
         def capture(owner: str, repo: str, a: argparse.Namespace, may_request: bool) -> int:
@@ -513,13 +520,13 @@ class TestUnmetItems(MergeCase):
         verdict="### Approval recommended",
     )
 
-    def unmet_on(self, pr: dict) -> list[str]:
+    def unmet_on(self, pr: Node) -> list[str]:
         with mock.patch.object(pr_review, "full_read", return_value=pr):
             head, unmet = REAL_UNMET("example", "repo", 123)
         self.assertEqual(HEAD, head)
         return [f"{status} {why}" for status, why in unmet]
 
-    def clean(self, **overrides: Any) -> dict:
+    def clean(self, **overrides: Any) -> Node:
         reviews = [fixtures.review(body=self.CLEAN)]
         return fixtures.payload(reviews, files=["a.py"], **overrides)
 
@@ -549,15 +556,13 @@ class TestUnmetItems(MergeCase):
 
     def test_each_item_unmet_is_named(self) -> None:
         coderabbit = fixtures.review(
-            login=fixtures.pr_review_rounds.CODERABBIT_LOGIN,
+            login=pr_review_rounds.CODERABBIT_LOGIN,
             body=fixtures.cr_outside_diff_body(),
             rid="PRR_two",
         )
-        qodo = fixtures.comment(
-            login=fixtures.pr_review_rounds.QODO_LOGIN, body=fixtures.qodo_review_body()
-        )
+        qodo = fixtures.comment(login=pr_review_rounds.QODO_LOGIN, body=fixtures.qodo_review_body())
         bold = fixtures.review(
-            login=fixtures.pr_review_rounds.CODERABBIT_LOGIN,
+            login=pr_review_rounds.CODERABBIT_LOGIN,
             body=fixtures.cr_outside_diff_bold_body(),
             rid="PRR_bold",
         )
@@ -603,7 +608,7 @@ class TestUnmetItems(MergeCase):
                 unmet = self.unmet_on(pr)
                 self.assertTrue(any(want in item for item in unmet), unmet)
 
-    def earlier(self, label: str, rid: str = "PRR_old", finding: str = "Guard the write.") -> dict:
+    def earlier(self, label: str, rid: str = "PRR_old", finding: str = "Guard the write.") -> Node:
         """A Copilot round on an earlier commit collapsing one finding under `label`."""
         section = (
             f"{fixtures.OVERVIEW}\n<details>\n<summary><strong>{label}</strong></summary>\n\n"
@@ -612,8 +617,8 @@ class TestUnmetItems(MergeCase):
         return fixtures.review(oid=fixtures.OLD, body=section, rid=rid)
 
     def answer(
-        self, pr: dict, kinds: tuple[str, ...], outcome: str = "declined", **overrides: Any
-    ) -> dict:
+        self, pr: Node, kinds: tuple[str, ...], outcome: str = "declined", **overrides: Any
+    ) -> Node:
         """A trusted comment acknowledging every item under `kinds` with `outcome`."""
         marks = [
             answers.FINDING_ACK.format(item.key, outcome)
@@ -624,7 +629,7 @@ class TestUnmetItems(MergeCase):
         body = "Declined: the guard sits upstream of the write.\n\n" + "\n".join(marks)
         return {**fixtures.ack("0" * 12, "OWNER", text=body), **overrides}
 
-    def with_comments(self, pr: dict, *comments: dict) -> dict:
+    def with_comments(self, pr: Node, *comments: Node) -> Node:
         nodes = [*((pr.get("comments") or {}).get("nodes") or []), *comments]
         return {**pr, "comments": {**(pr.get("comments") or {}), "nodes": nodes}}
 
@@ -680,21 +685,19 @@ class TestUnmetItems(MergeCase):
 
     def test_each_count_no_thread_carries_is_met_once_every_item_is_acknowledged(self) -> None:
         coderabbit = fixtures.review(
-            login=fixtures.pr_review_rounds.CODERABBIT_LOGIN,
+            login=pr_review_rounds.CODERABBIT_LOGIN,
             body=fixtures.cr_outside_diff_body(),
             rid="PRR_two",
         )
         qodo = {
-            **fixtures.comment(
-                login=fixtures.pr_review_rounds.QODO_LOGIN, body=fixtures.qodo_review_body()
-            ),
+            **fixtures.comment(login=pr_review_rounds.QODO_LOGIN, body=fixtures.qodo_review_body()),
             "id": "IC_qodo",
         }
         odd = "## Pull request overview\n\nThe change is narrow.\n"
         noted = fixtures.review(oid=fixtures.OLD, body=odd, rid="PRR_odd")
         unthreaded = fixtures.review(body=fixtures.overview_v2())
         bold = fixtures.review(
-            login=fixtures.pr_review_rounds.CODERABBIT_LOGIN,
+            login=pr_review_rounds.CODERABBIT_LOGIN,
             body=fixtures.cr_outside_diff_bold_body(),
             rid="PRR_bold",
         )
@@ -730,7 +733,7 @@ class TestUnmetItems(MergeCase):
         ]
         notes = [i.key for i in answers.items(fixtures.payload(rounds)) if i.kind == answers.NOTED]
         self.assertEqual(2, len(set(notes)))
-        login = fixtures.pr_review_rounds.QODO_LOGIN
+        login = pr_review_rounds.QODO_LOGIN
         qodo = [
             answers.items(
                 fixtures.payload(
@@ -773,7 +776,7 @@ class TestUnmetItems(MergeCase):
         """A fix push turns an acknowledged head hold into noted output, already answered."""
         earlier = fixtures.review(oid=fixtures.OLD, body=fixtures.unplaced("Earlier."), rid="PRR_o")
         pr = fixtures.payload([earlier, fixtures.review(body=self.CLEAN)], files=["a.py"])
-        hold = fixtures.pr_review_rounds.shape_hold(pr, fixtures.OLD)
+        hold = pr_review_rounds.shape_hold(pr, fixtures.OLD)
         assert hold is not None
         self.assertTrue(any(i.startswith("OUTPUT_NOTED") for i in self.unmet_on(pr)))
         self.assertEqual([], self.unmet_on(self.with_comments(pr, fixtures.ack(hold[0], "OWNER"))))
@@ -793,7 +796,7 @@ class TestUnmetItems(MergeCase):
             ["COUNT_UNREAD the digest holds no readable count for qodo_open (not built)"], unmet
         )
 
-    def fields_on(self, pr: dict, **fields: object) -> list[str]:
+    def fields_on(self, pr: Node, **fields: object) -> list[str]:
         """`unmet_on`, each named digest field rebuilt to a value no crafted payload reaches."""
         real = pr_review.digest
 
@@ -807,7 +810,7 @@ class TestUnmetItems(MergeCase):
 
     def test_reviewer_output_held_or_noted_is_unmet_until_acknowledged(self) -> None:
         held = fixtures.review(body=fixtures.unplaced())
-        fp = fixtures.pr_review_rounds.shape_hold(fixtures.payload([held]))
+        fp = pr_review_rounds.shape_hold(fixtures.payload([held]))
         assert fp is not None
         acked = fixtures.ack(fp[0], "OWNER")
         earlier = fixtures.review(oid=fixtures.OLD, body=fixtures.unplaced("Earlier."), rid="PRR_o")
@@ -838,7 +841,7 @@ class TestUnmetItems(MergeCase):
         ):
             with self.subTest(body=body):
                 limited = fixtures.comment(
-                    login=fixtures.pr_review_rounds.CODERABBIT_LOGIN,
+                    login=pr_review_rounds.CODERABBIT_LOGIN,
                     body=body,
                     at=fixtures.real_ago(30),
                 )
@@ -1089,7 +1092,7 @@ class TestForgedStatusLines(MergeCase):
 
     def test_a_thread_path_in_the_gate_s_digest_opens_no_status_line(self) -> None:
         pr = fixtures.payload([fixtures.review()], [fixtures.thread("T1", path=f"a\n{FORGED}")])
-        pr[pr_review.POLICY_KEY] = fixtures.DEFAULT_POLICY
+        pr[pr_review_payload.POLICY_KEY] = fixtures.DEFAULT_POLICY
 
         def unresolved(*_: object) -> int:
             print(pr_review.digest("example", "repo", 123, pr=pr, now=fixtures.NOW)[0])
@@ -1157,7 +1160,7 @@ class TestOpenPromotions(MergeCase):
         self.merge = self.enterContext(mock.patch.object(pr_merge, "merge"))
         self.send = self.enterContext(mock.patch.object(pr_merge_send, "send"))
 
-    def rest(self, path: str, jq: str = ".", *_: object) -> subprocess.CompletedProcess:
+    def rest(self, path: str, jq: str = ".", *_: object) -> subprocess.CompletedProcess[str]:
         self.paths.append(path)
         if self.failing and self.failing in path:
             return subprocess.CompletedProcess([], 1, "", "gh: Server Error (HTTP 502)")
@@ -1232,7 +1235,7 @@ class TestOpenPromotions(MergeCase):
                 self.assertTrue(out[0].startswith("status=UNREAD "), out)
 
     def test_a_failed_pull_request_read_never_reads_as_none_open(self) -> None:
-        unread = pr_merge.pr_cleanup.shared.GraphQLError("no answer")
+        unread = shared.GraphQLError("no answer")
         code = self.run_merge(unread, extra=("--open-promotions",))
         self.assertEqual(2, code)
         self.assertNotIn("promotion=", self.out.getvalue())

@@ -23,6 +23,7 @@ import pr_review_answers as answers
 import pr_review_routes as routes
 import pr_review_title as title
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 SKILL = (
     Path(__file__).resolve().parent.parent
@@ -33,7 +34,7 @@ SKILL = (
 )
 
 
-def titled(name: str | None, login: str = "someone", state: str = "OPEN") -> dict:
+def titled(name: str | None, login: str = "someone", state: str = "OPEN") -> Node:
     """A pull request payload carrying `name` as its title, or no title at all where None."""
     pr = {**fixtures.payload([]), "author": {"login": login}, "state": state}
     if name is not None:
@@ -237,7 +238,7 @@ class TestHold(unittest.TestCase):
 class TestGate(fixtures.GqlCase):
     """The hold reaches the digest, the verdict's exit, `merge`'s items, and its route."""
 
-    def verdict(self, pr: dict) -> tuple[int, str]:
+    def verdict(self, pr: Node) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = answers.report_verdict(pr)

@@ -28,9 +28,13 @@ from unittest import mock
 import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import gh_graphql as shared
+import handoff
 import pr_cleanup
+import pr_cleanup_holders
 import pr_cleanup_rest
 import pr_review
+from pr_review_payload import Node
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
 
@@ -44,12 +48,12 @@ MERGE_COMMIT = "c" * 40
 HAS_PROC = os.path.exists("/proc/self/cwd")
 
 
-def fork_head(number: int) -> dict:
+def fork_head(number: int) -> Node:
     """An open pull request headed on a same-named branch in a fork, not in `o/r`."""
     return {"number": number, "headRepository": {"nameWithOwner": f"fork{number}/r"}}
 
 
-def cleanup_pr(**overrides: object) -> dict:
+def cleanup_pr(**overrides: object) -> Node:
     """A merged pull request into `develop` from a head in o/r, every field overridable."""
     pr: dict[str, object] = {
         "merged": True,
@@ -72,15 +76,13 @@ class CleanupCase(unittest.TestCase):
         self.enterContext(mock.patch.object(pr_review, "origin_owner", return_value="o"))
         self.enterContext(mock.patch.object(pr_review, "READ_RETRY_DELAYS", ()))
         self.enterContext(mock.patch.object(pr_cleanup, "DELETE_SETTLE_DELAYS", ()))
-        self.enterContext(
-            mock.patch.object(pr_cleanup.handoff, "registry", return_value=("o", {"r"}))
-        )
-        self.docs: list[tuple[str, dict]] = []
+        self.enterContext(mock.patch.object(handoff, "registry", return_value=("o", {"r"})))
+        self.docs: list[tuple[str, Node]] = []
         self.rest: list[str] = []
 
     def wire(
         self,
-        pr: dict | None = None,
+        pr: Node | None = None,
         default: str = "main",
         refs: list[object] | None = None,
         rules: object = (),
@@ -88,7 +90,7 @@ class CleanupCase(unittest.TestCase):
         delete_fails: bool = False,
         heads: list[int] | None = None,
         bases: list[int] | None = None,
-        head_pages: list[list[dict]] | None = None,
+        head_pages: list[list[Node]] | None = None,
         head_answer: object = None,
         base_answer: object = None,
         compares: Mapping[str, object] | None = None,
@@ -111,46 +113,46 @@ class CleanupCase(unittest.TestCase):
         pages = head_pages if head_pages is not None else [local]
         branch = (pr or {}).get("headRefName", CLEANUP_BRANCH)
 
-        def fake(query: str, variables: dict, **_: object) -> pr_cleanup.shared.Response:
+        def fake(query: str, variables: Node, **_: object) -> shared.Response:
             self.docs.append((query, variables))
             if "pullRequest(number" in query:
                 repository = {"defaultBranchRef": {"name": default}, "pullRequest": pr}
-                return pr_cleanup.shared.Response({"repository": repository}, [])
+                return shared.Response({"repository": repository}, [])
             if "heads: pullRequests" in query:
                 self.assertEqual(branch, variables["b"])
                 if isinstance(head_answer, Exception):
                     raise head_answer
                 if head_answer is not None:
-                    return pr_cleanup.shared.Response({"repository": head_answer}, [])
+                    return shared.Response({"repository": head_answer}, [])
                 at = int(variables.get("after", "c0")[1:])
                 more = at + 1 < len(pages)
                 page = {"hasNextPage": more, "endCursor": f"c{at + 1}" if more else None}
                 found = {"heads": {"pageInfo": page, "nodes": pages[at]}}
-                return pr_cleanup.shared.Response({"repository": found}, [])
+                return shared.Response({"repository": found}, [])
             if "bases: pullRequests" in query:
                 self.assertEqual(branch, variables["b"])
                 if isinstance(base_answer, Exception):
                     raise base_answer
                 if base_answer is not None:
-                    return pr_cleanup.shared.Response({"repository": base_answer}, [])
+                    return shared.Response({"repository": base_answer}, [])
                 listed = [{"number": n} for n in bases or []]
                 based = {"bases": {"totalCount": len(listed), "nodes": listed}}
-                return pr_cleanup.shared.Response({"repository": based}, [])
+                return shared.Response({"repository": based}, [])
             if "deleteRef" in query:
                 if delete_fails:
-                    raise pr_cleanup.shared.GraphQLError("gh graphql reported errors")
-                return pr_cleanup.shared.Response({"deleteRef": {"clientMutationId": None}}, [])
+                    raise shared.GraphQLError("gh graphql reported errors")
+                return shared.Response({"deleteRef": {"clientMutationId": None}}, [])
             if "qualifiedName" in query:
                 answer = pending.pop(0)
                 if isinstance(answer, Exception):
                     raise answer
                 ref = None if answer is None else {"id": "REF_read", "target": {"oid": answer}}
-                return pr_cleanup.shared.Response({"repository": {"ref": ref}}, [])
+                return shared.Response({"repository": {"ref": ref}}, [])
             raise AssertionError(f"unexpected document: {query[:60]}")
 
         def rest(
             path: str, jq: str | None = None, raw: bool = False
-        ) -> subprocess.CompletedProcess:
+        ) -> subprocess.CompletedProcess[str]:
             self.rest.append(path)
             body: object
             if "/compare/" in path:
@@ -172,7 +174,7 @@ class CleanupCase(unittest.TestCase):
             text = json.dumps(list(body) if isinstance(body, tuple) else body)
             return subprocess.CompletedProcess([], 0, text, "")
 
-        self.enterContext(mock.patch.object(pr_cleanup.shared, "request", side_effect=fake))
+        self.enterContext(mock.patch.object(shared, "request", side_effect=fake))
         self.enterContext(mock.patch.object(pr_review, "gh_rest", side_effect=rest))
 
     def run_cleanup(self, repo: str = "o/r") -> int:
@@ -232,7 +234,7 @@ class TestCleanupDeletesOnlyAVerifiedMergedBranch(CleanupCase):
         self.assertEqual(4, len(reads))
 
     def test_a_settle_read_that_does_not_answer_is_not_reported_deleted(self) -> None:
-        unread = pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        unread = shared.GraphQLError("gh graphql failed rc=1")
         self.wire(cleanup_pr(), refs=[CLEANUP_HEAD, CLEANUP_HEAD, unread])
         with mock.patch.object(pr_cleanup, "DELETE_SETTLE_DELAYS", (0, 0)):
             self.assertEqual(2, self.run_cleanup())
@@ -249,7 +251,7 @@ class TestCleanupDeletesOnlyAVerifiedMergedBranch(CleanupCase):
         self.assertNotIn("still reads at", out)
 
     def test_a_read_back_that_does_not_answer_is_not_reported_deleted(self) -> None:
-        unread = pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        unread = shared.GraphQLError("gh graphql failed rc=1")
         self.wire(cleanup_pr(), refs=[CLEANUP_HEAD, unread])
         self.assertEqual(2, self.run_cleanup())
         self.assertTrue(self.deleted())
@@ -331,7 +333,7 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
         self.assertIn("#42 (base), #43 (base)", self.out.getvalue())
 
     def test_an_open_pull_request_read_that_does_not_answer_stops_at_2(self) -> None:
-        bad = pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+        bad = shared.GraphQLError("gh graphql failed rc=1")
         page = {"hasNextPage": False, "endCursor": None}
         malformed: list[dict[str, object]] = [
             {"head_answer": bad},
@@ -340,7 +342,7 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
             {"head_answer": {"heads": {"pageInfo": page, "nodes": ["#9"]}}},
             {"head_answer": {"heads": {"pageInfo": {"hasNextPage": True}, "nodes": []}}},
             {"base_answer": bad},
-            {"base_answer": pr_cleanup.shared.NullNodeError("repository.bases.nodes")},
+            {"base_answer": shared.NullNodeError("repository.bases.nodes")},
             {"base_answer": {"bases": {"totalCount": "0", "nodes": []}}},
         ]
         for answer in malformed:
@@ -356,13 +358,13 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
     def test_an_unread_heads_page_past_the_first_stops_at_2(self) -> None:
         """A page that does not answer is no pull request missing, however clean the first was."""
         self.wire(cleanup_pr(), head_pages=[[fork_head(9)], [fork_head(10)]])
-        request = pr_cleanup.shared.request
+        request = shared.request
         assert isinstance(request, mock.Mock)
         answer = request.side_effect
 
-        def second_page_fails(query: str, variables: dict, **kw: object) -> object:
+        def second_page_fails(query: str, variables: Node, **kw: object) -> object:
             if "heads: pullRequests" in query and variables.get("after"):
-                raise pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")
+                raise shared.GraphQLError("gh graphql failed rc=1")
             return answer(query, variables, **kw)
 
         request.side_effect = second_page_fails
@@ -415,7 +417,7 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
         self.assert_refused(2, "status=UNREAD")
 
     def test_an_unread_tip_stops_at_2(self) -> None:
-        self.wire(cleanup_pr(), refs=[pr_cleanup.shared.GraphQLError("gh graphql failed rc=1")])
+        self.wire(cleanup_pr(), refs=[shared.GraphQLError("gh graphql failed rc=1")])
         self.assert_refused(2, "status=UNREAD")
 
     def test_an_owner_other_than_the_checkout_is_out_of_scope_before_any_read(self) -> None:
@@ -426,7 +428,7 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
 
     def test_an_owner_other_than_the_registry_is_refused_before_any_read(self) -> None:
         self.wire(cleanup_pr())
-        with mock.patch.object(pr_cleanup.handoff, "registry", return_value=("p", {"r"})):
+        with mock.patch.object(handoff, "registry", return_value=("p", {"r"})):
             self.assertEqual(1, self.run_cleanup())
         self.assertEqual([], self.docs)
         self.assertIn("status=REFUSED", self.out.getvalue())
@@ -434,21 +436,21 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
     def test_an_unregistered_repository_that_is_not_a_fork_is_refused(self) -> None:
         self.wire(cleanup_pr())
         flags = {"hasIssuesEnabled": True, "isFork": False}
-        with mock.patch.object(pr_cleanup.handoff, "gh_json", return_value=flags):
+        with mock.patch.object(handoff, "gh_json", return_value=flags):
             self.assertEqual(1, self.run_cleanup(repo="o/unlisted"))
         self.assertEqual([], self.docs)
 
     def test_an_unregistered_fork_under_the_owner_is_admitted(self) -> None:
         self.wire(cleanup_pr(headRepository={"nameWithOwner": "o/forked"}))
         flags = {"hasIssuesEnabled": True, "isFork": True}
-        with mock.patch.object(pr_cleanup.handoff, "gh_json", return_value=flags):
+        with mock.patch.object(handoff, "gh_json", return_value=flags):
             self.assertEqual(0, self.run_cleanup(repo="o/forked"))
         self.assertTrue(self.deleted())
 
     def test_an_unreadable_registry_stops_at_2(self) -> None:
         self.wire(cleanup_pr())
-        failure = pr_cleanup.handoff.Execution("could not read the fleet registry")
-        with mock.patch.object(pr_cleanup.handoff, "registry", side_effect=failure):
+        failure = handoff.Execution("could not read the fleet registry")
+        with mock.patch.object(handoff, "registry", side_effect=failure):
             self.assertEqual(2, self.run_cleanup())
         self.assertEqual([], self.docs)
 
@@ -485,7 +487,7 @@ class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):
         f"{DEVELOP_PARENT}...develop": "ahead",
     }
 
-    def promotion(self, **overrides: object) -> dict:
+    def promotion(self, **overrides: object) -> Node:
         return cleanup_pr(**{"baseRefName": "main", "headRefName": PROMOTION_BRANCH, **overrides})
 
     def fresh(self) -> None:
@@ -1041,14 +1043,14 @@ class TestCleanupLocalHalf(LocalCleanupCase):
 
         def flaky(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if args[:1] == ("status",) and "--branch" in args:
-                raise pr_cleanup.CleanupUnread("status read failed")
+                raise pr_cleanup_rest.CleanupUnread("status read failed")
             return real(root, *args, **kw)
 
         listing = pr_cleanup.cleanup_worktrees
 
         def failing_list(primary: str) -> list[pr_cleanup.Worktree]:
             if "status unavailable" in self.out.getvalue():
-                raise pr_cleanup.CleanupUnread("list read failed")
+                raise pr_cleanup_rest.CleanupUnread("list read failed")
             return listing(primary)
 
         with (
@@ -1142,7 +1144,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
         os.mkdir(beside)
         inner = self.stand_in(below)
         self.stand_in(beside)
-        found = pr_cleanup.cleanup_holders(path)
+        found = pr_cleanup_holders.cleanup_holders(path)
         self.assertEqual(1, len(found), found)
         self.assertIn(f"(pid {inner.pid})", found[0])
 
@@ -1206,7 +1208,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
 
         def silent(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if args[:2] == ("worktree", "remove"):
-                raise pr_cleanup.CleanupUnread("git timed out")
+                raise pr_cleanup_rest.CleanupUnread("git timed out")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=silent):
@@ -1508,9 +1510,9 @@ class TestCleanupSweepArguments(CleanupCase):
 class TestCleanupSweep(LocalCleanupCase):
     def setUp(self) -> None:
         super().setUp()
-        self.merged_prs: dict[str, list[dict]] = {}
+        self.merged_prs: dict[str, list[Node]] = {}
         self.failing: set[str] = set()
-        self.failure = pr_cleanup.shared.GraphQLError("gh graphql reported errors")
+        self.failure = shared.GraphQLError("gh graphql reported errors")
 
     def age(self, path: str, hours: float) -> None:
         """Set every file the sweep reads the age from to `hours` ago."""
@@ -1541,21 +1543,21 @@ class TestCleanupSweep(LocalCleanupCase):
         if remote_gone:
             refs = [None]
         self.wire(cleanup_pr(headRefOid=remote_tip or CLEANUP_HEAD, **pr), refs=refs)
-        inner = pr_cleanup.shared.request
+        inner = shared.request
 
-        def fake(query: str, variables: dict, **kw: Any) -> pr_cleanup.shared.Response:
+        def fake(query: str, variables: Node, **kw: Any) -> shared.Response:
             if query == pr_cleanup.Q_SWEEP_DEFAULT:
                 head = {"defaultBranchRef": {"name": "main"}}
-                return pr_cleanup.shared.Response({"repository": head}, [])
+                return shared.Response({"repository": head}, [])
             if query == pr_cleanup.Q_SWEEP_MERGED:
                 if variables["b"] in self.failing:
                     raise self.failure
                 nodes = self.merged_prs.get(variables["b"], [])
                 page = {"merged": {"totalCount": len(nodes), "nodes": nodes}}
-                return pr_cleanup.shared.Response({"repository": page}, [])
+                return shared.Response({"repository": page}, [])
             return inner(query, variables, **kw)
 
-        self.enterContext(mock.patch.object(pr_cleanup.shared, "request", side_effect=fake))
+        self.enterContext(mock.patch.object(shared, "request", side_effect=fake))
 
     def sweep(self, *extra: str) -> int:
         argv = ["cleanup", "--sweep", "--repo", "o/r", "--checkout", self.primary, *extra]
@@ -1667,7 +1669,7 @@ class TestCleanupSweep(LocalCleanupCase):
         early, _ = self.worktree("aa-failing")
         self.age(early, 48)
         self.failing.add("aa-failing")
-        self.failure = pr_cleanup.shared.NullNodeError("repository.merged.nodes")
+        self.failure = shared.NullNodeError("repository.merged.nodes")
         tip = run_git(self.primary, "rev-parse", CLEANUP_BRANCH)
         self.wire_sweep(remote_tip=tip)
         self.assertEqual(2, self.sweep("--apply"))
@@ -1807,7 +1809,7 @@ class TestCleanupSweep(LocalCleanupCase):
 
         def failing(root: str, *args: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if args[:2] == ("worktree", "prune"):
-                raise pr_cleanup.CleanupUnread("prune failed")
+                raise pr_cleanup_rest.CleanupUnread("prune failed")
             return real(root, *args, **kw)
 
         with mock.patch.object(pr_cleanup, "cleanup_git", side_effect=failing):
