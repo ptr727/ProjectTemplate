@@ -86,6 +86,6 @@ The required behaviors, organized by domain. Each is a **MUST**, and its `Output
 - **D9.4** Docker layer cache targets a registry tag, not `type=gha`. `cache-to` writes only the built branch's `<repo>:buildcache-<branch>` and only on push, while `cache-from` reads both branches. A multi-image repo varies the cache **repository** rather than the tag, `<image>:buildcache-<branch>` per image, the tag alone being unable to distinguish two images.
 - **D9.5** Line endings follow `.editorconfig`.
 
-`WORKFLOW.md` section 4 keeps the D-guarantees. The `workflow-ci-contract` Skill carries this section whole as a generated include, at `.agents/skills/workflow-ci-contract/references/d-guarantees.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`WORKFLOW.md` section 4 keeps the D-guarantees. The `workflow-ci-contract` Skill carries this section whole as a generated include.
 
 <!-- /include -->

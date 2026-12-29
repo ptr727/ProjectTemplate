@@ -65,7 +65,7 @@ A change is cheapest to shape before it is written. Hardening nothing calls for,
 - **Complexity is a cost that needs a reason.** Code that answers no requirement and no realistic threat is removed rather than maintained, since each later review and each later change reads it again.
 - **A one-off is detected and reported, never corrected by code.** A one-off is a defect that occurs once on a host or a repository, and that correcting it once removes. A tool installed by the wrong method is one, and so is a wrong path the user can fix by hand. The tooling detects it and tells the user how to correct it by hand. It writes no code that performs the correction. Such code runs once and then never again, yet it is reviewed, tested, and maintained for as long as it exists. The detection stays automated, because a check that runs every time is what keeps the one-off from going unnoticed. An action that removes something only because the user asked for it by name, such as the hub's Windows installer's `-Reinstall`, is a deliberate exception.
 
-`GOVERNANCE.md` "Design Before Code" keeps the full rules. The `fleet-code-review` Skill at `.agents/skills/fleet-code-review/SKILL.md` in the hub carries it whole as a generated include and surfaces it wherever a change is reviewed. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Design Before Code" keeps the full rules. The `fleet-code-review` Skill carries it whole as a generated include and surfaces it wherever a change is reviewed.
 
 <!-- /include -->
 
@@ -81,7 +81,7 @@ Hardening is spent where a failure can actually occur. A defense against a case 
 - **A review finding asking for hardening the bullets above rule out is itself declined**, with no fix and no issue. The decline cites this section and the input or deployment that rules the case out. This binds the reviewer as much as the author, so a reviewer does not raise such a finding. A review brief asks after races, coercions, and platform differences only where the code's deployment can produce one.
 - **A repository names its own boundaries where the classes above leave them unclear.** Its `OPERATIONS.md` lists which concrete inputs are trusted and which are not, under `Configuration Layout`. A session or a reviewer then applies this section without re-deriving it. A repository naming none uses the classes above.
 
-`GOVERNANCE.md` "Trust Boundaries and Hardening Effort" keeps the full rules. The `fleet-code-review` Skill at `.agents/skills/fleet-code-review/SKILL.md` in the hub carries it whole as a generated include and surfaces it wherever a change is reviewed. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`GOVERNANCE.md` "Trust Boundaries and Hardening Effort" keeps the full rules. The `fleet-code-review` Skill carries it whole as a generated include and surfaces it wherever a change is reviewed.
 
 <!-- /include -->
 

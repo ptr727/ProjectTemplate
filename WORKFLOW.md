@@ -155,7 +155,7 @@ Pick each output's path by **where the artifact goes**:
 - **Filesystem on a host the project owns** (a static site, a config tree): the leaf builds the tree and ships it to the host. It contributes no `release-asset-*`. The transport is the repo's own. The contract fixes the rest. The deploy is a **separate `workflow_dispatch`** from the release, so a redeploy of an unchanged commit mints no tag. A host rebuild, a rollback, or proving a branch on a non-production environment then costs nothing. Its credentials come from a **per-environment GitHub Environment** rather than the repository secret store. The deploy also ends by asserting **what the host serves** rather than the transport's exit status (D4.6). Retention at the destination is bounded by a declared count, with one side recorded as owning the prune. That side is the deploy where its credential can observe the destination, and the host where that credential is deliberately write-only (D5.6).
 - **No file target** (Docker-only, source-only without build targets, or PyPI-only with a no-asset hook): the release is tag + source zip + README + LICENSE. The caller **MUST pass `expect_release_assets: false`** to the release task. A publisher with file targets retains the default `true`. This setting is caller-specific. The default `true` fails on `fail_on_unmatched_files` when no assets exist. A **source-only** repo declaring no build-target type beside it also passes every `enable_*` input as false, having no build leaf (see `WORKFLOW.md` section 6).
 
-`WORKFLOW.md` section 3 keeps the architecture. The `workflow-ci-contract` Skill carries this section whole as a generated include, at `.agents/skills/workflow-ci-contract/references/architecture.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`WORKFLOW.md` section 3 keeps the architecture. The `workflow-ci-contract` Skill carries this section whole as a generated include.
 
 ## 4. Behavioral Contract: Expected Outcomes
 
@@ -239,7 +239,7 @@ The required behaviors, organized by domain. Each is a **MUST**, and its `Output
 - **D9.4** Docker layer cache targets a registry tag, not `type=gha`. `cache-to` writes only the built branch's `<repo>:buildcache-<branch>` and only on push, while `cache-from` reads both branches. A multi-image repo varies the cache **repository** rather than the tag, `<image>:buildcache-<branch>` per image, the tag alone being unable to distinguish two images.
 - **D9.5** Line endings follow `.editorconfig`.
 
-`WORKFLOW.md` section 4 keeps the D-guarantees. The `workflow-ci-contract` Skill carries this section whole as a generated include, at `.agents/skills/workflow-ci-contract/references/d-guarantees.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`WORKFLOW.md` section 4 keeps the D-guarantees. The `workflow-ci-contract` Skill carries this section whole as a generated include.
 
 ## 5. Test Methodology
 
@@ -301,7 +301,7 @@ Record the workflow **conformant** when every *applicable* 5A item passes and ev
 3. **Probe** with 5C where a live signal exists that the static trace cannot produce. Where such a signal exists, run the probes that only read, and prepare the writing ones for the maintainer. The probes cover live version classification, registry state, the artifact lifecycle of a real run, and the deploy ref gate.
 4. **Verdict:** conformant / not conformant, with the failing guarantee(s) and the triggering input for each. It also lists the items recorded N/A, and the 5C probes prepared but not run.
 
-`WORKFLOW.md` section 5 keeps the test methodology. The `workflow-ci-contract` Skill carries this section whole as a generated include, at `.agents/skills/workflow-ci-contract/references/test-methodology.md` in the hub. That path is not a repo-relative link, since it is hub-local and not carried into every fleet repo.
+`WORKFLOW.md` section 5 keeps the test methodology. The `workflow-ci-contract` Skill carries this section whole as a generated include.
 
 ## 6. Per-Project-Type Test Walkthroughs
 

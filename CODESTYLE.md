@@ -10,7 +10,7 @@ These rules apply to every language in the repo.
 
 ### Tooling Names and Casing
 
-Use each tool's official casing in task labels, docs, and prose, per the `comment-and-doc-style` Skill at `.agents/skills/comment-and-doc-style/SKILL.md` in the hub. That is not a repo-relative link, since the path is hub-local and not carried into every fleet repo.
+Use each tool's official casing in task labels, docs, and prose, per the `comment-and-doc-style` Skill.
 
 ### Toolchain Versions
 
@@ -113,7 +113,7 @@ These rules apply repo-wide, in every directory. Markdown lints clean via `markd
 
 The style guide for any .NET projects in this repo covers the zero-warnings build policy and its clean-compile task chain. It covers central `Directory.Build.props`/`Directory.Packages.props` configuration and the root `global.json` that selects the SDK line, with `LangVersion` left unset so the C# version follows the TFM. That `global.json` is the repository's selector under "Toolchain Versions" above. A multi-targeted repository's `global.json` names its highest target framework's line. A multi-targeted project writes shared source for its lowest target framework. On its higher target frameworks alone, it suppresses an analyzer whose fix the lowest cannot compile. It covers C# language and naming conventions, XML documentation, and analyzer suppression scope. It covers the library-versus-application logging split, async and error-handling patterns, and xUnit v3 + AwesomeAssertions testing conventions. It covers the runner declaration, package references and version floor that an MTP-based test project needs under `WORKFLOW.md` D1.6. With them it covers the local diagnostic for a run that reports no tests. It also covers AOT-compatible project configuration. A console app's stop signals and its unhandled exceptions are stated in full in "Interrupts in .NET" and "Unhandled Exceptions in .NET" below. How an app carries per-item state and runs items in parallel is stated in full in "Per-Item State and Parallel Work in .NET" below.
 
-This is packaged as the `dotnet-codestyle` Skill at `.agents/skills/dotnet-codestyle/SKILL.md` in the hub. That is not a repo-relative link, since the path is hub-local and not carried into every fleet repo. The summary above sketches the scope. Read the skill for the full rules, code examples, and mechanics.
+This is packaged as the `dotnet-codestyle` Skill. The summary above sketches the scope. Read the skill for the full rules, code examples, and mechanics.
 
 ### Interrupts in .NET
 
@@ -162,7 +162,7 @@ The style guide for any Python project(s) in this repo covers the build-versus-l
 
 A profile belongs to a declared directory, not to the repository. Each deliverable takes one build-profile directory of its own, except that a uv workspace is declared once, by its root. A repository declaring no Python directory has its root gated only where it tracks a root `pyproject.toml`, as `WORKFLOW.md` D1.2 states. Lint-only Python may sit beside the component it serves. Only a split by purpose alone, within one place, is forbidden, since the file name carries the purpose. One place means directories serving the same component, or serving none.
 
-This is packaged as the `python-codestyle` Skill at `.agents/skills/python-codestyle/SKILL.md` in the hub. That is not a repo-relative link, since the path is hub-local and not carried into every fleet repo. The summary above sketches the scope. Read the skill for the full rules and the profile-adaptation guidance.
+This is packaged as the `python-codestyle` Skill. The summary above sketches the scope. Read the skill for the full rules and the profile-adaptation guidance.
 
 ### Tests and Script Dependencies
 
@@ -182,7 +182,7 @@ This is packaged as the `python-codestyle` Skill at `.agents/skills/python-codes
 
 *This section applies only to Bash and POSIX `sh` scripts. A repo with none still carries it (the file is carried whole) and ignores it.*
 
-A bootstrap, a program that must run before the interpreter or a development toolchain exists, is written in the platform's native shell. That is Bash on Linux and PowerShell on Windows. Logic that needs its failure cases tested is Python, with a test under its own scripts tree's `tests/` directory. The pattern is a platform-native entry point over shared Python logic. The `shell-codestyle` Skill packages the mandatory `set -Eeuo pipefail` header, the pipefail-versus-early-reader pitfall, and self-recursive command shims. It also packages self-locating scripts, the `shellcheck`-plus-`shfmt` clean-compile, and the why-not-what comment rule. It is at `.agents/skills/shell-codestyle/SKILL.md` in the hub, not a repo-relative link since that path is hub-local and not carried into every fleet repo. Read the skill for the full rules. A script's own arguments follow "Command-Line Arguments" under General, which the Skill carries whole. Run the clean-compile check itself per `GOVERNANCE.md` "Running the Linters Locally (Known-Working Invocations)", not by probing `command -v shellcheck`. That section is hub-only, read in a hub checkout rather than carried into every fleet repo.
+A bootstrap, a program that must run before the interpreter or a development toolchain exists, is written in the platform's native shell. That is Bash on Linux and PowerShell on Windows. Logic that needs its failure cases tested is Python, with a test under its own scripts tree's `tests/` directory. The pattern is a platform-native entry point over shared Python logic. The `shell-codestyle` Skill packages the mandatory `set -Eeuo pipefail` header, the pipefail-versus-early-reader pitfall, and self-recursive command shims. It also packages self-locating scripts, the `shellcheck`-plus-`shfmt` clean-compile, and the why-not-what comment rule. Read the skill for the full rules. A script's own arguments follow "Command-Line Arguments" under General, which the Skill carries whole. Run the clean-compile check itself per `GOVERNANCE.md` "Running the Linters Locally (Known-Working Invocations)", not by probing `command -v shellcheck`. That section is hub-only, read in a hub checkout rather than carried into every fleet repo.
 
 ### Interrupts in Shell
 
