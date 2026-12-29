@@ -146,6 +146,8 @@ class MergeStepCase(unittest.TestCase):
                 encoding="utf-8",
             )
             (bin_dir / "gh").chmod(0o755)
+            temp = root / "temp"
+            temp.mkdir()
             result = run(
                 [bash_or_skip(), "-c", dependabot["run"]],
                 check=False,
@@ -153,6 +155,7 @@ class MergeStepCase(unittest.TestCase):
                 env={
                     **os.environ,
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "TMPDIR": str(temp),
                     "REPO": "example/widget",
                     "NUMBER": "7",
                     "BASE_REF": "develop",
@@ -171,6 +174,7 @@ class MergeStepCase(unittest.TestCase):
                 encoding="utf-8",
                 timeout=60,
             )
+            self.assertEqual([], list(temp.iterdir()), "the step left a temporary file")
             calls = root / "calls"
             lines = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return result, lines
@@ -312,6 +316,17 @@ class MergeStepCase(unittest.TestCase):
         self.assertIn("::warning::Reading the head's check runs failed on attempt 1", result.stdout)
         self.assertEqual(2, self.reads(calls, "/check-runs"))
         self.assertEqual(1, len(self.merges(calls)))
+
+    def test_a_read_failing_three_times_fails_without_merging(self) -> None:
+        transient = {"error": "gh: Bad Gateway (HTTP 502)"}
+        result, calls = self.merge(UNREQUIRED, [transient])
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "::error::Reading the head's check runs failed three times, so the pull request is not merged",
+            result.stdout,
+        )
+        self.assertEqual(3, self.reads(calls, "/check-runs"))
+        self.assertEqual([], self.merges(calls))
 
     def test_a_refused_merge_on_an_open_head_is_retried(self) -> None:
         refused = {"error": "GraphQL: Base branch was modified. Review and try the merge again."}

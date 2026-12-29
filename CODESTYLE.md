@@ -46,6 +46,12 @@ Each language defines a **clean-compile** verification: the combination of build
 - **Classify a subprocess failure by which command failed and the status code it reports, never by the prose of its message.** That prose varies by tool version and locale, and a status code's value does not, even one printed inside the message. A printed code is read by the notation that marks it, and a match finding none counts as an unexpected failure. Where one command's status code cannot separate the failures its caller handles differently, give each expected failure its own real operation. Where no such operation exists, treat the failure as unexpected. A test asserting a script's output, such as the refusal "Command-Line Arguments" requires, verifies that output rather than classifying a failure.
 - **A failure message states the error, the path or other target, and the remedy, and claims nothing about the state the failure left.** The error the operation raised is the one fact the code holds at that point. A description of what the failure left behind is a prediction. It reads false once an unforeseen state reaches the message, such as a file written in full that then fails to close. A remedy such as "fix what it names, then re-run" needs no such claim.
 
+### Temporary Files
+
+- **Code removes each temporary file and directory it makes once it is done with it, on success and on failure.** It never leaves that to background cleanup, a reboot, or the operating system.
+- **The removal runs on every way out.** The usual form is a `with tempfile.TemporaryDirectory()` block in Python, the `EXIT` trap in a shell script, and `try`/`finally` in .NET and PowerShell. `CODESTYLE.md` "Interrupts" covers a stop by signal.
+- **A killed process and output kept on purpose are the exceptions.** A killed process cannot clean up. Output kept on purpose is, for example, a failed test's files or a path the program reports to its user.
+
 ### Interrupts
 
 This applies to every shell and Python script and to every .NET console app, which the bullets below also call a script. `CODESTYLE.md` "Interrupts in Python", "Interrupts in Shell", and "Interrupts in .NET" state each language's mechanics.

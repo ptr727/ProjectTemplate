@@ -54,17 +54,20 @@ env:
       err=$(mktemp)
       for attempt in 1 2 3; do
         if out=$("$@" 2>"$err"); then
+          rm -f "$err"
           return 0
         fi
         cat "$err" >&2
         if [[ -n "$permission" ]] && grep -Fq 'Resource not accessible by integration' "$err"; then
           echo "::error::Reading $what was refused, so an App installation has not accepted the $permission permission yet"
+          rm -f "$err"
           exit 1
         fi
         echo "::warning::Reading $what failed on attempt $attempt"
         sleep "$POLL_SECONDS"
       done
       echo "::error::Reading $what failed three times, $READ_API_CONSEQUENCE"
+      rm -f "$err"
       exit 1
     }
     # Every step that arms auto-merge asks this first, since an armed merge on a base requiring no checks skips the D8.1 wait.
@@ -494,6 +497,7 @@ jobs:
       - name: Delete branch step
         run: |
           set -Eeuo pipefail
+          trap 'rm -rf "$RUNNER_TEMP/delete-branch"' EXIT
           git init --quiet "$RUNNER_TEMP/delete-branch"
           cd "$RUNNER_TEMP/delete-branch"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)

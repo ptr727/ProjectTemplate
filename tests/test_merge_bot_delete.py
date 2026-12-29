@@ -79,7 +79,7 @@ class DeleteBranchCase(unittest.TestCase):
         hook.chmod(0o755)
 
     def delete(self) -> CompletedProcess[str]:
-        return run(
+        result = run(
             [self.bash, "-c", step_script(WORKFLOW, "Delete branch step")],
             check=False,
             cwd=self.root,
@@ -96,6 +96,8 @@ class DeleteBranchCase(unittest.TestCase):
             encoding="utf-8",
             timeout=60,
         )
+        self.assertFalse((self.root / "delete-branch").exists(), "the step left its repository")
+        return result
 
     def test_a_branch_at_the_merged_head_is_deleted(self) -> None:
         result = self.delete()

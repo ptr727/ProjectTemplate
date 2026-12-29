@@ -203,7 +203,7 @@ class HookStepTests(unittest.TestCase):
         (self.stub / name).write_text(json.dumps(data), encoding="utf-8")
 
     def run_step(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+        result = subprocess.run(
             [bash_or_skip(), "-c", step_script(ACTION, STEP)],
             cwd=self.root,
             env=self.env,
@@ -213,6 +213,8 @@ class HookStepTests(unittest.TestCase):
             check=False,
             timeout=60,
         )
+        self.assertEqual([], list(self.temp.iterdir()), "the step left a temporary file")
+        return result
 
     def test_sources_are_the_upstream_release_data(self) -> None:
         self.assertEqual(

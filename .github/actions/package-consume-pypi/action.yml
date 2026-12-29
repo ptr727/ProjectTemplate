@@ -31,5 +31,6 @@ runs:
         set -Eeuo pipefail
         # The environments live in the runner's temp folder, outside the checkout, so the source tree is never on the import path.
         WORK_DIR="$(mktemp -d "$RUNNER_TEMP/package-consume.XXXXXX")"
+        trap 'rm -rf "$WORK_DIR" || :' EXIT
         export WORK_DIR
         python3 "$GITHUB_ACTION_PATH/package_consume_pypi.py"
