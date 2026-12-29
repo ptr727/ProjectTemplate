@@ -141,7 +141,7 @@ package's folders on Path is looked up on the stored Path, machine half first, u
 extension and .ps1. The package is skipped where another copy is ahead of its folder or of
 WinGet\Links, whether that copy already runs today or would run after the change, and is listed with
 both paths and the winget uninstall command for it. It is skipped, with no such command, where a
-re-link would replace a shortcut in WinGet\Links that is not its own. It is skipped too where a folder that
+re-link would replace a shortcut or a file in WinGet\Links that is not its own. It is skipped too where a folder that
 cannot be read sits where it could hold such a copy. A shortcut under another name, and a program
 winget would link from a folder of the package that is not on Path, are not looked up.
 
@@ -152,7 +152,8 @@ report names where each is actually upgraded from.
 -CleanPath removes an entry whose directory does not exist, an entry repeating an earlier one, an
 empty entry, and a redundant WinGet\Packages entry, where every .exe in the folder has a shortcut in
 WinGet\Links. Such an entry is kept where another copy of one of those commands is ahead of its
-shortcut, or a folder between the two cannot be read, and the run says which. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
+shortcut, or a folder between the entry and WinGet\Links, in that order, cannot be read, and the run
+says which. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
 from there. An entry whose drive or share does not answer is kept, since its state could not be
 read. Run unelevated, it cleans the user Path and lists the machine findings, which an elevated run
 such as the same command under gsudo removes. Run elevated, it cleans both. Either way it prints
@@ -860,7 +861,7 @@ function Get-PathCleanup {
     $halfTargets = @{}
     foreach ($name in 'Machine', 'User') {
         $half = if ($name -eq 'Machine') { $Machine } else { $User }
-        $halfTargets[$name] = @(if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim() -and -not (Test-StaleVariable -Entry $each)) { Get-PathEntryTarget -Entry $each } } })
+        $halfTargets[$name] = @(if ($half) { foreach ($each in ($half -split ';')) { if ($each.Trim() -notin '', '""' -and -not (Test-StaleVariable -Entry $each)) { Get-PathEntryTarget -Entry $each } } })
     }
     $pathTargets = @($halfTargets.Machine) + @($halfTargets.User)
     $plan = [ordered]@{}
@@ -871,8 +872,8 @@ function Get-PathCleanup {
         $unjudged = [Collections.Generic.List[object]]::new()
         $entries = if ($raw) { $raw -split ';' } else { @() }
         foreach ($entry in $entries) {
-            if (-not $entry.Trim()) {
-                $removed.Add(@{ Entry = $entry; Reason = 'from a doubled or trailing ;' })
+            if ($entry.Trim() -in '', '""') {
+                $removed.Add(@{ Entry = $entry; Reason = $(if ($entry.Trim()) { 'holds nothing but quotes' } else { 'from a doubled or trailing ;' }) })
                 continue
             }
             # Kept out of the duplicate keys too, since its stale expansion could match an entry it does not name.
@@ -2200,7 +2201,7 @@ function Invoke-PackageRelink {
     }
     $taken = @($split.Shadowed | Where-Object { -not $_.Problem -and $_.Shortcut })
     if ($taken.Count -gt 0) {
-        info "Not re-linked, $($taken.Count) package(s) where a re-link would replace a shortcut in WinGet\Links that is not theirs:"
+        info "Not re-linked, $($taken.Count) package(s) where a re-link would replace a shortcut or file in WinGet\Links that is not theirs:"
         foreach ($copy in $taken) {
             info "  $($copy.Id)"
             if ($copy.Target) {

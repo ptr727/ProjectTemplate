@@ -1692,6 +1692,38 @@ class TestPackageRelink(unittest.TestCase):
         )
         reasons = {row["Entry"]: row["Reason"] for row in plan["User"]["Unjudged"]}
         self.assertIn("No other copy was found on Path for: two", reasons[a])
+        # A program the other folder lists is reported, and never decides about this one.
+        self.assertIn(b, [entry for entry, _ in removed(plan, "User")])
+
+    def test_a_dead_entry_between_the_folder_and_links_is_ignored(self) -> None:
+        result = self.drive(
+            "Invoke-PackageRelink",
+            path_override=f"{self.ONE};C:\\Gone;{LINKS}",
+            folders={self.ONE: ["one.exe"]},
+            versions={"Vendor.One": "1.0"},
+        )
+        self.assertTrue(self.reinstalled(result), result["lines"])
+
+    def test_every_folder_of_a_package_on_path_is_looked_up(self) -> None:
+        a, b = f"{self.ONE}\\a", f"{self.ONE}\\b"
+        result = self.shadow(
+            "Invoke-PackageRelink",
+            [a, b, self.OTHER, LINKS],
+            folders={a: ["one.exe"], b: ["two.exe"], self.OTHER: ["two.exe"]},
+        )
+        self.assertFalse(self.reinstalled(result))
+        self.assertIn("Would run as two", "\n".join(result["lines"]))
+
+    def test_an_entry_of_nothing_but_quotes_is_removed_as_empty(self) -> None:
+        for action in ("plan", "Show-Status"):
+            with self.subTest(action=action):
+                result = self.shadow(action, ['""', self.ONE, LINKS])
+                if action == "plan":
+                    self.assertIn(
+                        ('""', "holds nothing but quotes"), removed(result["plan"], "User")
+                    )
+                else:
+                    self.assertIn("holds nothing but quotes", "\n".join(result["lines"]))
 
     def test_cleanup_of_a_machine_entry_says_only_the_machine_path_was_searched(self) -> None:
         folder = f"C:\\Program Files\\WinGet\\Packages\\Vendor.Mach_{SOURCE_SUFFIX}"
