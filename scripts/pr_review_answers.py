@@ -1,9 +1,9 @@
 """What a driver has answered on a pull request, and what stands unanswered.
 
 This is a library module and has no command line, and nothing here makes a call. Its importers
-are `pr_review.py`, `pr_review_digest.py`, and `pr_merge.py`. A finding no thread carries has nothing
-to resolve, so its answer is an acknowledgment record instead. That is a comment from an owner,
-member, or collaborator carrying the written outcomes. Beneath them sits one
+are `pr_review.py`, `pr_review_digest.py`, `pr_merge.py`, and `pr_merge_promotions.py`. A finding no
+thread carries has nothing to resolve, so its answer is an acknowledgment record instead. That is a
+comment from an owner, member, or collaborator carrying the written outcomes. Beneath them sits one
 `<!-- fleet-finding-ack: key=<key> outcome=<outcome> -->` line per item, which
 `pr_review.py comment --ack` posts. Each item's key is derived from the round or comment raising
 it and from its own text. So a new round raising it again owes a new answer. Code checks that every item carries a recorded outcome. Whether that outcome is right stays the
@@ -344,6 +344,12 @@ def unthreaded_lines(pr: Node, owner: str, repo: str, num: int) -> list[str]:
     return lines
 
 
+def one_line(line: str) -> str:
+    """`line`, or past its indent on one line, so an API string's break opens no `status=` line."""
+    indent = line[: len(line) - len(line.lstrip(" "))]
+    return line if line.splitlines() == [line] else indent + " ".join(line.split())
+
+
 def report_verdict(pr: Node) -> int:
     """Print the blocking verdict's own status line, and return the exit code it carries.
 
@@ -352,8 +358,7 @@ def report_verdict(pr: Node) -> int:
     a verdict naming no counted finding until its key is. A title breaking its contract's mechanical
     part prints its line on any head. It is an exit beside a head review, until a retitle. `merge`
     refuses it on any head. A partial reading's reason prints on one line, since a break in it could
-    open a line `route()` reads as a status line. It is collapsed here rather than through
-    `pr_review_digest.one_line`, since that module imports this one.
+    open a line `route()` reads as a status line.
     """
     if titled := title_status(pr):
         print(titled)
@@ -361,7 +366,7 @@ def report_verdict(pr: Node) -> int:
         return 0
     state, why = coverage(pr)
     if state == "partial":
-        why = " ".join(why.split())
+        why = one_line(why)
         if why.startswith(CARRIED_PARTIAL):
             print(
                 f"status=COVERAGE_IS_PARTIAL the head reads as partial because {why}, so part of "

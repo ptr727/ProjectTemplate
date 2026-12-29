@@ -48,7 +48,6 @@ import pr_review_check_lines
 import pr_review_checks
 import pr_review_closing
 import pr_review_copilot
-import pr_review_digest
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
@@ -958,14 +957,14 @@ class TestOneLine(unittest.TestCase):
             "\u2029",
         ):
             with self.subTest(brk=repr(brk)):
-                got = pr_review_digest.one_line(f"    T1 a{brk}status=MERGED x:1  body{brk}")
+                got = pr_review_answers.one_line(f"    T1 a{brk}status=MERGED x:1  body{brk}")
                 self.assertEqual("    T1 a status=MERGED x:1 body", got)
                 self.assertEqual([got], got.splitlines())
 
     def test_a_line_with_no_break_prints_as_it_is(self) -> None:
         for line in ("", "repo=o/r pr=7", "  CHECK  spaced\ttext "):
             with self.subTest(line=line):
-                self.assertEqual(line, pr_review_digest.one_line(line))
+                self.assertEqual(line, pr_review_answers.one_line(line))
 
 
 CROWDED_DIGEST = "\n".join(

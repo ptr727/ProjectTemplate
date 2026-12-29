@@ -36,7 +36,6 @@ import pr_review_answers as answers
 import pr_review_routes as routes
 from pr_cleanup_rest import CleanupUnread
 from pr_review_checks import CHECK_GRACE, CHECK_STALL, UNFINISHED, check_nodes, checks_settling
-from pr_review_digest import one_line
 from pr_review_payload import Node
 
 GATE_TIMEOUT = 60
@@ -110,7 +109,9 @@ def pending(owner: str, repo: str, num: int) -> str:
         return f"pending=UNREAD the checks read did not answer: {exc}"
     now = datetime.now(UTC)
     found = checks_settling(nodes, now, CHECK_GRACE, CHECK_STALL, UNFINISHED)
-    return one_line(f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}")
+    return answers.one_line(
+        f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}"
+    )
 
 
 def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
@@ -150,7 +151,7 @@ def expected_still(
             return code
         code, why = 1, f"#{num} on {owner}/{repo} is at {now}, not {expect}, after the gate refused"
     line = f"status={'UNREAD' if code == 2 else 'HEAD_NOT_EXPECTED'} nothing was merged: {why}"
-    decided.append(one_line(line))
+    decided.append(answers.one_line(line))
     print(decided[-1])
     return code
 
@@ -201,7 +202,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
         )
         return 1
     for status, why in unmet:
-        print(one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
+        print(answers.one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
     if unmet:
         return 1
     return pr_merge_send.send(owner, repo, a, head, moved)
