@@ -90,12 +90,17 @@ section 3 describes.
 
 1. **The instruction set first.** `AGENTS.md` and `GOVERNANCE.md` verbatim sections, then `CODESTYLE.md` and `WORKFLOW.md`. Include the `AGENTS.md` skill-dependency pointer paragraph in this same step, as one more verbatim unit and not a separate pass. The paragraph names `scripts/skills_install.py` and where the fleet's Skills live. **Before touching `AGENTS.md`, `GOVERNANCE.md`, `CODESTYLE.md`, or `WORKFLOW.md` in this step, run the `carried-instruction-file-guard` skill's distinctive-phrase probe against the target file, every time, without exception.** **This holds regardless of whether the update is a verbatim re-vendor or an intent-fidelity edit.** This is not advisory language to weigh against how routine the diff looks. A diff that looks routine is exactly the shape the AGENTS.md-overwrite incident took. Do not proceed to the re-vendor until the probe has run and any local addition it finds has a destination. That gate follows that skill's own procedure. Before this step's commit, restore any region the audit reports as a develop-tip advisory, per step 3.
 2. **Deletions second, before any re-vendor**, other than step 3's re-vendor of the manifest-owned
-   trees, which "Ship it" below moves into step 1's pull request. Only a `retire` disposition in
+   trees, which "Ship it" below moves into step 1's pull request. A `retire` disposition in
    `spec/divergences.json` authorizes removing a file. A retired `CLAUDE.md` is one, since Claude
-   Code reads `AGENTS.md` itself. The audit's finding says whether the copy matches one of the
-   hub's past versions. Delete it only where it does, and report any other copy to the maintainer
-   rather than deleting it. The removal is swept tree-wide, per RESYNC.md section 4,
-   before the deletion counts as done.
+   Code reads `AGENTS.md` itself. A `hub-only:` finding also authorizes it by saying that no selector
+   matches the repository and that the copy matches a hub version. Confirm the registry entry is
+   right before acting on that one. Nothing else authorizes a removal. A finding on a file the fleet
+   retired outright, or on one no selector matches, says whether the copy matches a hub version. Run
+   the audit with `--branch develop` too, since the deletion branches from there and that copy can
+   hold edits `main` lacks. Delete such a file only where both runs say it matches, and report any
+   other copy of it to the maintainer rather than deleting it. A finding on a file the hub hosts
+   compares nothing, and its `retire` row alone authorizes the deletion. The removal is swept
+   tree-wide, per RESYNC.md section 4, before the deletion counts as done.
 3. **Verbatim re-vendors** for every verbatim finding, the four instruction files only once step 1's
    probe cleared them. A finding classified modified rather than stale gets its diff read before being overwritten.
    The reason is that it may be an improvement the hub should adopt instead of a mistake to erase.
