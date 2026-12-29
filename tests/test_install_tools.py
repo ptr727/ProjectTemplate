@@ -3705,7 +3705,7 @@ function Get-ToolHolder {
 function Get-ParentProcessName { param([int]$ProcessId) return 'pwsh' }
 function Set-Fake {
     param([string]$Id)
-    if ($DRY_RUN) { return }
+    if ($DRY_RUN -or $case.unmoved -contains $Id) { return }
     $case.installed[$Id] = if ($case.unlisted -contains $Id) { $null } else { @($case.available[$Id]) }
 }
 function Invoke-WingetInstall {
@@ -3781,6 +3781,7 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             "failing": [],
             "selfUpdating": [SDK10] if default == "self-updating" else [],
             "unlisted": [],
+            "unmoved": [],
             "dryRun": False,
             "onPath": default != "missing",
         } | extra
@@ -3865,6 +3866,15 @@ class TestWindowsDotnetOptionalSet(unittest.TestCase):
             {SDK9: ["9.0.2"], SDK8: ["8.0.2"]}, "missing", "install", unlisted=[SDK10]
         )
         self.assertEqual(self.lines(result, "CHANGED"), ["CHANGED dotnet - -> -"])
+
+    def test_an_installed_older_major_the_list_does_not_answer_for_is_still_listed(self) -> None:
+        result = self.apply({SDK9: ["9.0.2"]}, unlisted=[SDK8])
+        self.assertEqual(self.lines(result, "CHANGED"), [f"CHANGED {SDK8} - -> -"])
+
+    def test_an_upgrade_that_moves_nothing_is_not_listed(self) -> None:
+        result = self.apply({SDK9: ["9.0.1"], SDK8: ["8.0.2"]}, unmoved=[SDK9])
+        self.assertEqual(self.calls(result), [f"UPGRADE {SDK9}"])
+        self.assertEqual(self.lines(result, "CHANGED"), [])
 
     def test_optional_alone_or_dotnet_named_alone_touches_no_older_major(self) -> None:
         for optional, want in ((True, ()), (True, ("jq",)), (False, ("dotnet",))):
