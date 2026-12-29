@@ -473,14 +473,20 @@ tool_manager_by_path() {
 
 # The key mise lists the tool under, such as npm:opencode-ai, for the entry whose install path holds the given real path.
 # Prints nothing where mise, jq, or a matching entry is missing, so nothing is upgraded on a guess.
+# The last answer is kept in a file, since every caller runs this inside $(...) and asks twice for one tool.
 mise_key() {
-    local real="$1" out key install
+    local real="$1" out key install memo="$TMP_DIR/mise-key"
+    if [[ -f $memo && $(<"$memo") == "$real"$'\n'* ]]; then
+        tail -n 1 "$memo"
+        return 0
+    fi
     command -v mise >/dev/null && command -v jq >/dev/null || return 0
     out=$(timeout 30 mise ls --json 2>/dev/null </dev/null) || return 0
     while IFS=$'\t' read -r key install; do
         [[ -n $install ]] || continue
         install=$(readlink -f -- "$install" 2>/dev/null) || continue
         if [[ $real == "$install"/* ]]; then
+            printf '%s\n%s' "$real" "$key" >"$memo"
             printf '%s' "$key"
             return 0
         fi
