@@ -47,7 +47,6 @@ BOOTSTRAP = LINUX.parent / "bootstrap.sh"
 STALL_LIMIT = "--speed-limit 1 --speed-time 30"
 FETCHERS = ("install-tools.sh", "upgrade-host.sh", "setup-github.sh")
 BODY = b"first\nsecond\n"
-MTIME_SCRIPT = b'#!/usr/bin/env python3\n__version__ = "2.0"\n'
 
 # The scripts name their hosts over https, so a curl function points each request at the local server.
 CURL_SHIM = """
@@ -136,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         asked = {"later": "600", "wait": "30"}.get(name)
         refused = asked or name == "down" or (name == "burst" and self.seen[self.path] <= 3)
-        body = b"refused" if refused else MTIME_SCRIPT if name == "git-restore-mtime" else BODY
+        body = b"refused" if refused else BODY
         self.send_response(404 if name == "missing" else 503 if refused else 200)
         if asked:
             self.send_header("Retry-After", asked)
@@ -325,7 +324,6 @@ done
     def test_an_installed_download_is_left_alone_when_upstream_cannot_be_read(self) -> None:
         body = """
 MODE=upgrade
-tool_unshadow() { printf 'unshadowed %s\\n' "$1"; }
 for tool in jq uv git-restore-mtime docker; do
     name=${tool//-/_}
     eval "${name}_version() { printf '1.0'; }; ${name}_target() { return 1; }"
@@ -338,8 +336,8 @@ printf 'failed: %s\\n' "${FAILED[*]}"
         result = self.run_body("install-tools.sh", body)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            [line for line in result.stdout.splitlines() if line.startswith(("installed", "unsh"))],
-            ["unshadowed docker", "installed docker"],
+            [line for line in result.stdout.splitlines() if line.startswith("installed")],
+            ["installed docker"],
         )
         self.assertIn("failed: \n", result.stdout)
         for tool in ("jq", "uv", "git-restore-mtime"):

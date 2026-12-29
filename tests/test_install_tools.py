@@ -262,6 +262,7 @@ report
         notes = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 1)
         self.assertTrue(notes[0].startswith("~/.local/bin/jq "), notes[0])
+        self.assertIn("rm ~/.local/bin/jq", notes[0])
 
     def test_hide_home_only_rewrites_a_whole_leading_home_component(self) -> None:
         cases = {
@@ -715,7 +716,6 @@ ensure_prerequisites() { :; }
 node_lts_major() { printf '24'; }
 package_installed() { return 1; }
 op_version() { :; }
-op_remove_download() { :; }
 CODENAME=trixie
 DISTRO_ID=debian"""
         tools = {
@@ -748,9 +748,9 @@ if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
                 self.assertIn(f"hold nothing read from {uri}, so {package}", stderr)
 
     def test_an_unread_repository_leaves_what_the_install_would_replace(self) -> None:
-        """docker's conflicting distro packages and a standalone pwsh go only once the lists hold the repository.
+        """docker's conflicting distro packages go only once the lists hold the repository.
 
-        Under --install, with the package in place and nothing to remove, an unread repository fails nothing.
+        Under --install, with the package in place and nothing to remove, an unread repository fails neither tool.
         """
         docker = """register_apt_source() { :; }
 ensure_prerequisites() { :; }
@@ -761,40 +761,24 @@ if docker_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
         powershell = f""": >"{self.sources}/microsoft-prod.sources"
 if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi"""
         microsoft = {"microsoft-prod.sources": self.MICROSOFT}
-        removing = {
-            "docker": (
-                f"package_installed() {{ [[ $1 == docker.io ]]; }}\n{docker}",
-                "https://download.docker.com/linux/debian",
-                {},
-                "apt-get remove -y docker.io",
-            ),
-            "powershell": (
-                f"""powershell_non_apt_paths() {{ printf '/opt/microsoft/powershell/7\\n'; }}
-eval "stub_$(declare -f run_root)"
-run_root() {{ [[ $1 != rm ]] || {{ printf '%s\\n' "$*" >>"$CALLS"; return 0; }}; stub_run_root "$@"; }}
-{powershell}""",
-                self.MICROSOFT,
-                microsoft,
-                "rm -rf /opt/microsoft/powershell/7",
-            ),
-        }
-        for tool, (body, uri, configured, removal) in removing.items():
-            with self.subTest(tool=tool, held=False):
-                statuses, calls, _ = self.run_held(body, [], configured=configured)
-                self.assertEqual(statuses, ["STATUS 1"])
-                self.assertNotIn(removal, calls)
-            with self.subTest(tool=tool, held=True):
-                statuses, calls, _ = self.run_held(body, [uri], configured=configured)
-                self.assertEqual(statuses, ["STATUS 0"])
-                self.assertIn(removal, calls)
-                self.assertLess(
-                    calls.index(removal),
-                    next(i for i, call in enumerate(calls) if call.startswith("apt-get install")),
-                )
+        removing = f"package_installed() {{ [[ $1 == docker.io ]]; }}\n{docker}"
+        uri = "https://download.docker.com/linux/debian"
+        removal = "apt-get remove -y docker.io"
+        with self.subTest(held=False):
+            statuses, calls, _ = self.run_held(removing, [])
+            self.assertEqual(statuses, ["STATUS 1"])
+            self.assertNotIn(removal, calls)
+        with self.subTest(held=True):
+            statuses, calls, _ = self.run_held(removing, [uri])
+            self.assertEqual(statuses, ["STATUS 0"])
+            self.assertLess(
+                calls.index(removal),
+                next(i for i, call in enumerate(calls) if call.startswith("apt-get install")),
+            )
 
         installed = """MODE=install
 package_installed() { return 1; }
-powershell_non_apt_paths() { :; }
+powershell_non_apt_finding() { :; }
 apt_installed_version() { printf '1.0-1'; }"""
         for tool, body, configured in (
             ("docker", docker, {}),
@@ -821,7 +805,7 @@ run_root() {
     [[ "$1 $2" != "apt-get update" || ! -e $FAIL_LISTS ]]
 }
 dotnet_sdk_packages() { [[ -e $SOURCES_DIR/microsoft-prod.sources ]] && printf 'dotnet-sdk-10.0\\n'; return 0; }
-powershell_remove_non_apt() { :; }
+powershell_non_apt_finding() { :; }
 for tool in dotnet powershell; do
     if "${tool}_install"; then echo "STATUS $tool 0"; else echo "STATUS $tool $?"; fi
 done"""
@@ -913,79 +897,30 @@ class TestLinuxOptionalTools(LinuxFunctionsCase):
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
 class TestLinuxOpInstall(LinuxFunctionsCase):
-    """`op` comes from 1Password's own apt repository, and its manual download goes once apt has it."""
+    """`op` comes from 1Password's own apt repository, and its manual download is reported."""
 
     RECORDING = """
 ensure_prerequisites() { :; }
-remove_stale() { printf 'STALE %s\\n' "$*"; }
 install_keyring() { printf 'KEYRING %s\\n' "$*"; return 1; }
 write_sources() { printf 'SOURCES %s\\n' "$*"; return 1; }
 apt_install() { printf 'APT %s\\n' "$*"; }
-op_remove_download() { printf 'REMOVE\\n'; }
-op_version() { :; }
 """
-
-    def unowned_copy(self) -> Path:
-        """A directory holding an executable `op`, standing in for a download on PATH."""
-        directory = self.dir / "downloaded"
-        directory.mkdir()
-        binary = directory / "op"
-        binary.write_text("#!/bin/sh\n", encoding="utf-8")
-        binary.chmod(0o755)
-        return directory
-
-    def removal(
-        self, owned: int, only: str, setup: str = "DRY_RUN=true"
-    ) -> subprocess.CompletedProcess[str]:
-        """Run the shared removal over an `op` first on PATH, as apply_tool runs an install, with errexit off."""
-        directory = self.unowned_copy()
-        body = (
-            f'PATH="{directory}:$PATH"\n'
-            f"dpkg_owns_path() {{ return {owned}; }}\n"
-            f"{setup}\n"
-            f'if remove_unowned_command op op "1Password CLI" "{only}"; then exit 0; else exit "$?"; fi'
-        )
-        return self.run_bash(body)
 
     def test_install_registers_the_repository_for_the_host_architecture(self) -> None:
         result = self.run_bash(f"{self.RECORDING}\nARCH=arm64\nop_install")
         self.assertEqual(result.returncode, 0, result.stderr)
         site = "https://downloads.1password.com/linux"
         keyring = "/etc/apt/keyrings/1password-archive-keyring.gpg"
-        vendor_keyring = "/usr/share/keyrings/1password-archive-keyring.gpg"
         self.assertEqual(
             result.stdout.splitlines(),
             [
                 f"KEYRING {site}/keys/1password.asc {keyring} {site}/debian/arm64/dists/stable/InRelease true",
                 f"SOURCES 1password {site}/debian/arm64 stable main {keyring}",
-                f"STALE /etc/apt/sources.list.d/1password.list {vendor_keyring}",
                 "APT --from https://downloads.1password.com/linux/debian/arm64 1password-cli",
-                "REMOVE",
             ],
         )
 
-    def test_a_failed_install_keeps_the_downloaded_copy(self) -> None:
-        body = f"""{self.RECORDING}
-apt_install() {{ printf 'APT %s\\n' "$*"; return 100; }}
-ARCH=amd64
-if op_install; then exit 0; else exit "$?"; fi"""
-        result = self.run_bash(body)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("REMOVE", result.stdout)
-
-    def test_install_beside_an_existing_package_keeps_the_download(self) -> None:
-        for mode, removed in (("install", False), ("upgrade", True)):
-            with self.subTest(mode=mode):
-                body = f"""{self.RECORDING}
-op_version() {{ printf '2.41.0-1'; }}
-MODE={mode}
-ARCH=amd64
-op_install"""
-                result = self.run_bash(body)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual("REMOVE" in result.stdout.splitlines(), removed, result.stdout)
-
-    def test_a_failed_source_write_stops_before_the_old_source_goes(self) -> None:
+    def test_a_failed_source_write_ends_the_run(self) -> None:
         body = """SUDO=()
 tee() { return 1; }
 ARCH=amd64
@@ -997,7 +932,7 @@ fi"""
         self.assertNotIn("CHANGED", result.stdout)
         self.assertIn("Cannot write", result.stderr)
 
-    def test_a_failed_keyring_install_stops_before_the_old_source_goes(self) -> None:
+    def test_a_failed_keyring_install_ends_the_run(self) -> None:
         cases = {
             "the keyring directory": ("return 1", "Cannot create"),
             "the keyring file": ("[[ $2 == -d ]]", "Cannot install the keyring"),
@@ -1021,68 +956,6 @@ fi"""
         self.assertEqual(result.stdout, "")
         self.assertIn("skipping op on i386", result.stderr)
 
-    def test_an_unowned_copy_at_the_one_named_path_is_removed(self) -> None:
-        result = self.removal(1, str(self.dir / "downloaded" / "op"))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"[dry run] rm -f {self.dir}/downloaded/op", result.stdout)
-
-    def test_an_unowned_copy_anywhere_else_is_left_with_a_warning(self) -> None:
-        result = self.removal(1, "/usr/local/bin/op")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("rm -f", result.stdout)
-        self.assertIn("so it stays", result.stderr)
-
-    def test_a_copy_dpkg_owns_is_left_alone(self) -> None:
-        result = self.removal(0, "")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-
-    def test_a_failed_ownership_query_stops_rather_than_removing(self) -> None:
-        result = self.removal(2, "")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("rm -f", result.stdout)
-        self.assertIn("Cannot determine dpkg ownership", result.stderr)
-
-    def test_a_failed_removal_warns_once_rather_than_looping(self) -> None:
-        result = self.removal(1, "", "ASSUME_YES=true\nrun_root() { return 1; }")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr.count("failed to remove"), 1, result.stderr)
-
-    def test_a_failed_ownership_query_stops_the_shadow_removal_too(self) -> None:
-        directory = self.unowned_copy()
-        (directory / "op").rename(directory / "jq")
-        body = f"""PATH="{directory}:$PATH"
-dpkg_owns_path() {{ return 2; }}
-DRY_RUN=true
-if tool_unshadow jq; then exit 0; else exit "$?"; fi"""
-        result = self.run_bash(body)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("rm -f", result.stdout)
-        self.assertIn("Cannot determine dpkg ownership", result.stderr)
-
-    def test_unshadowing_waits_for_the_package(self) -> None:
-        body = """op_version() { :; }
-op_remove_download() { printf 'REMOVE\\n'; }
-tool_unshadow op"""
-        result = self.run_bash(body)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-
-    def test_upgrade_unshadows_beside_a_package_that_reads_current(self) -> None:
-        body = """MODE=upgrade
-op_version() { printf '2.42.0-1'; }
-op_target() { printf '2.42.0-1'; }
-tool_configured() { return 0; }
-op_remove_download() { printf 'UNSHADOW\\n'; }
-op_install() { printf 'INSTALL\\n'; }
-ARCH=amd64
-apply_tool op"""
-        result = self.run_bash(body)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            result.stdout.splitlines(), ["UNSHADOW", "op: current at 2.42.0-1, leaving it alone"]
-        )
-
     def test_a_hand_installed_package_reads_unmanaged_until_the_repository_is_configured(
         self,
     ) -> None:
@@ -1092,89 +965,277 @@ tool_effective_status op 2.42.0-1 2.42.0-1"""
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "unmanaged")
 
-    def test_the_report_names_an_unconfigured_repository_and_an_unowned_copy(self) -> None:
-        cases = {
-            "/usr/local/bin/op": "is an unowned downloaded copy, which an install that adds",
-            "/opt/example/bin/op": "belongs to no package, and an install or upgrade leaves it",
-        }
-        for path, expected in cases.items():
-            with self.subTest(path=path):
-                body = f"""tool_configured() {{ return 1; }}
-unowned_command_path() {{ printf '{path}'; }}
+    def test_the_report_names_an_unconfigured_repository(self) -> None:
+        self.redirect_sources_dir("sources.d", [])
+        body = """unowned_command_path() { :; }
 ARCH=amd64
 tool_note op
-printf '%s\\n' "${{NOTES[@]}}" """
-                result = self.run_bash(body)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                notes = result.stdout.splitlines()
-                # The first note depends on whether this host carries the vendor's one-line source.
-                self.assertEqual(len(notes), 2, notes)
-                self.assertIn("1Password's", notes[0])
-                self.assertIn(f"{path} {expected}", notes[1])
+printf '%s\\n' "${NOTES[@]}" """
+        result = self.run_bash(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "op: 1Password's repository is not configured, so apt reads no upstream version yet\n",
+        )
 
-    def test_the_configured_repository_is_the_one_install_writes(self) -> None:
-        text = LINUX_INSTALLER.read_text(encoding="utf-8")
-        self.assertRegex(text, r'(?m)^    op\) \[\[ -f "\$SOURCES_DIR/1password\.sources" \]\] ;;$')
-        self.assertRegex(text, r'register_apt_source "1password" ')
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
+class TestLinuxCopiesAhead(LinuxFunctionsCase):
+    """A copy ahead of the one the installer manages is reported with its correction, and stays."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ahead = self.dir / "ahead"
+        self.managed = self.dir / "managed"
+        for directory in (self.ahead, self.managed):
+            directory.mkdir()
+        text = linux_functions()
+        old = 'readonly BIN_DIR="/usr/local/bin"'
+        self.assertIn(old, text)
+        self.functions.write_text(
+            text.replace(old, f'readonly BIN_DIR="{self.managed}"'), encoding="utf-8"
+        )
+
+    def program(self, directory: Path, name: str, version: str = "") -> Path:
+        path = directory / name
+        path.write_text(f"#!/bin/sh\necho '{name} {version}'\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def drive(self, body: str, owned: int = 1) -> subprocess.CompletedProcess[str]:
+        """Run `body` with both directories first on PATH and dpkg answering `owned` for every path."""
+        return self.run_bash(
+            f"""PATH="{self.ahead}:{self.managed}:$PATH"
+dpkg_owns_path() {{ return {owned}; }}
+ensure_prerequisites() {{ :; }}
+ASSUME_YES=true
+ARCH=amd64
+{body}"""
+        )
+
+    def apply_uv(self, mode: str, *, download: bool) -> subprocess.CompletedProcess[str]:
+        """Apply uv at upstream version 2.0, with a download that lands it in BIN_DIR or fails."""
+        landed = self.program(self.dir, "uv", "2.0")
+        action = f'cp "{landed}" "$BIN_DIR/uv"; cp "{landed}" "$BIN_DIR/uvx"; echo DOWNLOADED'
+        return self.drive(f"""MODE={mode}
+SELECTED=(uv)
+uv_target() {{ printf '2.0'; }}
+uv_install() {{ {action if download else "return 1"}; }}
+apply""")
+
+    def test_the_only_copy_survives_a_failed_download(self) -> None:
+        copy = self.program(self.ahead, "uv", "1.0")
+        for mode in ("install", "upgrade"):
+            with self.subTest(mode=mode):
+                result = self.apply_uv(mode, download=False)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(copy.exists())
+                self.assertIn("Failed: uv", result.stderr)
+                self.assertIn("Keep it until an install adds that", result.stderr)
+
+    def test_the_managed_copy_lands_beside_the_other_one_which_is_named_for_removal(self) -> None:
+        copy = self.program(self.ahead, "uv", "1.0")
+        for mode in ("install", "upgrade"):
+            with self.subTest(mode=mode):
+                result = self.apply_uv(mode, download=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(copy.exists())
+                self.assertIn("uv - -> 2.0", result.stdout)
+                self.assertIn(f"Remove it by hand with: rm {copy}\n", result.stderr)
+                self.assertNotIn("Keep it", result.stderr)
+                for name in ("uv", "uvx"):
+                    (self.managed / name).unlink()
+
+    def test_a_current_managed_copy_is_not_downloaded_again_behind_an_older_one(self) -> None:
+        copy = self.program(self.ahead, "uv", "1.0")
+        self.program(self.managed, "uv", "2.0")
+        result = self.apply_uv("upgrade", download=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("DOWNLOADED", result.stdout)
+        self.assertIn("uv: current at 2.0", result.stdout)
+        self.assertIn(f"rm {copy}\n", result.stderr)
+
+    def test_an_outdated_managed_copy_is_upgraded_behind_a_newer_one(self) -> None:
+        copy = self.program(self.ahead, "uv", "3.0")
+        self.program(self.managed, "uv", "1.0")
+        result = self.apply_uv("upgrade", download=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(copy.exists())
+        self.assertIn("uv 1.0 -> 2.0", result.stdout)
+
+    def test_a_shadowing_uvx_is_named_as_well(self) -> None:
+        copy = self.program(self.ahead, "uvx")
+        self.program(self.managed, "uvx")
+        result = self.drive("tool_ahead_findings uv")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"rm {copy}\n", result.stdout)
+
+    def test_a_file_a_distro_package_owns_gets_the_path_order_and_no_removal(self) -> None:
+        copy = self.program(self.ahead, "jq")
+        result = self.drive("tool_ahead_findings jq", owned=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            f"{copy} belongs to a distro package and comes first on the PATH, so put {self.managed} ahead of its directory there\n",
+        )
+
+    def test_a_failed_ownership_query_ends_the_run_rather_than_advising_a_removal(self) -> None:
+        for name, tool in (("jq", "jq"), ("rg", "ripgrep"), ("op", "op")):
+            self.program(self.ahead, name)
+            with self.subTest(tool=tool):
+                result = self.drive(f"tool_note {tool}\necho CARRIED ON", owned=2)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Cannot determine dpkg ownership", result.stderr)
+
+    def test_a_package_tool_names_the_copy_for_removal_only_beside_its_package(self) -> None:
+        """`op` is looked for in BIN_DIR, where 1Password's manual install puts it."""
+        for tool, copy in (
+            ("ripgrep", self.program(self.ahead, "rg")),
+            ("op", self.program(self.managed, "op")),
+        ):
+            for version, expected in (
+                ("1.0-1", f"Remove it by hand with: rm {copy}\n"),
+                ("", "Keep it until an install adds that, then remove it by hand with: rm "),
+            ):
+                with self.subTest(tool=tool, version=version):
+                    result = self.drive(
+                        f"{tool}_version() {{ printf '{version}'; }}\ntool_ahead_findings {tool}"
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stdout)
+                    self.assertTrue(copy.exists())
+
+    def test_an_op_elsewhere_gets_no_removal_command(self) -> None:
+        self.program(self.ahead, "op")
+        result = self.drive("tool_ahead_findings op")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("It can be a wrapper or a shim", result.stdout)
+        self.assertNotIn(" rm ", result.stdout)
+
+    def test_an_apply_warns_about_a_copy_beside_a_current_package(self) -> None:
+        copy = self.program(self.ahead, "rg")
+        result = self.drive("""MODE=upgrade
+SELECTED=(ripgrep)
+ripgrep_version() { printf '1.0-1'; }
+ripgrep_target() { printf '1.0-1'; }
+apply""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ripgrep: current at 1.0-1", result.stdout)
+        self.assertIn(f"WARNING: ripgrep: {copy} comes first on the PATH", result.stderr)
+        self.assertTrue(copy.exists())
+
+    def test_the_removal_command_takes_sudo_only_where_it_is_needed(self) -> None:
+        spaced = self.ahead / "a tool"
+        spaced.mkdir()
+        locked = self.dir / "locked"
+        locked.mkdir()
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        # Root writes everywhere, so there the command never needs sudo.
+        elevate = "" if os.geteuid() == 0 else "sudo "
+        for path, expected in (
+            (self.ahead / "uv", f"rm {self.ahead}/uv"),
+            (spaced, f"rm -r {self.ahead}/a\\ tool"),
+            (locked / "uv", f"{elevate}rm {locked}/uv"),
+        ):
+            with self.subTest(path=path.name):
+                result = self.run_bash('removal_command "$1"', str(path))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
 class TestLinuxSourceNotes(LinuxFunctionsCase):
-    """The gh and node note and `tool_configured` read one test of the sources directory."""
+    """A vendor's one-line source is reported in the notes, and an install writes nothing beside it."""
 
-    NOT_CONFIGURED = "upstream repository not configured, the available version is the distro's"
-    ONE_LINE: ClassVar[dict[str, str]] = {
-        "gh": "the upstream repository is configured by the one-line github-cli.list, a file this script does not manage, and an install or upgrade replaces it",
-        "node": "the upstream repository is configured by the one-line nodesource.list, a file this script does not manage, and an install or upgrade writes nodesource.sources beside it and leaves it",
+    STEMS: ClassVar[dict[str, str]] = {
+        "gh": "github-cli",
+        "node": "nodesource",
+        "docker": "docker",
+        "op": "1password",
     }
-    STEMS: ClassVar[dict[str, str]] = {"gh": "github-cli", "node": "nodesource"}
 
-    def probe(self, tool: str, files: list[str]) -> tuple[list[str], str]:
-        self.redirect_sources_dir(f"sources-{tool}-{'-'.join(files) or 'empty'}", files)
-        body = f"""tool_note {tool}
+    def probe(self, tool: str, files: list[str]) -> tuple[list[str], str, Path]:
+        sources = self.redirect_sources_dir(f"sources-{tool}-{'-'.join(files) or 'empty'}", files)
+        body = f"""ARCH=amd64
+unowned_command_path() {{ :; }}
+tool_note {tool}
 for n in "${{NOTES[@]}}"; do printf 'NOTE %s\\n' "$n"; done
 tool_configured {tool} && echo CONFIGURED || echo UNCONFIGURED"""
         result = self.run_bash(body)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         notes = [line.removeprefix("NOTE ") for line in lines if line.startswith("NOTE ")]
-        return notes, lines[-1]
+        return notes, lines[-1], sources
 
-    def test_each_sources_directory_state_gets_the_note_that_is_true_of_it(self) -> None:
+    def test_a_one_line_source_is_noted_alone_and_beside_the_managed_one(self) -> None:
         for tool, stem in self.STEMS.items():
-            cases: tuple[tuple[list[str], list[str], str], ...] = (
-                ([], [self.NOT_CONFIGURED], "UNCONFIGURED"),
-                ([f"{stem}.list"], [self.ONE_LINE[tool]], "UNCONFIGURED"),
-                ([f"{stem}.sources"], [], "CONFIGURED"),
-                ([f"{stem}.sources", f"{stem}.list"], [], "CONFIGURED"),
-            )
-            for files, notes, configured in cases:
+            for files in ([f"{stem}.list"], [f"{stem}.sources", f"{stem}.list"]):
                 with self.subTest(tool=tool, files=files):
-                    self.assertEqual(
-                        self.probe(tool, files), ([f"{tool}: {n}" for n in notes], configured)
+                    notes, _, sources = self.probe(tool, files)
+                    self.assertEqual(len(notes), 1, notes)
+                    self.assertTrue(
+                        notes[0].startswith(f"{tool}: {sources}/{stem}.list is a one-line source")
+                    )
+                    self.assertTrue(
+                        notes[0].endswith(f"Remove it by hand with: rm {sources}/{stem}.list")
                     )
 
-    def test_the_note_clause_matches_what_install_does_to_the_one_line_source(self) -> None:
-        stubs = """ensure_prerequisites() { :; }
-install_keyring() { return 1; }
-write_sources() { printf 'REACHED\\n'; return 1; }
-remove_stale() { printf 'REMOVE %s\\n' "$@"; }
-apt_install() { :; }
-apt_install_displacing() { :; }
+    def test_the_managed_source_alone_gets_no_note(self) -> None:
+        for tool, stem in self.STEMS.items():
+            with self.subTest(tool=tool):
+                self.assertEqual(self.probe(tool, [f"{stem}.sources"])[:2], ([], "CONFIGURED"))
+
+    def test_the_unconfigured_note_claims_only_the_names_it_read(self) -> None:
+        for tool in ("gh", "node"):
+            for files in ([], ["vendor-other-name.list"]):
+                with self.subTest(tool=tool, files=files):
+                    stem = self.STEMS[tool]
+                    notes, configured, sources = self.probe(tool, files)
+                    self.assertEqual(configured, "UNCONFIGURED")
+                    self.assertEqual(
+                        notes,
+                        [
+                            f"{tool}: {sources} holds no {stem}.sources or {stem}.list, so unless another file there names the upstream repository, the available version is the distro's"
+                        ],
+                    )
+
+    def test_an_install_beside_a_one_line_source_fails_the_tool_and_writes_nothing(self) -> None:
+        body = """ARCH=amd64
+CODENAME=trixie
+DISTRO_ID=debian
+ensure_prerequisites() { :; }
+package_installed() { [[ $1 == docker.io ]]; }
+dpkg-query() { printf 'install'; }
+apt_refresh() { :; }
+apt_lists_hold() { :; }
+install_keyring() { echo KEYRING; return 1; }
+write_sources() { echo SOURCES; return 1; }
+run_root() { echo "ROOT $*"; }
+apt_install() { echo APT; }
+apt_install_displacing() { echo APT; }
 node_lts_major() { printf '22'; }
 """
-        removed: dict[str, list[str]] = {}
-        for tool in self.STEMS:
-            result = self.run_bash(stubs + f"{tool}_install")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = result.stdout.splitlines()
-            self.assertEqual(lines[0], "REACHED", lines)
-            removed[tool] = lines[1:]
-        self.assertEqual(len(removed["gh"]), 2, removed["gh"])
-        self.assertTrue(removed["gh"][0].endswith("/github-cli.list"), removed["gh"])
-        self.assertIn("replaces it", self.ONE_LINE["gh"])
-        self.assertEqual(removed["node"], [])
-        self.assertIn("leaves it", self.ONE_LINE["node"])
+        for tool, stem in self.STEMS.items():
+            for present in (True, False):
+                with self.subTest(tool=tool, present=present):
+                    files = [f"{stem}.list"] if present else []
+                    sources = self.redirect_sources_dir(f"install-{tool}-{present}", files)
+                    result = self.run_bash(
+                        f'{body}if {tool}_install; then echo "STATUS 0"; else echo "STATUS $?"; fi'
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = result.stdout.splitlines()
+                    if present:
+                        self.assertEqual(lines, ["STATUS 1"])
+                        self.assertIn(
+                            f"Remove it by hand with: rm {sources}/{stem}.list", result.stderr
+                        )
+                        self.assertTrue((sources / f"{stem}.list").exists())
+                    else:
+                        self.assertEqual(lines[:2], ["KEYRING", "SOURCES"])
+                        self.assertEqual(lines[-2:], ["APT", "STATUS 0"])
 
     def test_the_stem_is_the_name_install_registers(self) -> None:
         text = LINUX_INSTALLER.read_text(encoding="utf-8")
@@ -1285,6 +1346,7 @@ printf '%s\\n' "${{NOTES[@]}}" """)
             with self.subTest(arch=arch, files=files):
                 self.redirect_sources_dir(f"pwsh-note-{arch}-{'-'.join(files) or 'empty'}", files)
                 result = self.run_bash(f"""ARCH={arch}
+powershell_non_apt_finding() {{ :; }}
 tool_note powershell
 printf '%s\\n' "${{NOTES[@]}}" """)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1735,7 +1797,6 @@ op_arch_supported() { return 0; }
 op_version() { :; }
 run_root() { printf 'ROOT %s\\n' "$*"; }
 write_sources() { printf 'SOURCE %s\\n' "$1"; }
-remove_stale() { printf 'REMOVE %s\\n' "$*"; }
 apt_install() { printf 'APT %s\\n' "$*"; }
 apt_install_displacing() { printf 'APT %s\\n' "$1"; }
 """
@@ -1765,7 +1826,6 @@ REPO_PACKAGES[after]=after-package
 confirm() {{ :; }}
 node_version() {{ :; }}
 node_target() {{ :; }}
-tool_unshadow() {{ :; }}
 tool_effective_status() {{ printf 'missing'; }}
 apt_installed_version() {{ :; }}
 apt_candidate_version() {{ printf '1.0'; }}
@@ -1802,37 +1862,63 @@ class TestLinuxInstallRefusals(LinuxFunctionsCase):
         super().setUp()
         self.redirect_sources_dir("sources.d", [])
 
-    def test_a_non_apt_pwsh_outside_the_known_paths_stops_the_install(self) -> None:
-        result = self.run_bash("""
-unowned_command_path() { printf '/opt/example/pwsh'; }
-path_is_unowned() { return 1; }
-apt_install() { echo "APT $*"; }
-powershell_remove_non_apt
-echo "CARRIED ON"
+    def pwsh_install(self, stubs: str) -> subprocess.CompletedProcess[str]:
+        """Run powershell_install with each step that would change the host recorded instead."""
+        return self.run_bash(f"""ARCH=amd64
+microsoft_feed() {{ echo FEED; }}
+microsoft_feed_uri() {{ :; }}
+run_root() {{ echo "ROOT $*"; }}
+apt_install() {{ echo "APT $*"; }}
+{stubs}
+if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
 """)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("outside the known cleanup paths", result.stderr)
-        self.assertNotIn("CARRIED ON", result.stdout)
+
+    def test_a_non_apt_pwsh_elsewhere_fails_the_tool_and_changes_nothing(self) -> None:
+        result = self.pwsh_install("""unowned_command_path() { printf '/opt/example/pwsh'; }
+path_is_unowned() { return 1; }""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1"])
+        self.assertIn("apt did not install the pwsh at /opt/example/pwsh", result.stderr)
+        self.assertNotIn(" rm ", result.stderr)
+
+    def test_a_direct_download_fails_the_tool_and_names_its_removal(self) -> None:
+        tree = self.dir / "powershell"
+        (tree / "7").mkdir(parents=True)
+        text = self.functions.read_text(encoding="utf-8")
+        self.functions.write_text(
+            text.replace("/opt/microsoft/powershell", str(tree)).replace(
+                "/usr/local/bin/pwsh", str(tree / "absent")
+            ),
+            encoding="utf-8",
+        )
+        stubs = "unowned_command_path() { :; }\npath_is_unowned() { return 0; }"
+        result = self.pwsh_install(stubs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["STATUS 1"])
+        self.assertIn(f"Remove it by hand with: rm -r {tree}/7\n", result.stderr)
+        self.assertTrue((tree / "7").exists())
+
+        (self.dir / "sources.d" / "microsoft-prod.list").write_text("", encoding="utf-8")
+        result = self.run_bash(
+            f"ARCH=amd64\n{stubs}\ntool_note powershell\nprintf '%s\\n' \"${{NOTES[@]}}\""
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+        self.assertIn(f"rm -r {tree}/7", result.stdout)
 
     def test_a_failing_path_resolution_stops_the_install(self) -> None:
-        result = self.run_bash("""
-unowned_command_path() { return 1; }
-path_is_unowned() { return 1; }
-powershell_remove_non_apt
-echo "CARRIED ON"
-""")
+        result = self.pwsh_install(
+            "unowned_command_path() { return 1; }\npath_is_unowned() { return 1; }"
+        )
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertNotIn("CARRIED ON", result.stdout)
+        self.assertEqual(result.stdout, "")
 
     def test_no_non_apt_pwsh_lets_the_install_go_on(self) -> None:
-        result = self.run_bash("""
-unowned_command_path() { return 0; }
-path_is_unowned() { return 1; }
-powershell_remove_non_apt
-echo "CARRIED ON"
-""")
+        result = self.pwsh_install(
+            "unowned_command_path() { return 0; }\npath_is_unowned() { return 1; }"
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["CARRIED ON"])
+        self.assertEqual(result.stdout.splitlines(), ["FEED", "APT --from  powershell", "STATUS 0"])
 
     def test_a_missing_microsoft_feed_fails_the_powershell_tool_only(self) -> None:
         result = self.run_bash("""
@@ -1840,7 +1926,7 @@ ARCH=amd64
 DISTRO_ID=example
 DISTRO_VERSION=1
 fetch() { return 1; }
-powershell_remove_non_apt() { echo "REMOVE"; }
+powershell_non_apt_finding() { :; }
 apt_install() { echo "APT $*"; }
 if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
 """)
@@ -1921,6 +2007,70 @@ apply_tool gh
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("moving it to cli.github.com", result.stdout)
+
+
+@unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
+class TestLinuxSudoTimestamp(LinuxFunctionsCase):
+    """A file already setting the user's timestamp option is named, and the run changes nothing."""
+
+    def configure(self, elsewhere: str, *, current: bool = False) -> tuple[int, list[str], str]:
+        """Run the action over stubs, with `elsewhere` as the settings the sudoers scan finds.
+
+        `sudo_as` stands in for sudo, so nothing is elevated and no real sudoers file is read.
+        """
+        (self.dir / "elsewhere").write_text(elsewhere, encoding="utf-8")
+        result = self.run_bash(f"""SUDO=(sudo_as)
+ASSUME_YES=true
+sudo_as() {{
+    case "$1" in
+    visudo) return 0 ;;
+    cmp) return {0 if current else 1} ;;
+    sh) cat "{self.dir / "elsewhere"}" ;;
+    *) echo "UNEXPECTED $*"; return 1 ;;
+    esac
+}}
+run_root() {{ echo "ROOT $1"; }}
+sudo_target_user() {{ printf 'example.user'; }}
+id() {{ :; }}
+sudo_parses() {{ return 0; }}
+sudo_timestamp_report() {{ echo REPORTED; }}
+configure_sudo_timestamp""")
+        self.assertNotIn("UNEXPECTED", result.stdout)
+        return result.returncode, result.stdout.splitlines(), result.stderr
+
+    def test_the_users_own_older_setting_stops_the_run_and_names_the_fix(self) -> None:
+        drop_in = "/etc/sudoers.d/10-older"
+        cases = {
+            drop_in: [f"sudo visudo -f {drop_in}", f"sudo rm {drop_in}"],
+            "/etc/sudoers": ["with: sudo visudo"],
+        }
+        for file, commands in cases.items():
+            for current in (False, True):
+                with self.subTest(file=file, current=current):
+                    status, lines, stderr = self.configure(
+                        f"{file}:3:Defaults:example.user timestamp_type=global", current=current
+                    )
+                    self.assertEqual(status, 1)
+                    self.assertFalse([line for line in lines if line.startswith("ROOT")], lines)
+                    self.assertNotIn("REPORTED", lines)
+                    for command in commands:
+                        self.assertTrue(any(line.endswith(command) for line in lines), lines)
+                    self.assertIn(f"{file} already sets example.user's timestamp option", stderr)
+
+    def test_another_users_setting_is_reported_and_stops_nothing(self) -> None:
+        line = "/etc/sudoers.d/10-older:3:Defaults:exampleXuser timestamp_type=global"
+        status, lines, stderr = self.configure(line)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(f"  {line}", lines)
+        self.assertEqual(
+            [entry for entry in lines if entry.startswith("ROOT")], ["ROOT install", "ROOT mv"]
+        )
+
+    def test_a_drop_in_already_right_is_left_alone(self) -> None:
+        status, lines, stderr = self.configure("", current=True)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("REPORTED", lines)
+        self.assertFalse([line for line in lines if line.startswith("ROOT")], lines)
 
 
 @unittest.skipUnless(
@@ -3423,6 +3573,95 @@ class TestWindowsHeldBackTools(unittest.TestCase):
         lines = self.drive("upgrade", [])
         self.assertIn("UPGRADE Example.Cli", lines)
         self.assertNotIn("LOG Held back (in use): example", lines)
+
+
+PYTHON_ALIAS_HARNESS = r"""
+param([string]$Installer, [string]$Cases)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
+$wanted = @('Get-PythonAliasFinding', 'Repair-PythonName', 'Get-PythonLine', 'Hide-Home')
+foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+$case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+function info { param([string]$Message) Write-Host "INFO $Message" }
+function warn { param([string]$Message) Write-Host "WARN $Message" }
+function note { param([string]$Tool, [string]$Message) Write-Host "NOTE $Message" }
+function Test-AppExecutionAlias { param([string]$Path) return (Test-Path -LiteralPath $Path) }
+function Get-AppExecutionAliasPackage { param([string]$Path) return $case.package }
+function Get-PythonLineInterpreter { param([string]$Line) return $case.interpreter }
+function Get-PythonLineMap { return [ordered]@{} }
+$PYTHON_ALIAS_NAMES = @('python.exe', 'python3.exe')
+$PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
+$PYTHON_ALIAS_DIR = $case.aliases
+$DRY_RUN = $false
+$CHANGED = @()
+$FAILED = @()
+Repair-PythonName -Installed '3.13.1'
+Write-Host "CHANGED $($CHANGED -join '|')"
+"""
+
+
+@unittest.skipUnless(
+    shutil.which("pwsh"), "needs pwsh to drive the Windows installer's own functions"
+)
+class TestWindowsPythonAliases(unittest.TestCase):
+    """An alias holding a python name is reported with the Settings page that turns it off, and stays."""
+
+    SETTINGS = "under Settings, Apps, Advanced app settings, App execution aliases"
+
+    def test_each_kind_of_alias_is_named_and_left_in_place(self) -> None:
+        cases = {
+            "Microsoft.DesktopAppInstaller_example": f"Turn it off by hand {self.SETTINGS}",
+            "Example.Python_example": f"Turn it off {self.SETTINGS} only if",
+            None: "whose target package cannot be read",
+        }
+        for package, expected in cases.items():
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as directory:
+                aliases = Path(directory, "aliases")
+                installed = Path(directory, "installed")
+                for parent in (aliases, installed):
+                    parent.mkdir()
+                stubs = [aliases / name for name in ("python.exe", "python3.exe")]
+                for stub in stubs:
+                    stub.touch()
+                interpreter = installed / "python.exe"
+                interpreter.write_bytes(b"example")
+                result = run_pwsh_harness(
+                    PYTHON_ALIAS_HARNESS,
+                    {
+                        "package": package,
+                        "aliases": str(aliases),
+                        "interpreter": str(interpreter),
+                    },
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(all(stub.exists() for stub in stubs))
+                warnings = [li for li in result.stdout.splitlines() if li.startswith("WARN ")]
+                self.assertEqual(len(warnings), 2, result.stdout)
+                for name, line in zip(("python.exe", "python3.exe"), warnings, strict=True):
+                    self.assertTrue(line.startswith(f"WARN python: {name} "), line)
+                    self.assertIn(expected, line)
+                self.assertTrue((installed / "python3.exe").exists())
+                self.assertIn("CHANGED python created python3 beside the 3.13", result.stdout)
+
+    def test_a_host_without_an_alias_gets_no_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            interpreter = Path(directory, "python.exe")
+            interpreter.write_bytes(b"example")
+            result = run_pwsh_harness(
+                PYTHON_ALIAS_HARNESS,
+                {
+                    "package": None,
+                    "aliases": str(Path(directory, "absent")),
+                    "interpreter": str(interpreter),
+                },
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("WARN", result.stdout)
 
 
 if __name__ == "__main__":
