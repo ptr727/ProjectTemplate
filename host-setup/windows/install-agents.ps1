@@ -898,7 +898,7 @@ $TOOLS = @(
     @{
         Name    = 'opencode'
         Source  = "npm $((Get-NpmInstallArgument -Package (Get-NpmPackage -Tool 'opencode') -Spec (Get-NpmPackage -Tool 'opencode')) -join ' ')"
-        ScoopApps = @('opencode', 'opencode1', 'opencode2', 'opencode2-beta', 'opencode2-dev')
+        ScoopApps = @('opencode', 'opencode1', 'opencode2')
         ChocoPackages = @('opencode', 'opencode2')
         # The managed copy is the npm package Get-NpmPackage records, upgraded through npm's plan, so no Upgrade of its own runs.
         Managed = $true

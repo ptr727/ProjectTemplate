@@ -213,8 +213,11 @@ a Homebrew formula among them, is reported with how to remove it and then --inst
 is never removed here, nor upgraded, even where no managed copy exists. --upgrade and --install
 leave the tool alone while one is first on PATH, and act on the managed copy once none is. A claude
 copy behind the managed one is reported too, with the copy this run's PATH reaches and how to remove
-the other, and it stops nothing. Under WSL a copy on a Windows drive is Windows's to remove, so one
-behind the managed copy is not reported.
+the other, and it stops nothing.
+
+Under WSL the script passes over every PATH entry on a Windows drive under /mnt, so a Windows copy is
+never managed, upgraded, or removed here. Where one comes first on PATH, the script says so, and that
+putting the Linux folder ahead of the Windows ones on PATH fixes it.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -721,10 +724,51 @@ own_mise_key() {
     return 1
 }
 
-# Whether a path is Windows's own copy, seen from WSL, which puts the Windows PATH on its own under /mnt.
-is_windows_copy() {
-    [[ $1 == /mnt/[a-z]/* ]] || return 1
+# --- WSL ---
+
+# WSL puts the Windows PATH on its own, under /mnt, and a copy of a tool there belongs to Windows.
+# This run drops those directories, so it resolves, installs, and upgrades as a plain Linux host does.
+# The PATH it was started with is kept, to say where a Windows copy still runs ahead of the Linux one.
+ORIGINAL_PATH=""
+
+in_wsl() {
     grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
+}
+
+is_windows_path() {
+    [[ $1 == /mnt/[a-z] || $1 == /mnt/[a-z]/* ]]
+}
+
+drop_windows_path() {
+    ORIGINAL_PATH="$PATH"
+    in_wsl || return 0
+    local dir
+    local -a parts=() kept=()
+    IFS=: read -r -a parts <<<"$PATH"
+    for dir in "${parts[@]}"; do
+        is_windows_path "$dir" || kept+=("$dir")
+    done
+    PATH=$(
+        IFS=:
+        printf '%s' "${kept[*]}"
+    )
+    export PATH
+}
+
+# What to say where a Windows copy comes first on the PATH this run was started with, or nothing.
+windows_copy_note() {
+    local tool="$1" first
+    in_wsl || return 0
+    first=$(PATH="$ORIGINAL_PATH" type -P "$tool") || return 0
+    is_windows_path "$first" || return 0
+    printf "the Windows copy at %s comes first on this run's PATH, so %s runs that copy, and putting the Linux folder ahead of the Windows ones on PATH fixes it" \
+        "$first" "$tool"
+}
+
+warn_windows_copy() {
+    local text
+    text=$(windows_copy_note "$1")
+    [[ -z $text ]] || warn "$1: $text"
 }
 
 # A path as a word a shell takes back, with the home directory still shown as a tilde.
@@ -809,11 +853,6 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
-    if is_windows_copy "$path"; then
-        printf "%s, first on this run's PATH, is Windows's copy rather than the managed %s, so remove it from Windows, and then run: install-agents.sh --install %s" \
-            "$(hide_home "$path")" "$(hide_home "$(tool_managed "$tool")")" "$tool"
-        return 0
-    fi
     printf "%s, first on this run's PATH, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
         "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
 }
@@ -828,8 +867,6 @@ copies_behind_notes() {
     # Read whole first, so no command in the loop can consume the list from stdin.
     mapfile -t paths < <(type -aP "$tool")
     for path in "${paths[@]}"; do
-        # A Windows copy behind the managed one is not a second Linux install.
-        ! is_windows_copy "$path" || continue
         # Every snap's command resolves to one binary, so a snap is told from another by its name.
         if snap=$(snap_name "$path"); then
             [[ " ${snaps[*]} " != *" $snap "* ]] || continue
@@ -989,6 +1026,9 @@ report() {
         first=${#NOTES[@]}
         path=$(tool_path "$tool")
         installed="" manager="" status="absent" restart="null"
+        local windows
+        windows=$(windows_copy_note "$tool")
+        [[ -z $windows ]] || note "$tool" "$windows"
         if [[ -n $path ]]; then
             installed=$(tool_version "$path")
             manager=$(tool_manager "$path")
@@ -1065,6 +1105,7 @@ record_change() {
 
 upgrade_tool() {
     local tool="$1" path installed manager
+    warn_windows_copy "$tool"
     path=$(tool_path "$tool")
     if [[ -z $path ]]; then
         log "$tool: not installed, leaving it absent"
@@ -1140,6 +1181,7 @@ manager_upgrade() {
 
 install_tool() {
     local tool="$1" path now
+    warn_windows_copy "$tool"
     path=$(tool_path "$tool")
     if [[ -n $path ]] && is_stray_copy "$tool" "$path"; then
         warn "$tool: $(stray_fixup "$tool" "$path" "$(tool_manager "$path")")"
@@ -1294,6 +1336,7 @@ main() {
     [[ $EUID -ne 0 ]] ||
         die "Agent tools live in a user's home, so this runs as that user, for example: runuser -u <user> -- install-agents.sh $*"
     [[ -n ${HOME:-} && -d $HOME ]] || die "HOME is not set to a directory, so there is no user's home to read the tools from"
+    drop_windows_path
     extend_path
 
     case "$MODE" in
