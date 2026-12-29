@@ -52,7 +52,8 @@ Rules that bind this task: quote `fleet-code-review`'s "Review the Change" secti
   plus flag unguarded type coercions, TOCTOU/race conditions, and platform-specific behavior
   differences explicitly, each only where the code's actual deployment can produce it.
   For each function or helper the diff adds, search this repository and the hub for one doing
-  the same job, and report a consolidation finding where one exists. Where the diff itself adds
+  the same job, and report a consolidation finding where one exists. The author, not this pass, owes
+  the wider fleet search, per GOVERNANCE.md "Design Before Code". Where the diff itself adds
   hardening the threat model rules out, report that code as an over-hardening finding. Never
   ask for such hardening.
   On text this change did not touch, report only wrong behavior or a false or unfollowable

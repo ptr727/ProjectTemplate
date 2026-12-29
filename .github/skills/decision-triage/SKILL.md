@@ -156,11 +156,11 @@ blocker stands.
    code. It checks each option against the rule text before offering it, per "Needs the
    Maintainer". It also looks for a past decision by the maintainer on each question. It checks what
    has changed since that decision, and since a queued question was filed. A past decision that
-   still holds, per "Communicating with the User" below, comes back as `OVERTAKEN` naming it. One
-   that does not hold is stated in the question as that section requires. The researcher returns
-   in the form "Return Lines" below. It writes only to the scratch directory its brief names. A
-   queued question a later change has already answered or overtaken comes back as `OVERTAKEN`
-   rather than as options. A fix counts as that change only once it is on
+   still holds, per "Communicating with the User" below, comes back as `OVERTAKEN`. That line states
+   the past answer and links where it was given. One that does not hold is stated in the question
+   as that section requires. The researcher returns in the form "Return Lines" below. It writes only
+   to the scratch directory its brief names. A queued question a later change has already answered
+   or overtaken comes back as `OVERTAKEN` rather than as options. A fix counts as that change only once it is on
    `refs/remotes/origin/main`. The triaging session repeats step 2's fetch before dispatching,
    under the same stop. Outside the hub, it also prepares one hub checkout of its own then, per
    `AGENTS.md` "Fleet Bootstrap", with the freshly fetched `main` checked out. It stops and reports
@@ -173,7 +173,11 @@ blocker stands.
      Do the same where a change since it was filed makes the stated ones wrong.
    - For each pull request a `BLOCKS` line names, comment the `decision` issue on it. That comment
      is what holds a promotion the question blocks, per `backlog-burndown` "Away Mode".
-   - For an `OVERTAKEN` one, from either seat, take it out of the queue as "Communicating with
+   - For an `OVERTAKEN` one that a past decision still answers, from either seat, apply that answer
+     per step 7 rather than asking. The comment states the past answer and links where it was given.
+     For a `SPLIT`, it goes on the new issue filed above. The issue skips step 6 while the answer
+     leaves it any work, a "not yet" included.
+   - For any other `OVERTAKEN` one, from either seat, take it out of the queue as "Communicating with
      the User" below states, recording the reason. It is not asked. Do the same for a queued
      `decision` issue the history check returned as `HELD` awaiting promotion. That issue skips
      step 6 and stays open until a promotion lands. The first triage after it then returns the
