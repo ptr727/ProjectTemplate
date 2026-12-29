@@ -185,7 +185,7 @@ class TestCheck(unittest.TestCase):
     def test_stale_list_is_reported_on_the_heading(self) -> None:
         found = toc.check(DOC.encode())
         self.assertEqual(
-            [(3, "TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py")],
+            [(3, "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py")],
             found,
         )
 
@@ -834,7 +834,7 @@ class TestCli(unittest.TestCase):
         checked = self.run_cli(root, "--check")
         self.assertEqual(1, checked.returncode)
         self.assertEqual(
-            "README.md:3: TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py\n",
+            "README.md:3: Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py\n",
             checked.stdout,
         )
         fixed = self.run_cli(root, "--fix")
@@ -978,7 +978,7 @@ class TestCli(unittest.TestCase):
         done = self.run_cli(root, "--check")
         self.assertEqual(1, done.returncode)
         self.assertEqual(
-            f"{name}:3: TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py\n",
+            f"{name}:3: Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py\n",
             done.stdout,
         )
 

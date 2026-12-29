@@ -4253,7 +4253,7 @@ class TestTocRule(unittest.TestCase):
                 (
                     3,
                     "toc",
-                    "TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py",
+                    "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py",
                 )
             ],
             found,

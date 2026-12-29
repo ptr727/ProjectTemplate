@@ -364,7 +364,7 @@ def check_lines(
         out.append(
             Finding(
                 found[index].line,
-                "TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py",
+                "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py",
             )
         )
     return out

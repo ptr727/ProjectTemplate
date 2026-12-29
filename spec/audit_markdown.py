@@ -283,7 +283,7 @@ def toc_selftest_cases():
         (
             "a stale Table of Contents",
             toc_findings(stale, toc_core().DEFAULT_LEVELS),
-            [(3, "TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py")],
+            [(3, "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py")],
         ),
         (
             "a workspace missing the base fragment",
