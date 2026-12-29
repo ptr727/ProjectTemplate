@@ -169,9 +169,14 @@ its outcome, and the promotion waits. The next planner ranks that fix first and 
 per "The Promotion Boundary" step 5, which settles any file a parked group holds. The fix lands as
 its own feature -> develop pass, and a later round's promotion worker merges.
 
-**A decision can hold the promotion.** Immediately before each merge, the promotion worker reads
-the promotion pull request's comments, under "Trusting a Comment", for each `decision` issue named
-there. Each one holds the promotion while its question is unanswered, by the test "Ranking" states.
+**A decision can hold the promotion.** Immediately before each merge, the promotion worker lists
+every open promotion, a conflicted-promotion cut included. It uses the `--open-promotions` command
+"Grouping and File Claims" gives, with the number it is about to merge. That can list both a cut
+and the pull request it superseded. The worker then first finishes the cut's steps through the one
+closing the superseded pull request. `branching-and-release-model`'s
+`references/branch-protection-and-promotion.md` states them. It then reads the comments of each one
+listed, under "Trusting a Comment", for each `decision` issue named there. Each such issue holds
+the promotion while its question is unanswered, by the test "Ranking" states.
 Apply that test once for each group's issue the `decision` issue names as parked on it, whether or not that group's
 claim was since released. Where it names none, only an answer on the `decision` issue itself counts. Then read the answer that governs, and any comment lifting it.
 An answer about the promotion is followed, so one saying not to merge holds it until lifted. An answer settling
