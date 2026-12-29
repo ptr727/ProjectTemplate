@@ -124,8 +124,8 @@ leaves the work findable.
    comment's `**Backlog burndown claim` opening. The group keeps
    its claim and its branch, and "Ranking" holds its issue back as stopped.
 
-A parked group stops that group and nothing else. Once its `decision` issue's answer is
-recorded, per "Ranking", the planner returns the group as resuming, unless "Ranking" still holds it. The worker it dispatches follows the answer. It
+A parked group stops that group and nothing else. Once its parked question is
+answered, by the test "Ranking" states, the planner returns the group as resuming, unless "Ranking" still holds it. The worker it dispatches follows the answer that governs there. It
 records the release in the claim comment once its pull request merges to develop. Where the answer
 ends the work with nothing to merge, it records the release, stating that the answer ended the work with nothing to merge. It
 also closes any pull request the answer retires. Where the answer also drops the issue itself, the worker closes the issue, citing the
@@ -168,9 +168,9 @@ its own feature -> develop pass, and a later round's promotion worker merges.
 
 **A decision can hold the promotion.** Immediately before each merge, the promotion worker reads
 the promotion pull request's comments, under "Trusting a Comment", for each `decision` issue named
-there. An open issue still carrying `decision` holds the promotion, and so does an open one carrying
-`deferred`. So does an issue with no comment from an account with write access stating its answer
-or the reason it left the queue. For any other, read its recorded answer.
+there. Each one holds the promotion while its question is unanswered, by the test "Ranking" states.
+The issue names the issue of each group parked on it, so apply that test once for each group. Where no
+group is parked on it, only an answer on the named issue itself counts. Then read the answer that governs.
 An answer about the promotion is followed, so one saying not to merge holds it. An answer settling
 a parked group's work holds the promotion until the group has applied it. Applied means its pull
 request merged to develop, or its claim comment records that the answer ended the work with nothing
@@ -219,6 +219,7 @@ planner writes being unknown. Where its error left unclear whether the failed di
 marks that seat as one that may have. Where that seat was a planner, its claims are unknown too. The final message is the report "Ending the Run" describes, with every held-back issue under the
 reason that holds it back. **Only what needs the maintainer is reported as needing the
 maintainer.** That is an open `decision` issue, a group parked on one, and a parked dirty tree.
+It is also a group parked on a closed issue where neither that issue nor the group's own holds an answer.
 It is also a worker named as uncollected, since no later run resumes its group. Where such a worker
 merges later, its owed actions sit under its pull request's `## Owed actions` heading.
 Where this skill assembles the next promotion, that assembly files each as an `**Owed action:**` issue, per "Assembling the Promotion Body".
