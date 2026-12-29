@@ -513,16 +513,12 @@ unowned_command_path() {
     fi
 }
 
-# The command that removes paths by hand, with sudo where this user cannot write one of their directories.
+# The command that removes a path by hand, with sudo where this user cannot write its directory.
 removal_command() {
-    local path elevate="" recurse="" quoted="" word
-    for path in "$@"; do
-        [[ -w ${path%/*} ]] || elevate="sudo "
-        [[ ! -d $path || -L $path ]] || recurse=" -r"
-        word=$(printf '%q' "$path")
-        quoted+=" $(hide_home "$word")"
-    done
-    printf '%srm%s%s' "$elevate" "$recurse" "$quoted"
+    local path="$1" elevate="" recurse=""
+    [[ -w ${path%/*} ]] || elevate="sudo "
+    [[ ! -d $path || -L $path ]] || recurse=" -r"
+    printf '%srm%s %s' "$elevate" "$recurse" "$(hide_home "$(printf '%q' "$path")")"
 }
 
 # Install a package that displaces distro packages, asking apt what it would remove and putting that in front of the operator first.
@@ -1428,8 +1424,10 @@ tool_ahead_findings() {
     op)
         resolved=$(unowned_command_path op) || exit 1
         if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
-            if op_wrapper_waits || copy_runs "$resolved"; then
+            if copy_runs "$resolved"; then
                 printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
+            elif op_wrapper_waits; then
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs the 1password-cli package, so op counts as failed only if this copy still does not run once that package is installed\n' "$(hide_home "$resolved")"
             else
                 printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
             fi
@@ -1470,12 +1468,12 @@ copies_ahead_run() {
     done
 }
 
-# How to remove copies by hand, judged by the first.
+# How to remove one copy by hand.
 # A direct download lands in one of two directories here, and a copy anywhere else can belong to a package manager dpkg knows nothing of.
 # A plain removal would leave that manager's record behind, and its next upgrade could put the copy back.
 removal_advice() {
     local command
-    command=$(removal_command "$@")
+    command=$(removal_command "$1")
     if [[ $1 == "$BIN_DIR/"* || $1 == "$POWERSHELL_DIR" || $1 -ef "$POWERSHELL_DIR/pwsh" ]]; then
         printf 'with "%s"' "$command"
     else
@@ -1517,7 +1515,7 @@ managed_ahead_finding() {
 # The package is not installed beside such a copy, since the copy would keep answering.
 # PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
 unpackaged_copy_finding() {
-    local tool="$1" command package="$1" resolved version first which="that path"
+    local tool="$1" command package="$1" resolved version broken="" path shown places="" steps=""
     local -a paths=()
     case "$tool" in
     ripgrep) ;;
@@ -1542,21 +1540,23 @@ unpackaged_copy_finding() {
     [[ ${#paths[@]} -gt 0 ]] || return 0
 
     if [[ -n $resolved ]]; then
-        version=$(answering_version "$command") || version=""
-        printf 'A call to %s reaches %s (%s), which no apt package owns. ' "$command" "$(hide_home "$resolved")" "${version:-version not readable}"
-        copy_runs "$command" || printf 'It does not run. '
+        version=$(answering_version "$command") || broken="It does not run. "
+        printf 'A call to %s reaches %s (%s), which no apt package owns. %s' "$command" "$(hide_home "$resolved")" "${version:-version not readable}" "$broken"
     else
         printf '%s holds a %s that no apt package owns. ' "${paths[0]}" "$command"
         copy_runs "$command" || printf 'A call to %s reaches none that runs. ' "$command"
     fi
-    first=$(hide_home "${paths[0]}")
-    [[ ${#paths[@]} -eq 1 ]] || which="both paths"
-    printf 'While %s is there, this script skips the %s package. ' "$first" "$package"
+    for path in "${paths[@]}"; do
+        shown=$(hide_home "$path")
+        places+="${places:+ or }$shown"
+        steps+="${steps:+, and }$shown $(removal_advice "$path")"
+    done
+    printf 'While %s is there, this script skips the %s package. ' "$places" "$package"
     if [[ -n $("$(tool_function "$tool" version)") ]]; then
-        printf 'To use the installed package alone, remove %s by hand %s\n' "$which" "$(removal_advice "${paths[@]}")"
+        printf 'To use the installed package alone, remove by hand %s\n' "$steps"
     else
-        printf 'If %s is the only copy, this host has no %s from its removal until the install succeeds. ' "$first" "$command"
-        printf 'To switch to the package, remove %s by hand %s, then run: install-tools.sh --install %s\n' "$which" "$(removal_advice "${paths[@]}")" "$tool"
+        printf 'To switch to the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
+        printf 'This host can be without a working %s until that install succeeds\n' "$command"
     fi
 }
 

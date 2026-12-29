@@ -1021,9 +1021,9 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
         path.chmod(0o755)
         return path
 
-    def by_hand(self, copy: Path) -> str:
+    def by_hand(self, copy: Path, *, named: bool = False) -> str:
         """The advice for a copy outside the directories a direct download lands in."""
-        return f'by hand through the package manager that did the install, or with "rm {copy}" where none did'
+        return f'by hand {f"{copy} " if named else ""}through the package manager that did the install, or with "rm {copy}" where none did'
 
     def drive(self, body: str, owned: int = 1) -> subprocess.CompletedProcess[str]:
         """Run `body` with both directories first on PATH and dpkg answering `owned` for every path."""
@@ -1236,18 +1236,18 @@ apply""")
                             self.assertEqual(f"Failed: {tool}\n" in result.stderr, bool(status))
                             banner = text.split()[-1] if text[-1] == "0" else "version not readable"
                             broken = "It does not run. " if status else ""
-                            by_hand = f'remove that path by hand with "rm {copy}"'
+                            by_hand = f'remove by hand {copy} with "rm {copy}"'
                             state = (
                                 f"To use the installed package alone, {by_hand}\n"
                                 if version
-                                else f"If {copy} is the only copy, this host has no {command} from its removal "
-                                f"until the install succeeds. To switch to the package, {by_hand}, then run: install-tools.sh --install {tool}\n"
+                                else f"To switch to the package, {by_hand}, then run: install-tools.sh --install {tool}. "
+                                f"This host can be without a working {command} until that install succeeds\n"
                             )
                             self.assertIn(
                                 f"WARNING: {tool}: A call to {command} reaches {copy} ({banner}), which no apt package owns. {broken}While {copy} is there, this script skips the {package} package. {state}",
                                 result.stderr,
                             )
-                            self.assertEqual(result.stderr.count("remove that path"), 1)
+                            self.assertEqual(result.stderr.count("remove by hand"), 1)
                             self.assertTrue(copy.exists())
             copy.unlink()
 
@@ -1283,7 +1283,7 @@ apply""")
             f"{self.tree} holds a pwsh that no apt package owns. A call to pwsh reaches none that runs. While {self.tree} is there",
             result.stderr,
         )
-        self.assertIn(f'by hand with "rm -r {self.tree}"', result.stderr)
+        self.assertIn(f'remove by hand {self.tree} with "rm -r {self.tree}", then', result.stderr)
         self.assertNotIn("CALLED", result.stdout)
 
         link = self.managed / "pwsh"
@@ -1291,7 +1291,10 @@ apply""")
         result = self.apply_package("powershell", "install")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
-        self.assertIn(f'by hand with "rm -r {link} {self.tree}"', result.stderr)
+        self.assertIn(
+            f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
+        )
 
     def test_a_package_tool_from_elsewhere_can_belong_to_another_package_manager(self) -> None:
         for tool, command in (("ripgrep", "rg"), ("powershell", "pwsh")):
@@ -1300,7 +1303,7 @@ apply""")
                 result = self.apply_package(tool, "install")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"A call to {command} reaches {copy} (7.4.6)", result.stderr)
-                self.assertIn(f"remove that path {self.by_hand(copy)}, then", result.stderr)
+                self.assertIn(f"{self.by_hand(copy, named=True)}, then", result.stderr)
 
     def test_a_link_from_elsewhere_to_the_powershell_download_names_both_to_remove(self) -> None:
         """An archive install by hand links the download from a directory of the user's choice."""
@@ -1312,8 +1315,21 @@ apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
         self.assertIn(
-            f'remove both paths by hand with "rm -r {link} {self.tree}", then', result.stderr
+            f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
         )
+
+    def test_a_managers_powershell_and_an_unowned_tree_each_get_their_own_advice(self) -> None:
+        self.tree.mkdir()
+        self.program(self.tree, "pwsh", "7.4.6")
+        copy = self.program(self.ahead, "pwsh", "7.5.0")
+        result = self.apply_package("powershell", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f'{self.by_hand(copy, named=True)}, and {self.tree} with "rm -r {self.tree}", then',
+            result.stderr,
+        )
+        self.assertIn(f"While {copy} or {self.tree} is there", result.stderr)
 
     def test_a_copy_ahead_that_does_not_run_fails_a_tool_already_current(self) -> None:
         for tool, name in (("jq", "jq"), ("uv", "uv"), ("uv", "uvx"), ("git-restore-mtime",) * 2):
@@ -1391,11 +1407,15 @@ op_install""")
 
     def test_a_wrapper_waiting_for_the_op_package_fails_nothing(self) -> None:
         """A dry run installs nothing, so the wrapper it finds has nothing to run yet."""
-        self.broken(self.ahead, "op")
+        copy = self.broken(self.ahead, "op")
         result = self.apply_package("op", "install", stubs="DRY_RUN=true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("CALLED", result.stdout)
-        self.assertIn("so it stays and stops nothing", result.stderr)
+        self.assertIn(
+            f"{copy} belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs "
+            "the 1password-cli package, so op counts as failed only if this copy still does not run once that package is installed\n",
+            result.stderr,
+        )
 
     def test_an_op_elsewhere_gets_no_removal_command(self) -> None:
         self.program(self.ahead, "op")
