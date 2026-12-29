@@ -184,7 +184,10 @@ class TestHeadingSource(unittest.TestCase):
 class TestCheck(unittest.TestCase):
     def test_stale_list_is_reported_on_the_heading(self) -> None:
         found = toc.check(DOC.encode())
-        self.assertEqual([(3, "Table of Contents is stale, run toc_lint.py --fix")], found)
+        self.assertEqual(
+            [(3, "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py")],
+            found,
+        )
 
     def test_current_list_is_clean(self) -> None:
         self.assertEqual([], messages(FIXED))
@@ -192,7 +195,10 @@ class TestCheck(unittest.TestCase):
     def test_file_without_toc_is_out_of_scope_unless_root_readme(self) -> None:
         self.assertEqual([], messages("# T\n\n## A\n"))
         self.assertEqual(
-            ["README.md carries no Table of Contents heading"], messages("# T\n", require=True)
+            [
+                "README.md carries no Table of Contents heading, add one, then run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py"
+            ],
+            messages("# T\n", require=True),
         )
 
     def test_h1_and_above_toc_need_the_marker(self) -> None:
@@ -828,7 +834,8 @@ class TestCli(unittest.TestCase):
         checked = self.run_cli(root, "--check")
         self.assertEqual(1, checked.returncode)
         self.assertEqual(
-            "README.md:3: Table of Contents is stale, run toc_lint.py --fix\n", checked.stdout
+            "README.md:3: Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py\n",
+            checked.stdout,
         )
         fixed = self.run_cli(root, "--fix")
         self.assertEqual((0, ""), (fixed.returncode, fixed.stdout))
@@ -952,7 +959,10 @@ class TestCli(unittest.TestCase):
         root = self.repo({"README.md": b"# T\n"})
         done = self.run_cli(root)
         self.assertEqual(1, done.returncode)
-        self.assertIn("README.md:1: README.md carries no Table of Contents heading", done.stdout)
+        self.assertIn(
+            "README.md:1: README.md carries no Table of Contents heading, add one, then run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py",
+            done.stdout,
+        )
 
     def test_workspace_levels_apply(self) -> None:
         ws = b'{"settings": {"markdown.extension.toc.levels": "2..4"}}'
@@ -968,7 +978,8 @@ class TestCli(unittest.TestCase):
         done = self.run_cli(root, "--check")
         self.assertEqual(1, done.returncode)
         self.assertEqual(
-            f"{name}:3: Table of Contents is stale, run toc_lint.py --fix\n", done.stdout
+            f"{name}:3: Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py\n",
+            done.stdout,
         )
 
     def test_unknown_argument_is_refused(self) -> None:
@@ -1217,10 +1228,6 @@ class TestGateWithoutTheSibling(unittest.TestCase):
             timeout=120,
         )
 
-    def test_the_default_run_succeeds(self) -> None:
-        done = self.run_gate()
-        self.assertEqual(0, done.returncode, done.stderr)
-
     def test_a_toc_entry_is_read_as_before(self) -> None:
         text = (
             "# T <!-- omit from toc -->\n\n## Table of Contents\n\n"
@@ -1230,10 +1237,13 @@ class TestGateWithoutTheSibling(unittest.TestCase):
         self.assertEqual(1, done.returncode, done.stderr)
         self.assertEqual(2, done.stdout.count("dash"), done.stdout)
 
-    def test_the_toc_rule_fails_loudly_naming_the_file(self) -> None:
-        done = self.run_gate("--check", "toc")
-        self.assertEqual(2, done.returncode, done.stderr)
-        self.assertIn("markdown_toc.py", done.stderr)
+    def test_a_run_holding_the_toc_rule_refuses_naming_the_file(self) -> None:
+        """The default rules hold `toc`, so a run naming no rule refuses too."""
+        for args in ((), ("--check", "toc")):
+            with self.subTest(args=args):
+                done = self.run_gate(*args)
+                self.assertEqual(2, done.returncode, done.stderr)
+                self.assertIn("markdown_toc.py", done.stderr)
 
 
 class TestHubReadme(unittest.TestCase):

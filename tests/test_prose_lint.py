@@ -4222,7 +4222,7 @@ class TestHomePathRule(BaitCase):
 
 
 class TestTocRule(unittest.TestCase):
-    """The opt-in `toc` rule, which judges a whole Markdown file even under a diff."""
+    """The `toc` rule, which judges a whole Markdown file even under a diff."""
 
     STALE = (
         "# T <!-- omit from toc -->\n\n## Table of Contents <!-- omit from toc -->\n\n"
@@ -4237,13 +4237,27 @@ class TestTocRule(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def test_the_rule_is_off_by_default_and_named_in_the_rule_list(self) -> None:
-        self.assertNotIn("toc", prose_lint.DEFAULT_RULES)
-        self.assertIn("toc", prose_lint.RULES)
+    def test_a_run_naming_no_rule_reports_a_stale_list(self) -> None:
+        """A rule outside DEFAULT_RULES reads as enforced while nothing runs it."""
+        self.assertIn("toc", prose_lint.DEFAULT_RULES)
+        self.write("DOC.md", self.STALE)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, prose_lint.main([str(self.tmp)]))
+        self.assertIn("DOC.md:3: toc: ", out.getvalue())
 
     def test_a_stale_list_is_flagged_on_the_heading(self) -> None:
         found = prose_lint.check_file(self.write("DOC.md", self.STALE), {"toc"}, self.tmp)
-        self.assertEqual([(3, "toc", "Table of Contents is stale, run toc_lint.py --fix")], found)
+        self.assertEqual(
+            [
+                (
+                    3,
+                    "toc",
+                    "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py",
+                )
+            ],
+            found,
+        )
 
     def test_a_current_list_and_a_non_markdown_file_are_clean(self) -> None:
         fixed = self.STALE.replace("- [Old](#old)", "- [A](#a)")

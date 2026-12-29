@@ -332,7 +332,16 @@ def check_lines(
     parsed = parse(lines)
     found, index = parsed.headings, parsed.toc_at
     if index is None:
-        return [Finding(1, "README.md carries no Table of Contents heading")] if require else []
+        return (
+            [
+                Finding(
+                    1,
+                    "README.md carries no Table of Contents heading, add one, then run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py",
+                )
+            ]
+            if require
+            else []
+        )
     out: list[Finding] = []
     low, high = levels
     for i, h in enumerate(found):
@@ -352,7 +361,12 @@ def check_lines(
     if refusal is not None:
         out.append(refusal)
     elif laid != lines:
-        out.append(Finding(found[index].line, "Table of Contents is stale, run toc_lint.py --fix"))
+        out.append(
+            Finding(
+                found[index].line,
+                "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py",
+            )
+        )
     return out
 
 
