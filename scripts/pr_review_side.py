@@ -188,7 +188,7 @@ def request_side_reviews(
     again on a fresh read after one. So a request that a concurrent session sent during the wait is
     seen. Nothing is sent where its cap is spent, or where an ask is on record and the push unread.
     Nor where a cap applies and the comment window is cut, since the rounds spent cannot then be
-    counted. The merge never waits on these reviewers, so a held ask is a note rather than an exit.
+    counted. Neither reviewer's review is required, so a held ask is a note rather than an exit.
     `post` sends one comment and returns `post_comment`'s answer, and an unconfirmed one ends the
     run, since it may have landed. A pull request no longer open is asked nothing, since a peer can
     merge or close it while `wait` polls.
