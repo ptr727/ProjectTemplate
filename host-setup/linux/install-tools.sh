@@ -1427,7 +1427,7 @@ tool_ahead_findings() {
             if copy_runs "$resolved"; then
                 printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
             elif op_wrapper_waits; then
-                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs the 1password-cli package, so op counts as failed only if this copy still does not run once that package is installed\n' "$(hide_home "$resolved")"
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs the 1password-cli package, so this copy fails op only if it still does not run once that package is installed\n' "$(hide_home "$resolved")"
             else
                 printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
             fi

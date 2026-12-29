@@ -1413,9 +1413,18 @@ op_install""")
         self.assertIn("CALLED", result.stdout)
         self.assertIn(
             f"{copy} belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs "
-            "the 1password-cli package, so op counts as failed only if this copy still does not run once that package is installed\n",
+            "the 1password-cli package, so this copy fails op only if it still does not run once that package is installed\n",
             result.stderr,
         )
+
+    def test_a_failed_op_install_beside_a_waiting_wrapper_blames_the_install(self) -> None:
+        copy = self.broken(self.ahead, "op")
+        result = self.apply_package("op", "install", stubs="register_apt_source() { return 1; }")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("WARNING: op failed\n", result.stderr)
+        self.assertIn(f"{copy} belongs to no apt package", result.stderr)
+        self.assertIn("so this copy fails op only if it still does not run", result.stderr)
+        self.assertIn("Failed: op\n", result.stderr)
 
     def test_an_op_elsewhere_gets_no_removal_command(self) -> None:
         self.program(self.ahead, "op")
