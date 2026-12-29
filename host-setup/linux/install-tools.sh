@@ -17,6 +17,8 @@ set -Eeuo pipefail
 readonly KEYRING_DIR="/etc/apt/keyrings"
 readonly SOURCES_DIR="/etc/apt/sources.list.d"
 readonly BIN_DIR="/usr/local/bin"
+# Where Microsoft's package and its direct download both put PowerShell.
+readonly POWERSHELL_DIR="/opt/microsoft/powershell/7"
 
 # The sudo credential cache drop-in, named for the tooling that writes it, and numbered to sort after a drop-in that arrived with a package.
 readonly SUDOERS_FILE="/etc/sudoers.d/90-host-setup-sudo-timestamp"
@@ -523,23 +525,6 @@ removal_command() {
     printf '%srm%s%s' "$elevate" "$recurse" "$quoted"
 }
 
-# How a copy that apt did not install gives way to the package.
-# Where apt has no package to replace it, the advice is to keep it.
-# 1Password's repository serves every release and only the install configures it, so an op without a candidate is still replaceable.
-replacement_advice() {
-    local tool="$1" binary="$2" removal="$3" installed offered
-    installed=$("$(tool_function "$tool" version)")
-    offered=${installed:-$("$(tool_function "$tool" target)")}
-    if [[ -z $offered && $tool != "op" ]]; then
-        printf 'apt offers no %s package to replace it now, so keep it' "$tool"
-        return 0
-    fi
-    [[ -n $installed ]] ||
-        printf 'It can be the only copy on this host, so remove it only when ready to run install-tools.sh --install %s straight after. ' "$tool"
-    printf 'The package%s can be the older one, so compare it with "%s --version" first. Remove it %s' \
-        "${offered:+ is at $offered and}" "$(hide_home "$binary")" "$removal"
-}
-
 # Install a package that displaces distro packages, asking apt what it would remove and putting that in front of the operator first.
 # Asking apt beats naming the conflicts here, because the conflict set belongs to the upstream package and changes without notice.
 # Orphaned dependencies are left for a later apt autoremove rather than swept here, since autoremove reaches the whole host.
@@ -642,7 +627,7 @@ write_sources() {
 one_line_source_finding() {
     local path="$SOURCES_DIR/$1.list"
     [[ -e $path ]] || return 0
-    printf '%s is a one-line source for the repository this script configures in %s.sources, and apt refuses two entries for one repository that name different keyrings, so an install or upgrade writes nothing while it is there. Run that again after removing it, since the tool gets no updates in between. Remove it by hand with: %s' \
+    printf '%s is a one-line source for the repository this script configures in %s.sources, and apt refuses two entries for one repository that name different keyrings, so an install or upgrade writes nothing while it is there. Remove it by hand with: %s' \
         "$path" "$1" "$(removal_command "$path")"
 }
 
@@ -869,17 +854,7 @@ ripgrep_source() { printf 'distro'; }
 ripgrep_version() { apt_installed_version ripgrep; }
 ripgrep_target() { apt_candidate_version ripgrep; }
 
-# A downloaded copy ahead of the package would keep answering, so nothing is installed while one is there, and apply names it.
-ripgrep_install() {
-    local ahead
-    ahead=$(unowned_command_path rg) || exit 1
-    if [[ -n $ahead ]]; then
-        # Read first, so the advice on that copy rests on what apt offers now.
-        apt_refresh
-        return 1
-    fi
-    apt_install ripgrep
-}
+ripgrep_install() { apt_install ripgrep; }
 
 # --- uv ---
 
@@ -1271,51 +1246,11 @@ powershell_install() {
         return 0
     fi
 
-    # The feed comes first, so a copy is named for removal only where the feed is read and carries the package that replaces it.
     microsoft_feed || return 1
-    apt_refresh
 
-    local uri finding
+    local uri
     uri=$(microsoft_feed_uri)
-    finding=$(powershell_non_apt_finding) || exit 1
-    if [[ -n $finding ]]; then
-        apt_lists_hold "$uri" powershell || return 1
-        warn "$finding"
-        return 1
-    fi
     apt_install --from "$uri" powershell
-}
-
-# What to do about a pwsh that apt did not install, or empty without one.
-# The direct-download layout is /opt/microsoft/powershell/7 and a /usr/local/bin/pwsh symlink.
-# The apt package installs into that same directory and owns /usr/bin/pwsh instead, so the two cannot sit side by side.
-powershell_non_apt_finding() {
-    local -a paths=()
-
-    # The tree check uses the binary because dpkg-query -S answers about files.
-    if [[ -e /usr/local/bin/pwsh || -L /usr/local/bin/pwsh ]] && path_is_unowned /usr/local/bin/pwsh; then
-        paths+=(/usr/local/bin/pwsh)
-    fi
-    if [[ -d /opt/microsoft/powershell/7 ]] && path_is_unowned /opt/microsoft/powershell/7/pwsh; then
-        paths+=(/opt/microsoft/powershell/7)
-    fi
-    if [[ ${#paths[@]} -gt 0 ]]; then
-        local binary="${paths[-1]}"
-        [[ ! -d $binary ]] || binary+="/pwsh"
-        printf 'apt did not install %s, so an install or upgrade of powershell stops while it is there. %s' \
-            "${paths[*]}" "$(replacement_advice powershell "$binary" "by hand with: $(removal_command "${paths[@]}")")"
-        return 0
-    fi
-
-    # A pwsh resolved elsewhere on PATH may belong to another package manager, which dpkg ownership does not identify.
-    # So no removal command is named for it.
-    local resolved
-    resolved=$(unowned_command_path pwsh) || exit 1
-    [[ -n $resolved ]] || return 0
-    printf 'apt did not install the pwsh at %s, so an install or upgrade of powershell stops while it is first on the PATH. %s' \
-        "$(hide_home "$resolved")" "$(replacement_advice powershell "$resolved" "with whatever installed it")"
-    # The PATH order decides only between two copies, so it is no remedy before the package is installed.
-    [[ -z $(powershell_version) ]] || printf ', or move its directory behind /usr/bin on the PATH'
 }
 
 # --- op ---
@@ -1340,12 +1275,6 @@ op_install() {
         return 0
     fi
 
-    # 1Password's manual install puts op in $BIN_DIR, and an op there stops the install as a downloaded rg does.
-    # An unowned op elsewhere can be a wrapper around the package's own, so it stops nothing.
-    local ahead
-    ahead=$(unowned_command_path op) || exit 1
-    [[ $ahead != "$BIN_DIR/op" ]] || return 1
-
     ensure_prerequisites
 
     local uri="https://downloads.1password.com/linux/debian/$ARCH"
@@ -1369,6 +1298,14 @@ mc_install() { apt_install mc; }
 tool_function() {
     local tool="$1" suffix="$2"
     printf '%s_%s' "${tool//-/_}" "$suffix"
+}
+
+tool_command() {
+    case "$1" in
+    ripgrep) printf 'rg' ;;
+    powershell) printf 'pwsh' ;;
+    *) printf '%s' "$1" ;;
+    esac
 }
 
 tool_sources_stem() {
@@ -1477,7 +1414,6 @@ tool_shadow_path() {
 
 # What to do about a copy that stands ahead of the one this script manages, one finding to a line, or empty without one.
 # The copy stays, since removing it here could take the only copy before a replacement is in place.
-# So each finding says whether the removal can wait for a managed copy or has to be followed by an install.
 tool_ahead_findings() {
     local tool="$1" name resolved
     case "$tool" in
@@ -1486,40 +1422,18 @@ tool_ahead_findings() {
         [[ $tool != "uv" ]] || names+=(uvx)
         for name in "${names[@]}"; do
             resolved=$(tool_shadow_path "$name")
-            [[ -n $resolved ]] || continue
-            # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
-            if ! path_is_unowned "$resolved"; then
-                printf '%s belongs to a distro package and comes first on the PATH, so put %s ahead of its directory there\n' "$resolved" "$BIN_DIR"
-            elif managed_copy_stands_alone "$name" "$resolved"; then
-                managed_ahead_finding "$tool" "$resolved" "$BIN_DIR/$name"
-            else
-                printf '%s comes first on the PATH, and the managed copy at %s is not installed yet. Keep it until an install adds that\n' \
-                    "$(hide_home "$resolved")" "$BIN_DIR/$name"
-            fi
+            [[ -z $resolved ]] || managed_ahead_finding "$tool" "$name" "$resolved"
         done
         ;;
-    ripgrep)
-        resolved=$(unowned_command_path rg) || exit 1
-        [[ -z $resolved ]] || package_ahead_finding ripgrep "$resolved"
-        ;;
     op)
-        op_arch_supported || return 0
         resolved=$(unowned_command_path op) || exit 1
-        [[ -n $resolved ]] || return 0
-        if [[ $resolved != "$BIN_DIR/op" ]]; then
-            printf '%s belongs to no package and comes first on the PATH. It can be a wrapper or a shim. Remove it by hand only where it is neither, once the op package is installed and is not the older one\n' "$(hide_home "$resolved")"
-        else
-            package_ahead_finding op "$resolved"
+        if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
+            printf '%s belongs to no package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
         fi
+        unpackaged_copy_finding op
         ;;
-    *) ;;
+    *) unpackaged_copy_finding "$tool" ;;
     esac
-}
-
-package_ahead_finding() {
-    local tool="$1" path="$2"
-    printf '%s belongs to no package and comes first on the PATH, so an install or upgrade of the %s package stops while it is there. %s\n' \
-        "$(hide_home "$path")" "$tool" "$(replacement_advice "$tool" "$path" "by hand with: $(removal_command "$path")")"
 }
 
 # The version of one copy of a binary tool, read with that copy first on PATH.
@@ -1533,18 +1447,75 @@ copy_version() {
     "$(tool_function "$tool" version)" 2>/dev/null || true
 }
 
+# A downloaded tool is installed beside the other copy, so both are named, and the correction only once the managed one is in place.
 managed_ahead_finding() {
-    local tool="$1" path="$2" managed="$3" ahead_version managed_version older=""
-    ahead_version=$(copy_version "$tool" "$path")
-    managed_version=$(copy_version "$tool" "$managed")
-    if [[ -z $ahead_version || -z $managed_version ]]; then
-        older="Compare the two versions first, since one could not be read. "
-    elif dpkg --compare-versions "$managed_version" lt "$ahead_version" 2>/dev/null; then
-        older="Removing it moves this host to that older version, so run install-tools.sh --upgrade $tool first. "
+    local tool="$1" name="$2" path="$3" managed="$BIN_DIR/$2" version correction=""
+    version=$(copy_version "$tool" "$path")
+    printf '%s (%s) comes first on the PATH, so it is the %s that runs. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
+    if ! path_is_unowned "$path"; then
+        correction="It belongs to a distro package, so to use the managed copy instead, put $BIN_DIR ahead of its directory on the PATH"
     fi
-    printf '%s is at %s and comes first on the PATH, ahead of the managed copy at %s, which is at %s. %sRemove it by hand with: %s\n' \
-        "$(hide_home "$path")" "${ahead_version:-an unread version}" "$managed" "${managed_version:-an unread version}" \
-        "$older" "$(removal_command "$path")"
+    if ! managed_copy_stands_alone "$name" "$path"; then
+        printf 'No managed copy is in place at %s, and this script leaves the other one alone\n' "$managed"
+        return 0
+    fi
+    version=$(copy_version "$tool" "$managed")
+    printf 'The managed copy is %s (%s), and this script leaves both alone. %s\n' "$managed" "${version:-version not readable}" \
+        "${correction:-To use the managed copy instead, remove the other one by hand with: $(removal_command "$path")}"
+}
+
+# What stops the apt package of a tool, a copy no package owns that answers ahead of it, or empty without one.
+# The package is not installed beside such a copy, since the copy would keep answering.
+# PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
+unpackaged_copy_finding() {
+    local tool="$1" command package="$1" resolved version removal
+    local -a paths=()
+    case "$tool" in
+    ripgrep) ;;
+    op)
+        op_arch_supported || return 0
+        package=1password-cli
+        ;;
+    powershell) microsoft_feed_arch || return 0 ;;
+    *) return 0 ;;
+    esac
+    command=$(tool_command "$tool")
+
+    resolved=$(unowned_command_path "$command") || exit 1
+    # An op elsewhere can be a wrapper around the package's own.
+    [[ $tool != "op" || $resolved == "$BIN_DIR/op" ]] || resolved=""
+    [[ -z $resolved ]] || paths+=("$resolved")
+    # The binary is what is asked about, since dpkg-query -S answers about files.
+    if [[ $tool == "powershell" && -e $POWERSHELL_DIR/pwsh ]] && path_is_unowned "$POWERSHELL_DIR/pwsh"; then
+        [[ $resolved != "$POWERSHELL_DIR/pwsh" ]] || paths=()
+        paths+=("$POWERSHELL_DIR")
+    fi
+    [[ ${#paths[@]} -gt 0 ]] || return 0
+
+    removal="with \"$(removal_command "${paths[@]}")\""
+    # Another package manager may own a pwsh found elsewhere, which dpkg cannot say, so no command is named for it.
+    if [[ $tool == "powershell" && -n $resolved && $resolved != "$BIN_DIR/pwsh" && $resolved != "$POWERSHELL_DIR/pwsh" ]]; then
+        removal="with whatever installed it"
+    fi
+
+    if [[ -n $resolved ]]; then
+        version=$(answering_version "$command") || version=""
+        printf 'The %s that runs is %s (%s)' "$command" "$(hide_home "$resolved")" "${version:-version not readable}"
+    else
+        printf '%s holds a %s' "${paths[0]}" "$command"
+    fi
+    printf ', which no package owns, so the %s package is not installed or upgraded. ' "$package"
+    [[ -n $("$(tool_function "$tool" version)") ]] ||
+        printf 'It may be the only copy, so this host has no %s from its removal until the install succeeds. ' "$command"
+    printf 'To switch to the package, remove it by hand %s, then run the install again\n' "$removal"
+}
+
+# The version the command on PATH gives, failing where it does not run.
+answering_version() {
+    local banner
+    banner=$("$1" --version 2>/dev/null </dev/null) || return 1
+    [[ ! $banner =~ [0-9]+(\.[0-9]+)+ ]] || printf '%s' "${BASH_REMATCH[0]}"
 }
 
 # Per-tool detail worth a line under the report: a package set that is part installed, or a feed that is not configured yet.
@@ -1631,8 +1602,6 @@ tool_note() {
         if ! microsoft_feed_configured; then
             note "powershell" "Microsoft's repository is not configured, so apt reads no upstream version yet"
         fi
-        finding=$(powershell_non_apt_finding) || exit 1
-        [[ -z $finding ]] || note "powershell" "$finding"
         ;;
     op)
         if ! op_arch_supported; then
@@ -1827,6 +1796,20 @@ apply_tool() {
     else
         log "$tool: ${status}${target:+, upstream carries $target}"
     fi
+
+    # The copy is named by apply once this returns, so this only decides whether the host still has a tool that runs.
+    local kept
+    kept=$(unpackaged_copy_finding "$tool") || exit 1
+    if [[ -n $kept ]]; then
+        # The install is what refuses a vendor's one-line source, so one is named here, or it would show up only after the removal.
+        if [[ $tool == "op" ]]; then
+            kept=$(one_line_source_finding "$(tool_sources_stem op)")
+            [[ -z $kept ]] || warn "op: $kept"
+        fi
+        answering_version "$(tool_command "$tool")" >/dev/null || FAILED+=("$tool")
+        return 0
+    fi
+
     if ! "$(tool_function "$tool" install)"; then
         warn "$tool failed"
         FAILED+=("$tool")

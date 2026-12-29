@@ -287,12 +287,7 @@ class TestSpecCoverage(unittest.TestCase):
         """Ripgrep uses apt on Linux and the upstream project's documented winget package."""
         linux = (LINUX / "install-tools.sh").read_text(encoding="utf-8")
         windows = (WINDOWS / "install-tools.ps1").read_text(encoding="utf-8")
-        install = re.search(
-            r"ripgrep_install\(\) \{(?P<body>.*?)^\}", linux, re.MULTILINE | re.DOTALL
-        )
-        self.assertIsNotNone(install)
-        body = install.group("body") if install else ""
-        self.assertLess(body.index("unowned_command_path rg"), body.index("apt_install ripgrep"))
+        self.assertIn("\nripgrep_install() { apt_install ripgrep; }\n", linux)
         self.assertRegex(
             windows,
             r"Name = 'ripgrep'; Package = 'BurntSushi\.ripgrep\.MSVC'; Probe = 'rg'",
