@@ -4248,7 +4248,16 @@ class TestTocRule(unittest.TestCase):
 
     def test_a_stale_list_is_flagged_on_the_heading(self) -> None:
         found = prose_lint.check_file(self.write("DOC.md", self.STALE), {"toc"}, self.tmp)
-        self.assertEqual([(3, "toc", "Table of Contents is stale, run toc_lint.py --fix")], found)
+        self.assertEqual(
+            [
+                (
+                    3,
+                    "toc",
+                    "TOC is stale, run scripts/toc_lint.py --fix, downstream via hub_fetch_run.py",
+                )
+            ],
+            found,
+        )
 
     def test_a_current_list_and_a_non_markdown_file_are_clean(self) -> None:
         fixed = self.STALE.replace("- [Old](#old)", "- [A](#a)")

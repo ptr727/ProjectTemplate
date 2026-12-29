@@ -36,4 +36,6 @@ A `current` cell means every list matches its headings and every marker is in pl
 
 Every `develop` branch passes. The two `main` branches reading `missing` pass on `develop`, so the next promotion of each repository carries the fix.
 
+<!-- Repo -->
+
 [readme-structure]: ../spec/readme-structure.md

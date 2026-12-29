@@ -75,7 +75,7 @@
     },
     "--diff": {
       "metavar": "BASE",
-      "help": "only report violations on lines changed vs BASE, bar any toc finding in a changed file and any a file move adds (matches the repo policy: fix as each file is next edited, not swept)"
+      "help": "scope the run to the change vs BASE (matches the repo policy: fix as each file is next edited, not swept)"
     },
     "--diff-commit": {
       "action": "store_true",
