@@ -127,10 +127,10 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   baseline. The hub's host installers install the line the `catalog/snippets/configs/global.json`
   baseline selects, named in each installer and held equal to the baseline by the hub's tests.
   The Linux one adds the newest line the feed carries, and every other line under `--optional`
-  with `dotnet` named. The Windows one adds the two majors below it under `-Optional` with
-  `dotnet` named. A fleet-wide move is a hub change to that
-  baseline, the installers, that fallback, and the devcontainer snippet's image tag. A repository
-  not yet moved keeps building on its own line.
+  with `dotnet` named. The Windows one adds the major above it and the two below it under
+  `-Optional` with `dotnet` named, skipping one winget does not carry. A fleet-wide move is a hub
+  change to that baseline, the installers, that fallback, and the devcontainer snippet's image tag.
+  A repository not yet moved keeps building on its own line.
 
   A multi-targeted project (`<TargetFrameworks>net10.0;net11.0</TargetFrameworks>`) still has one
   selector. Its `global.json` names the highest target framework's line, since that SDK builds
@@ -158,7 +158,7 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
   reads "A compatible .NET SDK was not found" rather than silently drifting. The hub's host
   installers install the fleet default line's SDK by default. A host building a repository on
   another line adds that line's SDK. The Linux `--optional` set, the Windows `-Optional` set for
-  an older major, each with `dotnet` named, or a direct install provides it. On Linux, a package feed carrying no package for the default line is named in a
+  a major it covers, each with `dotnet` named, or a direct install provides it. On Linux, a package feed carrying no package for the default line is named in a
   warning and in the report.
 
 **`LangVersion` is left unset** in every `.props` or `.targets` file the repo holds and every
