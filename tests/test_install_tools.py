@@ -1010,6 +1010,7 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
             f"""PATH="{self.ahead}:{self.managed}:$PATH"
 dpkg_owns_path() {{ return {owned}; }}
 ensure_prerequisites() {{ :; }}
+apt_retry() {{ echo "APT-GET $*"; }}
 ASSUME_YES=true
 ARCH=amd64
 {body}"""
@@ -1055,6 +1056,8 @@ apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("DOWNLOADED", result.stdout)
         self.assertIn("uv: current at 2.0", result.stdout)
+        self.assertIn(f"{copy} is at 1.0 and comes first", result.stderr)
+        self.assertIn(f"{self.managed}/uv, which is at 2.0. Remove it by hand", result.stderr)
         self.assertIn(f"rm {copy}\n", result.stderr)
 
     def test_an_outdated_managed_copy_is_upgraded_behind_a_newer_one(self) -> None:
@@ -1064,6 +1067,37 @@ apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(copy.exists())
         self.assertIn("uv 1.0 -> 2.0", result.stdout)
+
+    def test_an_older_managed_copy_is_named_as_older_before_the_removal(self) -> None:
+        for tool, name in (("jq", "jq"), ("uv", "uv"), ("uv", "uvx")):
+            copy = self.program(self.ahead, name, "10.0")
+            self.program(self.managed, name, "9.0")
+            with self.subTest(name=name):
+                result = self.drive(f"""jq_version() {{ jq | awk '{{ print $2 }}'; }}
+tool_ahead_findings {tool}""")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(
+                    f"{copy} is at 10.0 and comes first on the PATH, ahead of the managed copy at {self.managed / name}, which is at 9.0. "
+                    f"Removing it moves this host to that older version, so run install-tools.sh --upgrade {tool} first. Remove it by hand with: rm {copy}\n",
+                    result.stdout,
+                )
+            copy.unlink()
+
+    def test_an_older_managed_git_restore_mtime_is_named_as_older(self) -> None:
+        for directory, version in ((self.ahead, "2025.08"), (self.managed, "2022.12")):
+            path = self.program(directory, "git-restore-mtime")
+            path.write_text(f'#!/bin/sh\n__version__ = "{version}"\n', encoding="utf-8")
+        result = self.drive("tool_ahead_findings git-restore-mtime")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run install-tools.sh --upgrade git-restore-mtime first", result.stdout)
+
+    def test_an_unread_version_asks_for_the_comparison(self) -> None:
+        self.program(self.ahead, "uv")
+        self.program(self.managed, "uv", "2.0")
+        result = self.drive("tool_ahead_findings uv")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is at an unread version and comes first", result.stdout)
+        self.assertIn("Compare the two versions first", result.stdout)
 
     def test_a_managed_link_to_the_copy_ahead_does_not_count_as_a_managed_copy(self) -> None:
         """Removing the copy ahead would take the only binary, so the install replaces the link first."""
@@ -1147,17 +1181,36 @@ apply"""
             ("op", self.program(self.managed, "op")),
         ):
             for version, expected in (
-                ("1.0-1", f"answers ahead of the {tool} package"),
+                ("1.0-1", "The package is at 1.0-1 and can be the older one"),
                 ("", f"only when ready to run install-tools.sh --install {tool} straight after"),
             ):
                 with self.subTest(tool=tool, version=version):
                     result = self.drive(
-                        f"{tool}_version() {{ printf '{version}'; }}\ntool_ahead_findings {tool}"
+                        f"""{tool}_version() {{ printf '{version}'; }}
+{tool}_target() {{ printf '2.0-1'; }}
+tool_ahead_findings {tool}"""
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(expected, result.stdout)
+                    self.assertIn(f'compare it with "{copy} --version" first', result.stdout)
+                    self.assertEqual("only copy" in result.stdout, not version)
                     self.assertTrue(result.stdout.endswith(f"by hand with: rm {copy}\n"))
                     self.assertTrue(copy.exists())
+
+    def test_a_copy_no_package_can_replace_is_kept(self) -> None:
+        """1Password's repository is configured by the install itself, so a missing op candidate rules nothing out."""
+        for tool, directory, name, kept in (
+            ("ripgrep", self.ahead, "rg", True),
+            ("op", self.managed, "op", False),
+        ):
+            copy = self.program(directory, name)
+            with self.subTest(tool=tool):
+                result = self.drive(f"""{tool}_version() {{ :; }}
+{tool}_target() {{ :; }}
+tool_ahead_findings {tool}""")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("so keep it" in result.stdout, kept)
+                self.assertEqual(f"rm {copy}" in result.stdout, not kept)
 
     def test_a_downloaded_copy_stops_the_package_install_before_it_writes(self) -> None:
         for tool, copy in (
@@ -1176,7 +1229,7 @@ apt_install() {{ echo APT; }}
 apply""")
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertNotIn("REGISTERED", result.stdout)
-                    self.assertNotIn("APT", result.stdout)
+                    self.assertNotIn("APT", result.stdout.splitlines())
                     self.assertIn(f"Failed: {tool}", result.stderr)
                     self.assertEqual(result.stderr.count(f"by hand with: rm {copy}\n"), 1)
                     self.assertTrue(copy.exists())
@@ -1951,19 +2004,43 @@ class TestLinuxInstallRefusals(LinuxFunctionsCase):
         """Run powershell_install with each step that would change the host recorded instead."""
         return self.run_bash(f"""ARCH=amd64
 microsoft_feed() {{ echo FEED; }}
-microsoft_feed_uri() {{ :; }}
+microsoft_feed_uri() {{ printf 'https://packages.example/prod'; }}
+apt_refresh() {{ echo REFRESH; }}
+apt_lists_hold() {{ :; }}
+powershell_version() {{ :; }}
+powershell_target() {{ printf '7.6.0-1.deb'; }}
 run_root() {{ echo "ROOT $*"; }}
 apt_install() {{ echo "APT $*"; }}
 {stubs}
 if powershell_install; then echo "STATUS 0"; else echo "STATUS $?"; fi
 """)
 
-    def test_a_non_apt_pwsh_elsewhere_fails_the_tool_and_changes_nothing(self) -> None:
+    def test_a_non_apt_pwsh_is_kept_where_the_feed_carries_no_package(self) -> None:
+        """Without a feed the tool fails before any advice, and an empty or unread feed never leads to a removal."""
+        found = """unowned_command_path() { printf '/opt/example/pwsh'; }
+path_is_unowned() { return 1; }
+"""
+        for case, stub, expected in (
+            ("no feed", "microsoft_feed() { return 1; }", ""),
+            ("lists unread", "apt_lists_hold() { return 1; }", ""),
+            ("no package", "powershell_target() { :; }", "so keep it"),
+        ):
+            with self.subTest(case=case):
+                result = self.pwsh_install(found + stub)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines()[-1], "STATUS 1")
+                self.assertNotIn("APT", result.stdout.splitlines())
+                self.assertNotIn("Remove it", result.stderr)
+                self.assertIn(expected, result.stderr)
+
+    def test_a_non_apt_pwsh_elsewhere_fails_the_tool_before_the_package_install(self) -> None:
         result = self.pwsh_install("""unowned_command_path() { printf '/opt/example/pwsh'; }
 path_is_unowned() { return 1; }""")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["STATUS 1"])
+        self.assertEqual(result.stdout.splitlines(), ["FEED", "REFRESH", "STATUS 1"])
         self.assertIn("apt did not install the pwsh at /opt/example/pwsh", result.stderr)
+        self.assertIn("It can be the only copy on this host", result.stderr)
+        self.assertIn('compare it with "/opt/example/pwsh --version" first', result.stderr)
         self.assertNotIn(" rm ", result.stderr)
 
     def test_the_path_order_is_a_remedy_only_beside_the_package(self) -> None:
@@ -1988,13 +2065,14 @@ powershell_version() {{ printf '{version}'; }}""")
         stubs = "unowned_command_path() { :; }\npath_is_unowned() { return 0; }"
         result = self.pwsh_install(stubs)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["STATUS 1"])
+        self.assertEqual(result.stdout.splitlines(), ["FEED", "REFRESH", "STATUS 1"])
+        self.assertIn(f'compare it with "{tree}/7/pwsh --version" first', result.stderr)
         self.assertIn(f"Remove it by hand with: rm -r {tree}/7\n", result.stderr)
         self.assertTrue((tree / "7").exists())
 
         (self.dir / "sources.d" / "microsoft-prod.list").write_text("", encoding="utf-8")
         result = self.run_bash(
-            f"ARCH=amd64\n{stubs}\ntool_note powershell\nprintf '%s\\n' \"${{NOTES[@]}}\""
+            f"ARCH=amd64\n{stubs}\npowershell_version() {{ printf '7.6.0-1.deb'; }}\ntool_note powershell\nprintf '%s\\n' \"${{NOTES[@]}}\""
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
@@ -2005,14 +2083,17 @@ powershell_version() {{ printf '{version}'; }}""")
             "unowned_command_path() { return 1; }\npath_is_unowned() { return 1; }"
         )
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stdout.splitlines(), ["FEED", "REFRESH"])
 
     def test_no_non_apt_pwsh_lets_the_install_go_on(self) -> None:
         result = self.pwsh_install(
             "unowned_command_path() { return 0; }\npath_is_unowned() { return 1; }"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["FEED", "APT --from  powershell", "STATUS 0"])
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["FEED", "REFRESH", "APT --from https://packages.example/prod powershell", "STATUS 0"],
+        )
 
     def test_a_missing_microsoft_feed_fails_the_powershell_tool_only(self) -> None:
         result = self.run_bash("""
