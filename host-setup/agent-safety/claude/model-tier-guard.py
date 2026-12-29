@@ -44,13 +44,26 @@ import json
 import os
 import re
 import sys
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 CONFIG_NAME = "model-tiers.json"
 ALLOW_ENV = "FLEET_ALLOW_HIGHEST"
 TOOL = "claude-code"
 
 
-def load_tiers(path):
+class Tiers(TypedDict):
+    """What `load_tiers` returns. A field it does not check is `Any`, since the config can hold any shape there."""
+
+    blocked: str
+    reserved: Any
+    default_tier: Any
+    default: str
+    models: Any
+    inheriting: set[str]
+
+
+def load_tiers(path: str | os.PathLike[str]) -> Tiers | None:
     """What the config says this hook needs, or None where it cannot be read.
 
     `blocked` is the maintainer-only model and `reserved` that tier's name.
@@ -59,7 +72,7 @@ def load_tiers(path):
     """
     try:
         with open(path, encoding="utf-8") as f:
-            cfg = json.load(f)
+            cfg: Any = json.load(f)
         entry = cfg["tools"][TOOL]
         models = entry["models"]
         reserved = cfg["maintainerOnly"]
@@ -83,7 +96,7 @@ def load_tiers(path):
     }
 
 
-def tier_choices(tiers):
+def tier_choices(tiers: Tiers) -> str:
     """Each tier a dispatch may name and its model, the maintainer-only one left out and the default marked."""
     choices = []
     for tier, model in tiers["models"].items():
@@ -94,7 +107,7 @@ def tier_choices(tiers):
     return ", ".join(choices)
 
 
-def script_text(tool_input, cwd=None):
+def script_text(tool_input: dict[str, Any], cwd: object = None) -> tuple[str, bool]:
     """`(text, unreadable)` for the script the Workflow tool will run, the file at `scriptPath` and the inline `script`.
 
     Both are read and joined, since a call passing both runs the file. Reading only the inline
@@ -120,7 +133,7 @@ def script_text(tool_input, cwd=None):
     return "\n".join(parts), unreadable
 
 
-def names_model(text, model):
+def names_model(text: str, model: str) -> bool:
     """Whether a script text carries a `model: '<name>'` option naming `model`."""
     # A JavaScript key may be bare or quoted, so `{"model": "x"}` is the same option as `{model: "x"}`.
     # The value may be a full model id rather than the alias, so the alias is matched as a word inside it.
@@ -129,12 +142,18 @@ def names_model(text, model):
     return re.search(pattern, text) is not None
 
 
-def any_model(text):
+def any_model(text: str) -> bool:
     """Whether a script text names any model option at all, for the unreadable-config case."""
     return re.search(r"(?<![\w$])['\"]?model['\"]?\s*:\s*['\"`]", text) is not None
 
 
-def classify(tool_name, tool_input, tiers, environ, cwd=None):
+def classify(
+    tool_name: object,
+    tool_input: object,
+    tiers: Tiers | None,
+    environ: Mapping[str, str],
+    cwd: object = None,
+) -> tuple[str, str]:
     """Return ("deny", reason) or ("allow", "") for one tool call."""
     if tool_name not in ("Agent", "Workflow") or not isinstance(tool_input, dict):
         return "allow", ""
@@ -178,9 +197,9 @@ def classify(tool_name, tool_input, tiers, environ, cwd=None):
     )
 
 
-def _selftest():
+def _selftest() -> int:
     models = {"highest": "fable", "frontier": "opus", "standard": "sonnet"}
-    tiers = {
+    tiers: Tiers = {
         "blocked": "fable",
         "reserved": "highest",
         "default_tier": "frontier",
@@ -188,8 +207,8 @@ def _selftest():
         "models": models,
         "inheriting": {"explore", "plan"},
     }
-    no_key = {**tiers, "inheriting": set()}
-    cases = [
+    no_key: Tiers = {**tiers, "inheriting": set()}
+    cases: list[tuple[str, dict[str, str], Tiers | None, dict[str, str], str]] = [
         ("Agent", {"model": "fable"}, tiers, {}, "deny"),
         ("Agent", {"model": "Fable"}, tiers, {}, "deny"),
         ("Agent", {"model": "opus"}, tiers, {}, "allow"),
@@ -218,9 +237,9 @@ def _selftest():
     return 0 if ok else 1
 
 
-def _main():
+def _main() -> None:
     try:
-        data = json.load(sys.stdin)
+        data: object = json.load(sys.stdin)
     except Exception:  # noqa: BLE001
         sys.exit(0)
     # A non-zero exit is a hook error, which lets the call proceed, so an unknown shape allows on purpose.

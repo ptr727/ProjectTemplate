@@ -132,18 +132,21 @@ def body_of(text: str) -> str | None:
 
 def render(kit: types.ModuleType, local_path: pathlib.Path, local_text: str) -> str:
     """The file this script writes, its header carrying the digest of the body the kit renders."""
-    draft = kit.render_instructions(local_path, local_text, header=header(local_path, "0" * 16))
+    draft: str = kit.render_instructions(
+        local_path, local_text, header=header(local_path, "0" * 16)
+    )
     body = body_of(draft)
     assert body is not None
-    return kit.render_instructions(
+    rendered: str = kit.render_instructions(
         local_path, local_text, header=header(local_path, kit.text_digest(body))
     )
+    return rendered
 
 
 def read_state(kit: types.ModuleType, agent: Agent, rendered: str) -> tuple[str, bytes | None, str]:
     """The agent's file as (state, raw bytes, reason), the state being CURRENT, STALE, EDITED, or ABSENT."""
     try:
-        raw = kit.read_regular_file(agent.target)
+        raw: bytes | None = kit.read_regular_file(agent.target)
     except FileNotFoundError:
         return "ABSENT", None, ""
     except OSError as e:
@@ -154,7 +157,7 @@ def read_state(kit: types.ModuleType, agent: Agent, rendered: str) -> tuple[str,
         return "CURRENT", raw, ""
     if not raw.startswith(WRITER_MARKER.encode("utf-8")):
         return "STALE", raw, "not written by this script, so a write backs it up first"
-    text = kit.normalized(raw.decode("utf-8", errors="replace"))
+    text: str = kit.normalized(raw.decode("utf-8", errors="replace"))
     body = body_of(text)
     held = DIGEST_FIELD.search(text.split("\n", 1)[0])
     if held is not None:
@@ -246,7 +249,9 @@ def run(args: argparse.Namespace) -> int:
         )
         return 1
     kit = load_kit()
-    local_path = kit.local_instructions_path()
+    local_path: pathlib.Path = kit.local_instructions_path()
+    local_text: str
+    problem: str | None
     local_text, problem = kit.read_local_instructions(local_path)
     if problem:
         sys.stderr.write(f"Nothing was written: {problem}.\n")

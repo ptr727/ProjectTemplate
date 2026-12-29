@@ -60,6 +60,19 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Mapping, Sequence
+from typing import NoReturn, Protocol, TypedDict
+
+_Process = tuple[int, int, int, str]
+_Table = dict[int, _Process]
+_Props = dict[str, str]
+
+
+class _Runner(Protocol):
+    """A `systemctl --user` call: its arguments in, (exit code, stdout) out, the code None where it cannot run."""
+
+    def __call__(self, *args: str) -> tuple[int | None, str]: ...
+
 
 _TOOL_UNIT = "claude-tool"
 _TREE_UNIT = "claude-tree"
@@ -89,7 +102,7 @@ _AGENT_EXE = ("claude", "claude.exe")
 _AGENT_IN_ARGS = re.compile(r"(?:^|[/\\\s])claude(?:-code)?(?:[/\\\s]|\.(?:js|exe)|$)")
 
 
-def _read_process_table(runner=None):
+def _read_process_table(runner: Callable[[], tuple[int, str]] | None = None) -> _Table | None:
     """{pid: (ppid, session, age_seconds, command)} for every process, or None when ps cannot run.
 
     A failed `ps` is None rather than an empty table. Reading `.stdout` alone turned an unsupported
@@ -98,7 +111,7 @@ def _read_process_table(runner=None):
     So the exit status and an empty table are both failures here.
     """
 
-    def _run():
+    def _run() -> tuple[int, str]:
         done = subprocess.run(
             ["ps", "-eo", _PS_FORMAT],
             capture_output=True,
@@ -120,9 +133,9 @@ def _read_process_table(runner=None):
     return table or None
 
 
-def _parse_process_table(out):
+def _parse_process_table(out: str | None) -> _Table:
     """Parse `ps -eo pid=,ppid=,sess=,etimes=,args=` output, skipping any line that does not fit."""
-    table = {}
+    table: _Table = {}
     for line in (out or "").splitlines():
         parts = line.split(None, 4)
         if len(parts) < 5:
@@ -135,7 +148,7 @@ def _parse_process_table(out):
     return table
 
 
-def _ancestors(pid, table):
+def _ancestors(pid: int, table: _Table) -> list[int]:
     """Every ancestor pid of `pid`, nearest first, stopping on a cycle or an unknown parent."""
     out = []
     seen = {pid}
@@ -149,7 +162,7 @@ def _ancestors(pid, table):
     return out
 
 
-def _agent_pid(pid, table):
+def _agent_pid(pid: int, table: _Table) -> int | None:
     """The nearest ancestor of `pid` that is the agent process itself, or None when none is."""
     chain = _ancestors(pid, table)
     for candidate in chain:
@@ -172,7 +185,7 @@ def _agent_pid(pid, table):
     return outermost
 
 
-def is_agent(args):
+def is_agent(args: str) -> bool:
     """Whether a process with these arguments is an agent: named for it, or a launcher naming it, never a shell."""
     argv0 = args.split()[0] if args.split() else ""
     if argv0.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in _AGENT_EXE:
@@ -180,15 +193,15 @@ def is_agent(args):
     return not _is_shell(argv0) and bool(_AGENT_IN_ARGS.search(args.lower()))
 
 
-def _is_shell(argv0):
+def _is_shell(argv0: str) -> bool:
     """True if argv0 invokes a shell, which is never the agent process however its arguments read."""
     base = argv0.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower().removesuffix(".exe").lstrip("-")
     return base in ("sh", "bash", "zsh", "ksh", "dash", "fish")
 
 
-def _descendants(root, table):
+def _descendants(root: int, table: _Table) -> list[int]:
     """Every descendant pid of `root`, breadth first."""
-    children = {}
+    children: dict[int, list[int]] = {}
     for pid, (ppid, _s, _a, _c) in table.items():
         children.setdefault(ppid, []).append(pid)
     out = []
@@ -204,7 +217,7 @@ def _descendants(root, table):
     return out
 
 
-def survivors(table, agent, self_pid):
+def survivors(table: _Table, agent: int, self_pid: int) -> list[int]:
     """The roots of the detached subtrees under `agent` that this sweep is not itself part of.
 
     A descendant sharing the agent's own session goes when the agent goes, so it is not a survivor.
@@ -229,7 +242,7 @@ def survivors(table, agent, self_pid):
     return out
 
 
-def _age(seconds):
+def _age(seconds: int) -> str:
     """A whole-unit age, so a reader sees `4h12m` rather than a second count to divide."""
     if seconds < 60:
         return f"{seconds}s"
@@ -238,7 +251,7 @@ def _age(seconds):
     return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
 
 
-def report(table, roots):
+def report(table: _Table, roots: Sequence[int]) -> str:
     """The maintainer-facing report for `roots`, or "" when there is nothing to report."""
     if not roots:
         return ""
@@ -265,7 +278,9 @@ def report(table, roots):
     return "\n".join(lines)
 
 
-def _systemctl(*args, runtime=None, timeout=5):
+def _systemctl(
+    *args: str, runtime: str | None = None, timeout: float = 5
+) -> tuple[int | None, str]:
     """(exit code, stdout) of `systemctl --user <args>`, or (None, "") when it cannot run at all.
 
     `runtime` points it at the manager found by `manager_runtime`, which may not be the session's own
@@ -288,7 +303,12 @@ def _systemctl(*args, runtime=None, timeout=5):
     return done.returncode, done.stdout
 
 
-def manager_runtime(env, which=shutil.which, exists=os.path.exists, uid=None):
+def manager_runtime(
+    env: Mapping[str, str],
+    which: Callable[[str], str | None] = shutil.which,
+    exists: Callable[[str], bool] = os.path.exists,
+    uid: int | None = None,
+) -> str | None:
     """The runtime directory holding the user manager socket, found as `tool-containment.py` finds it.
 
     A host without one never ran a contained command, and asking `systemctl --user` there fails.
@@ -303,7 +323,7 @@ def manager_runtime(env, which=shutil.which, exists=os.path.exists, uid=None):
     return None
 
 
-def should_reap(runtime, env):
+def should_reap(runtime: str | None, env: Mapping[str, str]) -> bool:
     """Whether the stop phase runs: where a manager was found, or where the session ran under the prefix.
 
     The second covers a session under the prefix with no manager found at its end.
@@ -312,18 +332,18 @@ def should_reap(runtime, env):
     return bool(runtime) or prefix_registered(env)
 
 
-def prefix_registered(env):
+def prefix_registered(env: Mapping[str, str]) -> bool:
     """Whether this session runs under the containment prefix, whose file name the installer registers."""
     held = env.get("CLAUDE_CODE_SHELL_PREFIX", "")
     return os.path.basename(held.replace("\\", "/")) == "tool-containment.py"
 
 
-def session_token(session_id):
+def session_token(session_id: str | None) -> str:
     """The session id as `tool-containment.py` spells it in a unit name, or "" where there is none."""
     return re.sub(r"[^A-Za-z0-9-]", "", session_id or "")[:64]
 
 
-def session_scopes(session_ids, runner=_systemctl):
+def session_scopes(session_ids: Sequence[str], runner: _Runner = _systemctl) -> list[str] | None:
     """The tool-call scopes these sessions left loaded, or None when systemd cannot be asked.
 
     Only tool-call scopes match, since the prefix places nothing else in a scope. Several ids are
@@ -347,12 +367,14 @@ def session_scopes(session_ids, runner=_systemctl):
     return [line.split()[0] for line in out.splitlines() if line.split()]
 
 
-def unit_props(units, props, runner=_systemctl):
+def unit_props(
+    units: Sequence[str], props: Sequence[str], runner: _Runner = _systemctl
+) -> dict[str, _Props]:
     """{unit: {property: value}} for each unit `systemctl show` answers for, empty where it cannot run."""
     if not units:
         return {}
     code, out = runner("show", "--property=Id", *(f"--property={p}" for p in props), "--", *units)
-    found = {}
+    found: dict[str, _Props] = {}
     # One block per unit, blank-line separated, with its properties in systemd's order rather than the order asked.
     for block in (out or "").split("\n\n") if code == 0 else []:
         values = dict(line.partition("=")[::2] for line in block.splitlines())
@@ -361,10 +383,14 @@ def unit_props(units, props, runner=_systemctl):
     return found
 
 
-def scope_pids(units, runner=_systemctl, read=None):
+def scope_pids(
+    units: Sequence[str],
+    runner: _Runner = _systemctl,
+    read: Callable[[str], str] | None = None,
+) -> dict[str, list[int]]:
     """{unit: [pid, ...]} read from each scope's cgroup, empty for a scope whose cgroup cannot be read."""
 
-    def _read(path):
+    def _read(path: str) -> str:
         try:
             with open(path, encoding="utf-8") as f:
                 return f.read()
@@ -385,7 +411,12 @@ def scope_pids(units, runner=_systemctl, read=None):
     }
 
 
-def _scope_lines(units, pids, table, label=None):
+def _scope_lines(
+    units: Sequence[str],
+    pids: Mapping[str, list[int]],
+    table: _Table,
+    label: Callable[[str], str] | None = None,
+) -> list[str]:
     """Two report lines per scope at most: the scope, then up to three of its root processes."""
     lines = []
     for u in units:
@@ -399,7 +430,13 @@ def _scope_lines(units, pids, table, label=None):
     return lines
 
 
-def reap(session_ids, table, runner=_systemctl, read=None, manager_found=True):
+def reap(
+    session_ids: Sequence[str],
+    table: _Table,
+    runner: _Runner = _systemctl,
+    read: Callable[[str], str] | None = None,
+    manager_found: bool = True,
+) -> str:
     """Stop this session's tool-call scopes, returning the report, or "" when there were none."""
     units = session_scopes(session_ids, runner)
     if units is None and not manager_found:
@@ -436,32 +473,35 @@ def reap(session_ids, table, runner=_systemctl, read=None, manager_found=True):
     return "\n".join(lines)
 
 
-def tree_slice(root):
+def tree_slice(root: str | None) -> str | None:
     """The slice `tool-containment.py` names for the tree rooted at session token `root`, or None."""
     name = (root or "").replace("-", "")
     return f"{_TREE_UNIT}-{name}.slice" if name else None
 
 
-def scope_session(unit):
+def scope_session(unit: str) -> str:
     """The session token a tool-call scope's name carries, before its `<pid>-<random>` suffix."""
     body = unit.removeprefix(f"{_TOOL_UNIT}-").removesuffix(".scope")
     return body.rsplit("-", 2)[0] if body.count("-") >= 2 else body
 
 
-def scope_agent(props):
+def scope_agent(props: _Props) -> int | None:
     """The agent pid a scope's description records, or None for a scope that records none."""
     found = _AGENT_RECORD.search(props.get("Description", ""))
     return int(found.group(1)) if found else None
 
 
-def orphaned(units, props, table):
+def orphaned(
+    units: Sequence[str], props: Mapping[str, _Props], table: _Table
+) -> tuple[list[str], list[str]]:
     """(gone, unrecorded): the scopes whose recorded agent no longer runs, and those recording none.
 
     The agent is the process that ran the tool call, so a scope it no longer outlives belongs to a
     session that has ended. This is a test on the agent rather than on each process's ancestry.
     That is because a command detached on purpose loses its agent ancestor while its session is still running.
     """
-    gone, unrecorded = [], []
+    gone: list[str] = []
+    unrecorded: list[str] = []
     for u in units:
         agent = scope_agent(props.get(u, {}))
         if agent is None:
@@ -471,7 +511,7 @@ def orphaned(units, props, table):
     return gone, unrecorded
 
 
-def _tool_scopes(runner):
+def _tool_scopes(runner: _Runner) -> tuple[list[str], dict[str, _Props]] | None:
     """(units, props) for every tool-call scope the manager holds, with its slice and description, or None."""
     code, out = runner(
         "list-units",
@@ -492,7 +532,7 @@ def _tool_scopes(runner):
     return units, props
 
 
-def _tree_members(name, runner):
+def _tree_members(name: str, runner: _Runner) -> tuple[list[str], _Props, dict[str, _Props]] | None:
     """(members, slice props, scope props) for a tree's slice, or None where it cannot be listed.
 
     A slice names no property listing the scopes in it, so membership is read from each scope's own
@@ -508,12 +548,20 @@ def _tree_members(name, runner):
     return members, dict(line.partition("=")[::2] for line in out.splitlines()), props
 
 
-def _gone_label(props):
+def _gone_label(props: Mapping[str, _Props]) -> Callable[[str], str]:
     """The label naming an orphaned scope's session and the agent it outlived."""
     return lambda u: f"session {scope_session(u)}, agent pid {scope_agent(props[u])} gone"
 
 
-def reap_tree(session_ids, env, table, runner=_systemctl, read=None, reader=None, deadline=None):
+def reap_tree(
+    session_ids: Sequence[str],
+    env: Mapping[str, str],
+    table: _Table | None,
+    runner: _Runner = _systemctl,
+    read: Callable[[str], str] | None = None,
+    reader: Callable[[], _Table | None] | None = None,
+    deadline: float | None = None,
+) -> str:
     """Stop the scopes this session's tree holds for sessions that have ended, returning the report.
 
     The tree is the inherited root's, or this session's own where it is the root. Stopping an ended
@@ -528,7 +576,7 @@ def reap_tree(session_ids, env, table, runner=_systemctl, read=None, reader=None
     own = sorted({t for t in map(session_token, session_ids) if t})
     inherited = session_token(env.get(ROOT_VAR, ""))
     roots = [inherited] if inherited else own
-    lines = []
+    lines: list[str] = []
     for root in roots:
         name = tree_slice(root)
         if name is None:
@@ -541,7 +589,10 @@ def reap_tree(session_ids, env, table, runner=_systemctl, read=None, reader=None
             )
             continue
         members, slice_props, props = listed
-        described, pids, stopped, stuck = dict(props), {}, [], []
+        described = dict(props)
+        pids: dict[str, list[int]] = {}
+        stopped: list[str] = []
+        stuck: list[str] = []
         # Each scope is named from the table read before its stop, since the stop ends what it held.
         named = dict(table or {})
         for round_ in range(_TREE_ROUNDS + 1):
@@ -590,7 +641,8 @@ def reap_tree(session_ids, env, table, runner=_systemctl, read=None, reader=None
         # Only the root ends the tree, and only an empty one, since a scope whose agent runs is a live session's.
         if inherited:
             continue
-        others, unknown = [], []
+        others: list[str] = []
+        unknown: list[str] = []
         if table is not None:
             ended = set(orphaned(members, props, table)[0]) | set(stuck)
             for u in members:
@@ -621,7 +673,7 @@ def reap_tree(session_ids, env, table, runner=_systemctl, read=None, reader=None
     return "\n".join(lines)
 
 
-def orphan_report(table, runner=_systemctl):
+def orphan_report(table: _Table | None, runner: _Runner = _systemctl) -> tuple[int, str]:
     """(exit code, report) for `--orphans`: every tool-call scope on the machine whose agent is gone.
 
     Read-only, for a session that ended with no sweep. 0 is a clean machine, 1 a finding, 2 a failure to ask.
@@ -645,7 +697,7 @@ def orphan_report(table, runner=_systemctl):
             f"session that started {'it' if one else 'them'}, since the agent "
             f"{'it records' if one else 'each records'} is gone."
         )
-        by_tree = {}
+        by_tree: dict[str, list[str]] = {}
         for u in gone:
             by_tree.setdefault(props.get(u, {}).get("Slice") or "(no tree)", []).append(u)
         for tree in sorted(by_tree):
@@ -661,17 +713,17 @@ def orphan_report(table, runner=_systemctl):
     return 1, "\n".join(lines)
 
 
-def main():
+def main() -> int:
     started = time.monotonic()
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        payload: object = json.loads(sys.stdin.read() or "{}")
     except (ValueError, OSError):
         payload = {}
     # Windows has no session test at all, and a BSD `ps` carries neither `etimes` nor a decimal `sess`.
     # So on both the hook is inert rather than printing a failure at every session end.
     if os.name != "posix" or sys.platform == "darwin":
         return 0
-    held = payload.get("session_id") if isinstance(payload, dict) else None
+    held: object = payload.get("session_id") if isinstance(payload, dict) else None
     session_ids = [
         held if isinstance(held, str) else "",
         os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
@@ -680,10 +732,10 @@ def main():
     runtime = manager_runtime(os.environ)
     if should_reap(runtime, os.environ):
 
-        def runner(*args):
+        def runner(*args: str) -> tuple[int | None, str]:
             return _systemctl(*args, runtime=runtime)
 
-        def tree_runner(*args):
+        def tree_runner(*args: str) -> tuple[int | None, str]:
             # Every call is held inside the tree's share of the hook's time, and one cut short reads as a failure to list, which stops nothing.
             left = started + _TREE_SECONDS + _TREE_GRACE - time.monotonic()
             return _systemctl(*args, runtime=runtime, timeout=max(0.1, min(5.0, left)))
@@ -725,7 +777,16 @@ def main():
     return 2
 
 
-def _selftest():
+class _World(TypedDict):
+    """The synthetic systemd one selftest tree runs against."""
+
+    members: set[str]
+    slice: str
+    dropins: bool
+    calls: list[tuple[str, ...]]
+
+
+def _selftest() -> int:
     # A synthetic table, so the matrix runs identically on any machine: pid -> (ppid, session, age, command).
     # 100 is the terminal the agent was launched from, 200 the agent, sharing the terminal's session.
     rows = [
@@ -822,9 +883,9 @@ def _selftest():
     ]
     sid = "0a1b-2c3d"
     live = {f"{_TOOL_UNIT}-{sid}-400.scope", f"{_TOOL_UNIT}-{sid}-600.scope"}
-    calls = []
+    calls: list[tuple[str, ...]] = []
 
-    def fake(*args, stop_code=0, sticky=()):
+    def fake(*args: str, stop_code: int = 0, sticky: Sequence[str] = ()) -> tuple[int, str]:
         calls.append(args)
         if args[0] == "list-units":
             return 0, "".join(
@@ -853,14 +914,22 @@ def _selftest():
     )
     live.clear()
 
-    def has(name):
+    def has(name: str) -> str:
         return "/usr/bin/" + name
 
-    def socket_in(*dirs):
+    def socket_in(*dirs: str) -> Callable[[str], bool]:
         return lambda path: any(path == os.path.join(d, "systemd", "private") for d in dirs)
 
-    two_calls = []
-    session_scopes(["b", "a", "a", ""], runner=lambda *a: two_calls.append(a) or (0, ""))
+    two_calls: list[tuple[str, ...]] = []
+
+    def recording(*args: str) -> tuple[int, str]:
+        two_calls.append(args)
+        return 0, ""
+
+    def unasked(*args: str) -> NoReturn:
+        raise AssertionError(f"systemctl was asked: {args}")
+
+    session_scopes(["b", "a", "a", ""], runner=recording)
     checks += [
         (
             "stopped 2 command scopes" in raced and "did not stop" not in raced,
@@ -937,10 +1006,17 @@ def _selftest():
     sibling = f"{_TOOL_UNIT}-7d7d-760-ab.scope"
     agents = {nested: 250, deeper: 260, alive: 200, reused: 300, outsider: 270, sibling: 200}
 
-    def world(members, slice_state="active", outside=(outsider,)):
-        state = {"members": set(members), "slice": slice_state, "dropins": True, "calls": []}
+    def world(
+        members: Sequence[str], slice_state: str = "active", outside: Sequence[str] = (outsider,)
+    ) -> tuple[_World, _Runner]:
+        state: _World = {
+            "members": set(members),
+            "slice": slice_state,
+            "dropins": True,
+            "calls": [],
+        }
 
-        def run(*args):
+        def run(*args: str) -> tuple[int, str]:
             state["calls"].append(args)
             if args[0] == "show" and args[-1] == tree:
                 return 0, (
@@ -986,7 +1062,7 @@ def _selftest():
     )
     root_world, root_run = world([nested, deeper])
 
-    def same():
+    def same() -> _Table:
         return tree_table
 
     root_text = reap_tree(
@@ -1020,12 +1096,12 @@ def _selftest():
     blind_text = reap_tree([sid], {}, None, blind_run)
     unlisted_world, listed_run = world([nested])
 
-    def unlisted_run(*args):
+    def unlisted_run(*args: str) -> tuple[int | None, str]:
         return (1, "") if args[0] == "list-units" else listed_run(*args)
 
     unshown_world, shown_run = world([nested, alive])
 
-    def unshown_run(*args):
+    def unshown_run(*args: str) -> tuple[int | None, str]:
         if args[0] == "show" and args[-1] != tree:
             return 1, ""
         return shown_run(*args)
@@ -1145,7 +1221,7 @@ def _selftest():
             "a session that never made a tree reports and runs nothing",
         ),
         (
-            reap_tree(["", ""], {}, tree_table, lambda *a: 1 / 0) == "",
+            reap_tree(["", ""], {}, tree_table, unasked) == "",
             "a session with no id has no tree to sweep",
         ),
         (
@@ -1173,7 +1249,7 @@ def _selftest():
         ),
         (
             orphan_report(tree_table, lambda *a: (1, ""))[0] == 2
-            and orphan_report(None, lambda *a: 1 / 0)[0] == 2,
+            and orphan_report(None, unasked)[0] == 2,
             "--orphans that cannot list, or cannot read the process table, fails rather than reads clean",
         ),
         (
@@ -1193,7 +1269,7 @@ def _selftest():
     return 0 if ok else 1
 
 
-def orphans_main():
+def orphans_main() -> int:
     """`--orphans`: print every command scope on the machine whose session has ended, and stop nothing."""
     runtime = manager_runtime(os.environ)
     if runtime is None:
@@ -1202,7 +1278,7 @@ def orphans_main():
         )
         return 2
 
-    def runner(*args):
+    def runner(*args: str) -> tuple[int | None, str]:
         return _systemctl(*args, runtime=runtime)
 
     code, text = orphan_report(_read_process_table(), runner)

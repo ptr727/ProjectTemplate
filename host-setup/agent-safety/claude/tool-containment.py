@@ -60,8 +60,21 @@ register this prefix on a host without a user manager.
 Run `tool-containment.py --selftest` to verify the decision matrix without Claude Code.
 """
 
+from __future__ import annotations
+
 import os
 import sys
+
+# A contained tool call starts this file twice, so it does not import `typing` or `collections.abc` to run.
+# A type checker reads this name as true, and no annotation below is evaluated at run time.
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from typing import NoReturn
+
+    Which = Callable[[str], str | None]
+    Exists = Callable[[str], bool]
+    Process = tuple[int, list[str]]
 
 DEFAULT_TASKS_MAX = "8192"
 DEFAULT_MEMORY_MAX = "25%"
@@ -99,7 +112,7 @@ _AGENT_EXE = ("claude", "claude.exe")
 _AGENT_PARTS = {f"{n}{x}" for n in ("claude", "claude-code") for x in ("", ".js", ".exe")}
 
 
-def is_agent(args):
+def is_agent(args: Sequence[str]) -> bool:
     """Whether a process with these arguments is an agent, judged as the sweep judges it.
 
     Its executable is named for the agent, or, for a launcher that is not a shell, a path component of
@@ -120,19 +133,21 @@ def is_agent(args):
     )
 
 
-def _proc(pid):
+def _proc(pid: int) -> Process | None:
     """(parent pid, arguments) of a running process read from /proc, or None where it cannot be read."""
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
             ppid = int(f.read().rsplit(")", 1)[1].split()[1])
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            args = f.read().decode("utf-8", "replace").split("\0")
+        with open(f"/proc/{pid}/cmdline", "rb") as raw:
+            args = raw.read().decode("utf-8", "replace").split("\0")
     except (OSError, ValueError, IndexError):
         return None
     return ppid, [a for a in args if a]
 
 
-def find_agent(start, proc=_proc, depth=4):
+def find_agent(
+    start: int, proc: Callable[[int], Process | None] = _proc, depth: int = 4
+) -> int | None:
     """The pid of the nearest agent among `start` and its ancestors, or None where none is near.
 
     Claude Code runs this file as its own child, so the first step is the usual answer. A scope that
@@ -149,7 +164,7 @@ def find_agent(start, proc=_proc, depth=4):
     return None
 
 
-def which(name, path=None):
+def which(name: str, path: str | None = None) -> str | None:
     """The executable `name` resolves to on PATH, or None, without importing `shutil`."""
     for d in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep):
         candidate = os.path.join(d or ".", name)
@@ -158,17 +173,17 @@ def which(name, path=None):
     return None
 
 
-def session_token(session_id):
+def session_token(session_id: str | None) -> str:
     """The session id as it appears in a unit name, or "" where there is none to name."""
     return "".join(c for c in session_id or "" if c.isascii() and (c.isalnum() or c == "-"))[:64]
 
 
-def tree_root(env):
+def tree_root(env: Mapping[str, str]) -> str:
     """The token of the session at the root of this command's tree: the inherited root, else this session."""
     return session_token(env.get(ROOT_VAR)) or session_token(env.get("CLAUDE_CODE_SESSION_ID"))
 
 
-def tree_slice(root):
+def tree_slice(root: str | None) -> str | None:
     """The slice holding every scope of the tree rooted at `root`, or None where there is no root to name.
 
     A dash in a slice name is a level of the slice hierarchy, so the id's own dashes are dropped.
@@ -178,7 +193,7 @@ def tree_slice(root):
     return f"{TREE_UNIT}-{name}.slice" if name else None
 
 
-def snapshot_shell(command):
+def snapshot_shell(command: str) -> str | None:
     """The shell named by the snapshot a Bash tool call sources first, or None where it sources none.
 
     Only the leading `source` clause is read, since the command after it may name any snapshot file.
@@ -192,7 +207,7 @@ def snapshot_shell(command):
     return None
 
 
-def is_tool_call(command):
+def is_tool_call(command: str) -> bool:
     """Whether Claude Code runs `command` as a Bash tool call rather than as a hook or an MCP server.
 
     Either sign is enough: the shell snapshot sourced first, or the cwd bookkeeping appended last, so a
@@ -207,7 +222,7 @@ def is_tool_call(command):
     return snapshot_shell(command) is not None or cwd_tail
 
 
-def pick_shell(command, which=which):
+def pick_shell(command: str, which: Which = which) -> str:
     """The shell the command string was written for.
 
     A tool call sources a snapshot named for the shell Claude Code chose, so that name decides. Any
@@ -224,20 +239,20 @@ MAX_LIMIT = 2**63
 _UNITS = {"M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
-def _count(text):
+def _count(text: str) -> int | None:
     """`text` as an int when it is decimal digits with no leading zero, else None."""
     if not (text.isascii() and text.isdigit()) or text.startswith("0"):
         return None
     return int(text)
 
 
-def valid_tasks(value):
+def valid_tasks(value: str) -> bool:
     """Whether `value` is `infinity` or a count from `MIN_TASKS` up, the only `TasksMax` forms accepted."""
     count = _count(value)
     return value == "infinity" or (count is not None and MIN_TASKS <= count < MAX_LIMIT)
 
 
-def valid_memory(value):
+def valid_memory(value: str) -> bool:
     """Whether `value` is `infinity`, a whole `1%` to `99%` of RAM, or a whole count of M, G, or T.
 
     A unitless count is bytes to systemd, and one written meaning megabytes kills every command at its start.
@@ -254,7 +269,7 @@ def valid_memory(value):
     return unit is not None and MIN_MEMORY <= count * unit < MAX_LIMIT
 
 
-def ceilings(env, tree=False):
+def ceilings(env: Mapping[str, str], tree: bool = False) -> tuple[str, str, list[str]]:
     """(tasks, memory, notices): the scope's ceilings, or the tree's, and a line for each override refused.
 
     A malformed override falls back to the default rather than to no ceiling, and says so.
@@ -263,7 +278,7 @@ def ceilings(env, tree=False):
     prefix = "AGENT_CONTAINMENT_TREE_" if tree else "AGENT_CONTAINMENT_"
     tasks_default = DEFAULT_TREE_TASKS_MAX if tree else DEFAULT_TASKS_MAX
     memory_default = DEFAULT_TREE_MEMORY_MAX if tree else DEFAULT_MEMORY_MAX
-    notices = []
+    notices: list[str] = []
     tasks = env.get(f"{prefix}TASKS_MAX") or tasks_default
     if not valid_tasks(tasks):
         notices.append(f"{prefix}TASKS_MAX={tasks!r} is not a task count")
@@ -275,7 +290,13 @@ def ceilings(env, tree=False):
     return tasks, memory, notices
 
 
-def manager_runtime(env, platform=sys.platform, which=which, exists=os.path.exists, uid=None):
+def manager_runtime(
+    env: Mapping[str, str],
+    platform: str = sys.platform,
+    which: Which = which,
+    exists: Exists = os.path.exists,
+    uid: int | None = None,
+) -> str | None:
     """The runtime directory holding this account's systemd user manager socket, or None where there is none.
 
     `XDG_RUNTIME_DIR` is read first and `/run/user/<uid>` second.
@@ -291,7 +312,7 @@ def manager_runtime(env, platform=sys.platform, which=which, exists=os.path.exis
     return None
 
 
-def delegated(uid=None, read=None):
+def delegated(uid: int | None = None, read: Callable[[str], str] | None = None) -> bool:
     """Whether the user manager holds the pids and memory controllers, without which a scope enforces neither ceiling."""
     uid = os.getuid() if uid is None else uid
     path = f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/cgroup.controllers"
@@ -306,7 +327,7 @@ def delegated(uid=None, read=None):
     return {"pids", "memory"} <= set(text.split())
 
 
-def _spawn(argv, env):
+def _spawn(argv: list[str], env: Mapping[str, str]) -> int | str:
     """The exit code of `argv` run to completion, without importing `subprocess`."""
     try:
         pid = os.posix_spawn(argv[0], argv, env)
@@ -316,8 +337,15 @@ def _spawn(argv, env):
 
 
 def ensure_tree(
-    name, tasks, memory, runtime, which=which, exists=os.path.isdir, spawn=_spawn, uid=None
-):
+    name: str,
+    tasks: str,
+    memory: str,
+    runtime: str,
+    which: Which = which,
+    exists: Exists = os.path.isdir,
+    spawn: Callable[[list[str], Mapping[str, str]], int | str] = _spawn,
+    uid: int | None = None,
+) -> str:
     """An empty string once the tree's slice carries its ceiling, else why it does not.
 
     The ceiling goes on before the first scope joins, as a runtime drop-in the sweep reverts when the
@@ -349,7 +377,16 @@ def ensure_tree(
     return "" if code == 0 else f"setting the ceiling on {name} failed ({code})"
 
 
-def plan(command, env, suffix, runtime, which=which, why=UNREACHABLE, tree=None, agent=None):
+def plan(
+    command: str,
+    env: Mapping[str, str],
+    suffix: str,
+    runtime: str | None,
+    which: Which = which,
+    why: str = UNREACHABLE,
+    tree: str | None = None,
+    agent: int | None = None,
+) -> tuple[list[str], dict[str, str], list[str]]:
     """(argv, extra_env, notices) for the outer stage, which the caller execs.
 
     For a tool call with a manager, argv starts the scope and re-enters this file as the inner stage.
@@ -405,7 +442,16 @@ def plan(command, env, suffix, runtime, which=which, why=UNREACHABLE, tree=None,
     return argv, extra, notices
 
 
-def decide(command, env, suffix, runtime, is_delegated, which=which, ensure=None, agent=None):
+def decide(
+    command: str,
+    env: Mapping[str, str],
+    suffix: str,
+    runtime: str | None,
+    is_delegated: Callable[[], bool],
+    which: Which = which,
+    ensure: Callable[[str, str, str, str], str] | None = None,
+    agent: int | None = None,
+) -> tuple[list[str], dict[str, str], list[str]]:
     """`plan` for this host: a tool call that cannot be contained runs bare, and says which reason applies.
 
     A contained tool call joins its tree's slice once `ensure` has put the tree's ceiling on it. Where
@@ -414,7 +460,8 @@ def decide(command, env, suffix, runtime, is_delegated, which=which, ensure=None
     why = UNREACHABLE if which("systemd-run") else NO_SYSTEMD_RUN
     if runtime and is_tool_call(command) and not is_delegated():
         runtime, why = None, UNDELEGATED
-    tree, notices = None, []
+    tree = None
+    notices: list[str] = []
     name = tree_slice(tree_root(env))
     if runtime and name and is_tool_call(command):
         tasks, memory, notices = ceilings(env, tree=True)
@@ -427,22 +474,22 @@ def decide(command, env, suffix, runtime, is_delegated, which=which, ensure=None
     return argv, extra, notices + more
 
 
-def inner(env):
+def inner(env: Mapping[str, str]) -> tuple[list[str] | None, dict[str, str]]:
     """(argv, env) for the inner stage: the shell, with the hand-off variables removed."""
-    env = dict(env)
-    command = env.pop(COMMAND_VAR, None)
-    shell = env.pop(SHELL_VAR, None) or "/bin/sh"
-    state, _sep, original = env.pop(RESTORE_VAR, "").partition(":")
+    own = dict(env)
+    command = own.pop(COMMAND_VAR, None)
+    shell = own.pop(SHELL_VAR, None) or "/bin/sh"
+    state, _sep, original = own.pop(RESTORE_VAR, "").partition(":")
     if state == "set":
-        env["XDG_RUNTIME_DIR"] = original
+        own["XDG_RUNTIME_DIR"] = original
     elif state == "unset":
-        env.pop("XDG_RUNTIME_DIR", None)
+        own.pop("XDG_RUNTIME_DIR", None)
     if command is None:
-        return None, env
-    return [shell, "-c", command], env
+        return None, own
+    return [shell, "-c", command], own
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if argv[1:] == ["--inner"]:
         run, env = inner(os.environ)
         if run is None:
@@ -467,7 +514,7 @@ def main(argv):
     return 2  # unreachable, since execve either replaces this process or raises
 
 
-def _selftest():
+def _selftest() -> int:
     tool = (
         "source /opt/agent/.claude/shell-snapshots/snapshot-bash-1-x.sh 2>/dev/null || true && "
         "eval 'echo ${HOME}' < /dev/null && pwd -P >| /tmp/claude-1-cwd"
@@ -476,7 +523,7 @@ def _selftest():
     hook = '"python3" "/opt/agent/.claude/hooks/gh-write-guard.py"'
     mcp = "'npx' '-y' 'example-mcp-server'"
 
-    def fake_which(name):
+    def fake_which(name: str) -> str | None:
         return {
             "bash": "/usr/bin/bash",
             "zsh": "/usr/bin/zsh",
@@ -503,7 +550,7 @@ def _selftest():
     restored = inner({**wslg, **wslg_extra})[1]
     unset_extra = plan(tool, {"CLAUDE_CODE_SESSION_ID": "x"}, "51", RUN, fake_which)[1]
 
-    def socket_in(*dirs):
+    def socket_in(*dirs: str) -> Exists:
         return lambda path: any(path == os.path.join(d, "systemd", "private") for d in dirs)
 
     hook_env = dict(env, CLAUDE_PROJECT_DIR="/opt/agent/project")
@@ -519,11 +566,14 @@ def _selftest():
     inner_argv, inner_env = inner({"PATH": "/bin", COMMAND_VAR: tool, SHELL_VAR: "/usr/bin/bash"})
 
     # The tree: a root session, then a session nested in one of its commands, as the nested `claude` runs it.
-    ensured = []
+    ensured: list[tuple[str, ...]] = []
 
-    def fine(*args):
+    def fine(*args: str) -> str:
         ensured.append(args)
         return ""
+
+    def uncalled(*args: object) -> NoReturn:
+        raise AssertionError(f"called with {args}")
 
     root_run, root_extra, root_notes = decide(
         tool, env, "60", RUN, lambda: True, which=fake_which, ensure=fine, agent=4242
@@ -537,16 +587,19 @@ def _selftest():
     unset_tree = decide(
         tool, env, "63", RUN, lambda: True, which=fake_which, ensure=lambda *a: "boom (exit 1)"
     )
-    spawned = []
+    joined = list(ensured)
+    ensured.clear()
+    rootless_run = decide(tool, {}, "64", RUN, lambda: True, fake_which, fine)[0]
+    spawned: list[tuple[list[str], Mapping[str, str]]] = []
 
-    def spawn_ok(argv, env):
+    def spawn_ok(argv: list[str], env: Mapping[str, str]) -> int:
         spawned.append((argv, env))
         return 0
 
     made = ensure_tree(
         "claude-tree-x.slice", "32768", "50%", RUN, fake_which, lambda p: False, spawn_ok, uid=1000
     )
-    procs = {
+    procs: dict[int, Process] = {
         40: (30, ["/usr/bin/systemd-run", "--user"]),
         30: (20, ["claude", "--resume"]),
         41: (31, ["sh", "-c", "x"]),
@@ -574,9 +627,9 @@ def _selftest():
             all(
                 a[:3]
                 == ("claude-tree-0a1b2c3d.slice", DEFAULT_TREE_TASKS_MAX, DEFAULT_TREE_MEMORY_MAX)
-                for a in ensured
+                for a in joined
             )
-            and len(ensured) == 3,
+            and len(joined) == 3,
             "every command puts the tree's own ceiling on the root's slice before joining it",
         ),
         (
@@ -607,14 +660,11 @@ def _selftest():
             "the id's dashes are dropped, so no root leaves parent slices behind",
         ),
         (
-            ensured.clear() is None
-            and "--slice"
-            not in " ".join(decide(tool, {}, "64", RUN, lambda: True, fake_which, fine)[0])
-            and ensured == [],
+            "--slice" not in " ".join(rootless_run) and ensured == [],
             "a command with no session id joins no tree",
         ),
         (
-            decide(hook, hook_env, "65", RUN, lambda: True, fake_which, lambda *a: 1 / 0)[1] == {},
+            decide(hook, hook_env, "65", RUN, lambda: True, fake_which, uncalled)[1] == {},
             "a hook command never sets up a tree, nor hands a root down",
         ),
         (
@@ -634,9 +684,7 @@ def _selftest():
             "a new tree's ceiling is set as a runtime drop-in, through the manager found",
         ),
         (
-            ensure_tree(
-                "s.slice", "1", "1", RUN, fake_which, lambda p: True, lambda *a: 1 / 0, uid=1000
-            )
+            ensure_tree("s.slice", "1", "1", RUN, fake_which, lambda p: True, uncalled, uid=1000)
             == "",
             "a tree whose slice already runs costs no process",
         ),
@@ -754,7 +802,7 @@ def _selftest():
             "a manager holding them contains it",
         ),
         (
-            decide(hook, hook_env, "55", RUN, lambda: 1 / 0, which=fake_which)[2] == [],
+            decide(hook, hook_env, "55", RUN, uncalled, which=fake_which)[2] == [],
             "a hook command never reads the controllers",
         ),
         (
