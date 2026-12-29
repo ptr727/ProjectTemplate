@@ -1135,7 +1135,7 @@ function Get-PythonAliasFinding {
     return , $findings
 }
 
-# Puts a real python3.exe beside the interpreter this script manages, and reports the aliases that hold the name ahead of it.
+# Puts a real python3.exe beside the interpreter this script manages.
 # The interpreter winget installs registers python.exe but no python3.exe of its own.
 # The copy is what makes python3 the one interpreter name the fleet uses on every platform, rather than a name that means something different here.
 # Nothing below names a version.
@@ -1154,8 +1154,6 @@ function Repair-PythonName {
         note 'python' "winget reports $line installed and no interpreter is registered under that line, so python3 was not created. Run this again once the installer has finished writing its registry entries"
         return
     }
-
-    foreach ($finding in (Get-PythonAliasFinding)) { warn "python: $finding" }
 
     # Beside the interpreter rather than anywhere else on PATH, and a copy rather than a launcher script.
     # The containing directory is what CPython resolves its own prefix from.
@@ -1821,11 +1819,14 @@ function Invoke-Apply {
         # That is where this deviates from the docker branch inside that function.
         # Docker Desktop only needs stopping when the package is about to move.
         # So its window belongs past the statuses that leave a tool alone.
-        # An app execution alias can return on a host whose python has been current for months.
         # A reinstall removes the interpreter this puts python3 beside.
         # So this belongs after all of those statuses instead.
         # A failed tool is the one case this does skip, since a reinstall whose install half failed has no interpreter to put python3 beside.
         # The version is re-read here rather than taken from inside that function, so the line it acts on is the one the host carries now.
+        # The aliases are reported either way, since an alias holds the name whatever became of the package.
+        if ($tool -eq 'python') {
+            foreach ($finding in (Get-PythonAliasFinding)) { warn "python: $finding" }
+        }
         if ($tool -eq 'python' -and $script:FAILED -notcontains $tool) {
             Repair-PythonName -Installed (Resolve-InstalledVersion -Version (Get-WingetInstalled -Id (Get-Tool $tool).Package))
         }

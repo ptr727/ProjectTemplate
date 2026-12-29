@@ -1285,8 +1285,10 @@ powershell_non_apt_finding() {
     local resolved
     resolved=$(unowned_command_path pwsh) || exit 1
     [[ -n $resolved ]] || return 0
-    printf 'apt did not install the pwsh at %s, so an install or upgrade of powershell stops while it is first on the PATH. Remove it with whatever installed it, or move its directory behind /usr/bin on the PATH' \
+    printf 'apt did not install the pwsh at %s, so an install or upgrade of powershell stops while it is first on the PATH. Remove it with whatever installed it' \
         "$(hide_home "$resolved")"
+    # The PATH order decides only between two copies, so it is no remedy before the package is installed.
+    [[ -z $(powershell_version) ]] || printf ', or move its directory behind /usr/bin on the PATH'
 }
 
 # --- op ---
@@ -1455,7 +1457,7 @@ tool_ahead_findings() {
             # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
             if ! path_is_unowned "$resolved"; then
                 printf '%s belongs to a distro package and comes first on the PATH, so put %s ahead of its directory there\n' "$resolved" "$BIN_DIR"
-            elif [[ -x "$BIN_DIR/$name" ]]; then
+            elif managed_copy_stands_alone "$name" "$resolved"; then
                 ahead_finding "$resolved" "the managed copy at $BIN_DIR/$name" true
             else
                 ahead_finding "$resolved" "the managed copy at $BIN_DIR/$name" false
@@ -1682,14 +1684,22 @@ report() {
     done
 }
 
-# The version an install or upgrade works from, which is the managed copy's own where an unowned copy stands ahead of it on PATH.
+# Whether $BIN_DIR holds a copy of its own beside the one ahead on PATH.
+# A link there to that same file is not one, since removing the file would leave the link dangling and the host without the tool.
+managed_copy_stands_alone() {
+    local managed="$BIN_DIR/$1" ahead="$2"
+    [[ -x $managed ]] || return 1
+    [[ ! -L $managed || ! $managed -ef $ahead ]]
+}
+
+# The version an install or upgrade works from, which is the managed copy's own where another copy stands ahead of it on PATH.
 # So the managed copy is installed and kept current beside that copy, and removing the other by hand never leaves the host without the tool.
 tool_applied_version() {
     local tool="$1" shadow
     if [[ $(tool_mechanism "$tool") == "binary" ]]; then
         shadow=$(tool_shadow_path "$tool")
-        if [[ -n $shadow ]] && path_is_unowned "$shadow"; then
-            [[ -x "$BIN_DIR/$tool" ]] || return 0
+        if [[ -n $shadow ]]; then
+            managed_copy_stands_alone "$tool" "$shadow" || return 0
             local PATH="$BIN_DIR:$PATH"
         fi
     fi
@@ -1733,8 +1743,7 @@ apply_tool() {
         fi
     fi
 
-    # The assignment takes the exit status of the ownership query's own die, which ends only the substitution.
-    installed=$(tool_applied_version "$tool") || exit 1
+    installed=$(tool_applied_version "$tool")
     status=$(tool_effective_status "$tool" "$installed" "$target")
 
     # A package set can be part installed while the tool that names it reads as current.
@@ -1779,7 +1788,7 @@ apply_tool() {
     fi
 
     local now
-    now=$(tool_applied_version "$tool") || exit 1
+    now=$(tool_applied_version "$tool")
     if [[ $now != "$installed" ]]; then
         CHANGED+=("$tool ${installed:--} -> ${now:--}")
     fi

@@ -331,20 +331,6 @@ One pull request writing down the agent-to-agent messaging this fleet has now us
   - **Settled** - A peer's finding is checked rather than adopted. Two of those four did not reproduce at the hub, the `AGENTS.md` anchor rewrite and the settings-diff exposure, and one did and shipped as #653. So the write-up states verification as a step rather than as a courtesy.
   - **Settled** - The boundary that matters most is not politeness but permission. A peer cannot widen what the asking session may do. So work blocked in one session goes back to the maintainer rather than sideways to another agent.
 
-### Whether a Removed App Execution Alias Comes Back
-
-Removing the `python.exe` and `python3.exe` app execution alias stubs frees the name, which is measured. What is not measured is whether Windows puts them back. The Settings page keeps reporting both aliases as `On` after the files are gone, so the declared state and the on-disk state diverge. Nothing found so far says which one servicing reads. This needs a human to log out and back in, and to reboot. The human also needs to report whether the enabled copies reappear in the WindowsApps directory.
-
-**State** `measure`. **Touches** [`host-setup/windows/install-tools.ps1`][install-tools-ps1] and [`docs/host-setup.md`][host-setup-doc], both of which currently say the alias *can* return rather than that it does. **Cost** one logout and one reboot on a Windows host, then a one-line hub edit either way.
-
-- **Log out and back in, then reboot, and report whether the enabled alias copies return.** The check is whether `python.exe` and `python3.exe` exist again directly under the WindowsApps directory, which is the copy that sits on `PATH`. The package's own copies under the App Installer subdirectory are always present and are not the answer.
-  - **Blocked by** - Nothing, beyond the maintainer having a moment to log out and reboot.
-  - **Issue** - [#1161][issue-1161], which this cluster's own change closes. This measurement is what remains after it.
-  - **Checked** - Branch `python3-on-windows` on 2026-09-01. On that branch, the aliases were toggled on from Settings, removed by `install-tools.ps1 -Install python`, and confirmed gone from the WindowsApps directory. They were then confirmed still reported `On` by the Settings page after that page was closed and reopened. No logout or reboot has followed, so recreation is untested rather than ruled out.
-  - **Settled** - Removing the file is the only mechanism available. The store the Settings toggle reads was searched for under `AppModel\SystemAppData` and the `AppModel` repository and was not found. Writing a registry location nobody has identified is the guessing the write-safety rules already forbid.
-  - **Settled** - The installer re-removes on every apply rather than assuming a host stays fixed, so recreation is self-healing on the next run either way. Turning the two toggles off in Settings is the durable fix a person can apply.
-  - **Open** - Whether the prose drops to "does not return" or hardens to "returns on every logon", which is the one thing the measurement decides.
-
 ### Neither Host Bootstrap Has Run Against a Truly Fresh Host
 
 Two loaders exist so a copy-paste snippet takes a stock OS install to a configured dev host. Neither has ever been run that way. Everything either has behind it is a dry run or a read against an already-configured checkout. All of it ran on a machine carrying most of the target tools already. Those runs and reads confirm the logic is internally consistent. They confirm nothing about a `winget` package id still resolving, or a stock Debian netinst actually lacking `curl` the way the docs assume. They also confirm nothing about `tar.exe` genuinely shipping on a given Windows image, or the interactive menu reading correctly on a real console. This needs a human watching a real run on a real fresh image and reporting back what broke, including anything that merely looked fine. That is because neither of those closes from a description of the logic.
@@ -482,7 +468,6 @@ Regenerate [reports/divergences.md][divergences-report] before using it as the w
 [issue-607]: https://github.com/ptr727/ProjectTemplate/issues/607
 [issue-623]: https://github.com/ptr727/ProjectTemplate/issues/623
 [issue-633]: https://github.com/ptr727/ProjectTemplate/issues/633
-[issue-1161]: https://github.com/ptr727/ProjectTemplate/issues/1161
 
 <!-- Pull requests -->
 
@@ -512,10 +497,8 @@ Regenerate [reports/divergences.md][divergences-report] before using it as the w
 [files]: ./spec/files.json
 [fleet-map]: ./docs/fleet-map.md
 [governance]: ./GOVERNANCE.md
-[host-setup-doc]: ./docs/host-setup.md
 [host-setup-windows]: ./host-setup/windows/
 [install-tools]: ./host-setup/linux/install-tools.sh
-[install-tools-ps1]: ./host-setup/windows/install-tools.ps1
 [markdownlint]: ./.markdownlint-cli2.jsonc
 [matrix]: ./reports/conformance-matrix.md
 [operations]: ./OPERATIONS.md

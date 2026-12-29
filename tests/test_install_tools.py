@@ -1063,6 +1063,56 @@ apply""")
         self.assertTrue(copy.exists())
         self.assertIn("uv 1.0 -> 2.0", result.stdout)
 
+    def test_a_managed_link_to_the_copy_ahead_does_not_count_as_a_managed_copy(self) -> None:
+        """Removing the copy ahead would take the only binary, so the install replaces the link first."""
+        copy = self.program(self.ahead, "uv", "2.0")
+        link = self.managed / "uv"
+        for mode in ("install", "upgrade"):
+            with self.subTest(mode=mode):
+                link.unlink(missing_ok=True)
+                link.symlink_to(copy)
+                result = self.apply_uv(mode, download=False)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("Keep it until an install adds that", result.stderr)
+
+                body = f"""MODE={mode}
+SELECTED=(uv)
+uv_target() {{ printf '2.0'; }}
+uv_install() {{ run_root install -m 0755 "{self.dir / "uv"}" "$BIN_DIR/uv"; }}
+apply"""
+                result = self.drive(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(link.is_symlink())
+                self.assertIn(f"Remove it by hand with: rm {copy}\n", result.stderr)
+                self.assertTrue(copy.exists())
+
+    def test_a_link_ahead_to_the_managed_copy_is_named_for_removal(self) -> None:
+        managed = self.program(self.managed, "uv", "2.0")
+        (self.ahead / "uv").symlink_to(managed)
+        result = self.drive("tool_applied_version uv; echo; tool_ahead_findings uv")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], "2.0")
+        self.assertIn(f"Remove it by hand with: rm {self.ahead}/uv\n", result.stdout)
+
+    def test_a_distro_copy_ahead_leaves_the_managed_copy_judged_on_its_own(self) -> None:
+        self.program(self.ahead, "jq", "1.0")
+        body = """SELECTED=(jq)
+jq_version() { jq | awk '{ print $2 }'; }
+jq_target() { printf '2.0'; }
+jq_install() { printf '#!/bin/sh\\necho jq 2.0\\n' >"$BIN_DIR/jq"; chmod +x "$BIN_DIR/jq"; echo DOWNLOADED; }
+apply"""
+        for mode in ("install", "upgrade"):
+            with self.subTest(mode=mode):
+                (self.managed / "jq").unlink(missing_ok=True)
+                first = self.drive(f"MODE={mode}\n{body}", owned=0)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                self.assertIn("jq - -> 2.0", first.stdout)
+                self.assertIn("belongs to a distro package", first.stderr)
+                second = self.drive(f"MODE={mode}\n{body}", owned=0)
+                self.assertEqual(second.returncode, 0, second.stderr)
+                self.assertNotIn("DOWNLOADED", second.stdout)
+                self.assertIn("jq: current at 2.0", second.stdout)
+
     def test_a_shadowing_uvx_is_named_as_well(self) -> None:
         copy = self.program(self.ahead, "uvx")
         self.program(self.managed, "uvx")
@@ -1880,6 +1930,15 @@ path_is_unowned() { return 1; }""")
         self.assertEqual(result.stdout.splitlines(), ["STATUS 1"])
         self.assertIn("apt did not install the pwsh at /opt/example/pwsh", result.stderr)
         self.assertNotIn(" rm ", result.stderr)
+
+    def test_the_path_order_is_a_remedy_only_beside_the_package(self) -> None:
+        for version in ("", "7.6.0-1.deb"):
+            with self.subTest(version=version):
+                result = self.pwsh_install(f"""unowned_command_path() {{ printf '/opt/example/pwsh'; }}
+path_is_unowned() {{ return 1; }}
+powershell_version() {{ printf '{version}'; }}""")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("behind /usr/bin on the PATH" in result.stderr, bool(version))
 
     def test_a_direct_download_fails_the_tool_and_names_its_removal(self) -> None:
         tree = self.dir / "powershell"
@@ -3582,13 +3641,22 @@ Set-StrictMode -Version Latest
 $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Installer, [ref]$tokens, [ref]$errors)
-$wanted = @('Get-PythonAliasFinding', 'Repair-PythonName', 'Get-PythonLine', 'Hide-Home')
+$wanted = @('Invoke-Apply', 'Get-PythonAliasFinding', 'Repair-PythonName', 'Get-PythonLine', 'Hide-Home')
 foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $node.Name }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 $case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
+function log { param([string]$Message = '') Write-Host "LOG $Message" }
+function step { param([string]$Message) Write-Host "STEP $Message" }
 function info { param([string]$Message) Write-Host "INFO $Message" }
 function warn { param([string]$Message) Write-Host "WARN $Message" }
+function confirm { param([string]$Question) return $true }
+function Enable-DeveloperMode { }
+function Add-PathLengthNote { }
+function Invoke-ToolApply { param([string]$ToolName) if ($case.fails) { $script:FAILED += $ToolName } }
+function Get-Tool { param([string]$Name) return @{ Package = 'Example.Python' } }
+function Get-WingetInstalled { param([string]$Id) return $case.installed }
+function Resolve-InstalledVersion { param($Version) return $Version }
 function note { param([string]$Tool, [string]$Message) Write-Host "NOTE $Message" }
 function Test-AppExecutionAlias { param([string]$Path) return (Test-Path -LiteralPath $Path) }
 function Get-AppExecutionAliasPackage { param([string]$Path) return $case.package }
@@ -3598,9 +3666,14 @@ $PYTHON_ALIAS_NAMES = @('python.exe', 'python3.exe')
 $PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
 $PYTHON_ALIAS_DIR = $case.aliases
 $DRY_RUN = $false
+$MODE = 'upgrade'
+$ELEVATED = $false
+$SELECTED = @('python')
+$NOTES = @()
+$HELD = @()
 $CHANGED = @()
 $FAILED = @()
-Repair-PythonName -Installed '3.13.1'
+Write-Host "EXIT $(Invoke-Apply)"
 Write-Host "CHANGED $($CHANGED -join '|')"
 """
 
@@ -3636,6 +3709,8 @@ class TestWindowsPythonAliases(unittest.TestCase):
                         "package": package,
                         "aliases": str(aliases),
                         "interpreter": str(interpreter),
+                        "installed": "3.13.1",
+                        "fails": False,
                     },
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -3648,6 +3723,27 @@ class TestWindowsPythonAliases(unittest.TestCase):
                 self.assertTrue((installed / "python3.exe").exists())
                 self.assertIn("CHANGED python created python3 beside the 3.13", result.stdout)
 
+    def test_an_apply_names_the_aliases_whatever_became_of_python(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "no managed python": {"installed": "", "fails": False},
+            "no registered interpreter": {"installed": "3.13.1", "fails": False},
+            "a failed install": {"installed": "3.13.1", "fails": True},
+        }
+        for state, answers in cases.items():
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                Path(directory, "python3.exe").touch()
+                result = run_pwsh_harness(
+                    PYTHON_ALIAS_HARNESS,
+                    {
+                        "package": "Microsoft.DesktopAppInstaller_example",
+                        "aliases": directory,
+                        "interpreter": None,
+                        **answers,
+                    },
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count("WARN python: python3.exe "), 1)
+
     def test_a_host_without_an_alias_gets_no_warning(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             interpreter = Path(directory, "python.exe")
@@ -3658,6 +3754,8 @@ class TestWindowsPythonAliases(unittest.TestCase):
                     "package": None,
                     "aliases": str(Path(directory, "absent")),
                     "interpreter": str(interpreter),
+                    "installed": "3.13.1",
+                    "fails": False,
                 },
             )
         self.assertEqual(result.returncode, 0, result.stderr)
