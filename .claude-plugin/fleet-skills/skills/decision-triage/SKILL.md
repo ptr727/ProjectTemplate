@@ -124,13 +124,20 @@ blocker stands.
    that, it checks whether a later change has already overtaken the issue, which is a cheap
    history check rather than research. The check reads `git log refs/remotes/origin/main` and
    `git log refs/remotes/origin/develop` on the files the issue names. It also reads the state of
-   any child issues the issue tracks, and any later comment recording a decision. A question
-   another issue holds, through a split or a parking comment, stays with that issue. This one is
-   `HELD` on it where all the work left here waits on that question. The latest decision recorded on
-   this issue settles any other question. So classify the work that remains here, and
-   return `OVERTAKEN` only where no work does. Return `ASK` or `SPLIT` naming the decision instead
-   where a researcher has to check that it still holds. That is a decision recorded only elsewhere,
-   one whose grounds have since changed, or a "not yet" that nothing has lifted. A fix merged
+   any child issues the issue tracks, and any later comment recording a decision. Where another issue
+   holds a question, through a split or a parking comment, that issue's state decides first:
+   - **Open and unanswered, or answered with a "not yet" that nothing has lifted.** The question
+     stays there. Classify only the work here that does not wait on it, or return `HELD` where there
+     is none. An open issue still carrying `decision` is unanswered.
+   - **Any other answer recorded, whether it is open or closed.** That answer settles the question
+     here. The reason it left the queue at triage counts as one.
+   - **Closed with no answer recorded.** The question is this issue's again.
+
+   For a question no other issue holds, the latest decision here that addresses it settles it.
+   Return `ASK` or `SPLIT` naming that decision instead where a researcher has to check that it still
+   holds. That is a decision recorded only elsewhere, one whose grounds have since changed, or a
+   "not yet" that nothing has lifted. Then classify the work that remains here, and return
+   `OVERTAKEN` only where no work does and no question stays with another issue. A fix merged
    into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
    `OVERTAKEN`. An `**Owed action:**` issue, as "Needs the Maintainer" defines one, skips the
    `git log` reads, since git records no step taken.
@@ -247,8 +254,9 @@ reported as unclassified where it fails twice.
 ## Briefs
 
 Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape. A classifier's brief
-quotes "Needs the Maintainer" and "When a Blocker Clears" whole. From step 2 it states the history
-check, the held-question, owed-action, and `blocked` rules, and the `deferred` re-check. It lists its issue
+quotes "Needs the Maintainer" and "When a Blocker Clears" whole. From step 2 it quotes whole
+the list on a question another issue holds and the paragraph after it. It also states the rest of the
+history check, the owed-action and `blocked` rules, and the `deferred` re-check. It lists its issue
 numbers, marking the ones to re-check. It also states how step 6 says a kept-open comment reads. A researcher's brief names each issue in its cluster, its question, and the rule files
 it touches. It quotes the rule-text check in "Needs the Maintainer". It also quotes the
 past-decision bullet of "Communicating with the User". Outside the hub, it names the path of the hub
