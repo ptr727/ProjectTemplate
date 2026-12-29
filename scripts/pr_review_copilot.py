@@ -477,6 +477,7 @@ def read(
     reviewer: str = "copilot",
     threads: tuple[str, ...] | None = None,
     thread_texts: tuple[tuple[str, str], ...] = (),
+    known: frozenset[str] | None = None,
 ) -> Reading:
     """The reading of one body by `reviewer`'s vocabulary, never raising.
 
@@ -484,10 +485,11 @@ def read(
     open entry's link names. None counts every linked entry as threaded. `thread_texts` is the
     path and opening text of each thread `reviewer` opened, which an item naming no line is
     matched against. A headed finding is matched against it by id, so without it every headed
-    finding counts.
+    finding counts. `known` is `known_paths` over the pull request, and a listed item's span on any
+    other path is dropped before that match. None, where those paths are not all read, drops none.
     """
     try:
-        return _read(body or "", reviewer, threads, thread_texts)
+        return _read(body or "", reviewer, threads, thread_texts, known)
     except Exception as exc:  # noqa: BLE001
         failed = f"the reader failed on this body ({type(exc).__name__})"
         part = Unplaced(failed, (body or "").replace("\r\n", "\n").strip())
@@ -500,6 +502,7 @@ def _read(
     reviewer: str,
     threads: tuple[str, ...] | None,
     thread_texts: tuple[tuple[str, str], ...],
+    known: frozenset[str] | None,
 ) -> Reading:
     vocab = VOCABULARIES[reviewer]
     text = body.replace("\r\n", "\n")
@@ -833,7 +836,8 @@ def _read(
         listed_items = table_items
     listed = max(listed, tabled)
     named = max(open_count or 0, listed)
-    linked = max(linked, len(carried(listed_items, thread_texts)))
+    matched_items = listed_items if known is None else on_known(listed_items, known)
+    linked = max(linked, len(carried(matched_items, thread_texts)))
     return Reading(
         coverage=coverage,
         coverage_line=coverage_line,
@@ -1079,6 +1083,17 @@ def carriers(threads: list[dict], login: str) -> tuple[tuple[str, str], ...]:
     return tuple((c.get("path") or "", c.get("body") or "") for c in firsts)
 
 
+def known_paths(threads: list[dict], changed: Iterable[str]) -> frozenset[str]:
+    """The paths a listed item's code span can name a line on: each changed file's and thread's."""
+    threaded = (first_comment(t).get("path") for t in threads)
+    return frozenset(p for p in (*changed, *threaded) if p)
+
+
+def on_known(items: Iterable[Item], known: frozenset[str]) -> tuple[Item, ...]:
+    """Each item with its spans on a path outside `known` dropped, so `node:20` is no line."""
+    return tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
+
+
 def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[int]:
     """The positions of the items naming no line that a thread carries, one thread to an item.
 
@@ -1108,8 +1123,8 @@ def listed_lines(
 ) -> tuple[int, list[str]]:
     """How many items naming a known path match no read Copilot thread, and each item marked.
 
-    A path is known where it is a changed file's or a thread's. A span on any other is dropped, so
-    `node:20` is no line and hides no path beside it.
+    A path is known per `known_paths`, and a span on any other is dropped per `on_known`, so it
+    hides no path beside it.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
@@ -1117,8 +1132,8 @@ def listed_lines(
     item, while any thread's path is known.
     """
     login = VOCABULARIES["copilot"]["login"]
-    known = {n.get("path") for n in files} | {first_comment(t).get("path") for t in threads}
-    items = tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
+    known = known_paths(threads, (n.get("path") or "" for n in files))
+    items = on_known(items, known)
     threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
