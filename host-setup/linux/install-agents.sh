@@ -7,7 +7,7 @@
 #
 # A tool installed through a package manager is never given its own updater, which would fight the manager for the same files.
 # An upgrade runs that manager's own upgrade for that one package instead: Homebrew and mise.
-# Nix is declarative and apt is upgraded by upgrade-host.sh, so each is reported and nothing is run.
+# Nix is declarative, apt is upgraded by upgrade-host.sh, and snapd refreshes a snap, so each is reported and nothing is run.
 # Nothing here elevates, so an npm prefix this user cannot write to is reported with its removal command and left.
 # The package name is a per-tool record in this file (npm_package), because a manager's files do not always carry it.
 # An npm or bun package must own the tool's files, so a fork providing the same command is reported and not removed.
@@ -201,7 +201,7 @@ A tool reads as "self" when no package manager owns it, so this script runs the 
 updater, or for the managed opencode its installer, and as the name of a package manager when one owns it. --upgrade then runs that
 manager's upgrade for that one package: Homebrew upgrades the formula or cask, and mise upgrades
 the tool. npm and bun are not run, since no tool's managed copy comes from them. apt is upgraded
-by upgrade-host.sh, and Nix is declarative, so neither is run. Nothing here ever uses sudo. herdr's agent integrations are reinstalled after an upgrade wherever herdr reports
+by upgrade-host.sh, snapd refreshes a snap itself, and Nix is declarative, so none is run. Nothing here ever uses sudo. herdr's agent integrations are reinstalled after an upgrade wherever herdr reports
 one outdated, and a herdr server still running the previous binary is left running and reported
 as needing a restart, since stopping it would end every pane inside it.
 
@@ -209,10 +209,10 @@ claude, codex, and opencode each have a managed copy from their own installer, s
 several sources: ~/.local/bin/claude, codex in CODEX_INSTALL_DIR or else ~/.local/bin, and
 ~/.opencode/bin/opencode. Running the tool's updater, or for opencode its installer again, is how
 --upgrade keeps it current. A copy from any other source that PATH reaches first, an npm package or
-a Homebrew formula among them, is reported with the command that removes it and then --install, and
+a Homebrew formula among them, is reported with how to remove it and then --install, and
 is never removed here, nor upgraded, even where no managed copy exists. --upgrade and --install
 leave the tool alone while one is first on PATH, and act on the managed copy once none is. A claude
-copy behind the managed one is reported too, with the copy claude runs and the command that removes
+copy behind the managed one is reported too, with the copy this run's PATH reaches and how to remove
 the other, and it stops nothing.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
@@ -415,8 +415,27 @@ tool_real_path() {
     printf '%s' "$real"
 }
 
+# The snap a command runs, read from the last link under a snap/bin directory on the way to snapd's own binary.
+# It is read before the links are resolved, since every snap's command ends at that one binary, which snapd's package owns.
+snap_name() {
+    local hop="$1" target name="" i
+    for ((i = 0; i < 20; i++)); do
+        [[ $hop != */snap/bin/* ]] || name="${hop##*/}"
+        [[ -L $hop ]] || break
+        target=$(readlink -- "$hop") || break
+        [[ $target == /* ]] || target="${hop%/*}/$target"
+        hop="$target"
+    done
+    [[ -n $name ]] || return 1
+    printf '%s' "${name%%.*}"
+}
+
 tool_manager() {
     local path="$1" real
+    if snap_name "$path" >/dev/null; then
+        printf 'snap'
+        return 0
+    fi
     # A mise shim that mise cannot resolve is still mise's, and its plan reports that nothing runs.
     real=$(tool_real_path "$path") || {
         printf 'mise'
@@ -629,6 +648,9 @@ manager_plan() {
     apt)
         PLAN_WHY="apt owns it and upgrade-host.sh upgrades it"
         ;;
+    snap)
+        PLAN_WHY="snap owns it and snapd refreshes it itself"
+        ;;
     nix)
         PLAN_WHY="Nix is declarative, so update it where it is declared, for example with nix profile upgrade or in your flake or home configuration"
         ;;
@@ -678,6 +700,20 @@ is_stray_copy() {
     ! is_managed_copy "$tool" "$path"
 }
 
+# Whether a package a manager names is the tool's own, so removing it removes nothing else.
+own_package() {
+    case "$1:$2" in
+    claude:claude-code | claude:claude-code@latest | codex:codex | opencode:opencode) return 0 ;;
+    esac
+    return 1
+}
+
+# Why a file in another package gets no removal command, naming the file and the package.
+foreign_package() {
+    printf 'its file %s belongs to the package %s, which is not the package of %s, so remove it where it was installed' \
+        "$(hide_home "$1")" "${2:-that could not be named}" "$3"
+}
+
 # The command that removes a stray copy through whatever owns it, or what to do where no one command does.
 stray_removal() {
     local tool="$1" path="$2" manager="$3" real name
@@ -691,13 +727,27 @@ stray_removal() {
         if ((${#PKG_CMD[@]} > 0)); then printf '%s' "${PKG_CMD[*]}"; else printf '%s' "$PKG_WHY"; fi
         ;;
     brew)
+        name=""
+        [[ $real =~ /(Caskroom|Cellar)/([^/]+)/ ]] && name="${BASH_REMATCH[2]}"
+        # Homebrew's Node keeps the reason brew_step gives it.
+        if [[ -n $name && $name != node && $name != node@* ]] && ! own_package "$tool" "$name"; then
+            foreign_package "$real" "$name" "$tool"
+            return 0
+        fi
         brew_step uninstall "$tool" "$real"
         if ((${#BREW_CMD[@]} > 0)); then printf '%s' "${BREW_CMD[*]}"; else printf '%s' "$BREW_WHY"; fi
         ;;
     apt)
         name=$(dpkg -S "$real" 2>/dev/null) || name=""
         name="${name%%:*}"
-        printf 'as root, apt remove %s' "${name:-<package>}"
+        if own_package "$tool" "$name"; then
+            printf 'as root, apt remove %s' "$name"
+        else
+            foreign_package "$real" "$name" "$tool"
+        fi
+        ;;
+    snap)
+        printf 'as root, snap remove %s' "$(snap_name "$path")"
         ;;
     mise)
         mise_step remove "$real"
@@ -716,28 +766,33 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
-    printf '%s, which %s runs, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s' \
-        "$(hide_home "$path")" "$tool" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+    printf "%s, first on this run's PATH, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
+        "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
 }
 
-# One line for each stray claude on PATH behind the managed copy that runs.
+# One line for each other claude on PATH behind the managed copy.
 # A link to a copy already seen, or a repeated PATH entry, is that same copy.
 copies_behind_notes() {
-    local tool="$1" first="$2" path real other manager
+    local tool="$1" first="$2" path real other manager snap
     [[ $tool == "claude" ]] || return 0
     is_stray_copy "$tool" "$first" && return 0
-    local -a seen=("$(tool_real_path "$first" || printf '%s' "$first")") paths
+    local -a seen=("$(tool_real_path "$first" || printf '%s' "$first")") snaps=() paths
     # Read whole first, so no command in the loop can consume the list from stdin.
     mapfile -t paths < <(type -aP "$tool")
     for path in "${paths[@]}"; do
-        real=$(tool_real_path "$path") || real="$path"
-        for other in "${seen[@]}"; do
-            [[ $real -ef $other ]] && continue 2
-        done
-        seen+=("$real")
-        is_stray_copy "$tool" "$path" || continue
+        # Every snap's command resolves to one binary, so a snap is told from another by its name.
+        if snap=$(snap_name "$path"); then
+            [[ " ${snaps[*]} " != *" $snap "* ]] || continue
+            snaps+=("$snap")
+        else
+            real=$(tool_real_path "$path") || real="$path"
+            for other in "${seen[@]}"; do
+                [[ $real -ef $other ]] && continue 2
+            done
+            seen+=("$real")
+        fi
         manager=$(tool_manager "$path")
-        printf '%s runs %s, and a second copy sits behind it on PATH at %s, the %s copy, so remove it by hand: %s\n' \
+        printf "this run's PATH reaches %s at %s, and a second copy sits behind it at %s, the %s copy, so remove it by hand: %s\n" \
             "$tool" "$(hide_home "$first")" "$(hide_home "$path")" "$manager" "$(stray_removal "$tool" "$path" "$manager")"
     done
 }

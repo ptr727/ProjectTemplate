@@ -135,10 +135,10 @@ and codex keep the copy their own installer writes, claude in ~\.local\bin and c
 CODEX_INSTALL_DIR or else %LOCALAPPDATA%\Programs\OpenAI\Codex\bin. opencode keeps the npm package
 @opencode/cli, since opencode 2 replaced opencode 1's npm package and its installer script is bash
 only. A copy from any other source that PATH reaches first, an npm opencode-ai or an npm codex
-among them, is reported with the command that removes it and then -Install, and is never removed
+among them, is reported with how to remove it and then -Install, and is never removed
 here, nor upgraded, even where no managed copy exists. -Upgrade and -Install leave the tool alone
 while one is first on PATH, and act on the managed copy once none is. A claude copy behind the
-managed one is reported too, with the copy claude runs and the command that removes the other,
+managed one is reported too, with the copy this run's PATH reaches and how to remove the other,
 and it stops nothing. Where npm cannot report its
 prefix, only an npm copy whose shim names opencode-ai is told from the managed opencode package, and
 any other npm opencode copy is handled as any npm copy is.
@@ -702,13 +702,19 @@ function Get-PackageStep {
 }
 
 # What a scoop step, update or uninstall, runs for a tool's app, as Command and Arguments, or Why none runs.
-# An upgrade and a stray's removal share it, so both read the app from scoop and both leave scoop's Node and a global app alone.
+# An upgrade and a stray's removal share it, so both leave scoop's Node and a global app alone.
+# A removal passes the copy's path, and reads the app from that path or its .shim file, since scoop which names only the first copy.
 function Get-ScoopStep {
-    param([string]$Tool, [string]$Verb)
+    param([string]$Tool, [string]$Verb, [string]$Path)
     $plan = [pscustomobject]@{ Command = $null; Arguments = @(); Why = '' }
     $action = if ($Verb -eq 'update') { 'upgrade' } else { 'remove' }
     $app = $null
-    if (Get-Command scoop -CommandType Application -ErrorAction SilentlyContinue) {
+    if ($Path) {
+        $shim = [IO.Path]::ChangeExtension($Path, '.shim')
+        $target = if ((Test-Path -LiteralPath $shim -PathType Leaf) -and (Get-Content -LiteralPath $shim -Raw) -match '(?m)^\s*path\s*=\s*"?([^"\r\n]+)') { $Matches[1].Trim() } else { $Path }
+        $app = Get-ScoopApp -Path $target
+    }
+    if (-not $app -and (Get-Command scoop -CommandType Application -ErrorAction SilentlyContinue)) {
         $which = Invoke-Captured -Command 'scoop' -Arguments @('which', $Tool) -TimeoutSec $script:READ_TIMEOUT
         if ($which.ExitCode -eq 0) { $app = Get-ScoopApp -Path $which.Output.Trim() }
     }
@@ -983,7 +989,7 @@ function Get-StrayPlan {
     $plan = [pscustomobject]@{ Command = $null; Arguments = @(); Why = '' }
     switch ($Manager) {
         { $_ -in 'npm', 'bun' } { $plan = Get-PackageStep -Step 'remove' -Tool $ToolName -Path $Path -Manager $Manager }
-        'scoop' { $plan = Get-ScoopStep -Tool $ToolName -Verb 'uninstall' }
+        'scoop' { $plan = Get-ScoopStep -Tool $ToolName -Verb 'uninstall' -Path $Path }
         'choco' { $plan.Why = "choco needs an elevated shell and this script never elevates, so run in one: choco uninstall $(Get-ChocoPackage -Tool $ToolName) -y" }
         'winget' {
             $tool = Get-Tool $ToolName
@@ -1003,30 +1009,52 @@ function Get-StrayRemoval {
     return $plan.Why
 }
 
+# Whether a claude copy is the alias an older Claude Desktop registers, which updating the app removes, so it is never deleted.
+function Test-DesktopAlias {
+    param([string]$ToolName, [string]$Path)
+    return ($ToolName -eq 'claude' -and ($Path -replace '/', '\') -like '*\Microsoft\WindowsApps\*')
+}
+
 # How to fix a stray copy by hand, naming its removal and then what makes the managed copy the one PATH reaches.
 function Get-StrayFixup {
     param([string]$ToolName, [string]$Path)
+    $shown = "$(Hide-Home -Path $Path), first on this run's PATH,"
+    $then = "and then run: install-agents.ps1 -Install $ToolName"
+    if (Test-DesktopAlias -ToolName $ToolName -Path $Path) {
+        return "$shown is an older Claude Desktop's alias rather than $(Get-ManagedLabel $ToolName), so update Claude Desktop, $then"
+    }
     $manager = Get-ToolManager $Path
     $removal = Get-StrayRemoval -ToolName $ToolName -Path $Path -Manager $manager
-    return "$(Hide-Home -Path $Path), which $ToolName runs, is the $manager copy rather than $(Get-ManagedLabel $ToolName), so remove it by hand: $removal, and then run: install-agents.ps1 -Install $ToolName"
+    return "$shown is the $manager copy rather than $(Get-ManagedLabel $ToolName), so remove it by hand: $removal, $then"
 }
 
-# One note for each stray copy on PATH behind the managed copy that runs, for a tool that reports them.
+# One note for each other install on PATH behind the managed copy, for a tool that reports them.
 # A link to a copy already seen, or a repeated PATH entry, is that same copy.
+# A tool's files in one folder are one install, as npm's claude.cmd and claude are.
 function Get-CopiesBehindNote {
     param([string]$ToolName, [string]$First)
     if (-not (Get-Tool $ToolName).ContainsKey('ReportsCopiesBehind')) { return }
     if (Test-StrayCopy -ToolName $ToolName -Path $First) { return }
-    $seen = [System.Collections.Generic.List[string]]::new()
-    $seen.Add((Resolve-FinalPath -Path $First))
+    $files = [System.Collections.Generic.List[string]]::new()
+    $folders = [System.Collections.Generic.List[string]]::new()
+    $files.Add((Resolve-FinalPath -Path $First))
+    $folders.Add((Split-Path -Parent $First))
     foreach ($copy in @(Get-Command -Name $ToolName -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })) {
         $final = Resolve-FinalPath -Path $copy
-        if (@($seen | Where-Object { Test-SameDirectory -Directory $_ -Other $final }).Count -gt 0) { continue }
-        $seen.Add($final)
-        if (-not (Test-StrayCopy -ToolName $ToolName -Path $copy)) { continue }
+        $folder = Split-Path -Parent $copy
+        $known = @($files | Where-Object { Test-SameDirectory -Directory $_ -Other $final }).Count -gt 0 -or
+            @($folders | Where-Object { Test-SameDirectory -Directory $_ -Other $folder }).Count -gt 0
+        $files.Add($final)
+        $folders.Add($folder)
+        if ($known) { continue }
+        $reaches = "this run's PATH reaches $ToolName at $(Hide-Home -Path $First), and"
+        if (Test-DesktopAlias -ToolName $ToolName -Path $copy) {
+            "$reaches an older Claude Desktop's alias sits behind it at $(Hide-Home -Path $copy), so update Claude Desktop"
+            continue
+        }
         $manager = Get-ToolManager $copy
         $removal = Get-StrayRemoval -ToolName $ToolName -Path $copy -Manager $manager
-        "$ToolName runs $(Hide-Home -Path $First), and a second copy sits behind it on PATH at $(Hide-Home -Path $copy), the $manager copy, so remove it by hand: $removal"
+        "$reaches a second copy sits behind it at $(Hide-Home -Path $copy), the $manager copy, so remove it by hand: $removal"
     }
 }
 

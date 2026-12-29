@@ -497,8 +497,8 @@ class TestInstallAgents(unittest.TestCase):
         self.stub("brew", "Homebrew 4.0.0")
         notes = self.behind_notes(cask)
         self.assertEqual(len(notes), 1, notes)
-        self.assertTrue(notes[0].startswith("claude runs "), notes[0])
-        self.assertIn(f"behind it on PATH at {cask / 'claude'}, the brew copy", notes[0])
+        self.assertTrue(notes[0].startswith("this run's PATH reaches claude at "), notes[0])
+        self.assertIn(f"behind it at {cask / 'claude'}, the brew copy", notes[0])
         self.assertIn("remove it by hand: brew uninstall --cask claude-code", notes[0])
         self.assertEqual(self.called(), [])
 
@@ -514,6 +514,62 @@ class TestInstallAgents(unittest.TestCase):
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("the apt copy", notes[0])
         self.assertIn("as root, apt remove claude-code", notes[0])
+
+    def test_a_copy_in_a_package_that_is_not_the_tools_gets_no_removal_command(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "coreutils: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        system = self.dir / "system"
+        self.second_claude(system, target=Path("/usr/bin/env"))
+        cellar = self.dir / "linuxbrew" / "Cellar" / "coreutils" / "9.0" / "bin"
+        self.second_claude(cellar)
+        self.stub("brew", "Homebrew 4.0.0")
+        notes = self.behind_notes(system, cellar)
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn("/usr/bin/env belongs to the package coreutils", notes[0])
+        self.assertIn(f"{cellar / 'claude'} belongs to the package coreutils", notes[1])
+        for note in notes:
+            self.assertNotIn("apt remove", note)
+            self.assertNotIn("brew uninstall", note)
+
+    def snap(self, *links: tuple[str, str]) -> Path:
+        """A snap/bin directory whose commands link, as snapd lays them out, to one shared binary."""
+        snapd = self.dir / "usr" / "bin" / "snap"
+        snapd.parent.mkdir(parents=True)
+        snapd.write_text(STUB.replace("$BANNER", "2.0.0"), encoding="utf-8")
+        snapd.chmod(0o755)
+        directory = self.dir / "snap" / "bin"
+        directory.mkdir(parents=True)
+        for name, target in links:
+            (directory / name).symlink_to(snapd if target == "snapd" else target)
+        return directory
+
+    def test_a_snap_claude_behind_the_native_one_is_removed_by_its_snap_name(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        directory = self.snap(("claude-code.claude", "snapd"), ("claude", "claude-code.claude"))
+        dpkg = self.bin / "dpkg"
+        dpkg.write_text('#!/bin/bash\nprintf "snapd: %s\\n" "$2"\n', encoding="utf-8")
+        dpkg.chmod(0o755)
+        notes = self.behind_notes(directory, f"{directory}/")
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("the snap copy", notes[0])
+        self.assertIn("as root, snap remove claude-code", notes[0])
+        self.assertNotIn("apt remove", notes[0])
+
+    def test_a_snap_codex_ahead_is_removed_as_a_snap_and_not_as_snapd(self) -> None:
+        directory = self.snap(("codex", "snapd"))
+        (self.bin / "codex").symlink_to(directory / "codex")
+        self.assert_stray("codex", "as root, snap remove codex")
+
+    def test_only_claude_draws_a_note_for_a_copy_behind_the_managed_one(self) -> None:
+        self.native("codex", "1.0.0")
+        second = self.dir / "second"
+        second.mkdir()
+        (second / "codex").write_text(STUB.replace("$BANNER", "0.9.0"), encoding="utf-8")
+        (second / "codex").chmod(0o755)
+        output = self.run_behind(second, arguments=("--report", "codex"))
+        self.assertNotIn("second copy", output)
 
     def test_upgrade_and_install_carry_on_past_a_copy_behind_the_native_claude(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
@@ -547,7 +603,7 @@ class TestInstallAgents(unittest.TestCase):
         front = self.dir / "front"
         self.second_claude(front)
         notes = " ".join(self.report()["claude"]["notes"])
-        self.assertIn("front/claude, which claude runs, is the self copy", notes)
+        self.assertIn("front/claude, first on this run's PATH, is the self copy", notes)
         self.assertNotIn("second copy", notes)
 
     def test_an_npm_global_under_a_mise_node_is_removed_through_npm_and_not_mise(self) -> None:
@@ -1753,25 +1809,80 @@ class TestInstallAgentsWindows(unittest.TestCase):
         (links / "claude").symlink_to(binary)
         return links, package
 
-    def behind_notes(self, *directories: Path | str) -> list[str]:
+    def behind_notes(self, *directories: Path | str, needle: str = "second copy") -> list[str]:
         parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
         result = self.run_script(
             "-Report", "-Json", "claude", extra_env={"PATH": os.pathsep.join(map(str, parts))}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
-        return [note for note in notes if "second copy" in note]
+        return [note for note in notes if needle in note]
 
     def test_a_winget_claude_behind_the_native_one_is_reported_once_with_its_removal(self) -> None:
         native = self.native("claude", "2.1.300 (Claude Code)")
         links, package = self.winget_claude()
         notes = self.behind_notes(native.parent, links, package, links)
         self.assertEqual(len(notes), 1, notes)
-        self.assertTrue(notes[0].startswith("claude runs "), notes[0])
+        self.assertTrue(notes[0].startswith("this run's PATH reaches claude at "), notes[0])
         self.assertIn("the winget copy", notes[0])
         self.assertIn(
             "remove it by hand: winget uninstall --id Anthropic.ClaudeCode --exact", notes[0]
         )
+
+    def test_only_claude_draws_a_note_for_a_copy_behind_the_managed_one(self) -> None:
+        managed = self.home / ".local" / "bin"
+        self.stub("codex", "1.0.0", managed)
+        second = self.dir / "second"
+        self.stub("codex", "0.9.0", second)
+        env = {
+            "CODEX_INSTALL_DIR": str(managed),
+            "PATH": os.pathsep.join(
+                map(str, [managed, second, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
+            ),
+        }
+        result = self.run_script("-Report", "codex", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("codex", result.stdout)
+        self.assertNotIn("copy", result.stdout)
+
+    def test_a_scoop_claude_behind_the_native_one_is_named_from_its_shim_file(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        shims = self.dir / "scoop" / "shims"
+        self.stub("claude", "2.0.0", shims)
+        app = self.dir / "scoop" / "apps" / "claude-code" / "current" / "claude.exe"
+        (shims / "claude.shim").write_text(f'path = "{app}"\r\n', encoding="utf-8")
+        result = self.run_script(
+            "-Report",
+            "-Json",
+            "claude",
+            extra_env={
+                "SCOOP": str(self.dir / "scoop"),
+                "PATH": os.pathsep.join(
+                    map(str, [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
+                ),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes = " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+        self.assertIn("remove it by hand: scoop uninstall claude-code", notes)
+
+    def test_a_desktop_alias_is_never_named_for_deletion(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        apps = self.dir / "Microsoft" / "WindowsApps"
+        self.stub("claude", "1.0.0", apps)
+        behind = " ".join(self.behind_notes(native.parent, apps, needle="Desktop"))
+        self.assertIn("so update Claude Desktop", behind)
+        self.assertNotIn("delete", behind)
+        ahead = self.run_script("-Upgrade", "-Yes", "claude", extra_path=apps)
+        self.assertEqual(ahead.returncode, 0, ahead.stderr)
+        self.assertIn("so update Claude Desktop, and then run:", ahead.stderr)
+        self.assertNotIn("delete", ahead.stderr)
+
+    def test_a_copy_ahead_of_the_native_claude_says_it_is_first_on_this_runs_path(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        links, _ = self.winget_claude()
+        result = self.run_script("-Upgrade", "-Yes", "claude", extra_path=links)
+        self.assertIn("claude, first on this run's PATH, is the winget copy", result.stderr)
 
     def test_the_native_claude_reached_twice_is_not_a_second_copy(self) -> None:
         native = self.native("claude", "2.1.300 (Claude Code)")
@@ -2108,6 +2219,40 @@ class TestInstallAgentsWindowsHelpers(unittest.TestCase):
             [PWSH, "-NoProfile", "-Command", driver],
             capture_output=True, text=True, encoding="utf-8", check=False, timeout=60,
         )  # fmt: skip
+
+    def test_files_of_one_tool_in_one_folder_are_one_copy_behind(self) -> None:
+        # Get-Command returns claude.cmd and claude side by side on Windows alone, so it is stood in here.
+        managed, npm = self.dir / "managed", self.dir / "npm"
+        for folder, names in (
+            (managed, ("claude.exe", "claude.cmd")),
+            (npm, ("claude.cmd", "claude")),
+        ):
+            folder.mkdir()
+            for name in names:
+                (folder / name).write_text("", encoding="utf-8")
+        found = ", ".join(
+            f"[pscustomobject]@{{ Source = '{path}' }}"
+            for path in (
+                managed / "claude.exe",
+                managed / "claude.cmd",
+                npm / "claude.cmd",
+                npm / "claude",
+            )
+        )
+        body = (
+            f"function Get-Command {{ {found} }}\n"
+            "function Get-Tool { @{ ReportsCopiesBehind = $true } }\n"
+            "function Get-ToolManager { 'npm' }\n"
+            "function Get-StrayRemoval { 'removal' }\n"
+            "function Test-StrayCopy { $false }\n"
+            f"@(Get-CopiesBehindNote -ToolName 'claude' -First '{managed / 'claude.exe'}')\n"
+        )
+        result = self.run_functions(
+            body, extra="Get-CopiesBehindNote', 'Test-SameDirectory', 'Test-DesktopAlias"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+        self.assertIn(str(npm / "claude.cmd"), result.stdout)
 
     def test_hide_home_shortens_only_paths_inside_the_profile(self) -> None:
         # $HOME is read-only in PowerShell, so the paths are built from the real profile and a sibling of it.
