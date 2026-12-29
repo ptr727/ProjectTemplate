@@ -852,7 +852,11 @@ ripgrep_source() { printf 'distro'; }
 ripgrep_version() { apt_installed_version ripgrep; }
 ripgrep_target() { apt_candidate_version ripgrep; }
 
+# A downloaded copy ahead of the package would keep answering, so nothing is installed while one is there, and apply names it.
 ripgrep_install() {
+    local ahead
+    ahead=$(unowned_command_path rg) || exit 1
+    [[ -z $ahead ]] || return 1
     apt_install ripgrep
 }
 
@@ -1313,6 +1317,12 @@ op_install() {
         return 0
     fi
 
+    # 1Password's manual install puts op in $BIN_DIR, and an op there stops the install as a downloaded rg does.
+    # An unowned op elsewhere can be a wrapper around the package's own, so it stops nothing.
+    local ahead
+    ahead=$(unowned_command_path op) || exit 1
+    [[ $ahead != "$BIN_DIR/op" ]] || return 1
+
     ensure_prerequisites
 
     local uri="https://downloads.1password.com/linux/debian/$ARCH"
@@ -1444,7 +1454,7 @@ tool_shadow_path() {
 
 # What to do about a copy that stands ahead of the one this script manages, one finding to a line, or empty without one.
 # The copy stays, since removing it here could take the only copy before a replacement is in place.
-# So the removal command is given only beside a managed copy, or as the step after the install that adds one.
+# So each finding says whether the removal can wait for a managed copy or has to be followed by an install.
 tool_ahead_findings() {
     local tool="$1" name resolved
     case "$tool" in
@@ -1458,47 +1468,41 @@ tool_ahead_findings() {
             if ! path_is_unowned "$resolved"; then
                 printf '%s belongs to a distro package and comes first on the PATH, so put %s ahead of its directory there\n' "$resolved" "$BIN_DIR"
             elif managed_copy_stands_alone "$name" "$resolved"; then
-                ahead_finding "$resolved" "the managed copy at $BIN_DIR/$name" true
+                printf '%s comes first on the PATH and answers ahead of the managed copy at %s. Remove it by hand with: %s\n' \
+                    "$(hide_home "$resolved")" "$BIN_DIR/$name" "$(removal_command "$resolved")"
             else
-                ahead_finding "$resolved" "the managed copy at $BIN_DIR/$name" false
+                printf '%s comes first on the PATH, and the managed copy at %s is not installed yet. Keep it until an install adds that, then remove it by hand with: %s\n' \
+                    "$(hide_home "$resolved")" "$BIN_DIR/$name" "$(removal_command "$resolved")"
             fi
         done
         ;;
     ripgrep)
         resolved=$(unowned_command_path rg) || exit 1
-        [[ -n $resolved ]] || return 0
-        if [[ -n $(ripgrep_version) ]]; then
-            ahead_finding "$resolved" "the ripgrep package" true
-        else
-            ahead_finding "$resolved" "the ripgrep package" false
-        fi
+        [[ -z $resolved ]] || package_ahead_finding ripgrep "$resolved"
         ;;
     op)
         op_arch_supported || return 0
         resolved=$(unowned_command_path op) || exit 1
         [[ -n $resolved ]] || return 0
-        # 1Password's manual install puts op in $BIN_DIR, and an unowned op elsewhere can be a wrapper or a version manager's shim.
         if [[ $resolved != "$BIN_DIR/op" ]]; then
             printf '%s belongs to no package and comes first on the PATH. It can be a wrapper or a shim, so remove it by hand only where it is neither\n' "$(hide_home "$resolved")"
-        elif [[ -n $(op_version) ]]; then
-            ahead_finding "$resolved" "the 1password-cli package" true
         else
-            ahead_finding "$resolved" "the 1password-cli package" false
+            package_ahead_finding op "$resolved"
         fi
         ;;
     *) ;;
     esac
 }
 
-ahead_finding() {
-    local path="$1" managed="$2" replaced="$3" shown
+package_ahead_finding() {
+    local tool="$1" path="$2" shown
     shown=$(hide_home "$path")
-    if [[ $replaced == true ]]; then
-        printf '%s comes first on the PATH and answers ahead of %s. Remove it by hand with: %s\n' \
-            "$shown" "$managed" "$(removal_command "$path")"
+    if [[ -n $("$(tool_function "$tool" version)") ]]; then
+        printf '%s belongs to no package and answers ahead of the %s package, so an install or upgrade of it stops while that copy is there. Remove it by hand with: %s\n' \
+            "$shown" "$tool" "$(removal_command "$path")"
     else
-        printf '%s comes first on the PATH, and %s is not installed yet. Keep it until an install adds that, then remove it by hand with: %s\n' \
-            "$shown" "$managed" "$(removal_command "$path")"
+        printf '%s belongs to no package, and the %s package is not installed, so an install of it stops while that copy is there. It can be the only copy on this host, so remove it only when ready to run install-tools.sh --install %s straight after. Remove it by hand with: %s\n' \
+            "$shown" "$tool" "$tool" "$(removal_command "$path")"
     fi
 }
 
@@ -1769,14 +1773,14 @@ apply_tool() {
     elif [[ $status == "unmanaged" && -z $installed && $tool == "dotnet" ]]; then
         log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install refreshes apt and adds the feed only where the refreshed lists show no distro SDK"
     elif [[ $status == "unmanaged" && -z $installed ]]; then
-        log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install adds it where Microsoft publishes one for this release"
+        log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install adds it where Microsoft publishes one for this release, unless a warning below names what stops it"
     elif [[ $status == "unmanaged" ]]; then
         # The available version is whatever apt already has until the managed source is written, so quoting it here could name the wrong upstream.
         if [[ $tool == "node" || $MODE == "upgrade" ]]; then
-            log "$tool: installed without the sources file this script manages, moving it to $("$(tool_function "$tool" source)")"
+            log "$tool: installed without the sources file this script manages, so this run moves it to $("$(tool_function "$tool" source)"), unless a warning below names what stops it"
         else
             # An install leaves an installed package at its version, so the move waits for an upgrade.
-            log "$tool: installed without the sources file this script manages, the repository at $("$(tool_function "$tool" source)") is configured by this install and --upgrade moves it"
+            log "$tool: installed without the sources file this script manages, so this install configures the repository at $("$(tool_function "$tool" source)") and --upgrade moves it, unless a warning below names what stops it"
         fi
     else
         log "$tool: ${status}${target:+, upstream carries $target}"

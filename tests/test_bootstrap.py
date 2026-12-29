@@ -291,7 +291,8 @@ class TestSpecCoverage(unittest.TestCase):
             r"ripgrep_install\(\) \{(?P<body>.*?)^\}", linux, re.MULTILINE | re.DOTALL
         )
         self.assertIsNotNone(install)
-        self.assertEqual(install.group("body").strip() if install else "", "apt_install ripgrep")
+        body = install.group("body") if install else ""
+        self.assertLess(body.index("unowned_command_path rg"), body.index("apt_install ripgrep"))
         self.assertRegex(
             windows,
             r"Name = 'ripgrep'; Package = 'BurntSushi\.ripgrep\.MSVC'; Probe = 'rg'",

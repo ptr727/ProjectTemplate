@@ -716,6 +716,7 @@ ensure_prerequisites() { :; }
 node_lts_major() { printf '24'; }
 package_installed() { return 1; }
 op_version() { :; }
+unowned_command_path() { :; }
 CODENAME=trixie
 DISTRO_ID=debian"""
         tools = {
@@ -900,6 +901,7 @@ class TestLinuxOpInstall(LinuxFunctionsCase):
     """`op` comes from 1Password's own apt repository, and its manual download is reported."""
 
     RECORDING = """
+unowned_command_path() { :; }
 ensure_prerequisites() { :; }
 install_keyring() { printf 'KEYRING %s\\n' "$*"; return 1; }
 write_sources() { printf 'SOURCES %s\\n' "$*"; return 1; }
@@ -1138,15 +1140,15 @@ apply"""
                 self.assertEqual(result.stdout, "")
                 self.assertIn("Cannot determine dpkg ownership", result.stderr)
 
-    def test_a_package_tool_names_the_copy_for_removal_only_beside_its_package(self) -> None:
+    def test_a_package_tool_says_when_the_copy_can_be_the_only_one(self) -> None:
         """`op` is looked for in BIN_DIR, where 1Password's manual install puts it."""
         for tool, copy in (
             ("ripgrep", self.program(self.ahead, "rg")),
             ("op", self.program(self.managed, "op")),
         ):
             for version, expected in (
-                ("1.0-1", f"Remove it by hand with: rm {copy}\n"),
-                ("", "Keep it until an install adds that, then remove it by hand with: rm "),
+                ("1.0-1", f"answers ahead of the {tool} package"),
+                ("", f"only when ready to run install-tools.sh --install {tool} straight after"),
             ):
                 with self.subTest(tool=tool, version=version):
                     result = self.drive(
@@ -1154,7 +1156,38 @@ apply"""
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(expected, result.stdout)
+                    self.assertTrue(result.stdout.endswith(f"by hand with: rm {copy}\n"))
                     self.assertTrue(copy.exists())
+
+    def test_a_downloaded_copy_stops_the_package_install_before_it_writes(self) -> None:
+        for tool, copy in (
+            ("ripgrep", self.program(self.ahead, "rg")),
+            ("op", self.program(self.managed, "op")),
+        ):
+            for version in ("", "1.0-1"):
+                with self.subTest(tool=tool, version=version):
+                    result = self.drive(f"""MODE=upgrade
+SELECTED=({tool})
+{tool}_version() {{ printf '{version}'; }}
+{tool}_target() {{ printf '2.0-1'; }}
+tool_configured() {{ return 0; }}
+register_apt_source() {{ echo REGISTERED; }}
+apt_install() {{ echo APT; }}
+apply""")
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertNotIn("REGISTERED", result.stdout)
+                    self.assertNotIn("APT", result.stdout)
+                    self.assertIn(f"Failed: {tool}", result.stderr)
+                    self.assertEqual(result.stderr.count(f"by hand with: rm {copy}\n"), 1)
+                    self.assertTrue(copy.exists())
+
+    def test_an_op_elsewhere_stops_no_install(self) -> None:
+        self.program(self.ahead, "op")
+        result = self.drive("""register_apt_source() { :; }
+apt_install() { echo APT; }
+op_install""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "APT\n")
 
     def test_an_op_elsewhere_gets_no_removal_command(self) -> None:
         self.program(self.ahead, "op")
@@ -1172,7 +1205,7 @@ ripgrep_target() { printf '1.0-1'; }
 apply""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ripgrep: current at 1.0-1", result.stdout)
-        self.assertIn(f"WARNING: ripgrep: {copy} comes first on the PATH", result.stderr)
+        self.assertIn(f"WARNING: ripgrep: {copy} belongs to no package", result.stderr)
         self.assertTrue(copy.exists())
 
     def test_the_removal_command_takes_sudo_only_where_it_is_needed(self) -> None:
@@ -1253,6 +1286,7 @@ tool_configured {tool} && echo CONFIGURED || echo UNCONFIGURED"""
 
     def test_an_install_beside_a_one_line_source_fails_the_tool_and_writes_nothing(self) -> None:
         body = """ARCH=amd64
+unowned_command_path() { :; }
 CODENAME=trixie
 DISTRO_ID=debian
 ensure_prerequisites() { :; }
@@ -1845,6 +1879,7 @@ ensure_prerequisites() { :; }
 package_installed() { return 1; }
 op_arch_supported() { return 0; }
 op_version() { :; }
+unowned_command_path() { :; }
 run_root() { printf 'ROOT %s\\n' "$*"; }
 write_sources() { printf 'SOURCE %s\\n' "$1"; }
 apt_install() { printf 'APT %s\\n' "$*"; }
@@ -2049,9 +2084,10 @@ apply_tool gh
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "cli.github.com is configured by this install and --upgrade moves it", result.stdout
+            "this install configures the repository at cli.github.com and --upgrade moves it, unless a warning below names what stops it",
+            result.stdout,
         )
-        self.assertNotIn("moving it to", result.stdout)
+        self.assertNotIn("this run moves it", result.stdout)
 
     def test_an_unmanaged_gh_under_upgrade_says_it_is_moving(self) -> None:
         result = self.run_bash("""
@@ -2065,7 +2101,10 @@ tool_effective_status() { printf 'unmanaged'; }
 apply_tool gh
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("moving it to cli.github.com", result.stdout)
+        self.assertIn(
+            "this run moves it to cli.github.com, unless a warning below names what stops it",
+            result.stdout,
+        )
 
 
 @unittest.skipUnless(sys.platform == "linux", "drives the Linux installer's own functions")
