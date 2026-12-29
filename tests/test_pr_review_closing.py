@@ -434,21 +434,23 @@ class TestGate(fixtures.GqlCase):
 
         `shared` is the head's merge base with `develop`, "" for a comparison GitHub answers as
         absent. `held` is how the default branch compares to it, and `refs` the branches named
-        `develop...`.
+        `develop...`. Each read answers only for its exact path and filter, so one naming another
+        commit than the head or that merge base reads as failed.
         """
         asked: list[str] = []
+        compared = f"repos/o/r/compare/develop...{HEAD}?per_page=1"
+        answers = {
+            (compared, "[.merge_base_commit.sha]"): json.dumps([shared]) if shared else None,
+            ("repos/o/r/git/matching-refs/heads/develop", "[.[].ref]"): refs,
+            (f"repos/o/r/compare/{shared}...main", ".status"): held or None,
+        }
 
-        def rest(path: str, *_: object) -> subprocess.CompletedProcess:
+        def rest(path: str, jq: str = "", *_: object) -> subprocess.CompletedProcess:
             asked.append(path)
-            if "/compare/develop..." in path:
-                answer = json.dumps([shared]) if shared else None
-            elif "/git/matching-refs/heads/develop" in path:
-                answer = refs
-            else:
-                answer = held if path.endswith("...main") and held else None
+            answer = answers.get((path, jq))
             if answer is not None:
                 return subprocess.CompletedProcess([], 0, answer, "")
-            absent = shared == "" and "/compare/develop..." in path
+            absent = shared == "" and path == compared
             said = "gh: Not Found (HTTP 404)" if absent else "gh: Bad Gateway (HTTP 502)"
             return subprocess.CompletedProcess([], 1, "", said)
 
@@ -501,6 +503,7 @@ class TestGate(fixtures.GqlCase):
             ("e" * 40, "", branch),
             ("", "ahead", branch),
             ("", "ahead", None),
+            ("", "ahead", "{}"),
         ):
             for command in ("status", "wait"):
                 with self.subTest(shared=shared, held=held, listed=listed, command=command):
