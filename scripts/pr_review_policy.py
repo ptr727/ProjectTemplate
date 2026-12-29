@@ -18,7 +18,7 @@ the same question in every mode.
   it where nothing is pending. So a missed automatic trigger is filled rather than waited out. For
   CodeRabbit and Qodo `wait` requests nothing.
 - `off`: the bot is never requested and no review of its is expected. A CodeRabbit or Qodo check
-  still running on the head holds the merge under any trigger, `off` included, per
+  running on the head can still hold the merge under any trigger, `off` included, per
   `pr_review_checks.hosted_reviews_running`.
 
 The policy is read from the pull request's base branch rather than its head. So a pull request
