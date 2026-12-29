@@ -449,10 +449,10 @@ AUTO_MODE_RULES = {
             "`registry/repos.json` lists, so a session in one may have work in another. Some of "
             "them are public, and this trust clears no secret or sensitive data into any "
             "repository, and no private content into one it does not already belong to. An outside "
-            "contributor's code stays untrusted in any of them. That a listed repository is not the "
-            "one the session started in neither allows nor refuses a write to it. The session's "
-            'CLAUDE.md rules decide that, their "Repository Boundaries and Write Safety" section '
-            "included."
+            "contributor's code stays untrusted in any of them. That a repository is listed "
+            "authorizes no write to it, and that it is not the one the session started in refuses "
+            "none. The session's CLAUDE.md rules decide that, their \"Repository Boundaries and "
+            'Write Safety" section included.'
         ),
         (
             "Rulesets protect `develop` and `main` in each fleet repository the hub's "
@@ -613,9 +613,10 @@ def boundary_warnings(data):
         f"WARNING: autoMode.environment holds {json.dumps(entry)}, which opens as a source control "
         f"entry and names one repository, {repository}. This list applies to every session on the "
         "host, whichever repository it runs in. The host set the entry, so a re-run leaves it "
-        "alone. If it limits trust to that repository, remove or reword it in settings.json, since "
-        "this kit's own entries state the fleet's boundary. If it only points at that repository "
-        "or adds it, leave it. Do not post this line, since the entry may name a private repository."
+        "alone. If it limits trust to that repository, auto mode can refuse work in every other "
+        "fleet repository, so remove or reword it in settings.json, since this kit's own entries "
+        "state the fleet's boundary. If it only points at that repository or adds it, leave it. "
+        "Do not post this line, since the entry may name a private repository."
         for entry, repository in named
         if repository is not None
     ]

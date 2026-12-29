@@ -2540,7 +2540,9 @@ class TestAutoMode(StampCase):
             "clears no secret or sensitive data into any repository",
             "no private content into one it does not already belong to",
             "An outside contributor's code stays untrusted",
-            "neither allows nor refuses a write",
+            "That a repository is listed authorizes no write to it",
+            "that it is not the one the session started in refuses none",
+            "CLAUDE.md rules decide that",
         ):
             self.assertIn(phrase, trust[0])
         self.assertIn("lists as `cataloged`", rulesets[0])
@@ -2649,7 +2651,9 @@ class TestAutoMode(StampCase):
                 self.assertIn(json.dumps(entry), line)
                 self.assertIn(f"names one repository, {repository}.", line)
                 self.assertIn("applies to every session on the host", line)
-                self.assertIn("If it limits trust to that repository, remove or reword it", line)
+                self.assertIn(
+                    "auto mode can refuse work in every other fleet repository, so remove or", line
+                )
                 self.assertIn("If it only points at that repository or adds it, leave it", line)
                 self.assertIn("Do not post this line", line)
         self.assertLess(r.stdout.index("WARNING:"), r.stdout.index("CURRENT"))
