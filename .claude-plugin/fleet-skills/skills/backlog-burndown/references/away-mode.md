@@ -175,11 +175,15 @@ there. Each one holds the promotion while its question is unanswered, by the tes
 Apply that test once for each group's issue the `decision` issue names as parked on it, whether or not that group's
 claim was since released. Where it names none, only an answer on the `decision` issue itself counts. Then read the answer that governs, and any comment lifting it.
 An answer about the promotion is followed, so one saying not to merge holds it until lifted. An answer settling
-a parked group's work holds the promotion until the group has applied it. Applied means its pull
-request merged to develop, or its claim comment records that the answer ended the work with nothing
-to merge. That holds whether or not the decision issue still carries its label. A claim released
-with no merge for any other reason, as a dead worker's or an abandoned group's is, does not lift
-it. A read that cannot run holds the
+a parked group's work holds the promotion until the group has applied it. The group has applied it
+where the promotion's head holds the merge of its pull request. It also has where its claim comment
+records that the answer ended the work with nothing to merge. That holds whether or not the decision
+issue still carries its label. A claim released with no merge for any other reason, as a dead
+worker's or an abandoned group's is, does not lift it. Read both ids live, the `mergeCommit` of the
+group's pull request and the `headRefOid` of the promotion. After a fresh `git fetch origin`,
+`git merge-base --is-ancestor "<mergeCommit>" "<headRefOid>"` exits `0` only where the head holds the
+merge. Where a conflicted-promotion cut lacks a merge develop has, merge develop into the cut and
+drive its new head, per `drive-pr` "The Drive Loop" step 7. A read that cannot run holds the
 promotion too, since it shows nothing about whether the promotion is blocked. A held promotion
 leaves the round at develop, and later rounds keep merging to develop.
 
