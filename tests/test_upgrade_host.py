@@ -109,6 +109,14 @@ function Read-StoredVariable {
     if ($script:case.storedVariables.ContainsKey($Name)) { return $script:case.storedVariables[$Name] }
     return $null
 }
+if ($wanted -notcontains 'Get-TargetVariable') {
+    function Get-TargetVariable {
+        param([string]$Name, [string]$Target)
+        $values = $script:case.targetVariables[$Target]
+        if ($values -and $values.ContainsKey($Name)) { return $values[$Name] }
+        return $null
+    }
+}
 function Write-PathScope {
     param([string]$Scope, [string]$Value, $Kind)
     if ($script:case.failWrite -eq $Scope) { throw 'access denied' }
@@ -277,6 +285,10 @@ try {
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
         'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
+        'targetvariable' {
+            $found = [ordered]@{}
+            foreach ($target in 'Process', 'User', 'Machine') { $found[$target] = Get-TargetVariable -Name $case.holderId -Target $target }
+        }
         'othercopy' { $found = Find-OtherCopy -Program "$($case.holderId)\one.exe" -SearchEntry ($case.stored.User.raw -split ';') -Root $case.holderId -Links (Get-PackageLocation)[0].Links }
         'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
@@ -297,7 +309,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check', 'targetvariable') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
@@ -328,6 +340,7 @@ def drive(
         "elevated": options.get("elevated", False),
         "sessionUser": options.get("session_user", "same"),
         "storedVariables": options.get("stored_variables", {}),
+        "targetVariables": options.get("target_variables", {}),
         "changedOnReread": options.get("changed_on_reread", []),
         "kindChangedOnReread": options.get("kind_changed_on_reread", []),
         "failWrite": options.get("fail_write", ""),
@@ -1548,10 +1561,26 @@ class TestPackageRelink(unittest.TestCase):
                     "Invoke-PackageRelink",
                     [self.OTHER, self.ONE, LINKS],
                     folders={self.ONE: ["one.exe"], self.OTHER: files},
-                    environment={"PATHEXT": ".COM;.EXE;.BAT;.CMD"},
+                    target_variables={"Process": {"PATHEXT": ".COM;.EXE;.BAT;.CMD"}},
                 )
                 self.assertFalse(self.reinstalled(result))
                 self.assertIn(f"{self.OTHER}\\{named}", "\n".join(result["lines"]))
+
+    def test_the_user_pathext_outranks_the_machine_one_and_that_the_process_one(self) -> None:
+        first, last = ".CMD;.BAT", ".BAT;.CMD"
+        for label, values in (
+            ("user over machine", {"User": first, "Machine": last, "Process": last}),
+            ("machine over process", {"Machine": first, "Process": last}),
+            ("process where none is stored", {"Process": first}),
+        ):
+            with self.subTest(label=label):
+                result = self.shadow(
+                    "Invoke-PackageRelink",
+                    [self.OTHER, self.ONE, LINKS],
+                    folders={self.ONE: ["one.exe"], self.OTHER: ["one.cmd", "one.bat"]},
+                    target_variables={k: {"PATHEXT": v} for k, v in values.items()},
+                )
+                self.assertIn(f"{self.OTHER}\\one.cmd", "\n".join(result["lines"]))
 
     def test_one_shadowed_program_skips_the_whole_package(self) -> None:
         result = self.shadow(
@@ -1858,9 +1887,32 @@ class TestPackageRelink(unittest.TestCase):
                     "plan",
                     folders={self.ONE: ["one.exe", name]},
                     links={"one.exe": f"{self.ONE}\\one.exe"},
-                    environment={"PATHEXT": ".COM;.EXE;.PY"},
+                    target_variables={"Process": {"PATHEXT": ".COM;.EXE;.PY"}},
                 )["plan"]
                 self.assertEqual(removed(plan, "User"), [])
+
+    def test_a_command_named_by_the_pathext_of_any_target_keeps_the_folder(self) -> None:
+        for target in (None, "Process", "User", "Machine"):
+            with self.subTest(target=target):
+                plan = self.drive(
+                    "plan",
+                    folders={self.ONE: ["one.exe", "tool.py"]},
+                    links={"one.exe": f"{self.ONE}\\one.exe"},
+                    target_variables={target: {"PATHEXT": ".PY"}} if target else {},
+                )["plan"]
+                self.assertEqual(
+                    [e for e, _ in removed(plan, "User")], [] if target else [self.ONE]
+                )
+
+    def test_the_real_read_returns_a_process_variable_for_that_target_alone(self) -> None:
+        name = "UPGRADE_HOST_TEST_5457_PROCESS_ONLY"
+        found = drive(
+            "targetvariable",
+            real=["Get-TargetVariable"],
+            holder_id=name,
+            environment={name: "set here"},
+        )["found"]
+        self.assertEqual(found, {"Process": "set here", "User": None, "Machine": None})
 
     def test_an_entry_is_kept_while_its_links_directory_is_not_on_path(self) -> None:
         plan = self.drive(

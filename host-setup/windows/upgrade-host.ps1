@@ -648,6 +648,13 @@ function Get-FolderFile {
     }
 }
 
+# A variable as one target holds it: this process, or the stored user or machine scope.
+# A function of its own so a test can stand in for the host.
+function Get-TargetVariable {
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateSet('Process', 'User', 'Machine')][string]$Target)
+    return [Environment]::GetEnvironmentVariable($Name, $Target)
+}
+
 # Whether a file in a package folder is one that keeps its folder on Path.
 # That is a DLL, a PowerShell script, or any command the host's own PATHEXT names other than an .exe.
 # PATHEXT is read rather than listed, since a host adds its own, such as a Python install adding .py.
@@ -655,7 +662,7 @@ function Test-KeepFile {
     param([Parameter(Mandatory)][string]$Name)
     $extensions = @('.dll', '.ps1', '.com', '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.msc', '.cpl')
     foreach ($target in @('Process', 'User', 'Machine')) {
-        $extensions += @(([Environment]::GetEnvironmentVariable('PATHEXT', $target) -split ';') | Where-Object { $_ })
+        $extensions += @(((Get-TargetVariable -Name 'PATHEXT' -Target $target) -split ';') | Where-Object { $_ })
     }
     return (@($extensions | Where-Object { $_ -ine '.exe' -and $_ -ieq [IO.Path]::GetExtension($Name) }).Count -gt 0)
 }
@@ -666,7 +673,7 @@ function Test-KeepFile {
 function Get-CommandExtension {
     $stored = $null
     foreach ($target in 'User', 'Machine', 'Process') {
-        $stored = [Environment]::GetEnvironmentVariable('PATHEXT', $target)
+        $stored = Get-TargetVariable -Name 'PATHEXT' -Target $target
         if ($stored) { break }
     }
     if (-not $stored) { $stored = '.COM;.EXE;.BAT;.CMD' }
