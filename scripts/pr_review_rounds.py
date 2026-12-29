@@ -23,6 +23,7 @@ CODERABBIT_LOGIN = adapter.VOCABULARIES["coderabbit"]["login"]
 QODO_LOGIN = adapter.VOCABULARIES["qodo"]["login"]
 OTHER_REVIEWERS = (CODERABBIT_LOGIN, QODO_LOGIN)
 KNOWN_REVIEWERS = (REVIEWER, *OTHER_REVIEWERS)
+thread_author = adapter.thread_author
 
 # A login that reads as this reviewer without being the spelling every query filters on.
 # `copilot-swe-agent` is the coding agent and does not match.
@@ -334,7 +335,7 @@ def thread_ids(pr: dict) -> tuple[str, ...]:
 def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapter.Reading:
     """The adapter's reading of one body, by the vocabulary for its author's login."""
     threads = thread_ids(pr) if pr is not None else None
-    carriers = adapter.carriers(((pr or {}).get("reviewThreads") or {}).get("nodes") or [])
+    carriers = adapter.carriers(((pr or {}).get("reviewThreads") or {}).get("nodes") or [], login)
     return adapter.read(
         node.get("body") or "", adapter.LOGINS.get(login, "copilot"), threads, carriers
     )
@@ -520,18 +521,13 @@ def collected(
             else f"raised on {oid[:8]}, earlier round"
         )
         rid = node.get("id") or oid
-        found += [(where, s, rid) for s in reading(node, login).sections if s.kind == kind]
+        found += [(where, s, rid) for s in reading(node, login, pr).sections if s.kind == kind]
 
     def tally(on: bool | None) -> str:
         n = adapter.total(s.findings for w, s, _ in found if on is None or (w == "on head") == on)
         return "?" if n is None else str(n)
 
     return found, f"{tally(None)} (on_head={tally(True)} earlier={tally(False)})"
-
-
-def thread_author(t: dict) -> str:
-    """The login on a thread's opening comment, or `""` where there is none to read."""
-    return (first_comment(t).get("author") or {}).get("login") or ""
 
 
 def describe(thread: dict) -> str:

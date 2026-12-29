@@ -120,7 +120,8 @@ PARSER.inline.ruler.at("html_inline", html_at)
 class Section(NamedTuple):
     """One counted section: its kind, the count its label states, its title, and its text.
 
-    `findings` is None where the label states a count this reader cannot believe.
+    `findings` is None where the label states a count this reader cannot believe. A headed section's
+    leaves out each finding a thread carries.
     """
 
     kind: str
@@ -266,6 +267,14 @@ def matched(patterns: list[re.Pattern[str]], text: str) -> re.Match[str] | None:
 def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
     """The section kind a label is spelled as, with the spelling's match, or None."""
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
+
+
+def finding_ids(vocab: dict, text: str) -> set[str]:
+    """The id of each finding `text` links or carries, by the vocabulary's `discussion_link`.
+
+    One thread can carry several findings, so ids are matched rather than threads counted.
+    """
+    return {m["id"] for m in vocab["discussion_link"].finditer(text)}
 
 
 def badged(vocab: dict, summary: str) -> tuple[str, re.Match[str]] | None:
@@ -472,8 +481,10 @@ def read(
     """The reading of one body by `reviewer`'s vocabulary, never raising.
 
     `threads` is the database id of each thread's first comment on the pull request, which an
-    open entry's link names. None counts every linked entry as threaded. `thread_texts` is each
-    thread's path and opening text, which an item naming no line is matched against.
+    open entry's link names. None counts every linked entry as threaded. `thread_texts` is the
+    path and opening text of each thread `reviewer` opened, which an item naming no line is
+    matched against. A headed finding is matched against it by id, so without it every headed
+    finding counts.
     """
     try:
         return _read(body or "", reviewer, threads, thread_texts)
@@ -572,11 +583,17 @@ def _read(
     counted: list[tuple[int, int]] = []
     opens: list[int | None] = []
     entries = linked = 0
+    opened = finding_ids(vocab, "\n".join(said for _, said in thread_texts))
     for head in [] if vet else headed(tokens, found, vocab, lines):
         claimed.append((head.start, head.end))
         counted.append((head.start, head.end))
         content = unquoted(lines[head.body : head.end])
         findings = count_of(head.match, label(head.title), head.start)
+        ids = finding_ids(vocab, "\n".join(lines[head.body : head.end]))
+        if findings is not None and (threaded := ids & opened):
+            findings = max(findings, len(ids)) - len(threaded)
+            if not findings:
+                continue
         sections.append(Section(head.kind, findings, head.title, content))
     for node in found:
         end = node.end if node.end is not None else len(lines)
@@ -1042,9 +1059,23 @@ def first_comment(thread: dict) -> dict:
     return ((thread.get("comments") or {}).get("nodes") or [{}])[0]
 
 
-def carriers(threads: list[dict]) -> tuple[tuple[str, str], ...]:
-    """Each thread's path and opening text, what `carried` matches an item naming no line against."""
-    firsts = [first_comment(t) for t in threads]
+def thread_author(t: dict) -> str:
+    """The login on a thread's opening comment, or `""` where there is none to read."""
+    return (first_comment(t).get("author") or {}).get("login") or ""
+
+
+def raised(threads: list[dict], login: str) -> list[dict]:
+    """The threads `login` opened, the only ones that can carry a finding of that reviewer's.
+
+    Anyone can open a thread on a public pull request, repeat a finding's words or id in it, and
+    resolve it. So another account's thread answers nothing.
+    """
+    return [t for t in threads if thread_author(t) == login]
+
+
+def carriers(threads: list[dict], login: str) -> tuple[tuple[str, str], ...]:
+    """The path and opening text of each thread `login` opened, which `read` matches findings against."""
+    firsts = [first_comment(t) for t in raised(threads, login)]
     return tuple((c.get("path") or "", c.get("body") or "") for c in firsts)
 
 
@@ -1075,14 +1106,20 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
 ) -> tuple[int, list[str]]:
-    """How many items name a `path:line` no read thread sits on, and each item marked by that.
+    """How many items naming a known path match no read Copilot thread, and each item marked.
 
-    A span counts only where its path is a changed file or a thread's, so `node:20` is no line.
+    A path is known where it is a changed file's or a thread's. A span on any other is dropped, so
+    `node:20` is no line and hides no path beside it.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
-    that. Where `cut`, the thread page was cut, so an item no read thread sits on is unknown. An
-    item naming a path and no line is marked by `carried`.
+    that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
+    item naming a path and no known line is marked by `carried`. Only a thread Copilot opened marks an
+    item, while any thread's path is known.
     """
+    login = VOCABULARIES["copilot"]["login"]
+    known = {n.get("path") for n in files} | {first_comment(t).get("path") for t in threads}
+    items = tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
+    threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
         (c["path"], c.get("startLine") or c["line"], c["line"])
@@ -1094,25 +1131,23 @@ def listed_lines(
         for t, c in zip(threads, firsts, strict=True)
         if c.get("path") and t.get("isOutdated")
     }
-    known = {n.get("path") for n in files} | {c.get("path") for c in firsts}
-    held = carried(items, carriers(threads))
+    held = carried(items, carriers(threads, login))
     out = []
     unmatched = 0
     for n, item in enumerate(items):
-        named = [(p, a, b) for p, a, b in item.spans if p in known]
         if n in held:
             mark = "thread on its path"
-        elif not named and known.intersection(item.paths) and not item.spans:
-            mark = "thread page cut, unknown" if cut else "no thread on its path"
+        elif not item.spans and known.intersection(item.paths):
+            mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
-        elif not named:
+        elif not item.spans:
             mark = "no path:line code span"
-        elif any(p == q and a <= d and c <= b for p, a, b in named for q, c, d in spots):
+        elif any(p == q and a <= d and c <= b for p, a, b in item.spans for q, c, d in spots):
             mark = "thread at its line"
-        elif any(p in outdated for p, _, _ in named):
+        elif any(p in outdated for p, _, _ in item.spans):
             mark = "outdated thread on its path"
         else:
-            mark = "thread page cut, unknown" if cut else "no thread at its line"
+            mark = "thread page cut, unknown" if cut else "no Copilot thread at its line"
             unmatched += 1
         out.append(f"    [{mark}] {item.text}")
     return unmatched, out
