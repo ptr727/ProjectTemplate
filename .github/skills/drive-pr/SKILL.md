@@ -265,9 +265,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    lands from a conflicted-promotion cut instead. That skill's
    `references/branch-protection-and-promotion.md` states the cut, its label and closing-set carry,
    and its tree-equality check.
-   In an operational repository, give the promotion the `comments` label where its range adds a code
-   or config comment line. The prose gate's comment rule stands down for a promotion only on the
-   release model.
+   In an operational repository the prose gate's comment rule runs on the promotion too, since a
+   direct commit to `develop` gets its first review there. So each code or config comment line its
+   range adds is judged there, per `comment-and-doc-style`.
 6. Drive its review loop the same way. A finding that needs a code change never gets pushed to
    the promotion PR directly, since its head is develop. So land the fix as a fresh pass through
    steps 1 to 4 in its own worktree and branch. Then return here.
