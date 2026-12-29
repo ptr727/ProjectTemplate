@@ -100,6 +100,10 @@ RELOCATING_FAILING_STUB = RELOCATING_STUB.replace(
 )
 
 
+# A real file a package manager would own, for a copy that links to it.
+SYSTEM_ENV = "/usr/bin/env"
+
+
 @unittest.skipUnless(sys.platform == "linux", "runs the Linux updater")
 @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "the updater refuses root by design")
 class TestInstallAgents(unittest.TestCase):
@@ -510,7 +514,7 @@ class TestInstallAgents(unittest.TestCase):
         dpkg.chmod(0o755)
         # A link to a system file stands for apt's copy, since the test writes nothing under /usr.
         system = self.dir / "system"
-        self.second_claude(system, target=Path("/usr/bin/env"))
+        self.second_claude(system, target=Path(SYSTEM_ENV))
         notes = self.behind_notes(system)
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("the apt copy", notes[0])
@@ -522,13 +526,15 @@ class TestInstallAgents(unittest.TestCase):
         dpkg.write_text('#!/bin/bash\nprintf "coreutils: %s\\n" "$2"\n', encoding="utf-8")
         dpkg.chmod(0o755)
         system = self.dir / "system"
-        self.second_claude(system, target=Path("/usr/bin/env"))
+        self.second_claude(system, target=Path(SYSTEM_ENV))
         cellar = self.dir / "linuxbrew" / "Cellar" / "coreutils" / "9.0" / "bin"
         self.second_claude(cellar)
         self.stub("brew", "Homebrew 4.0.0")
         notes = self.behind_notes(system, cellar)
         self.assertEqual(len(notes), 2, notes)
-        self.assertIn("/usr/bin/env belongs to the package coreutils", notes[0])
+        # Some distributions link env into another directory, and the note names the file reached.
+        reached = Path(SYSTEM_ENV).resolve()
+        self.assertIn(f"{reached} belongs to the package coreutils", notes[0])
         self.assertIn(f"{cellar / 'claude'} belongs to the package coreutils", notes[1])
         for note in notes:
             self.assertNotIn("apt remove", note)
@@ -585,7 +591,7 @@ class TestInstallAgents(unittest.TestCase):
         dpkg.write_text('#!/bin/bash\nprintf "claude-code:amd64: %s\\n" "$2"\n', encoding="utf-8")
         dpkg.chmod(0o755)
         system = self.dir / "system"
-        self.second_claude(system, target=Path("/usr/bin/env"))
+        self.second_claude(system, target=Path(SYSTEM_ENV))
         self.assertIn("as root, apt remove claude-code", self.behind_notes(system)[0])
 
     def test_a_snap_that_is_not_the_tools_own_gets_no_removal_command(self) -> None:
