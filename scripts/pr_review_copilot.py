@@ -1133,15 +1133,16 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool, whole: bool = True
 ) -> tuple[int, list[str]]:
-    """How many items naming a known path match no read Copilot thread, and each item marked.
+    """How many items match no read Copilot thread, and each item marked.
 
     A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
     so it hides no path beside it. Pass False where `span_paths` reads None.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
-    item naming a path and no known line is marked by `carried`. Only a thread Copilot opened marks an
-    item, while any thread's path is known.
+    item left naming no line is marked by `carried`, and otherwise counts where it names a known path,
+    or where not `whole` any path. Only a thread Copilot opened marks an item, while any thread's
+    path is known.
     """
     login = VOCABULARIES["copilot"]["login"]
     known = known_paths(threads, (n.get("path") or "" for n in files))
@@ -1164,7 +1165,7 @@ def listed_lines(
     for n, item in enumerate(items):
         if n in held:
             mark = "thread on its path"
-        elif not item.spans and known.intersection(item.paths):
+        elif not item.spans and (known.intersection(item.paths) if whole else item.paths):
             mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
         elif not item.spans:

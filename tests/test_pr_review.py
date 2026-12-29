@@ -3223,6 +3223,25 @@ class TestReadingsThroughTheAdapter(GqlCase):
                 self.assertIn("FINDINGS WITH NO THREAD (1)", out)
                 self.assertIn(f"    [{mark}] **P2 `src/x.py:12`:** Guard.", out)
 
+    def test_a_plain_path_on_a_short_list_is_owed_though_the_counts_balance(self) -> None:
+        text = overview_v2(open_count="1 open issue", entries=1).replace(
+            "- Narrow the reader.\n",
+            "- Narrow the reader.\n\nOutstanding findings:\n- **P2 `src/x.py`:** Guard.\n",
+            1,
+        )
+        threads = [thread("T1", path="src/y.py", line=40, cid="4000000001")]
+        for files, more_files in ((["src/y.py"], True), ([], False)):
+            with self.subTest(files=files):
+                self.out.seek(0)
+                self.out.truncate()
+                pr = payload(
+                    [review(body=text)], threads=threads, files=files, more_files=more_files
+                )
+                self.assertEqual(0, self.status(pr))
+                out = self.out.getvalue()
+                self.assertIn("FINDINGS WITH NO THREAD (1)", out)
+                self.assertIn("    [no Copilot thread matches it] **P2 `src/x.py`:** Guard.", out)
+
     def test_a_previously_missed_finding_is_counted_by_round_and_printed(self) -> None:
         missed = (
             f"{OVERVIEW}\n<details>\n<summary><strong>1 previously missed issue</strong></summary>"
