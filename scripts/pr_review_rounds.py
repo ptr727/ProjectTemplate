@@ -23,6 +23,7 @@ CODERABBIT_LOGIN = adapter.VOCABULARIES["coderabbit"]["login"]
 QODO_LOGIN = adapter.VOCABULARIES["qodo"]["login"]
 OTHER_REVIEWERS = (CODERABBIT_LOGIN, QODO_LOGIN)
 KNOWN_REVIEWERS = (REVIEWER, *OTHER_REVIEWERS)
+thread_author = adapter.thread_author
 
 # A login that reads as this reviewer without being the spelling every query filters on.
 # `copilot-swe-agent` is the coding agent and does not match.
@@ -527,11 +528,6 @@ def collected(
         return "?" if n is None else str(n)
 
     return found, f"{tally(None)} (on_head={tally(True)} earlier={tally(False)})"
-
-
-def thread_author(t: dict) -> str:
-    """The login on a thread's opening comment, or `""` where there is none to read."""
-    return (first_comment(t).get("author") or {}).get("login") or ""
 
 
 def describe(thread: dict) -> str:

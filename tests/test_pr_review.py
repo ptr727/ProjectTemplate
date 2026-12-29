@@ -3139,7 +3139,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
                 self.assertIn("FINDINGS WITH NO THREAD (2)", out)
                 self.assertIn("Each findings list item prints below", out)
                 self.assertIn(
-                    "    [no thread at its line] **Moderate, P2 \u2014 `src/x.py:12`", out
+                    "    [no Copilot thread at its line] **Moderate, P2 \u2014 `src/x.py:12`", out
                 )
                 self.assertIn("    [thread at its line] **Moderate, P1 \u2014 `src/y.py:40`", out)
                 self.assertIn("    [no path:line code span] **Nit, P3:** Name the constant.", out)
@@ -3165,7 +3165,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertRegex(out, r"FINDINGS WITH NO THREAD \(1\) \(?key=[0-9a-f]{12}")
         self.assertIn("    [thread on its path] `src/x.py`: **moderate**", out)
-        self.assertIn("    [no thread on its path] `docs/y.md`: **nit**", out)
+        self.assertIn("    [no Copilot thread on its path] `docs/y.md`: **nit**", out)
 
     def test_a_review_notes_finding_prints_under_no_thread_and_a_filler_row_is_nothing(
         self,
@@ -3189,7 +3189,8 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertIn("FINDINGS WITH NO THREAD (1)", out)
         self.assertIn(
-            "    [no thread on its path] `scripts/example.py`: [P1] Guard the empty input", out
+            "    [no Copilot thread on its path] `scripts/example.py`: [P1] Guard the empty input",
+            out,
         )
         self.assertNotIn("Reviewed.", out)
 
@@ -3200,7 +3201,10 @@ class TestReadingsThroughTheAdapter(GqlCase):
             1,
         )
         threads = [thread("T1", path="src/y.py", line=40, cid="4000000001")]
-        for cut, mark in ((False, "no thread at its line"), (True, "thread page cut, unknown")):
+        for cut, mark in (
+            (False, "no Copilot thread at its line"),
+            (True, "thread page cut, unknown"),
+        ):
             with self.subTest(cut=cut):
                 self.out.seek(0)
                 self.out.truncate()

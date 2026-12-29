@@ -1059,13 +1059,18 @@ def first_comment(thread: dict) -> dict:
     return ((thread.get("comments") or {}).get("nodes") or [{}])[0]
 
 
+def thread_author(t: dict) -> str:
+    """The login on a thread's opening comment, or `""` where there is none to read."""
+    return (first_comment(t).get("author") or {}).get("login") or ""
+
+
 def raised(threads: list[dict], login: str) -> list[dict]:
     """The threads `login` opened, the only ones that can carry a finding of that reviewer's.
 
     Anyone can open a thread on a public pull request, repeat a finding's words or id in it, and
     resolve it. So another account's thread answers nothing.
     """
-    return [t for t in threads if (first_comment(t).get("author") or {}).get("login") == login]
+    return [t for t in threads if thread_author(t) == login]
 
 
 def carriers(threads: list[dict], login: str) -> tuple[tuple[str, str], ...]:
@@ -1101,12 +1106,12 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 def listed_lines(
     items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
 ) -> tuple[int, list[str]]:
-    """How many items name a `path:line` no read thread sits on, and each item marked by that.
+    """How many items name a `path:line` no read Copilot thread sits on, and each item marked by that.
 
     A span counts only where its path is a changed file or a thread's, so `node:20` is no line.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
-    that. Where `cut`, the thread page was cut, so an item no read thread sits on is unknown. An
+    that. Where `cut`, the thread page was cut, so an item no read Copilot thread sits on is unknown. An
     item naming a path and no line is marked by `carried`. Only a thread Copilot opened marks an
     item, while any thread's path makes a span a line.
     """
@@ -1132,7 +1137,7 @@ def listed_lines(
         if n in held:
             mark = "thread on its path"
         elif not named and known.intersection(item.paths) and not item.spans:
-            mark = "thread page cut, unknown" if cut else "no thread on its path"
+            mark = "thread page cut, unknown" if cut else "no Copilot thread on its path"
             unmatched += 1
         elif not named:
             mark = "no path:line code span"
@@ -1141,7 +1146,7 @@ def listed_lines(
         elif any(p in outdated for p, _, _ in named):
             mark = "outdated thread on its path"
         else:
-            mark = "thread page cut, unknown" if cut else "no thread at its line"
+            mark = "thread page cut, unknown" if cut else "no Copilot thread at its line"
             unmatched += 1
         out.append(f"    [{mark}] {item.text}")
     return unmatched, out

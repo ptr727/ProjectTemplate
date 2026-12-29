@@ -544,7 +544,9 @@ class TestOpenFindings(unittest.TestCase):
         unmatched, marks = adapter.listed_lines(items, threads, files, False)
         self.assertEqual(1, unmatched)
         self.assertTrue(marks[0].startswith("    [thread on its path] `src/example.py`"))
-        self.assertTrue(marks[1].startswith("    [no thread on its path] `docs/example.md`"))
+        self.assertTrue(
+            marks[1].startswith("    [no Copilot thread on its path] `docs/example.md`")
+        )
         cut = adapter.listed_lines(items, threads, files, True)[1][1]
         self.assertTrue(cut.startswith("    [thread page cut, unknown] `docs/example.md`"))
 
@@ -688,7 +690,7 @@ class TestOpenFindings(unittest.TestCase):
             (
                 1,
                 [
-                    "    [no thread at its line] one.",
+                    "    [no Copilot thread at its line] one.",
                     "    [thread at its line] two.",
                     "    [no path:line code span] three.",
                     "    [thread at its line] four.",
@@ -744,7 +746,7 @@ class TestOpenFindings(unittest.TestCase):
             {**t, "isOutdated": False} for t in self.threads({"path": "src/x.py", "line": None})
         ]
         self.assertEqual(
-            (1, ["    [no thread at its line] one."]),
+            (1, ["    [no Copilot thread at its line] one."]),
             adapter.listed_lines(items, threads, [], False),
         )
 
