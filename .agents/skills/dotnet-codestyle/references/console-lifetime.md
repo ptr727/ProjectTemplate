@@ -15,7 +15,7 @@ The repository selects the .NET 11 line, since `ProcessStartInfo.StartDetached` 
 
 ## The Lifetime Owner
 
-`Exit` is the one exit decision for a run that `Main` finishes, unless an unhandled exception has taken it. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no fault and no signal recorded, a later signal is not cancelled, so it takes its default action. Every counted signal checks that decision first, so no repeat signal escapes it. After a fault, a later signal is recorded and the fault still decides the exit. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
+`Exit` is the one exit decision for a run that `Main` finishes, unless an unhandled exception has taken it. `Main` calls it last, after the log is flushed, and it also tells a waiting Windows close or shutdown handler that cleanup finished. Once `Exit` finds no fault and no signal recorded, a later signal is not cancelled, so it takes its default action. Every signal checks that decision first, so no repeat signal escapes it. After a fault, a later signal is recorded and the fault still decides the exit. The Windows console close and shutdown handlers wait for cleanup even when another stop came first, and the kill bound is armed once. The token sources are never disposed, which is what the CA1001 suppression records.
 
 After an unhandled exception the runtime's abort is what ends the process. The handler sets a flag first, and `Exit` waits forever once the flag is set. Without that wait, the kill ends the tools and lets the main path finish. Its own exit code then ends the process while the handler is still flushing the log. The handler cancels the kill token through `CancelAsync` and waits at most 3 seconds for the kill callbacks. A plain `Cancel` can run the main path on the handler's own thread, which would then wait in `Exit` for itself.
 
@@ -31,7 +31,7 @@ An unhandled exception can lose the last log lines. The handler's `CloseAndFlush
 
 SIGHUP is registered like the other stop signals, with no check for a run started under `nohup`. System.Native installs no handler for a signal that is ignored when it is registered. So the signal stays ignored and the handler never runs. This is measured on Linux with glibc and musl, on .NET 10 and .NET 11. macOS was not run, and the runtime's code for it is the same. A launcher that catches SIGHUP itself, such as GNU `timeout`, starts the app with SIGHUP at its default, so a hangup then stops the app.
 
-A later SIGHUP is cancelled and not counted. When a terminal closes, an app in the foreground of an interactive Bash receives two, less than a millisecond apart. Bash sends one to its jobs, and the kernel sends one to the foreground process group when Bash exits. Counted as two stops, they would kill the tools at once.
+A SIGHUP requests the stop and is not counted. When a terminal closes, an app in the foreground of an interactive Bash receives two, less than a millisecond apart. Bash sends one to its jobs, and the kernel sends one to the foreground process group when Bash exits. systemd sends a SIGHUP right after the SIGTERM where a unit sets `SendSIGHUP`, as the login session scopes read on a systemd 257 host do. The runtime can run the handlers of two such signals in either order. Counted as two stops, they would kill the tools at once. `_signalNumber` keeps the signal recorded first, so a later one changes neither the line nor the exit.
 
 `RunBounded` writes a stop's line on another thread and waits at most 500 milliseconds for it. When a reader stops reading the app's output, the console sink blocks. The stop then reaches the tools without the line, and the app can stay blocked on its own output. The line comes before the cancel, since a stopped run can otherwise flush the log and exit first. A third stop writes no line and waits at most 500 milliseconds for the kill callbacks. It cancels through `CancelAsync`, since a plain `Cancel` can run the main path on the handler's thread, which can then block on the log. `OnUnhandledException` cancels the kill token before it writes the exception. The main path waits in `Exit` there, so it cannot end the process before that text is written.
 
@@ -59,7 +59,6 @@ internal sealed partial class Lifetime
     private readonly ManualResetEventSlim _killDone = new();
     private readonly PosixSignalRegistration[] _registrations;
     private int _stopCount;
-    private int _hangups;
     private int _killArmed;
     private int _signalNumber;
     private Exception? _fault;
@@ -149,28 +148,25 @@ internal sealed partial class Lifetime
                         context.Signal
                     )
                 );
-                RequestStop();
-                _ = _kill.CancelAsync();
+                RequestKill();
                 _ = _cleanupDone.Wait(TimeSpan.FromSeconds(4));
                 return;
             }
-            if (
-                Interlocked.CompareExchange(ref _signalNumber, SignalNumber(context.Signal), 0)
-                == ExitDecided
-            )
+            int recorded = Interlocked.CompareExchange(
+                ref _signalNumber,
+                SignalNumber(context.Signal),
+                0
+            );
+            if (recorded == ExitDecided)
             {
                 return;
             }
-            // A closing terminal can send SIGHUP twice, once from the shell and once from the kernel.
-            if (context.Signal == PosixSignal.SIGHUP && Interlocked.Exchange(ref _hangups, 1) != 0)
-            {
-                context.Cancel = true;
-                return;
-            }
-            int count = Interlocked.Increment(ref _stopCount);
+            // A SIGHUP is not counted, since it can come with another signal and in either order.
+            int count =
+                context.Signal == PosixSignal.SIGHUP ? 0 : Interlocked.Increment(ref _stopCount);
             if (count >= 3)
             {
-                _ = _kill.CancelAsync();
+                RequestKill();
                 _ = _killDone.Wait(TimeSpan.FromMilliseconds(500));
                 return;
             }
@@ -180,10 +176,13 @@ internal sealed partial class Lifetime
                 RunBounded(() =>
                     Log.Warning("{Signal} received again, killing tools", context.Signal)
                 );
-                _ = _kill.CancelAsync();
+                RequestKill();
                 return;
             }
-            RunBounded(() => Log.Warning("{Signal} received, stopping", context.Signal));
+            if (recorded == 0)
+            {
+                RunBounded(() => Log.Warning("{Signal} received, stopping", context.Signal));
+            }
             RequestStop();
         }
         catch (Exception exception)
@@ -207,6 +206,13 @@ internal sealed partial class Lifetime
             _kill.CancelAfter(KillBound);
         }
         _ = _stop.CancelAsync();
+    }
+
+    // The stop comes first, since a cancellation caught with no stop requested counts as a fault.
+    private void RequestKill()
+    {
+        RequestStop();
+        _ = _kill.CancelAsync();
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -484,6 +490,8 @@ The skeleton as printed was also run on the .NET 11.0.101 SDK on Linux x64. A st
 The abort handler's wait was measured on the same SDK and platform, with a kill callback that takes 1.5 seconds. The exception was thrown while that callback ran, after a kill started by `CancelAsync`, by `Cancel`, or by the `CancelAfter` timer. In each case the handler returned only once the callback had finished. With a callback that takes 10 seconds, it stopped waiting at 3 seconds.
 
 The hangup and the stalled output were measured on the same SDK and platform. A pseudo-terminal closed over an interactive Bash 5.2, and a program in its foreground received two SIGHUPs in every run. A background job received one, and so did a program in the foreground of an interactive dash. With the skeleton in the foreground, the tool got one SIGINT and finished its own cleanup.
+
+A SIGTERM and a SIGHUP sent back to back, in each order, left the tool to finish its cleanup in every run. In a variant that counted the SIGHUP, 15 of 80 runs that sent the SIGTERM first killed the tool at once. The app ended by one of the two signals, and by the first where they came 0.2 seconds apart.
 
 In the next runs, standard output was a full pipe that nothing read. One SIGTERM stopped the tool, and a tool that hung in its cleanup was killed at the bound. The app itself stayed blocked on its output until a third SIGTERM ended it. Three SIGTERMs 100 milliseconds apart ended it too, with the main path waiting on the kill token.
 
