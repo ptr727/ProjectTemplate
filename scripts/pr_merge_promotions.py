@@ -4,6 +4,7 @@ This is a library module and has no command line. Every read here is a GET or a 
 nothing here merges. A promotion is an open pull request into the default branch from `--repo`
 itself, headed on `develop` or on a conflicted-promotion cut. A merge into `develop` moves the
 first one's head. It leaves a cut's head where it is, without the change, so that one goes stale.
+`pr_review.py` tells a cut from an ordinary branch by `carries_develop` too, for the closing set.
 """
 
 from __future__ import annotations
@@ -16,14 +17,29 @@ PAGE = 100
 ROWS = "[.[] | {number, ref: .head.ref, sha: .head.sha, home: .head.repo.full_name}]"
 
 
+def has_develop(owner: str, repo: str) -> bool:
+    """Whether the repository holds a `develop` branch, off a list, so absence is an answer read."""
+    path = f"repos/{owner}/{repo}/git/matching-refs/heads/develop"
+    refs = cleanup_rest(path, "develop branch", "[.[].ref]")
+    if not isinstance(refs, list):
+        raise CleanupUnread("the read of the develop branch returned no list")
+    return "refs/heads/develop" in refs
+
+
 def carries_develop(owner: str, repo: str, default: str, sha: str) -> bool:
     """Whether commit `sha` holds a `develop` commit that the default branch lacks.
 
     Decided by history, as `cleanup` decides a cut, since cuts carry many branch names. A branch
-    cut from the default branch shares with `develop` only what that branch already holds.
+    cut from the default branch shares with `develop` only what that branch already holds. A
+    repository with no `develop` answers the comparison as a failure, and holds no such commit.
     """
     path = f"repos/{owner}/{repo}/compare/develop...{sha}?per_page=1"
-    shared = cleanup_rest(path, "comparison with develop", "[.merge_base_commit.sha]")
+    try:
+        shared = cleanup_rest(path, "comparison with develop", "[.merge_base_commit.sha]")
+    except CleanupUnread:
+        if has_develop(owner, repo):
+            raise
+        return False
     if not isinstance(shared, list) or not all(isinstance(s, str) for s in shared) or not shared:
         raise CleanupUnread(f"the comparison of {sha} with develop named no merge base")
     return not in_history(owner, repo, default, shared[0])

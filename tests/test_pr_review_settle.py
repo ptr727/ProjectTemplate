@@ -82,7 +82,7 @@ class TestSettle(unittest.TestCase):
         """The promotion after its first read, `first`, the re-reads `later`, and `left` seconds."""
         pr = base.promotion()
         follow = reads(first, *later)
-        closing.attach(pr, "o", "r", 7, follow)
+        closing.fill(pr, "o", "r", 7, follow)
         slept: list[float] = []
         settle.settle(pr, "o", "r", 7, follow, schedule(slept), lambda: left - sum(slept))
         return pr, follow, slept

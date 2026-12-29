@@ -18,7 +18,7 @@ workflow or a Dockerfile is also bumped, and is left out on purpose, since eithe
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import NamedTuple
 
 import pr_review_closing as closing
@@ -26,7 +26,7 @@ import pr_review_findings as findings
 import pr_review_rounds as rounds
 import pr_review_tables as tables
 from pr_review_checks import head_commit
-from pr_review_closing import DEVELOP, landing, promotes, walk
+from pr_review_range import DEVELOP, Follow, landing, promotes, walk
 
 BUMPS_KEY = "_dependabotBumps"
 OMITTED_KEY = "_omittedReads"
@@ -132,27 +132,26 @@ def eligible(pr: dict) -> bool:
     )
 
 
-def constituents(
-    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
-) -> Bumps:
-    """The bumps a promotion's commits show, or why none can be counted, per `closing.walk`."""
+def constituents(pr: dict, owner: str, repo: str, num: int, follow: Follow) -> Bumps:
+    """The bumps a promotion's commits show, or why none can be counted, per `pr_review_range.walk`."""
     commits, _, why = walk(pr, follow, Q_CONSTITUENTS, owner, repo, num)
     return Bumps(why=why) if why else read_bumps(commits)
 
 
 def attach(
-    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
+    pr: dict, owner: str, repo: str, num: int, follow: Follow, carries: Callable[[dict], bool]
 ) -> dict:
     """Attach a promotion's bumps under `BUMPS_KEY` and its closing set beside them, and return `pr`.
 
     Only a head otherwise reading `none` costs the bumps' walk. Every open promotion costs the
-    closing set's, which `pr_review_closing.attach` states, and `develop_reads` says what it costs.
+    closing set's. `pr_review_closing.attach` states that, and when it asks `carries` whether a head
+    is one. `develop_reads` says what it costs.
     """
     if eligible(pr):
         bumps = pr[BUMPS_KEY] = constituents(pr, owner, repo, num, follow)
         if not bumps.why and (left := omitted(pr, bumps.paths)):
             pr[OMITTED_KEY] = develop_reads(left, dict(bumps.last), owner, repo, follow)
-    return closing.attach(pr, owner, repo, num, follow)
+    return closing.attach(pr, owner, repo, num, follow, carries)
 
 
 def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
@@ -182,7 +181,7 @@ def read_on(dev: dict, path: str) -> bool:
 
 
 def develop_reads(
-    left: tuple[str, ...], last: dict[str, int], owner: str, repo: str, follow: Callable
+    left: tuple[str, ...], last: dict[str, int], owner: str, repo: str, follow: Follow
 ) -> tuple[bool, str]:
     """Whether the pull request last changing each file in `left` read it, one read each, and why."""
     by: dict[int, list[str]] = {}

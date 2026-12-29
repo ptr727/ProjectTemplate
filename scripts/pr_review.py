@@ -84,9 +84,9 @@ Subcommands
            head and its coverage does not read partial. A retitle clears it, and `merge` refuses
            it on any head. Dependabot's reads `title=exempt`. 50 is also a promotion whose body
            lacks a closing keyword for an issue its range's `Closes on promotion:` lines name, or
-           whose range is unread, on any head, as `pr_review_closing.py` states. 50 is also an
-           entry under a findings heading in the body that references no issue, on any open head,
-           as `pr_review_findings.py` states.
+           whose range is unread, or a head into the default branch not shown to be no promotion, on
+           any head, as `pr_review_closing.py` states. 50 is also an entry under a findings heading in
+           the body that references no issue, on any open head, as `pr_review_findings.py` states.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body it failed on (`PARTIAL`
            beside an earlier partial round), `table` where a round covering the head names exactly
@@ -175,7 +175,7 @@ Subcommands
            Every exit printing the digest also prints a held title's and a promotion's closing-set status lines, which leave a non-zero code as it is.
            Exit 0 = review present, or on a held head an attested local pass whose checks no longer
            hold the poll, with no thread open where the pull request is open. Exit 0 on a review
-           present polls the checks only for an after-checks CodeRabbit or Qodo still to ask, so it does not prove the required checks ran. On an open attested held head whose commit the payload carries,
+           present polls the checks only for an after-checks CodeRabbit or Qodo still to ask, so it does not prove the required checks ran. On an open attested held head that the payload's commits include,
            every workflow run the read reaches on that head has then completed. The read reaches the
            head's last 50 check suites and those of its first CHECKS_WINDOW rollup contexts. A
            CLEAN, UNSTABLE, or HAS_HOOKS merge owes no required check. Under any other merge, an
@@ -283,7 +283,7 @@ from pr_review_checks import (
 from pr_review_copilot import has_prose
 from pr_review_digest import digest_refusal, one_line, render, run_log_reading
 from pr_review_hold import grace_note, grace_open, pending_line
-from pr_review_payload import POLICY_KEY, page_files, page_reviews
+from pr_review_payload import POLICY_KEY, default_branch, page_files, page_reviews
 from pr_review_rounds import (
     ACK_MARKER,
     REVIEWER,
@@ -780,7 +780,22 @@ def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
         return fresh
 
     pr = backoff(read(pr), read, files_unread, delays=READ_RETRY_DELAYS)
-    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
+    carries = functools.partial(carries_develop, owner, repo)
+    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow, carries)
+
+
+def carries_develop(owner: str, repo: str, pr: dict) -> bool:
+    """Whether `pr`'s head holds a `develop` commit its default branch lacks, ending the run unread."""
+    sys.modules.setdefault("pr_review", sys.modules[__name__])
+    import pr_merge_promotions
+    from pr_cleanup_rest import CleanupUnread
+
+    try:
+        return pr_merge_promotions.carries_develop(
+            owner, repo, default_branch(pr), pr["headRefOid"]
+        )
+    except CleanupUnread as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def reread_json(path: str, jq: str) -> object:
@@ -813,10 +828,10 @@ def parsed_json(proc: subprocess.CompletedProcess) -> object:
 
 
 def required_for(
-    pr: dict, owner: str, repo: str, gated: frozenset[str] = frozenset({"BLOCKED"})
+    pr: dict, owner: str, repo: str, states: frozenset[str] = frozenset({"BLOCKED"})
 ) -> frozenset[tuple[str, int | None]]:
-    """The required entries a merge in `gated` can be short of, empty wherever none can matter."""
-    if not is_open(pr) or pr.get("mergeStateStatus") not in gated:
+    """The required entries a merge in one of `states` can lack, empty wherever none can matter."""
+    if not is_open(pr) or pr.get("mergeStateStatus") not in states:
         return frozenset()
     return required_contexts(owner, repo, pr.get("baseRefName") or "") or frozenset()
 
@@ -1349,7 +1364,7 @@ def answer_thread(target: dict, body: str, resolve: bool) -> int:
         return unconfirmed(
             "REPLY_NOT_CONFIRMED",
             "the reply returned no url or an empty body, so the thread is NOT resolved and the "
-            "answer is not recorded. Read the response above before retrying, since a write "
+            "answer is not recorded. Read the response below before retrying, since a write "
             "that appears to fail may have taken on the server.",
             reply,
             62,

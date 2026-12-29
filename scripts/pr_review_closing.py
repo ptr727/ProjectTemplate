@@ -1,10 +1,10 @@
 """A develop -> main promotion's body read against the issues its range's changes say it closes.
 
 This is a library module and has no command line, and it makes no call of its own. `attach` reads
-through the pager `pr_review.py` hands it, and `walk` is that paging, shared with the Dependabot
-reading. `pr_review_promotion.py` wires it into the full read and into the exit `status` and
-`wait` return, so a promotion meets it whoever assembled its body. A promotion is `develop`, or
-the conflicted-promotion cut `branching-and-release-model` names, into the default branch.
+through the pager `pr_review.py` hands it, by `pr_review_range.walk`. `pr_review_promotion.py` wires it into the full read and into the exit `status` and
+`wait` return, so a promotion meets it whoever assembled its body. A promotion is `develop`, or a
+conflicted-promotion cut under any branch name, into the default branch. A cut is a head holding a
+`develop` commit the default branch lacks, which the `carries` read the gate hands in answers.
 
 A change reaching `develop` names the issues it fixes in one `Closes on promotion: #N, #M` line.
 The promotion body then carries one closing keyword per issue those lines name, per
@@ -35,11 +35,10 @@ from typing import NamedTuple
 
 from pr_review_copilot import BREAK, PARSER
 from pr_review_payload import default_branch
+from pr_review_range import DEVELOP, Follow, landing, promotes, walk
 from pr_review_rounds import commit_oid, is_open
 
 CLOSING_KEY = "_closingSet"
-DEVELOP = "develop"
-CUT = "promote/develop-to-main"
 HELD = 50
 MISSING, UNREAD = "CLOSING_KEYWORDS_MISSING", "CLOSING_SET_UNREAD"
 LINE = re.compile(r"[ \t]*(closes|reopens) on promotion:(.*)", re.IGNORECASE)
@@ -63,18 +62,6 @@ class Closing(NamedTuple):
 
     missing: tuple[tuple[int, str], ...] = ()
     why: str = ""
-
-
-def landing(node: dict) -> dict | None:
-    """The pull request that landed this commit on `develop`, None where none did."""
-    commit = node.get("commit") or {}
-    associated = (commit.get("associatedPullRequests") or {}).get("nodes") or []
-    oid = commit_oid(node)
-    for candidate in associated:
-        merged = (candidate.get("mergeCommit") or {}).get("oid")
-        if merged == oid and candidate.get("baseRefName") == DEVELOP:
-            return candidate
-    return None
 
 
 def lines(text: str) -> Iterator[tuple[str, list[int]]]:
@@ -129,65 +116,6 @@ def closed(refs: dict, owner: str, repo: str) -> frozenset[int] | None:
     )
 
 
-def promotes(pr: dict) -> bool:
-    """Whether the pull request is `develop` into the default branch, whatever its state."""
-    return pr.get("headRefName") == DEVELOP and pr.get("baseRefName") == default_branch(pr)
-
-
-def eligible(pr: dict) -> bool:
-    """Whether this is an open promotion, `develop` or its conflicted cut into the default branch."""
-    cut = pr.get("headRefName") == CUT and pr.get("baseRefName") == default_branch(pr)
-    return is_open(pr) and (promotes(pr) or cut)
-
-
-def walk(
-    pr: dict, follow: Callable[..., Iterator[dict]], query: str, owner: str, repo: str, num: int
-) -> tuple[list[dict], dict, str]:
-    """Every commit node `query` pages for `pr`, its first page, and why the list is not whole.
-
-    `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
-    and its message is kept as the reason. A head moved since `pr` was read, and a list GitHub
-    cut short, read as no list at all rather than a partial answer. So does a retarget, a changed
-    `baseRefName`, on a page that carries one, as every `Q_RANGE` page does. So does a commit read
-    with no parent list, or a cut one. GitHub states no order for a pull request's commits, and
-    each caller reads a later commit as the newer change. So the list is put in order from its
-    parent links, each commit after its parents in the list, keeping GitHub's order where it can.
-    """
-    commits: list[dict] = []
-    first: dict = {}
-    total = 0
-    try:
-        for page in follow(query, owner, repo, num, "commits"):
-            if page.get("headRefOid") != pr.get("headRefOid"):
-                return [], {}, "the head moved since the gate's read of the pull request"
-            if page.get("baseRefName", pr.get("baseRefName")) != pr.get("baseRefName"):
-                return [], {}, "the pull request was retargeted since the gate's read of it"
-            first = first or page
-            commits.extend(page["commits"]["nodes"])
-            total = page["commits"].get("totalCount") or 0
-    except SystemExit as exc:
-        return [], {}, f"its commits could not be read: {exc}"
-    if total != len(commits):
-        return [], {}, f"its commit list is cut short at {len(commits)} of {total}"
-    inside = {commit_oid(n) for n in commits}
-    ups: dict[str | None, set[str | None]] = {}
-    for node in commits:
-        links = (node.get("commit") or {}).get("parents") or {}
-        parents, count = links.get("nodes"), links.get("totalCount") or 0
-        if not (oid := commit_oid(node)) or not isinstance(parents, list) or count > len(parents):
-            return [], {}, f"commit {(oid or '')[:8]} was read with no whole parent list"
-        ups[oid] = {p.get("oid") for p in parents} & inside
-    ordered: list[dict] = []
-    done: set[str | None] = set()
-    while len(ordered) < len(commits):
-        ready = (n for n in commits if (o := commit_oid(n)) not in done and ups[o] <= done)
-        if (step := next(ready, None)) is None:
-            return [], {}, "its commits' parent links admit no order"
-        ordered.append(step)
-        done.add(commit_oid(step))
-    return ordered, first, ""
-
-
 def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
     """The closing set a whole commit list and its first page show."""
     if (refs := first.get("closingIssuesReferences")) is None:
@@ -198,16 +126,33 @@ def read(commits: list[dict], first: dict, owner: str, repo: str) -> Closing:
 
 
 def attach(
-    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
+    pr: dict, owner: str, repo: str, num: int, follow: Follow, carries: Callable[[dict], bool]
 ) -> dict:
-    """Attach an open promotion's closing set under `CLOSING_KEY`, and return `pr`.
+    """`fill` an open promotion, and return `pr`, as it was where it is none.
+
+    `carries` is asked only of a head other than `develop` into a default branch other than it. It
+    ends the run on a failed read, as `follow` does. That failure is kept here as an unread set,
+    since a head not shown to be no cut can owe one.
+    """
+    into = default_branch(pr)
+    if not is_open(pr) or pr.get("baseRefName") != into:
+        return pr
+    try:
+        if not promotes(pr) and (into == DEVELOP or not carries(pr)):
+            return pr
+    except SystemExit as exc:
+        pr[CLOSING_KEY] = Closing(why=f"whether its head is a promotion could not be read: {exc}")
+        return pr
+    return fill(pr, owner, repo, num, follow)
+
+
+def fill(pr: dict, owner: str, repo: str, num: int, follow: Follow) -> dict:
+    """Read a promotion's closing set into `CLOSING_KEY`, and return `pr`.
 
     A set read whole also puts the body its first page carries in place of `pr`'s. That page
     carries the closing references the set is read from. So every hold the verdict reads off the
     body reads the body that set was read against, however long ago `pr` was read.
     """
-    if not eligible(pr):
-        return pr
     commits, first, why = walk(pr, follow, Q_RANGE, owner, repo, num)
     pr[CLOSING_KEY] = Closing(why=why) if why else read(commits, first, owner, repo)
     if not pr[CLOSING_KEY].why:
@@ -228,7 +173,7 @@ def report(pr: dict, code: int) -> int:
         return code
     if closing.why:
         print(
-            f"status={UNREAD} the issues this promotion's range names on its `Closes on "
+            f"status={UNREAD} the issues this pull request's range names on its `Closes on "
             f"promotion:` lines could not be checked against its body, because "
             f"{' '.join(closing.why.split())}, and a range left unread is not a range that closes "
             "nothing. Run `status` again. Where this persists, it is the maintainer's call"
