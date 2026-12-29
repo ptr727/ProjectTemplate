@@ -3855,7 +3855,7 @@ class TestWindowsHeldBackTools(unittest.TestCase):
                     text = "\n".join(lines)
                     self.assertNotIn("-Upgrade", text)
                     self.assertNotIn("-Reinstall", text)
-                    self.assertNotIn("UPGRADE Example.Cli", lines)
+                    self.assertNotIn("INSTALL Example.Cli", lines)
                     upgraded = self.drive("upgrade", holders, harness)
                     self.assertEqual("UPGRADE Example.Cli" in upgraded, moved)
 
