@@ -23,6 +23,7 @@ from collections.abc import Callable
 
 import pr_review_closing as closing
 from pr_review_closing import CLOSING_KEY, Closing
+from pr_review_payload import Node
 from pr_review_range import Follow
 
 DELAYS = (30,) * 5
@@ -39,14 +40,14 @@ def unsettled(pair: Pair) -> bool:
 
 
 def settle(
-    pr: dict,
+    pr: Node,
     owner: str,
     repo: str,
     num: int,
     follow: Follow,
     poll: Callable[..., Pair],
     left: Callable[[], float] = lambda: float("inf"),
-) -> dict:
+) -> Node:
     """Re-read a closing set with an issue missing until two reads agree, and return `pr`.
 
     `poll` takes `backoff`'s value, read, and keep-going test, with `DELAYS` as its schedule.

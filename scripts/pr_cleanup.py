@@ -81,6 +81,7 @@ from pr_cleanup_tree import (
     cleanup_in_progress,
     cleanup_operation_names,
 )
+from pr_review_payload import Node
 from run_deadline import run_with_deadline
 
 Q_CLEANUP_TARGET = """
@@ -123,7 +124,7 @@ DELETE_SETTLE_DELAYS = (1, 2, 4)
 PERMANENT = ("develop", "main")
 
 
-def cleanup_read(query: str, **variables: object) -> dict:
+def cleanup_read(query: str, **variables: object) -> Node:
     """One GraphQL read for `cleanup`, raising rather than ending the run at exit 1.
 
     Exit 1 is `cleanup`'s refusal code, so a read that could not answer must not end on it.
@@ -135,7 +136,7 @@ def cleanup_read(query: str, **variables: object) -> dict:
         raise CleanupUnread(str(exc)) from exc
 
 
-def cleanup_ref(owner: str, repo: str, branch: str) -> dict | None:
+def cleanup_ref(owner: str, repo: str, branch: str) -> Node | None:
     """The branch's ref node, or None where the branch does not exist."""
     data = cleanup_read(Q_CLEANUP_REF, o=owner, r=repo, q=f"refs/heads/{branch}")
     repository = data.get("repository")
@@ -175,7 +176,7 @@ def permanent_branch(branch: str, default: str) -> bool:
     return branch in (*PERMANENT, default)
 
 
-def in_repository(node: dict, owner: str, repo: str) -> bool:
+def in_repository(node: Node, owner: str, repo: str) -> bool:
     """Whether a pull request's head lives in `owner/repo`, a fork's same-named branch being none."""
     name = (node.get("headRepository") or {}).get("nameWithOwner") or ""
     return name.lower() == f"{owner}/{repo}".lower()
@@ -184,7 +185,7 @@ def in_repository(node: dict, owner: str, repo: str) -> bool:
 def local_heads(owner: str, repo: str, branch: str) -> list[object]:
     """The number of each open pull request whose head is the branch in `owner/repo`."""
 
-    def fetch(cursor: str | None) -> dict:
+    def fetch(cursor: str | None) -> Node:
         extra = {"after": cursor} if cursor else {}
         return cleanup_read(Q_CLEANUP_HEADS, o=owner, r=repo, b=branch, **extra)
 
@@ -220,7 +221,7 @@ def branch_users(owner: str, repo: str, branch: str) -> list[str]:
     return users
 
 
-def pr_target(owner: str, repo: str, num: int) -> dict:
+def pr_target(owner: str, repo: str, num: int) -> Node:
     """The pull request's live fields beside its repository's default branch, for both writes.
 
     `merge` reads it before and after its merge, and `cleanup` before its delete. One read keeps
@@ -241,7 +242,7 @@ def pr_target(owner: str, repo: str, num: int) -> dict:
 class CleanupPlan(NamedTuple):
     branch: str
     head: str
-    ref: dict | None
+    ref: Node | None
 
 
 def cleanup_check(owner: str, repo: str, num: int) -> CleanupPlan:
@@ -1180,9 +1181,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--apply and --min-age-hours belong to `cleanup --sweep`")
     if a.min_age_hours is not None and a.min_age_hours < 0:
         ap.error("--min-age-hours cannot be negative")
-    owner, _, repo = a.repo.partition("/")
+    target: str = a.repo
+    owner, _, repo = target.partition("/")
     if not owner or not repo or "/" in repo:
-        ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
+        ap.error(f"--repo takes OWNER/NAME, not {target!r}")
     if a.sweep:
         hours = 24.0 if a.min_age_hours is None else a.min_age_hours
         return cleanup_sweep(owner, repo, a.checkout, a.apply, hours)

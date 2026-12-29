@@ -15,6 +15,8 @@ bare `docs/a.md#N` in prose reads as GitHub's own cross-repository form and coun
 A reference to the pull request itself records nothing. Repository and number are compared
 together, ignoring case, and a bare `#N` names the pull request's own repository. A payload naming
 no repository compares the number alone, so a hold clears on a body edit and nothing passes wrongly.
+
+`pr_review.py claims` reads its commits and `uses:` refs off the whole raw body, through `body_references`.
 """
 
 from __future__ import annotations
@@ -26,6 +28,16 @@ OWNER = r"[A-Za-z0-9-]+"
 SHORT = re.compile(rf"(?<![\w&#/.-])({OWNER}/[\w.-]+)?#(\d+)\b")
 URL = re.compile(rf"https?://github\.com/({OWNER}/[\w.-]+)/issues/(\d+)(?!\w)", re.IGNORECASE)
 WORDS = frozenset(("text", "text_special"))
+# A `uses:` reference quoted in a description, in the spelling a workflow writes it.
+BODY_USES = re.compile(r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']+)')
+# A commit the description claims this branch carries, being a verb plus a SHA rather than a SHA.
+# A bare SHA scan flagged only correct prose, so the verb is what makes it a claim about this branch.
+# The vocabulary is an inclusion list, so a phrasing it misses costs a detection and never invents a finding.
+BODY_CLAIM = re.compile(
+    r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
+    r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
+    re.IGNORECASE,
+)
 
 
 def parsed(tokens: list[Any]) -> tuple[str, list[str]]:
@@ -60,3 +72,22 @@ def recorded(tokens: list[Any], first: int, repo: str, own: int | None) -> bool:
         int(number) != own or bool(repo and where and where.lower() != repo.lower())
         for where, number in found
     )
+
+
+def body_references(body: str) -> tuple[list[str], list[str]]:
+    """The `uses:` refs and the claimed commits a description quotes, de-duplicated and sorted.
+
+    A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
+    history, another repository, or quoted output. Prose claims stay out, as judging them needs a
+    similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
+    as `accede` is never read as a commit.
+    """
+    uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
+    shas = sorted(
+        {
+            m.group("sha")
+            for m in BODY_CLAIM.finditer(body)
+            if any(c.isdigit() for c in m.group("sha"))
+        }
+    )
+    return uses, shas

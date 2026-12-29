@@ -9,17 +9,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
-from pr_review_payload import default_branch
+from pr_review_payload import Node, default_branch
 from pr_review_rounds import commit_oid
 
 DEVELOP = "develop"
-type Follow = Callable[..., Iterator[dict]]
+type Follow = Callable[..., Iterator[Node]]
 
 
-def landing(node: dict) -> dict | None:
+def landing(node: Node) -> Node | None:
     """The pull request that landed this commit on `develop`, None where none did."""
     commit = node.get("commit") or {}
-    associated = (commit.get("associatedPullRequests") or {}).get("nodes") or []
+    associated: list[Node] = (commit.get("associatedPullRequests") or {}).get("nodes") or []
     oid = commit_oid(node)
     for candidate in associated:
         merged = (candidate.get("mergeCommit") or {}).get("oid")
@@ -28,14 +28,14 @@ def landing(node: dict) -> dict | None:
     return None
 
 
-def promotes(pr: dict) -> bool:
+def promotes(pr: Node) -> bool:
     """Whether the pull request is `develop` into the default branch, whatever its state."""
     return pr.get("headRefName") == DEVELOP and pr.get("baseRefName") == default_branch(pr)
 
 
 def walk(
-    pr: dict, follow: Follow, query: str, owner: str, repo: str, num: int
-) -> tuple[list[dict], dict, str]:
+    pr: Node, follow: Follow, query: str, owner: str, repo: str, num: int
+) -> tuple[list[Node], Node, str]:
     """Every commit node `query` pages for `pr`, its first page, and why the list is not whole.
 
     `follow` pages a connection and ends the run on a failed read. Here that costs only the walk,
@@ -46,8 +46,8 @@ def walk(
     each caller reads a later commit as the newer change. So the list is put in order from its
     parent links, each commit after its parents in the list, keeping GitHub's order where it can.
     """
-    commits: list[dict] = []
-    first: dict = {}
+    commits: list[Node] = []
+    first: Node = {}
     total = 0
     try:
         for page in follow(query, owner, repo, num, "commits"):
@@ -70,7 +70,7 @@ def walk(
         if not (oid := commit_oid(node)) or not isinstance(parents, list) or count > len(parents):
             return [], {}, f"commit {(oid or '')[:8]} was read with no whole parent list"
         ups[oid] = {p.get("oid") for p in parents} & inside
-    ordered: list[dict] = []
+    ordered: list[Node] = []
     done: set[str | None] = set()
     while len(ordered) < len(commits):
         ready = (n for n in commits if (o := commit_oid(n)) not in done and ups[o] <= done)

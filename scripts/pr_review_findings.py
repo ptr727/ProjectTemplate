@@ -31,6 +31,7 @@ import re
 
 from pr_review_copilot import BREAK, PARSER
 from pr_review_notes import set_aside
+from pr_review_payload import Node
 from pr_review_references import recorded
 from pr_review_rounds import is_open
 
@@ -81,7 +82,7 @@ def unrecorded(body: str, own: int | None = None, repo: str = "") -> list[str]:
     return found
 
 
-def report(pr: dict, code: int) -> int:
+def report(pr: Node, code: int) -> int:
     """Print an open pull request's unrecorded entries after the verdict, and return `code` or 50."""
     repo = (pr.get("baseRepository") or {}).get("nameWithOwner") or ""
     if not is_open(pr) or not (missing := unrecorded(pr.get("body") or "", pr.get("number"), repo)):

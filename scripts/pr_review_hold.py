@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from pr_review_bot import covering_bot
 from pr_review_checks import (
     HOSTED_REVIEWERS,
     check_nodes,
@@ -28,7 +29,7 @@ from pr_review_checks import (
     runs_open,
     utc_instant,
 )
-from pr_review_payload import POLICY_KEY, covering_bot, trusted_comment_nodes
+from pr_review_payload import POLICY_KEY, Node, trusted_comment_nodes
 from pr_review_rounds import READS_AS_REVIEWER
 
 
@@ -37,7 +38,7 @@ def side_command(name: str, command: str = "review") -> str:
     return f"@coderabbitai {command}" if name == "coderabbit" else "/review"
 
 
-def side_asks(pr: dict, body: str) -> list[dict]:
+def side_asks(pr: Node, body: str) -> list[Node]:
     """Each trusted, shown comment whose whole body is the request `body`, oldest first."""
     asks = [n for n in trusted_comment_nodes(pr) if (n.get("body") or "").strip() == body]
     return sorted(asks, key=lambda n: n.get("createdAt") or "")
@@ -46,7 +47,7 @@ def side_asks(pr: dict, body: str) -> list[dict]:
 PUSHED_KEY = "_headPushedAt"
 
 
-def head_arrived(pr: dict) -> str:
+def head_arrived(pr: Node) -> str:
     """When the head reached the pull request, the later of its push and its earliest suite.
 
     The push is the log's newest one ending at the head, where a stamp is attached. So a push back
@@ -63,7 +64,7 @@ def head_arrived(pr: dict) -> str:
     return max(known)[1] if known else first
 
 
-def hosted_check(node: dict) -> bool:
+def hosted_check(node: Node) -> bool:
     """Whether a check is a hosted reviewer's own, Copilot's review run included."""
     name = (node.get("name") or "").casefold()
     return bool(READS_AS_REVIEWER.search(name)) or any(
@@ -80,7 +81,7 @@ def stamp(at: datetime) -> str:
     return f"{at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
 
 
-def hosted_grace(pr: dict, nodes: list[dict]) -> tuple[datetime, datetime] | None:
+def hosted_grace(pr: Node, nodes: list[Node]) -> tuple[datetime, datetime] | None:
     """The (anchor, end) of the window a hosted review's check may still register in, or None.
 
     The anchor is the latest of the head's push, its last check settling, and the newest trusted
@@ -100,7 +101,7 @@ def hosted_grace(pr: dict, nodes: list[dict]) -> tuple[datetime, datetime] | Non
     if not asks and not expected:
         return None
 
-    def since_ask(node: dict) -> bool:
+    def since_ask(node: Node) -> bool:
         since = utc_instant(node.get("since") or "")
         return newest is None or (since is not None and since >= newest)
 
@@ -119,13 +120,13 @@ def hosted_grace(pr: dict, nodes: list[dict]) -> tuple[datetime, datetime] | Non
     return None if anchor is None else (anchor, anchor + timedelta(seconds=HOSTED_GRACE))
 
 
-def grace_open(pr: dict, nodes: list[dict], now: datetime) -> datetime | None:
+def grace_open(pr: Node, nodes: list[Node], now: datetime) -> datetime | None:
     """When the registration grace ends, None where it does not hold the head at `now`."""
     window = hosted_grace(pr, nodes)
     return window[1] if window is not None and now < window[1] else None
 
 
-def grace_note(pr: dict, nodes: list[dict], now: datetime) -> str:
+def grace_note(pr: Node, nodes: list[Node], now: datetime) -> str:
     """A note on the grace for a `wait` that returns 0, empty where no grace applies.
 
     An open one is reported because `merge` refuses it. An ended one is reported because it
@@ -148,7 +149,7 @@ def grace_note(pr: dict, nodes: list[dict], now: datetime) -> str:
     )
 
 
-def skipped_note(nodes: list[dict]) -> str:
+def skipped_note(nodes: list[Node]) -> str:
     """Names each hosted check on the head that concluded SKIPPED, a reviewer declining to review."""
     skipped = sorted(
         {
@@ -161,7 +162,7 @@ def skipped_note(nodes: list[dict]) -> str:
     return f" (skipped, not a review: {', '.join(skipped)})" if skipped else ""
 
 
-def _unmet_note(pr: dict, required: frozenset[tuple[str, int | None]], nodes: list[dict]) -> str:
+def _unmet_note(pr: Node, required: frozenset[tuple[str, int | None]], nodes: list[Node]) -> str:
     """Names the required contexts still unmet, so a reader sees what the hold waits on."""
     unmet = required_unregistered(pr, nodes, required)
     where = ", which may sit in the rollup's unread part" if checks_unread(nodes) else ""
@@ -169,8 +170,8 @@ def _unmet_note(pr: dict, required: frozenset[tuple[str, int | None]], nodes: li
 
 
 def pending_line(
-    pr: dict,
-    nodes: list[dict],
+    pr: Node,
+    nodes: list[Node],
     now: datetime,
     grace: float,
     stall: float,

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from subprocess import CompletedProcess
 
-import pr_review_policy as review_policy
+from pr_review_bot import Bot, bot_entry, covering_bot
 from pr_review_checks import (
     age,
     check_nodes,
@@ -26,7 +26,7 @@ from pr_review_checks import (
     utc_instant,
 )
 from pr_review_hold import PUSHED_KEY, head_arrived, hosted_check, side_asks, side_command
-from pr_review_payload import bot_entry, covering_bot
+from pr_review_payload import Node
 from pr_review_rounds import (
     CODERABBIT_LOGIN,
     QODO_LOGIN,
@@ -43,7 +43,7 @@ SIDE_LOGINS = {"coderabbit": CODERABBIT_LOGIN, "qodo": QODO_LOGIN}
 PUSHED_JQ = 'map(select(.after == "{}") | .timestamp) | max // empty'
 
 
-def checks_hold(pr: dict, now: datetime, grace: float, stall: float) -> str:
+def checks_hold(pr: Node, now: datetime, grace: float, stall: float) -> str:
     """What holds a review back on the head's checks, empty where nothing does.
 
     FAILURE where a check finished without passing, and a stuck shape's own name where one sits
@@ -70,7 +70,7 @@ def checks_hold(pr: dict, now: datetime, grace: float, stall: float) -> str:
     return "PENDING" if not nodes and (since is None or since <= grace) else ""
 
 
-def pushed(pr: dict, rest: Callable[[str, str], CompletedProcess]) -> dict:
+def pushed(pr: Node, rest: Callable[[str, str], CompletedProcess[str]]) -> Node:
     """`pr` carrying when GitHub logged the push that left its head on its branch, empty if unread.
 
     The log stamps a push on receipt, where a commit's date is its author's clock, which can run
@@ -84,15 +84,15 @@ def pushed(pr: dict, rest: Callable[[str, str], CompletedProcess]) -> dict:
     return {**pr, PUSHED_KEY: proc.stdout.strip() if proc and proc.returncode == 0 else ""}
 
 
-def push_log(rest: Callable[[str, str], CompletedProcess]) -> Callable[[dict], dict]:
+def push_log(rest: Callable[[str, str], CompletedProcess[str]]) -> Callable[[Node], Node]:
     """`pushed` keeping each head's stamp once read, for a poll that judges one head many times.
 
     The stamp does not move while the head holds. A read that failed or found no entry is not
     kept, so a later poll still asks. The log can record a push after the poll began.
     """
-    found: dict[tuple, str] = {}
+    found: dict[tuple[str | None, ...], str] = {}
 
-    def read(pr: dict) -> dict:
+    def read(pr: Node) -> Node:
         where = (pr.get("headRepository") or {}).get("nameWithOwner")
         key = (where, pr.get("headRefName"), pr.get("headRefOid"))
         if key in found:
@@ -105,7 +105,7 @@ def push_log(rest: Callable[[str, str], CompletedProcess]) -> Callable[[dict], d
     return read
 
 
-def side_asked_on_head(pr: dict, body: str) -> bool:
+def side_asked_on_head(pr: Node, body: str) -> bool:
     """Whether a request `body` was posted since the head was pushed, both stamps GitHub's own.
 
     No commit date, backdated or ahead, moves it. An ask in the push's own second counts as on it.
@@ -115,7 +115,7 @@ def side_asked_on_head(pr: dict, body: str) -> bool:
     return since is not None and any(at is not None and at >= since for at in asked)
 
 
-def unasked(pr: dict, name: str, body: str, lines: list[str]) -> bool:
+def unasked(pr: Node, name: str, body: str, lines: list[str]) -> bool:
     """Whether `name` is still to be asked, never where an unread push hides an ask on the head."""
     placed = utc_instant(pr.get(PUSHED_KEY) or "") is not None or not side_asks(pr, body)
     if not placed and not side_answered(pr, name):
@@ -123,7 +123,7 @@ def unasked(pr: dict, name: str, body: str, lines: list[str]) -> bool:
     return placed and not side_answered(pr, name) and not side_asked_on_head(pr, body)
 
 
-def side_rounds(pr: dict, name: str, body: str) -> int:
+def side_rounds(pr: Node, name: str, body: str) -> int:
     """Rounds asked of or run by `name` on this pull request, whichever count is larger.
 
     CodeRabbit's distinct reviewed heads count too, and a commit no review of its covers that
@@ -136,7 +136,7 @@ def side_rounds(pr: dict, name: str, body: str) -> int:
     return max(asked, reviewed_heads(pr, CODERABBIT_LOGIN) + (clean_pass(pr) not in seen))
 
 
-def side_answered(pr: dict, name: str) -> bool:
+def side_answered(pr: Node, name: str) -> bool:
     """Whether `name` has reviewed the current head, known for CodeRabbit alone.
 
     CodeRabbit answers with a formal review on the head's commit or a clean pass `clean_pass` reads
@@ -145,7 +145,7 @@ def side_answered(pr: dict, name: str) -> bool:
     return name == "coderabbit" and rabbit_on_head(pr)
 
 
-def side_reviewers(pr: dict) -> list[tuple[str, review_policy.BotPolicy, str]]:
+def side_reviewers(pr: Node) -> list[tuple[str, Bot, str]]:
     """Each comment-triggered reviewer the payload's policy covers this base for, with its request.
 
     Empty where no policy rides the payload, since a reviewer the gate never named stays unnamed.
@@ -158,14 +158,14 @@ def side_reviewers(pr: dict) -> list[tuple[str, review_policy.BotPolicy, str]]:
     return found
 
 
-def asks_any(pr: dict) -> bool:
+def asks_any(pr: Node) -> bool:
     """Whether the policy on `pr` may ask any comment-triggered reviewer on this base."""
     return any(bot.requests() for _, bot, _ in side_reviewers(pr))
 
 
 def post_comment(
-    send: Callable[..., dict], dig: Callable[..., dict], body: str
-) -> tuple[dict, bool]:
+    send: Callable[..., Node], dig: Callable[..., Node], body: str
+) -> tuple[Node, bool]:
     """Post one conversation comment, returning the created node and whether it is confirmed.
 
     `send` makes the mutation and `dig` reads the node off its response. Only a node carrying a URL
@@ -176,9 +176,9 @@ def post_comment(
 
 
 def request_side_reviews(
-    read: Callable[[], dict],
+    read: Callable[[], Node],
     await_green: Callable[[], str],
-    post: Callable[[str], tuple[dict, bool]],
+    post: Callable[[str], tuple[Node, bool]],
     phase: str,
 ) -> list[str]:
     """Ask each comment-triggered reviewer the policy asks explicitly in `phase`, once per head.
@@ -236,7 +236,7 @@ def request_side_reviews(
     return lines
 
 
-def copilot_policy(pr: dict | None, requested: bool) -> review_policy.BotPolicy | None:
+def copilot_policy(pr: Node | None, requested: bool) -> Bot | None:
     """The policy's Copilot entry off `pr`, None where no policy rides it.
 
     A request can already be pending where the policy says Copilot is only asked explicitly. That
@@ -253,13 +253,13 @@ def copilot_policy(pr: dict | None, requested: bool) -> review_policy.BotPolicy 
     return copilot
 
 
-def holds_for_checks(copilot: review_policy.BotPolicy | None, forced: bool) -> bool:
+def holds_for_checks(copilot: Bot | None, forced: bool) -> bool:
     """Whether the Copilot request waits for green checks, which `--request` skips."""
     return copilot is not None and copilot.waits_for_checks() and not forced
 
 
 def await_green(
-    read: Callable[[], dict], start: float, args: Namespace, backoff: Callable[..., dict]
+    read: Callable[[], Node], start: float, args: Namespace, backoff: Callable[..., Node]
 ) -> str:
     """Poll the head's checks with `backoff` until none is settling, and name what holds a review.
 
@@ -268,7 +268,7 @@ def await_green(
     """
     windows = (args.check_grace, args.check_stall)
 
-    def holding(p: dict) -> bool:
+    def holding(p: Node) -> bool:
         return checks_hold(p, datetime.now(UTC), *windows) == "PENDING"
 
     polled = backoff(read(), read, holding, start, args.timeout)
@@ -276,12 +276,12 @@ def await_green(
 
 
 def ask(
-    read: Callable[[], dict],
+    read: Callable[[], Node],
     args: Namespace,
-    send: Callable[..., dict],
-    dig: Callable[..., dict],
-    pr: dict | bool,
-    rest: Callable[[str, str], CompletedProcess],
+    send: Callable[..., Node],
+    dig: Callable[..., Node],
+    pr: Node | bool,
+    rest: Callable[[str, str], CompletedProcess[str]],
     phase: str,
     poll: Callable[[], str] | None = None,
 ) -> bool:
@@ -297,7 +297,7 @@ def ask(
     if not isinstance(pr, dict) or not asks_any(pr):
         return False
 
-    def post(body: str) -> tuple[dict, bool]:
+    def post(body: str) -> tuple[Node, bool]:
         return post_comment(send, dig, body)
 
     def checks_now() -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pr_review_copilot as adapter
+from pr_review_payload import Node
 from pr_review_rounds import (
     OTHER_REVIEWERS,
     commit_oid,
@@ -44,6 +45,8 @@ CHECK_STALL = 1800
 # How many rollup contexts the full query asks for, built into the query so the two cannot drift.
 CHECKS_WINDOW = 100
 
+type Origin = tuple[str, object]
+
 
 def utc_instant(stamp: str) -> datetime | None:
     """A GitHub timestamp in UTC, None where it is absent, does not parse, or names no zone.
@@ -65,14 +68,14 @@ def age(stamp: str, now: datetime) -> float | None:
     return (now - instant).total_seconds() if instant is not None else None
 
 
-def head_commit(pr: dict) -> dict:
+def head_commit(pr: Node) -> Node:
     """The commit object whose oid is the head's, or an empty dict where none is."""
     head = pr.get("headRefOid") or ""
     nodes = (pr.get("commits") or {}).get("nodes") or []
     return next((c.get("commit") or {} for c in nodes if commit_oid(c) == head), {})
 
 
-def unkeyed_actions_suite(pr: dict, suite: dict) -> bool:
+def unkeyed_actions_suite(pr: Node, suite: Node) -> bool:
     """True where `suite` is an Actions suite whose workflow run this read could not key it by."""
     return (
         bool(pr.get(WORKFLOW_KEYS_UNAVAILABLE))
@@ -80,7 +83,7 @@ def unkeyed_actions_suite(pr: dict, suite: dict) -> bool:
     )
 
 
-def check_nodes(pr: dict) -> list[dict]:
+def check_nodes(pr: Node) -> list[Node]:
     """The head commit's checks, each a dict with `name`, `state`, `conclusion`, and `since`.
 
     A readable node also carries `required`, false only where the rollup marks `isRequired: false`,
@@ -105,12 +108,12 @@ def check_nodes(pr: dict) -> list[dict]:
     # No match reports nothing rather than another commit's rollup, and `checks_unreadable` says so.
     commit = head_commit(pr)
     rollup = commit.get("statusCheckRollup") or {}
-    out: list[dict] = []
-    newest_suite: dict[tuple, int] = {}
-    suites: dict[int, tuple[tuple, int]] = {}
-    newest_run: dict[tuple, tuple[int, str, int | None]] = {}
+    out: list[Node] = []
+    newest_suite: dict[tuple[Origin, str], int] = {}
+    suites: dict[int, tuple[tuple[Origin, str], int]] = {}
+    newest_run: dict[Origin, tuple[int, str, int | None]] = {}
 
-    def note_run(suite: dict) -> int | None:
+    def note_run(suite: Node) -> int | None:
         run = suite.get("workflowRun") or {}
         workflow = (run.get("workflow") or {}).get("databaseId")
         key = ("workflow", workflow)
@@ -124,7 +127,7 @@ def check_nodes(pr: dict) -> list[dict]:
             suite = n.get("checkSuite") or {}
             workflow = note_run(suite)
             if workflow:
-                origin: tuple = ("workflow", workflow)
+                origin: Origin = ("workflow", workflow)
             elif unkeyed_actions_suite(pr, suite):
                 origin = ("suite", suite.get("databaseId"))
             else:
@@ -187,7 +190,7 @@ def check_nodes(pr: dict) -> list[dict]:
     return [node for i, node in enumerate(out) if i not in stale]
 
 
-def check_shape(node: dict, now: datetime, grace: float, stall: float) -> str:
+def check_shape(node: Node, now: datetime, grace: float, stall: float) -> str:
     """How this check is stuck, or the empty string where it is not.
 
     `mergeStateStatus` collapses every shape into `BLOCKED`, and each wants a different response.
@@ -233,8 +236,8 @@ def check_shape(node: dict, now: datetime, grace: float, stall: float) -> str:
 
 
 def checks_stuck(
-    nodes: list[dict], now: datetime, grace: float, stall: float
-) -> list[tuple[dict, str]]:
+    nodes: list[Node], now: datetime, grace: float, stall: float
+) -> list[tuple[Node, str]]:
     """Every check in a stuck shape, as (node, shape), in the order the rollup returns them."""
     return [
         (n, s)
@@ -244,12 +247,12 @@ def checks_stuck(
 
 
 def checks_settling(
-    nodes: list[dict],
+    nodes: list[Node],
     now: datetime,
     grace: float,
     stall: float,
     shapes: frozenset[str] = frozenset({"", "RUNNING_LONG"}),
-) -> list[dict]:
+) -> list[Node]:
     """Every check still on its way to a conclusion that waiting can reach.
 
     `shapes` widens that to other unfinished shapes, `UNFINISHED` naming every one short of failed.
@@ -263,7 +266,7 @@ def checks_settling(
     ]
 
 
-def limited_since(pr: dict, login: str, since: str) -> bool:
+def limited_since(pr: Node, login: str, since: str) -> bool:
     """True where `login`'s newest output is its rate limit and posted or edited since `since`.
 
     A limit older than the check is one the reviewer has since moved past, so it clears nothing.
@@ -279,7 +282,7 @@ def limited_since(pr: dict, login: str, since: str) -> bool:
 
 
 def hosted_reviews_running(
-    pr: dict, nodes: list[dict], now: datetime, grace: float, stall: float
+    pr: Node, nodes: list[Node], now: datetime, grace: float, stall: float
 ) -> list[str]:
     """The name of each hosted reviewer's check on the head that has neither passed nor failed.
 
@@ -297,14 +300,14 @@ def hosted_reviews_running(
     ]
 
 
-def reviewer_check(node: dict, vocab: str, login: str) -> bool:
+def reviewer_check(node: Node, vocab: str, login: str) -> bool:
     """Whether a check is hosted reviewer `login`'s, by its poster or by its vocabulary name."""
     return node.get("poster") == login or (node.get("name") or "").casefold() == vocab
 
 
 def held_checks_open(
-    pr: dict,
-    nodes: list[dict],
+    pr: Node,
+    nodes: list[Node],
     now: datetime,
     grace: float,
     stall: float,
@@ -352,7 +355,7 @@ def held_checks_open(
 
 
 def checks_never_ran(
-    pr: dict, nodes: list[dict], required: frozenset[tuple[str, int | None]]
+    pr: Node, nodes: list[Node], required: frozenset[tuple[str, int | None]]
 ) -> str:
     """Why an open head's gated merge lacks a check it is owed, with its remedy, or "" for none.
 
@@ -382,7 +385,7 @@ def checks_never_ran(
     )
 
 
-def runs_open(pr: dict) -> list[str]:
+def runs_open(pr: Node) -> list[str]:
     """The head's workflow runs whose suite has not completed, each named `run <id>`, sorted.
 
     Read from the head's own suites and each rollup check run's suite, since a fresh head's run
@@ -405,7 +408,7 @@ def runs_open(pr: dict) -> list[str]:
 
 
 def required_unregistered(
-    pr: dict, nodes: list[dict], required: frozenset[tuple[str, int | None]]
+    pr: Node, nodes: list[Node], required: frozenset[tuple[str, int | None]]
 ) -> list[str]:
     """The `required` contexts no node satisfies, sorted, on the head's own rollup, not cut."""
     if checks_unreadable(pr) or checks_truncated(pr):
@@ -423,22 +426,22 @@ def required_unregistered(
     )
 
 
-def checks_truncated(pr: dict) -> bool:
+def checks_truncated(pr: Node) -> bool:
     """True where the head's rollup carries more contexts than the query asked for."""
     return page_flag(head_commit(pr).get("statusCheckRollup") or {}, "contexts", "hasNextPage")
 
 
-def checks_unread(nodes: list[dict]) -> list[str]:
+def checks_unread(nodes: list[Node]) -> list[str]:
     """The rollup typenames this could not read, each named once and sorted."""
     return sorted({n["unreadable"] for n in nodes if n.get("unreadable")})
 
 
-def checks_unreadable(pr: dict) -> bool:
+def checks_unreadable(pr: Node) -> bool:
     """True where the payload carries commits but none of them is the head."""
     return bool((pr.get("commits") or {}).get("nodes") or []) and not head_commit(pr)
 
 
-def checks_tally(nodes: list[dict]) -> tuple[int, int]:
+def checks_tally(nodes: list[Node]) -> tuple[int, int]:
     """(checks that have passed, checks there are), so a bare count says how far the head is."""
     read = [n for n in nodes if not n.get("unreadable")]
     return sum(1 for n in read if (n.get("conclusion") or "") in CHECK_OK), len(read)

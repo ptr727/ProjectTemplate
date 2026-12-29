@@ -11,6 +11,7 @@ import re
 import sys
 
 import pr_review as core
+from pr_review_payload import Node
 
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 WALK_LIMIT = 50
@@ -56,7 +57,7 @@ def commit_parents(owner: str, repo: str, oid: str) -> list[str]:
     return parents
 
 
-def promotion_refusal(owner: str, repo: str, pr: dict) -> str | None:
+def promotion_refusal(owner: str, repo: str, pr: Node) -> str | None:
     """Why a pull request merged into the default branch is no promotion, or None where it is one.
 
     The documented promotion that `develop`'s rules cannot resolve is a branch cut from the

@@ -14,13 +14,14 @@ from collections.abc import Iterator
 
 import pr_review_copilot as adapter
 import pr_review_tables as tables
+from pr_review_bot import bot_entry
 from pr_review_copilot import first_comment
-from pr_review_payload import FILES_UNREAD, bot_entry, default_branch, trusted_comment_nodes
+from pr_review_payload import FILES_UNREAD, Node, default_branch, trusted_comment_nodes
 
 # Read from the vocabulary, so a login rename is one edit that the reader and the queries share.
-REVIEWER = adapter.VOCABULARIES["copilot"]["login"]
-CODERABBIT_LOGIN = adapter.VOCABULARIES["coderabbit"]["login"]
-QODO_LOGIN = adapter.VOCABULARIES["qodo"]["login"]
+REVIEWER: str = adapter.VOCABULARIES["copilot"]["login"]
+CODERABBIT_LOGIN: str = adapter.VOCABULARIES["coderabbit"]["login"]
+QODO_LOGIN: str = adapter.VOCABULARIES["qodo"]["login"]
 OTHER_REVIEWERS = (CODERABBIT_LOGIN, QODO_LOGIN)
 KNOWN_REVIEWERS = (REVIEWER, *OTHER_REVIEWERS)
 thread_author = adapter.thread_author
@@ -36,7 +37,7 @@ ACK_MARKER = "<!-- fleet-shape-ack: fingerprint={} -->"
 CARRIED_PARTIAL = "an earlier round states partial coverage"
 
 
-def reviewer_requested(pr: dict) -> bool:
+def reviewer_requested(pr: Node) -> bool:
     """True where the reviewer sits in the pending request set."""
     return any(
         (n.get("requestedReviewer") or {}).get("login") == REVIEWER
@@ -44,29 +45,29 @@ def reviewer_requested(pr: dict) -> bool:
     )
 
 
-def history_entry(number: int, node: dict, kind: str) -> tuple[int, dict]:
+def history_entry(number: int, node: Node, kind: str) -> tuple[int, Node]:
     """One reviewer review or comment in the shape `copilot_history` returns, stamped and tagged."""
     stamp = node.get("submittedAt" if kind == "review" else "createdAt") or ""
     return number, {**node, "_at": stamp, "_kind": kind}
 
 
-def newest_first(entries: list[tuple[int, dict]]) -> list[tuple[int, dict]]:
+def newest_first(entries: list[tuple[int, Node]]) -> list[tuple[int, Node]]:
     """History entries ordered newest first, the order `quota_signal` reads its first entry in."""
     return sorted(entries, key=lambda pair: pair[1]["_at"], reverse=True)
 
 
-def copilot_bot_id(history: list[tuple[int, dict]]) -> str | None:
+def copilot_bot_id(history: list[tuple[int, Node]]) -> str | None:
     """The Copilot reviewer bot's node id from an already-fetched history, or None."""
     for _number, entry in history:
         if entry.get("_kind") != "review":
             continue
-        bot_id = (entry.get("author") or {}).get("id")
+        bot_id: str | None = (entry.get("author") or {}).get("id")
         if bot_id:
             return bot_id
     return None
 
 
-def quota_signal(history: list[tuple[int, dict]]) -> tuple[int, dict] | None:
+def quota_signal(history: list[tuple[int, Node]]) -> tuple[int, Node] | None:
     """The reviewer's newest activity anywhere in this repository where it is a quota refusal.
 
     Returned paired with the pull request number it came from, else None. A genuine review or a
@@ -77,8 +78,8 @@ def quota_signal(history: list[tuple[int, dict]]) -> tuple[int, dict] | None:
 
 
 def standing_quota(
-    history: list[tuple[int, dict]], pr: dict, number: int
-) -> tuple[int, dict] | None:
+    history: list[tuple[int, Node]], pr: Node, number: int
+) -> tuple[int, Node] | None:
     """`quota_signal` over `history` as this pull request's own read leaves it, or None.
 
     None where a genuine round covers the head. This pull request's reviews are merged in, so a
@@ -90,7 +91,7 @@ def standing_quota(
     return quota_signal(newest_first([*history, *own]))
 
 
-def rate_limited_by(pr: dict, login: str) -> str | None:
+def rate_limited_by(pr: Node, login: str) -> str | None:
     """The service a tracked reviewer's newest comment or review names as rate limiting it, or
     None.
     """
@@ -101,7 +102,7 @@ def rate_limited_by(pr: dict, login: str) -> str | None:
     return reading(newest, login).rate_limited
 
 
-def newest_request_event(pr: dict) -> str | None:
+def newest_request_event(pr: Node) -> str | None:
     """The id of the newest review-request event naming the reviewer, or None where there is none."""
     ids = [
         n.get("id")
@@ -111,7 +112,7 @@ def newest_request_event(pr: dict) -> str | None:
     return ids[-1] if ids else None
 
 
-def request_recorded(before: dict, after: dict) -> bool | None:
+def request_recorded(before: Node, after: Node) -> bool | None:
     """Whether a review request that returned success left anything on the pull request.
 
     True where the reviewer sits in the pending set afterwards, or a review-request event naming it
@@ -131,7 +132,7 @@ def request_recorded(before: dict, after: dict) -> bool | None:
     return newest_request_event(after) != newest_request_event(before)
 
 
-def reviewer_nodes(pr: dict, field: str, login: str = REVIEWER) -> list[dict]:
+def reviewer_nodes(pr: Node, field: str, login: str = REVIEWER) -> list[Node]:
     """This login's own nodes under `field`, oldest first as the API returns them."""
     return [
         n
@@ -140,28 +141,29 @@ def reviewer_nodes(pr: dict, field: str, login: str = REVIEWER) -> list[dict]:
     ]
 
 
-def is_open(pr: dict) -> bool:
+def is_open(pr: Node) -> bool:
     """True where the pull request is open, a payload naming no state read as open."""
-    return pr.get("state", "OPEN") == "OPEN"
+    state: str | None = pr.get("state", "OPEN")
+    return state == "OPEN"
 
 
-def commit_oid(node: dict) -> str | None:
+def commit_oid(node: Node) -> str | None:
     """The oid of the commit this node carries, or None where the payload names none."""
     return (node.get("commit") or {}).get("oid")
 
 
-def page_flag(pr: dict, field: str, key: str) -> bool:
+def page_flag(pr: Node, field: str, key: str) -> bool:
     """One `pageInfo` flag of the connection under `field`, false where the payload omits it."""
     return bool(((pr.get(field) or {}).get("pageInfo") or {}).get(key))
 
 
-def head_nodes(pr: dict, nodes: list[dict]) -> list[dict]:
+def head_nodes(pr: Node, nodes: list[Node]) -> list[Node]:
     """The nodes carrying the current head's commit, in the order given."""
     head = pr["headRefOid"]
     return [n for n in nodes if commit_oid(n) == head]
 
 
-def answered_outside_review(pr: dict) -> dict | None:
+def answered_outside_review(pr: Node) -> Node | None:
     """The reviewer's newest plain comment, where it postdates its newest formal review."""
     comments = reviewer_nodes(pr, "comments")
     # A blind review window leaves no honest baseline to date a comment against, so report nothing.
@@ -173,7 +175,7 @@ def answered_outside_review(pr: dict) -> dict | None:
     return newest if (newest.get("createdAt") or "") > latest_review else None
 
 
-def window_blind(pr: dict, field: str, login: str = REVIEWER) -> bool:
+def window_blind(pr: Node, field: str, login: str = REVIEWER) -> bool:
     """True where this login's own nodes can sit behind the window, so the view cannot decide.
 
     `login` defaults to the fully-modeled reviewer. Nodes arrive in creation order, so one of this
@@ -183,12 +185,12 @@ def window_blind(pr: dict, field: str, login: str = REVIEWER) -> bool:
     return page_flag(pr, field, "hasPreviousPage") and not reviewer_nodes(pr, field, login)
 
 
-def threads_truncated(pr: dict) -> bool:
+def threads_truncated(pr: Node) -> bool:
     """True where `reviewThreads(first:100)` cut off before the actual thread count."""
     return page_flag(pr, "reviewThreads", "hasNextPage")
 
 
-def reviews_truncated(pr: dict) -> bool:
+def reviews_truncated(pr: Node) -> bool:
     """True where a `reviews` connection reached a reader with its older rounds unread.
 
     `gql` pages every read whole, so this holds only for a payload built around it. A gate still
@@ -197,23 +199,23 @@ def reviews_truncated(pr: dict) -> bool:
     return page_flag(pr, "reviews", "hasPreviousPage")
 
 
-def refusal_of(node: dict) -> str:
+def refusal_of(node: Node) -> str:
     """The review's body where the adapter reads it as a refusal, otherwise empty."""
     body = node.get("body") or ""
     return body if reading(node).refusal != "none" else ""
 
 
-def quota_refusal(node: dict) -> bool:
+def quota_refusal(node: Node) -> bool:
     """True where a refusal on this node names the account quota rather than another cause."""
     return reading(node).refusal == "quota"
 
 
-def possible_quota(node: dict) -> bool:
+def possible_quota(node: Node) -> bool:
     """True where a refusal on this node names an error rather than any cause."""
     return reading(node).refusal == "error"
 
 
-def excluded_refusal(node: dict) -> bool:
+def excluded_refusal(node: Node) -> bool:
     """True where a refusal on this node says every changed file is in Copilot's default exclusions.
 
     It says nothing about the content, so a local pass can cover what no Copilot round ever will.
@@ -221,7 +223,7 @@ def excluded_refusal(node: dict) -> bool:
     return reading(node).refusal == "excluded"
 
 
-def stopping_refusal(pr: dict) -> dict | None:
+def stopping_refusal(pr: Node) -> Node | None:
     """The reviewer's newest review on any head, where it is a quota refusal or an error."""
     if answered_outside_review(pr):
         return None
@@ -231,13 +233,13 @@ def stopping_refusal(pr: dict) -> dict | None:
     return newest
 
 
-def refusing_review(pr: dict) -> dict | None:
+def refusing_review(pr: Node) -> Node | None:
     """The reviewer's newest review carrying the current head, where that review is a refusal."""
     newest = newest_of(head_nodes(pr, reviewer_nodes(pr, "reviews")))
     return newest if newest is not None and refusal_of(newest) else None
 
 
-def newest_of(nodes: list[dict]) -> dict | None:
+def newest_of(nodes: list[Node]) -> Node | None:
     """The newest of these nodes by submission time, the later arrival winning a tie.
 
     `reviewer_nodes` returns oldest first and GitHub often stamps two rounds with the same second,
@@ -249,7 +251,7 @@ def newest_of(nodes: list[dict]) -> dict | None:
     return max(enumerate(nodes), key=lambda pair: (pair[1].get("submittedAt") or "", pair[0]))[1]
 
 
-def head_reviews(pr: dict) -> list[dict]:
+def head_reviews(pr: Node) -> list[Node]:
     """The reviewer's own reviews that cover the current head, refusals excluded.
 
     A refusal is a formal review with the head's commit and no threads, so it satisfies every check
@@ -258,12 +260,12 @@ def head_reviews(pr: dict) -> list[dict]:
     return [n for n in head_nodes(pr, reviewer_nodes(pr, "reviews")) if not refusal_of(n)]
 
 
-def reviewed_head(pr: dict) -> bool:
+def reviewed_head(pr: Node) -> bool:
     """True where one of the reviewer's own reviews covers the current head's commit."""
     return bool(head_reviews(pr))
 
 
-def head_review_done(pr: dict, min_rounds: int) -> bool:
+def head_review_done(pr: Node, min_rounds: int) -> bool:
     """True once a round past position `min_rounds` in the reviewer's own history covers the head.
 
     Positions are read off `reviewer_nodes(pr, "reviews")`, every review on any head, refusals
@@ -278,7 +280,7 @@ def head_review_done(pr: dict, min_rounds: int) -> bool:
     )
 
 
-def review_effort(pr: dict) -> tuple[str, str]:
+def review_effort(pr: Node) -> tuple[str, str]:
     """The newest head review's effective effort and selection source."""
     newest = newest_of(head_reviews(pr))
     if newest is None:
@@ -287,7 +289,7 @@ def review_effort(pr: dict) -> tuple[str, str]:
     return found.effort, found.effort_source
 
 
-def files_unread(pr: dict) -> bool:
+def files_unread(pr: Node) -> bool:
     """Whether the changed-file list is to be read again before a file table is matched to it."""
     files = pr.get("files") or {}
     if files.get(FILES_UNREAD):
@@ -297,19 +299,19 @@ def files_unread(pr: dict) -> bool:
     )
 
 
-def open_threads(threads: list[dict]) -> list[dict]:
+def open_threads(threads: list[Node]) -> list[Node]:
     """Every unresolved thread, whoever opened it, since each one blocks a ruleset-gated merge."""
     return [t for t in threads if not t.get("isResolved")]
 
 
-def changed_paths(pr: dict) -> tuple[list[str], bool]:
+def changed_paths(pr: Node) -> tuple[list[str], bool]:
     """The paths this pull request changes, and whether that list is incomplete."""
     files = pr.get("files") or {}
     paths = [n.get("path") or "" for n in (files.get("nodes") or [])]
     return [p for p in paths if p], page_flag(pr, "files", "hasNextPage")
 
 
-def reviewer_login_drift(pr: dict) -> list[str]:
+def reviewer_login_drift(pr: Node) -> list[str]:
     """Logins that read as this reviewer without being the spelling every query filters on."""
     logins = {
         (n.get("author") or {}).get("login") or ""
@@ -323,7 +325,7 @@ def reviewer_login_drift(pr: dict) -> list[str]:
     ]
 
 
-def thread_ids(pr: dict) -> tuple[str, ...]:
+def thread_ids(pr: Node) -> tuple[str, ...]:
     """The database id of each thread's first comment, which an overview entry's link names."""
     return tuple(
         str(c["fullDatabaseId"])
@@ -332,7 +334,7 @@ def thread_ids(pr: dict) -> tuple[str, ...]:
     )
 
 
-def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapter.Reading:
+def reading(node: Node, login: str = REVIEWER, pr: Node | None = None) -> adapter.Reading:
     """The adapter's reading of one body, by the vocabulary for its author's login."""
     threads = thread_ids(pr) if pr is not None else None
     nodes = ((pr or {}).get("reviewThreads") or {}).get("nodes") or []
@@ -341,7 +343,7 @@ def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapte
     return adapter.read(node.get("body") or "", name, threads, carriers, known)
 
 
-def opened_by(pr: dict, node: dict) -> list[dict]:
+def opened_by(pr: Node, node: Node) -> list[Node]:
     """The threads this round opened, by the review id each thread's first comment carries."""
     return [
         t
@@ -351,7 +353,7 @@ def opened_by(pr: dict, node: dict) -> list[dict]:
     ]
 
 
-def shape_hold(pr: dict, oid: str = "") -> tuple[str, list[adapter.Unplaced], bool] | None:
+def shape_hold(pr: Node, oid: str = "") -> tuple[str, list[adapter.Unplaced], bool] | None:
     """The parts the head's rounds leave unplaced, their fingerprint, and whether it is answered.
 
     None where those rounds place every part. A trusted comment is what answers a fingerprint.
@@ -366,21 +368,21 @@ def shape_hold(pr: dict, oid: str = "") -> tuple[str, list[adapter.Unplaced], bo
     return fp, parts, acked
 
 
-def answering_comments(pr: dict) -> Iterator[list[str]]:
+def answering_comments(pr: Node) -> Iterator[list[str]]:
     """The HTML lines of each trusted comment that also carries prose outside code, not a marker alone."""
     for body, lines in trusted_comments(pr):
         if adapter.has_prose(body):
             yield lines
 
 
-def trusted_comments(pr: dict) -> Iterator[tuple[str, list[str]]]:
+def trusted_comments(pr: Node) -> Iterator[tuple[str, list[str]]]:
     """Each owner's, member's, or collaborator's shown comment body, with its HTML lines outside code."""
     for node in trusted_comment_nodes(pr):
         body = node.get("body") or ""
         yield body, adapter.html_lines(body)
 
 
-def partial_on_record(pr: dict) -> bool:
+def partial_on_record(pr: Node) -> bool:
     """Whether any Copilot round on the pull request, on any commit, states partial coverage."""
     return any(
         reading(n).coverage == "partial" for n in reviewer_nodes(pr, "reviews") if not refusal_of(n)
@@ -388,7 +390,7 @@ def partial_on_record(pr: dict) -> bool:
 
 
 def table_cover(
-    pr: dict, gone: frozenset[str] = frozenset(), barred: bool = True
+    pr: Node, gone: frozenset[str] = frozenset(), barred: bool = True
 ) -> tuple[str, str]:
     """Whether a Copilot file table stands in for a missing statement, and the reason either way.
 
@@ -423,7 +425,7 @@ def table_cover(
     return ("table" if node in own else "carried:table"), why
 
 
-def coverage(pr: dict) -> tuple[str, str]:
+def coverage(pr: Node) -> tuple[str, str]:
     """The head's coverage reading and the statement or reason it rests on.
 
     A statement on a round covering the head decides it, the worst winning, but `unknown` yields to
@@ -457,7 +459,7 @@ def coverage(pr: dict) -> tuple[str, str]:
     return local if local_cover(pr) else ("none", why)
 
 
-def uncounted_verdict(pr: dict, kind: str = "flagging") -> tuple[str, str] | None:
+def uncounted_verdict(pr: Node, kind: str = "flagging") -> tuple[str, str] | None:
     """The head round's verdict of `kind` and its headline, where that round counts no finding.
 
     A flagging round that states no finding and opens no entry or thread names what it flags in
@@ -480,7 +482,7 @@ def uncounted_verdict(pr: dict, kind: str = "flagging") -> tuple[str, str] | Non
     return found.verdict_heading, found.headline
 
 
-def qodo_comment(pr: dict) -> dict | None:
+def qodo_comment(pr: Node) -> Node | None:
     """Qodo's newest findings comment, told from its summary comment by the vocabulary's heading."""
     heading = adapter.VOCABULARIES["qodo"]["comment_heading"]
     comments = [
@@ -489,7 +491,7 @@ def qodo_comment(pr: dict) -> dict | None:
     return max(comments, key=lambda c: c.get("createdAt") or "", default=None)
 
 
-def qodo_comments_blind(pr: dict) -> bool:
+def qodo_comments_blind(pr: Node) -> bool:
     """True where Qodo's findings comment can sit behind the comments window unseen."""
     if window_blind(pr, "comments", QODO_LOGIN):
         return True
@@ -501,7 +503,7 @@ def qodo_comments_blind(pr: dict) -> bool:
 
 
 def collected(
-    pr: dict, login: str, kind: str
+    pr: Node, login: str, kind: str
 ) -> tuple[list[tuple[str, adapter.Section, str]], str]:
     """Each section of `kind` in this login's rounds, where it was raised, its round, and the field.
 
@@ -530,7 +532,7 @@ def collected(
     return found, f"{tally(None)} (on_head={tally(True)} earlier={tally(False)})"
 
 
-def describe(thread: dict) -> str:
+def describe(thread: Node) -> str:
     """One line naming a thread by what a reader recognizes it as, never by its id."""
     c = first_comment(thread)
     body = " ".join((c.get("body") or "").split())
@@ -553,7 +555,7 @@ _TYPOGRAPHIC_FOLD = str.maketrans(
 )
 
 
-def matching_threads(threads: list[dict], match: str, path: str | None) -> list[dict]:
+def matching_threads(threads: list[Node], match: str, path: str | None) -> list[Node]:
     """Threads whose finding text contains `match`, narrowed by `path` where one is given.
 
     Matched on the finding's words rather than a line number, which a fix push moves.
@@ -572,17 +574,17 @@ def fold_finding(text: str) -> str:
     return " ".join(text.split()).translate(_TYPOGRAPHIC_FOLD).lower()
 
 
-def finding_text(thread: dict) -> str:
+def finding_text(thread: Node) -> str:
     """A thread's opening comment in the form `--match` compares against."""
     return fold_finding(first_comment(thread).get("body") or "")
 
 
-def attested(pr: dict) -> bool:
+def attested(pr: Node) -> bool:
     """Whether an attestation vouches for this pull request's head, per `attestation`."""
     return attestation(pr) is not None
 
 
-def attestation(pr: dict) -> str | None:
+def attestation(pr: Node) -> str | None:
     """The findings count an owner's, member's, or collaborator's attestation of this head carries.
 
     None where no attestation vouches for the head against the pull request's current base, and
@@ -600,7 +602,7 @@ def attestation(pr: dict) -> str | None:
     return None
 
 
-def promotion(pr: dict) -> bool:
+def promotion(pr: Node) -> bool:
     """Whether this head is owed a Copilot round, which limits a local pass to `head_tables_yield`.
 
     Without a review policy on the payload that is a merge into the default branch, the behavior
@@ -617,24 +619,24 @@ def promotion(pr: dict) -> bool:
     return reviewed_head(pr) or bot.rounds_left(reviewed_heads(pr), reviews_truncated(pr))
 
 
-def reviewed_oids(nodes: list[dict]) -> set[str]:
+def reviewed_oids(nodes: list[Node]) -> set[str]:
     """The distinct commits these reviews cover, a refusal or a review naming no commit excluded."""
     return {oid for n in nodes if not refusal_of(n) and (oid := commit_oid(n))}
 
 
-def reviewed_heads(pr: dict, login: str = REVIEWER) -> int:
+def reviewed_heads(pr: Node, login: str = REVIEWER) -> int:
     """The distinct heads reviewer `login`'s own reviews cover on this pull request, refusals excluded."""
     return len(reviewed_oids(reviewer_nodes(pr, "reviews", login)))
 
 
-def copilot_settled(pr: dict) -> bool:
+def copilot_settled(pr: Node) -> bool:
     """Whether no Copilot round can settle this head: Copilot off, ungated, or its cap spent or uncounted."""
     bot = bot_entry(pr, "copilot")
     spent = bot is not None and not bot.rounds_left(reviewed_heads(pr), reviews_truncated(pr))
     return bot is not None and (bot.never_waited_on() or spent)
 
 
-def holds(pr: dict) -> bool:
+def holds(pr: Node) -> bool:
     """Whether a local pass rather than a Copilot round is to cover this head, attested or not."""
     return not promotion(pr) and (
         copilot_settled(pr)
@@ -642,7 +644,7 @@ def holds(pr: dict) -> bool:
     )
 
 
-def polled_past(pr: dict, ignore_quota: bool, request: bool) -> bool:
+def polled_past(pr: Node, ignore_quota: bool, request: bool) -> bool:
     """Whether `wait` reads on past a head refusal its body-less liveness read took for a round.
 
     Only a head no Copilot round covers is read past, and `--ignore-quota-signal` reads past any.
@@ -656,7 +658,7 @@ def polled_past(pr: dict, ignore_quota: bool, request: bool) -> bool:
     return ignore_quota or (waived and (reviewer_requested(pr) or (not request and holds(pr))))
 
 
-def head_tables_yield(pr: dict, gone: frozenset[str] = frozenset()) -> bool:
+def head_tables_yield(pr: Node, gone: frozenset[str] = frozenset()) -> bool:
     """Whether a round covers the head and no table there keeps a local pass from covering it.
 
     No head round carries a table. Or the newest one names the changed files and notes a row.
@@ -670,7 +672,7 @@ def head_tables_yield(pr: dict, gone: frozenset[str] = frozenset()) -> bool:
     return bool(fit.noted) and fit.same_files
 
 
-def local_cover(pr: dict, gone: frozenset[str] = frozenset()) -> bool:
+def local_cover(pr: Node, gone: frozenset[str] = frozenset()) -> bool:
     """Whether a recorded local pass stands in for a Copilot round on this head.
 
     It stands in only where all of these hold:
