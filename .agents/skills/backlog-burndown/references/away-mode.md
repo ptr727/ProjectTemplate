@@ -179,8 +179,9 @@ a parked group's work holds the promotion until the group has applied it. The gr
 where the promotion's head holds the merge of its pull request. It also has where its claim comment
 records that the answer ended the work with nothing to merge. That holds whether or not the decision
 issue still carries its label. A claim released with no merge for any other reason, as a dead
-worker's or an abandoned group's is, does not lift it. Read both ids live, the `mergeCommit` of the
-group's pull request and the `headRefOid` of the promotion. After a fresh `git fetch origin`,
+worker's or an abandoned group's is, does not lift it. Where the claim comment records that the
+answer ended the work, there is no merge to read. Otherwise read both ids live, the `mergeCommit` of
+the group's pull request and the `headRefOid` of the promotion. After a fresh `git fetch origin`,
 `git merge-base --is-ancestor "<mergeCommit>" "<headRefOid>"` exits `0` only where the head holds the
 merge. Where a conflicted-promotion cut lacks a merge develop has, merge develop into the cut and
 drive its new head, per `drive-pr` "The Drive Loop" step 7. A read that cannot run holds the
