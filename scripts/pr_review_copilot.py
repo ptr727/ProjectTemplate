@@ -120,7 +120,8 @@ PARSER.inline.ruler.at("html_inline", html_at)
 class Section(NamedTuple):
     """One counted section: its kind, the count its label states, its title, and its text.
 
-    `findings` is None where the label states a count this reader cannot believe.
+    `findings` is None where the label states a count this reader cannot believe. A headed section's
+    leaves out each finding a thread carries.
     """
 
     kind: str
@@ -266,6 +267,14 @@ def matched(patterns: list[re.Pattern[str]], text: str) -> re.Match[str] | None:
 def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
     """The section kind a label is spelled as, with the spelling's match, or None."""
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
+
+
+def finding_ids(vocab: dict, text: str) -> set[str]:
+    """The id of each finding `text` links or carries, by the vocabulary's `discussion_link`.
+
+    One thread can carry several findings, so ids are matched rather than threads counted.
+    """
+    return {m["id"] for m in vocab["discussion_link"].finditer(text)}
 
 
 def badged(vocab: dict, summary: str) -> tuple[str, re.Match[str]] | None:
@@ -473,7 +482,8 @@ def read(
 
     `threads` is the database id of each thread's first comment on the pull request, which an
     open entry's link names. None counts every linked entry as threaded. `thread_texts` is each
-    thread's path and opening text, which an item naming no line is matched against.
+    thread's path and opening text, which an item naming no line is matched against. A headed
+    finding is matched against it by id, so without it every headed finding counts.
     """
     try:
         return _read(body or "", reviewer, threads, thread_texts)
@@ -572,11 +582,17 @@ def _read(
     counted: list[tuple[int, int]] = []
     opens: list[int | None] = []
     entries = linked = 0
+    opened = finding_ids(vocab, "\n".join(said for _, said in thread_texts))
     for head in [] if vet else headed(tokens, found, vocab, lines):
         claimed.append((head.start, head.end))
         counted.append((head.start, head.end))
         content = unquoted(lines[head.body : head.end])
         findings = count_of(head.match, label(head.title), head.start)
+        ids = finding_ids(vocab, "\n".join(lines[head.body : head.end]))
+        if findings is not None and (threaded := ids & opened):
+            findings = max(findings, len(ids)) - len(threaded)
+            if not findings:
+                continue
         sections.append(Section(head.kind, findings, head.title, content))
     for node in found:
         end = node.end if node.end is not None else len(lines)

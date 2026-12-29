@@ -520,7 +520,7 @@ def collected(
             else f"raised on {oid[:8]}, earlier round"
         )
         rid = node.get("id") or oid
-        found += [(where, s, rid) for s in reading(node, login).sections if s.kind == kind]
+        found += [(where, s, rid) for s in reading(node, login, pr).sections if s.kind == kind]
 
     def tally(on: bool | None) -> str:
         n = adapter.total(s.findings for w, s, _ in found if on is None or (w == "on head") == on)

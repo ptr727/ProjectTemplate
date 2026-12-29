@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
 import pr_review_answers as answers
 import pr_review_copilot as adapter
+import pr_review_rounds
 import test_pr_review as fixtures
 
 MARKER = "<!-- ccr-overview-v2 -->"
@@ -1627,23 +1628,43 @@ CR_RETRY = "The retry loop has no bound, so a refused call spins until the job t
 CR_LOG = "The log line prints the whole request, which a later reader cannot page through."
 
 
-def cr_additional(*texts: str) -> str:
-    """The group of findings CodeRabbit lists under its inline heading and opens no thread for.
+def cr_unthreaded(level: str, *texts: str, mark: bool = True) -> str:
+    """A group of findings CodeRabbit lists whole under its inline heading, opening no thread.
 
-    Only its badge sets it apart from a threaded group. Each finding is a list item carrying its
-    own collapsed prompt block.
+    Each finding is a list item carrying its own collapsed prompt block, and its id where `mark`.
     """
     items = "".join(
         f"<li><div><strong>{t}</strong></div>\n<div><code>a.py</code>, lines <code>1{n}</code></div>"
         "\n\n<details>\n<summary>Prompt to fix issue</summary>\n<dl>\n<dd>\n\n"
         f"```\nReview comment at @a.py at line 1{n}:\n{t}\n```\n\n</dd>\n</dl>\n</details>\n\n"
-        "</li>\n"
+        f"{f'<!-- cr-comment:v1:b0{n} -->' if mark else ''}</li>\n"
         for n, t in enumerate(texts)
     )
+    return cr_group(level, len(texts), items)
+
+
+def cr_group(level: str, count: int, items: str) -> str:
+    """One badged group under the inline heading, stating its count over its list items."""
     return (
-        f"<details>\n<summary>&nbsp;&nbsp;{cr_badge('additional-comments')} \u00b7 {len(texts)}"
-        f"</summary>\n\n<dl><dd>\n\n<ol>\n{items}</ol>\n\n</dd></dl>\n\n</details>\n\n"
+        f"<details>\n<summary>&nbsp;&nbsp;{cr_badge(level)} \u00b7 {count}</summary>\n\n"
+        f"<dl><dd>\n\n<ol>\n{items}</ol>\n\n</dd></dl>\n\n</details>\n\n"
     )
+
+
+def cr_linked(level: str, *ids: str) -> str:
+    """A group CodeRabbit threads, each finding a titled link ending on the id its thread carries."""
+    items = "".join(
+        f'<li><a href="https://example.test/files?file=a.py#finding-{i}">Threaded {i}.</a>'
+        f"<!-- actionable-inline:0{i} --></li>\n"
+        for i in ids
+    )
+    return cr_group(level, len(ids), items)
+
+
+def cr_thread(*ids: str) -> dict:
+    """The thread CodeRabbit opens for one finding, or for several it posts as one comment."""
+    said = "\n\n".join(f"**Threaded {i}.**\n\n<!-- cr-comment:v1:{i} -->" for i in ids)
+    return fixtures.thread(f"T_{ids[0]}", login="coderabbitai", body=said, resolved=True)
 
 
 CR_ARCHITECTURE = cr_findings_layout(
@@ -1651,8 +1672,9 @@ CR_ARCHITECTURE = cr_findings_layout(
         "Architecture Findings",
         cr_entry("minor", CR_CACHE) + cr_entry("trivial", CR_RETRY, CR_LOG),
     ),
-    ("Inline Comments", cr_entry("minor", "Threaded already.", "So is this one.")),
+    ("Inline Comments", cr_linked("minor", "a1", "a2")),
 )
+CR_THREADS = [cr_thread("a1"), cr_thread("a2")]
 
 
 class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
@@ -1677,7 +1699,9 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         return answers.unanswered(pr, fields)[0]
 
     def test_each_architecture_entry_is_a_section_of_its_own(self) -> None:
-        found = adapter.read(CR_ARCHITECTURE, "coderabbit")
+        found = adapter.read(
+            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS)
+        )
         self.assertEqual(
             [("previously_missed", 1), ("previously_missed", 2)],
             [(s.kind, s.findings) for s in found.sections],
@@ -1691,29 +1715,54 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         self.assertEqual(3, found.counts["previously_missed"])
         self.assertEqual((), found.notes)
 
-    def test_the_unthreaded_group_under_inline_comments_is_read_and_the_others_are_not(
-        self,
-    ) -> None:
-        inline = cr_entry("minor", "Threaded already.", "So is this one.")
-        body = cr_findings_layout(("Inline Comments", inline + cr_additional(CR_RETRY, CR_LOG)))
-        found = adapter.read(body, "coderabbit")
-        self.assertEqual([("previously_missed", 2)], [(s.kind, s.findings) for s in found.sections])
-        self.assertIn(CR_RETRY, found.sections[0].text)
-        self.assertIn(CR_LOG, found.sections[0].text)
-        self.assertNotIn("Threaded already.", found.sections[0].text)
-        self.assertEqual((), found.notes)
-        pr = fixtures.payload([fixtures.review(), self.rabbit(body)], files=["a.py"])
-        (item,) = [i for i in answers.items(pr) if i.kind == "cr_outside_diff"]
-        self.assertEqual(["cr_outside_diff=2"], self.owed(pr, "2"))
-        mark = answers.FINDING_ACK.format(item.key, "declined")
-        acked = fixtures.ack("0" * 12, "OWNER", text=f"Declined: disproved.\n\n{mark}")
-        rounds = [fixtures.review(), self.rabbit(body)]
-        answered = fixtures.payload(rounds, comments=[acked], files=["a.py"])
-        self.assertEqual([], self.owed(answered, "2"))
+    def test_a_group_no_thread_carries_is_counted_printed_and_held_whatever_its_badge(self) -> None:
+        for level in ("additional-comments", "nitpick", "some-later-badge"):
+            with self.subTest(level=level):
+                loose = cr_unthreaded(level, CR_RETRY, CR_LOG)
+                body = cr_findings_layout(("Inline Comments", cr_linked("minor", "a1") + loose))
+                rounds = [fixtures.review(), self.rabbit(body)]
+                threads = [cr_thread("a1")]
+                pr = fixtures.payload(rounds, threads, files=["a.py"])
+                self.answer(pr)
+                self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
+                out = self.out.getvalue()
+                self.out.truncate(self.out.seek(0))
+                self.assertIn("cr_outside_diff=2 (on_head=2 earlier=0)", out)
+                self.assertIn(CR_RETRY, out)
+                self.assertIn(CR_LOG, out)
+                self.assertNotIn("Threaded a1.", out)
+                (item,) = [i for i in answers.items(pr) if i.kind == "cr_outside_diff"]
+                self.assertEqual(["cr_outside_diff=2"], self.owed(pr, "2"))
+                mark = answers.FINDING_ACK.format(item.key, "declined")
+                acked = fixtures.ack("0" * 12, "OWNER", text=f"Declined: disproved.\n\n{mark}")
+                answered = fixtures.payload(rounds, threads, comments=[acked], files=["a.py"])
+                self.assertEqual([], self.owed(answered, "2"))
+
+    def test_an_inline_group_counts_only_the_findings_no_thread_carries(self) -> None:
+        for name, group, threads, want in (
+            ("one thread each", cr_linked("minor", "a1", "a2"), CR_THREADS, []),
+            ("one thread for both", cr_linked("minor", "a1", "a2"), [cr_thread("a1", "a2")], []),
+            ("one of two", cr_linked("minor", "a1", "a2"), [cr_thread("a1")], [1]),
+            ("an unrelated thread", cr_linked("minor", "a1"), [cr_thread("a2")], [1]),
+            ("no thread", cr_linked("minor", "a1", "a2"), [], [2]),
+            ("no id", cr_unthreaded("nitpick", CR_LOG, mark=False), CR_THREADS, [1]),
+        ):
+            with self.subTest(name=name):
+                body = cr_findings_layout(("Inline Comments", group))
+                pr = fixtures.payload([fixtures.review(), self.rabbit(body)], threads)
+                found, _ = pr_review_rounds.collected(pr, "coderabbitai", "previously_missed")
+                self.assertEqual(want, [s.findings for _, s, _ in found])
+
+    def test_an_additional_comments_group_is_read_under_a_renamed_heading(self) -> None:
+        body = cr_findings_layout(("Notes", cr_unthreaded("additional-comments", CR_LOG)))
+        self.assertEqual([1], [s.findings for s in adapter.read(body, "coderabbit").sections])
 
     def test_the_inline_comments_and_the_prompt_block_are_not_findings_of_their_own(self) -> None:
-        text = " ".join(s.text for s in adapter.read(CR_ARCHITECTURE, "coderabbit").sections)
-        self.assertNotIn("Threaded already.", text)
+        found = adapter.read(
+            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS)
+        )
+        text = " ".join(s.text for s in found.sections)
+        self.assertNotIn("Threaded a1.", text)
         self.assertNotIn("Architecture findings:", text)
 
     def test_a_block_right_after_the_last_wrapper_is_no_finding(self) -> None:
@@ -1752,7 +1801,8 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         self.assertIn(CR_CACHE, found.sections[0].text)
 
     def test_the_digest_keys_each_entry_and_merge_holds_until_each_is_answered(self) -> None:
-        pr = fixtures.payload([fixtures.review(), self.rabbit(CR_ARCHITECTURE)], files=["a.py"])
+        rounds = [fixtures.review(), self.rabbit(CR_ARCHITECTURE)]
+        pr = fixtures.payload(rounds, CR_THREADS, files=["a.py"])
         self.answer(pr)
         self.assertEqual(0, pr_review.main(["status", "7", "--repo", "o/r"]))
         out = self.out.getvalue()
@@ -1764,11 +1814,11 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
         self.assertEqual(["cr_outside_diff=3"], self.owed(pr))
         marks = [answers.FINDING_ACK.format(i.key, "declined") for i in found]
         one = fixtures.ack("0" * 12, "OWNER", text=f"Declined: disproved.\n\n{marks[0]}")
-        rounds = [fixtures.review(), self.rabbit(CR_ARCHITECTURE)]
-        half = fixtures.payload(rounds, comments=[one], files=["a.py"])
+        half = fixtures.payload(rounds, CR_THREADS, comments=[one], files=["a.py"])
         self.assertEqual(["cr_outside_diff=3"], self.owed(half))
         both = fixtures.ack("0" * 12, "OWNER", text="Declined: disproved.\n\n" + "\n".join(marks))
-        self.assertEqual([], self.owed(fixtures.payload(rounds, comments=[both], files=["a.py"])))
+        whole = fixtures.payload(rounds, CR_THREADS, comments=[both], files=["a.py"])
+        self.assertEqual([], self.owed(whole))
 
 
 if __name__ == "__main__":
