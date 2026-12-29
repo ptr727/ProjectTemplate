@@ -52,6 +52,7 @@ FUNCTIONS = (
     "Get-CommandExtension",
     "Get-PackageFolderId",
     "Find-OtherCopy",
+    "Get-CopyAdvice",
     "Test-PackageLinked",
     "Get-LinkTargetList",
     "Get-RelinkCandidate",
@@ -276,6 +277,7 @@ try {
         'version' { $found = Get-InstalledVersion -Id $case.holderId }
         'type' { $found = Get-InstallerType -Id $case.holderId -Version '1.0' }
         'candidates' { $found = Get-RelinkCandidate }
+        'othercopy' { $found = Find-OtherCopy -Program "$($case.holderId)\one.exe" -SearchEntry ($case.stored.User.raw -split ';') -Root $case.holderId -Links (Get-PackageLocation)[0].Links }
         'upgrade' { Invoke-Upgrade }
         'upgradeflow' { Invoke-PackageUpgrade; Invoke-PowerShellHandoff }
         'upgraderelink' { Invoke-PackageUpgrade; Invoke-PackageRelink }
@@ -295,7 +297,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'kind', 'productcode', 'check') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
@@ -1506,13 +1508,30 @@ class TestPackageRelink(unittest.TestCase):
         return any("--id Vendor.One " in command for command in result["commands"])
 
     def test_a_command_another_copy_runs_today_is_not_relinked_and_is_listed(self) -> None:
-        result = self.shadow("Invoke-PackageRelink", [self.OTHER, self.ONE, LINKS])
+        result = self.shadow(
+            "Invoke-PackageRelink",
+            [self.OTHER, self.ONE, LINKS],
+            folders={self.ONE: ["one.exe", "only.exe"], self.OTHER: ["one.exe"]},
+        )
         self.assertFalse(self.reinstalled(result))
         text = "\n".join(result["lines"])
-        self.assertIn("with another copy of a command that runs today", text)
+        self.assertIn("1 package(s) with another copy of a command:", text)
         self.assertIn(f"Runs today as one: {self.OTHER}\\one.exe", text)
         self.assertIn(f"This package's: {self.ONE}\\one.exe", text)
         self.assertIn("winget uninstall --id Vendor.One --exact", text)
+        self.assertIn("removes the whole package, so first check that the other copy works", text)
+        self.assertIn("No other copy was found on Path for: only", text)
+
+    def test_a_relink_is_held_back_by_a_copy_ahead_of_the_folder_or_links(self) -> None:
+        for label, path, lead in (
+            ("between the folder and Links", [self.ONE, self.OTHER, LINKS], "Would run as one"),
+            ("between Links and the folder", [LINKS, self.OTHER, self.ONE], "Runs today as one"),
+            ("Links not on Path", [self.ONE, self.OTHER], "Would run as one"),
+        ):
+            with self.subTest(label=label):
+                result = self.shadow("Invoke-PackageRelink", path)
+                self.assertFalse(self.reinstalled(result))
+                self.assertIn(lead, "\n".join(result["lines"]))
 
     def test_the_machine_path_is_searched_before_the_user_path(self) -> None:
         result = self.shadow("Invoke-PackageRelink", [self.ONE, LINKS], machine=self.OTHER)
@@ -1542,13 +1561,13 @@ class TestPackageRelink(unittest.TestCase):
         )
         self.assertFalse(self.reinstalled(result))
 
-    def test_a_command_found_first_in_the_package_is_relinked(self) -> None:
+    def test_a_command_with_no_copy_ahead_of_the_folder_or_links_is_relinked(self) -> None:
         upper = self.ONE.upper()
         for label, path, folders in (
-            ("other copy later", [self.ONE, self.OTHER, LINKS], {self.ONE: ["one.exe"]}),
+            ("other copy behind both", [self.ONE, LINKS, self.OTHER], {self.ONE: ["one.exe"]}),
             (
                 "own folder again in another case with a separator",
-                [f"{upper}\\", self.ONE, self.OTHER, LINKS],
+                [f"{upper}\\", self.ONE, LINKS, self.OTHER],
                 {upper: ["one.exe"], self.ONE: ["one.exe"]},
             ),
             ("another name", [self.OTHER, self.ONE, LINKS], {self.ONE: ["two.exe"]}),
@@ -1560,6 +1579,31 @@ class TestPackageRelink(unittest.TestCase):
                     folders={**folders, self.OTHER: ["one.exe"]},
                 )
                 self.assertTrue(self.reinstalled(result), result["lines"])
+
+    def test_a_command_named_like_a_table_property_is_still_looked_up(self) -> None:
+        for name in ("keys", "count", "values"):
+            with self.subTest(name=name):
+                result = self.shadow(
+                    "Invoke-PackageRelink",
+                    [self.OTHER, self.ONE, LINKS],
+                    folders={self.ONE: [f"{name}.exe", "one.exe"], self.OTHER: [f"{name}.exe"]},
+                )
+                self.assertFalse(self.reinstalled(result))
+
+    def test_a_broken_shortcut_into_the_package_is_not_another_copy(self) -> None:
+        # Such a package counts as linked, so no run reaches this through a re-link, and the lookup is driven directly.
+        for target, expected in (
+            (f"{self.ONE}\\removed\\one.exe", None),
+            ("C:\\Elsewhere\\one.exe", f"{LINKS}\\one.exe"),
+        ):
+            with self.subTest(target=target):
+                found = self.shadow(
+                    "othercopy",
+                    [LINKS, self.ONE],
+                    holder_id=self.ONE,
+                    links={f"{LINKS}\\one.exe": target},
+                )["found"]
+                self.assertEqual(found and found["Other"], expected)
 
     def test_a_links_shortcut_of_another_program_is_another_copy(self) -> None:
         result = self.shadow(
@@ -1573,30 +1617,28 @@ class TestPackageRelink(unittest.TestCase):
     def test_a_path_entry_that_changed_since_the_terminal_started_skips_the_package(self) -> None:
         result = self.shadow(
             "Invoke-PackageRelink",
-            ["%TOOL_HOME%", self.ONE, LINKS],
+            [self.ONE, "%TOOL_HOME%", LINKS],
             environment={"TOOL_HOME": self.OTHER},
             stored_variables={"TOOL_HOME": "C:\\Moved"},
         )
         self.assertFalse(self.reinstalled(result))
         self.assertIn("changed after this terminal started", "\n".join(result["lines"]))
 
-    def test_a_folder_that_cannot_be_read_ahead_of_the_package_skips_it(self) -> None:
-        result = self.shadow(
-            "Invoke-PackageRelink",
-            [self.OTHER, self.ONE, LINKS],
-            unreadable_folders=[self.OTHER],
-        )
-        self.assertFalse(self.reinstalled(result))
-        self.assertIn(
-            f"Vendor.One: the Path folder {self.OTHER} could not be read",
-            "\n".join(result["lines"]),
-        )
-        later = self.shadow(
-            "Invoke-PackageRelink",
-            [self.ONE, self.OTHER, LINKS],
-            unreadable_folders=[self.OTHER],
-        )
-        self.assertTrue(self.reinstalled(later), later["lines"])
+    def test_an_unreadable_folder_counts_only_between_the_folder_and_links(self) -> None:
+        for label, path, relinked in (
+            ("between, folder first", [self.ONE, self.OTHER, LINKS], False),
+            ("between, Links first", [LINKS, self.OTHER, self.ONE], False),
+            ("ahead of both", [self.OTHER, self.ONE, LINKS], True),
+            ("behind both", [self.ONE, LINKS, self.OTHER], True),
+        ):
+            with self.subTest(label=label):
+                result = self.shadow("Invoke-PackageRelink", path, unreadable_folders=[self.OTHER])
+                self.assertEqual(self.reinstalled(result), relinked, result["lines"])
+                if not relinked:
+                    self.assertIn(
+                        f"Vendor.One: the Path folder {self.OTHER} could not be read. Make it",
+                        "\n".join(result["lines"]),
+                    )
 
     def test_status_counts_a_skipped_package_apart(self) -> None:
         text = "\n".join(self.shadow("Show-Status", [self.OTHER, self.ONE, LINKS])["lines"])
@@ -1610,10 +1652,10 @@ class TestPackageRelink(unittest.TestCase):
         options.setdefault("links", {"one.exe": f"{self.ONE}\\one.exe"})
         return self.shadow("plan", path, **options)["plan"]
 
-    def test_an_entry_is_kept_where_another_copy_would_run_without_it(self) -> None:
-        for label, path in (
-            ("between the folder and Links", [self.ONE, self.OTHER, LINKS]),
-            ("ahead of the folder", [self.OTHER, self.ONE, LINKS]),
+    def test_an_entry_is_kept_where_another_copy_is_ahead_of_its_shortcut(self) -> None:
+        for label, path, lead in (
+            ("between", [self.ONE, self.OTHER, LINKS], "would run without this entry"),
+            ("ahead of the folder", [self.OTHER, self.ONE, LINKS], "already runs today"),
         ):
             with self.subTest(label=label):
                 plan = self.cleanup(path)
@@ -1621,20 +1663,27 @@ class TestPackageRelink(unittest.TestCase):
                 [kept] = plan["User"]["Unjudged"]
                 self.assertEqual(kept["Entry"], self.ONE)
                 self.assertIn(
-                    f"{self.OTHER}\\one.exe, in place of {self.ONE}\\one.exe", kept["Reason"]
+                    f"another copy of one {lead}: {self.OTHER}\\one.exe, in place of ",
+                    kept["Reason"],
                 )
                 self.assertIn("winget uninstall --id Vendor.One --exact", kept["Reason"])
+                self.assertIn("removes the whole package", kept["Reason"])
 
     def test_an_entry_is_removed_where_its_shortcut_still_runs_first(self) -> None:
-        for label, path in (
-            ("other copy behind Links", [self.ONE, LINKS, self.OTHER]),
-            ("shortcut ahead of the folder", [LINKS, self.ONE, self.OTHER]),
-            ("own folder listed twice", [self.ONE, f"{self.ONE.upper()}\\", LINKS]),
+        upper = f"{self.ONE.upper()}\\"
+        for label, path, unreadable in (
+            ("other copy behind Links", [self.ONE, LINKS, self.OTHER], []),
+            ("shortcut ahead of the folder", [LINKS, self.ONE, self.OTHER], []),
+            ("other copy between Links and the folder", [LINKS, self.OTHER, self.ONE], []),
+            ("own folder listed twice", [self.ONE, upper, LINKS], []),
+            ("unreadable ahead of both", [self.OTHER, self.ONE, LINKS], [self.OTHER]),
+            ("unreadable after the shortcut", [LINKS, self.OTHER, self.ONE], [self.OTHER]),
         ):
             with self.subTest(label=label):
-                self.assertIn(self.ONE, [entry for entry, _ in removed(self.cleanup(path), "User")])
+                plan = self.cleanup(path, unreadable_folders=unreadable)
+                self.assertIn(self.ONE, [entry for entry, _ in removed(plan, "User")])
 
-    def test_an_entry_is_kept_where_a_folder_searched_cannot_be_read(self) -> None:
+    def test_an_entry_is_kept_where_an_unreadable_folder_is_between_it_and_links(self) -> None:
         plan = self.cleanup([self.ONE, self.OTHER, LINKS], unreadable_folders=[self.OTHER])
         self.assertEqual(removed(plan, "User"), [])
         self.assertIn("could not be ruled out", plan["User"]["Unjudged"][0]["Reason"])

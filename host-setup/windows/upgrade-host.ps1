@@ -86,12 +86,12 @@ entries installs leave behind, and no other action edits Path.
 Actions, name one, default -Packages:
   -s, -Status       Report the host, what is upgradable, and the WSL platform
   -p, -Packages     Upgrade each winget package that has an upgrade, one at a time, then
-                    re-link portable packages that sit on Path as a folder, except one
-                    where another copy of a command in it runs today or cannot be ruled out
+                    re-link portable packages that sit on Path as a folder, except one where
+                    another copy of a command in its folder stands in the way
   -w, -Wsl          Update the WSL platform only
   -a, -All          Upgrade the packages, then update the WSL platform
   -c, -CleanPath    Remove dead, duplicate, empty and redundant Path entries, keeping a
-                    package folder where another copy of a command would run without it
+                    package folder where another copy of a command is ahead of its shortcut
   -h, -Help         Show this help
 
 Options:
@@ -135,21 +135,22 @@ re-linked and -Status says so. The reinstall is winget install --force at the in
 replaces the files in place and removes nothing first. A package that a reinstall still leaves on Path
 as a folder is recorded, and is not reinstalled again until a new version of it is installed.
 
-A new shortcut can run ahead of another copy of the same command installed elsewhere. So before a
-reinstall, each .exe in the package's folder is looked up on the stored Path, machine half first,
-under every PATHEXT extension and .ps1. Where another copy runs today, the whole package is skipped
-and listed with both paths and the winget uninstall command for it. It is skipped too where a
-folder ahead of it could not be read, so another copy could not be ruled out.
+A new shortcut can run ahead of another copy of the same command installed elsewhere, and winget may
+keep the folder on Path or drop it, depending on its version. So before a reinstall, each .exe in the
+package's folders on Path is looked up on the stored Path, machine half first, under every PATHEXT
+extension and .ps1. The package is skipped where either change would alter which copy runs, and is
+listed with both paths and the winget uninstall command for it. It is skipped too where a folder that
+cannot be read sits where it could hold such a copy. A shortcut under another name, and a program
+winget would link from a folder of the package that is not on Path, are not looked up.
 
 Some packages report a version winget cannot move, because the application updates itself and the
 version it was installed at is the one recorded. Those are listed apart and left alone, and the
 report names where each is actually upgraded from.
 
 -CleanPath removes an entry whose directory does not exist, an entry repeating an earlier one, an
-empty entry, and a WinGet\Packages entry made redundant by a re-link, where every .exe in the folder
-has a shortcut in WinGet\Links. Such an entry is kept where another copy of one of those commands
-would run once it left Path, or a folder that could not be read means this cannot be ruled out, and
-the run says which. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
+empty entry, and a redundant WinGet\Packages entry, where every .exe in the folder has a shortcut in
+WinGet\Links. Such an entry is kept where another copy of one of those commands is ahead of its
+shortcut, or a folder between the two cannot be read, and the run says which. An entry is also kept while its WinGet\Links directory is not on Path or could not be read. An entry whose folder holds a .dll is kept, since a tool may load it
 from there. An entry whose drive or share does not answer is kept, since its state could not be
 read. Run unelevated, it cleans the user Path and lists the machine findings, which an elevated run
 such as the same command under gsudo removes. Run elevated, it cleans both. Either way it prints
@@ -676,52 +677,107 @@ function Get-PackageFolderId {
     return $null
 }
 
-# Searches the Path entries, in order, for each of a package's commands.
-# Returns the first one taken from somewhere else, or nothing where each stays the package's own.
-# Root is the package's own folder, and anything under it is the package, as is a WinGet\Links shortcut leading into it.
-# Without is a folder searched as though it had left Path.
-# A folder that could not be read is a Problem rather than proof of no other copy.
-# So is an entry this process cannot expand as a new shell would.
+# Whether adding a package's WinGet\Links shortcuts, or dropping its folder from Path, would change which copy of one of its commands runs.
+# Returns nothing where it would not, and otherwise either the other copy or the Problem that leaves this unknown.
+# Each command has three places in the searched entries, in their order.
+#   - The first of the package's own folders on Path that holds it.
+#   - The Links directory, which winget appends at the end where it is not on Path.
+#   - The first other copy.
+# A re-link fills the Links place, and winget may keep the folder entry or drop it, depending on its version.
+# So a re-link is held back by another copy ahead of either place.
+# A cleanup drops the folder entry, so only a copy ahead of the Links shortcut counts.
+# A folder that could not be read counts only between those two places, since anywhere else it cannot change the answer.
+# A cleanup counts it only where the folder comes first, since a shortcut already ahead of it wins.
 function Find-OtherCopy {
-    param([string[]]$Program, [string[]]$SearchEntry, [Parameter(Mandatory)][string]$Root, [string]$Without = '')
-    $pending = @{}
+    param([string[]]$Program, [string[]]$SearchEntry, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Links, [switch]$Cleanup)
+    # A command may be named keys or count, so these tables are read only by index and method, never by property.
+    $own = @{}
     foreach ($path in $Program) {
         $name = $path.Split('\')[-1] -replace '\.exe$', ''
-        if (-not $pending.ContainsKey($name)) { $pending[$name] = $path }
+        if (-not $own.ContainsKey($name)) { $own[$name] = $path }
     }
+    $names = @($own.get_Keys() | Sort-Object)
     $extensions = Get-CommandExtension
+    $linksFolder = Get-NormalizedFolder -Target $Links
+    $allLinks = @(Get-PackageLocation | ForEach-Object { $_ } | ForEach-Object { Get-NormalizedFolder -Target $_.Links })
+    $linksAt = [int]::MaxValue
+    $packageAt = @{}
+    $copyAt = @{}
+    $copy = @{}
+    $unread = @()
+    $at = -1
     foreach ($entry in $SearchEntry) {
-        if ($pending.Count -eq 0) { break }
+        $at++
         if (-not $entry.Trim()) { continue }
-        if (Test-StaleVariable -Entry $entry) { return @{ Problem = "a variable in the Path entry $entry changed after this terminal started, so run this again from a new terminal" } }
         $target = Get-PathEntryTarget -Entry $entry
         $folder = Get-NormalizedFolder -Target $target
-        if ($Without -and $folder -ieq $Without) { continue }
+        $inPackage = "$folder\".StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)
+        if (-not $inPackage -and (Test-StaleVariable -Entry $entry)) {
+            $unread += @{ At = $at; Text = "a variable in the Path entry $entry changed after this terminal started, so run this again from a new terminal" }
+            continue
+        }
+        if ($folder -ieq $linksFolder -and $at -lt $linksAt) { $linksAt = $at }
         $state = Get-PathEntryState -Target $target
         if ($state -in 'dead', 'file', 'relative', 'unexpanded') { continue }
         $files = if ($state -eq 'present') { Get-FolderFile -Path $(if ($folder.EndsWith(':')) { "$folder\" } else { $folder }) }
-        if ($null -eq $files) { return @{ Problem = "the Path folder $target could not be read" } }
-        $names = @{}
-        foreach ($file in $files) { $names[$file] = $file }
-        $own = "$folder\".StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)
-        $links = @(Get-PackageLocation | ForEach-Object { $_ } | Where-Object { (Get-NormalizedFolder -Target $_.Links) -ieq $folder }) | Select-Object -First 1
-        foreach ($name in @($pending.Keys | Sort-Object)) {
+        $isLinks = $folder -iin $allLinks
+        if ($null -eq $files) {
+            $text = "the Path folder $target could not be read. Make it readable, or remove that Path entry if it is stale, and run this again"
+            if ($isLinks) { return @{ Problem = $text } }
+            $unread += @{ At = $at; Text = $text }
+            continue
+        }
+        $present = @{}
+        foreach ($file in $files) { $present[$file] = $file }
+        foreach ($name in $names) {
             $found = $null
             foreach ($extension in $extensions) {
-                if ($names.ContainsKey("$name$extension")) { $found = $names["$name$extension"]; break }
+                if ($present.ContainsKey("$name$extension")) { $found = $present["$name$extension"]; break }
             }
             if (-not $found) { continue }
-            $mine = $own
-            if (-not $mine -and $links) {
-                $inventory = Get-LinkEntryList -Links $links.Links
-                if ($null -eq $inventory) { return @{ Problem = "the shortcuts in $($links.Links) could not be read" } }
-                $mine = @($inventory | Where-Object { $_.Name -ieq $found -and $_.Target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+            if ($inPackage) {
+                if (-not $packageAt.ContainsKey($name)) { $packageAt[$name] = $at }
+                continue
             }
-            if (-not $mine) { return @{ Problem = $null; Name = $name; Other = "$folder\$found"; Own = $pending[$name] } }
-            $pending.Remove($name)
+            # A shortcut leading anywhere into the package is the package's own, a broken one included.
+            if ($isLinks) {
+                $inventory = Get-LinkEntryList -Links $folder
+                if ($null -eq $inventory) { return @{ Problem = "the shortcuts in $folder could not be read. Make them readable and run this again" } }
+                if (@($inventory | Where-Object { $_.Name -ieq $found -and $_.Target.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { continue }
+            }
+            if (-not $copyAt.ContainsKey($name)) { $copyAt[$name] = $at; $copy[$name] = "$folder\$found" }
+        }
+    }
+    $places = @{}
+    foreach ($name in $names) {
+        $package = if ($packageAt.ContainsKey($name)) { $packageAt[$name] } else { [int]::MaxValue }
+        $places[$name] = @{
+            Package = $package
+            From    = if ($Cleanup) { $package } else { [Math]::Min($package, $linksAt) }
+            To      = if ($Cleanup) { $linksAt } else { [Math]::Max($package, $linksAt) }
+        }
+    }
+    foreach ($name in $names) {
+        # A copy in the Links directory itself is one the shortcut does not run ahead of.
+        if ($copyAt.ContainsKey($name) -and $copyAt[$name] -le $places[$name].To) {
+            $only = @($names | Where-Object { -not $copyAt.ContainsKey($_) })
+            return @{ Problem = $null; Name = $name; Other = $copy[$name]; Own = $own[$name]; RunsToday = ($copyAt[$name] -lt $places[$name].Package); Only = $only }
+        }
+    }
+    foreach ($name in $names) {
+        foreach ($doubt in $unread) {
+            if ($doubt.At -gt $places[$name].From -and $doubt.At -lt $places[$name].To) { return @{ Problem = $doubt.Text } }
         }
     }
     return $null
+}
+
+# What to say about removing the winget copy of a package that another copy stands in the way of.
+function Get-CopyAdvice {
+    param([Parameter(Mandatory)]$Copy)
+    "To remove the winget copy: winget uninstall --id $($Copy.Id) --exact"
+    'That removes the whole package, so first check that the other copy works'
+    if (@($Copy.Only).Count -gt 0) { "No other copy was found on Path for: $($Copy.Only -join ', ')" }
 }
 
 # Whether a directory under winget's package root has every one of its programs linked, so its Path entry has nothing left to do.
@@ -733,7 +789,8 @@ function Find-OtherCopy {
 # A machine entry is judged only against the machine Links directory, since other accounts read the machine Path and never see a user's links.
 # Each program needs a link of its own file name that leads to it.
 # Otherwise a script naming the program by that name finds nothing to run.
-# A folder is also kept where another copy of one of those commands would run once it left Path, and Shadow then says which.
+# A folder is also kept where another copy of one of those commands runs today or would run once it left Path.
+# Shadow then says which.
 function Test-LinkedPackageEntry {
     param([Parameter(Mandatory)][string]$Target, [string[]]$PathTarget = @(), [string]$Scope = 'User', [string[]]$SearchEntry = @(), [ref]$Shadow)
     $folder = Get-NormalizedFolder -Target $Target
@@ -754,7 +811,7 @@ function Test-LinkedPackageEntry {
             if (@($links | Where-Object { $_.Name -ieq $program -and $_.Target -ieq "$folder\$program" }).Count -eq 0) { return $false }
         }
         $package = $folder.Substring($location.Packages.Length + 1).Split('\')[0]
-        $copy = Find-OtherCopy -Program @($programs | ForEach-Object { "$folder\$_" }) -SearchEntry $SearchEntry -Root "$($location.Packages)\$package" -Without $folder
+        $copy = Find-OtherCopy -Program @($programs | ForEach-Object { "$folder\$_" }) -SearchEntry $SearchEntry -Root "$($location.Packages)\$package" -Links $location.Links -Cleanup
         if ($copy) {
             $copy.Id = Get-PackageFolderId -Name $package
             if ($Shadow) { $Shadow.Value = $copy }
@@ -828,7 +885,9 @@ function Get-PathCleanup {
                 $reason = if ($shadow.Problem) {
                     "another copy of one of its commands could not be ruled out, since $($shadow.Problem)"
                 } else {
-                    "another copy of $($shadow.Name) would run without this entry: $($shadow.Other), in place of $($shadow.Own)$(if ($shadow.Id) { ". To remove the winget copy: winget uninstall --id $($shadow.Id) --exact" })"
+                    $lead = if ($shadow.RunsToday) { "another copy of $($shadow.Name) already runs today" } else { "another copy of $($shadow.Name) would run without this entry" }
+                    $advice = if ($shadow.Id) { ". $((Get-CopyAdvice -Copy $shadow) -join '. ')" }
+                    "${lead}: $($shadow.Other), in place of $($shadow.Own)$advice"
                 }
                 $unjudged.Add(@{ Entry = $entry; Reason = $reason })
             }
@@ -999,7 +1058,7 @@ function Show-Status {
     $unreadable = @($candidates | Where-Object { $null -eq $_.Linked })
     if ($unreadable.Count -gt 0) { log "Re-link   : $($unreadable.Count) portable package(s) on Path as a folder whose WinGet\Links directory could not be read, so nothing is re-linked" }
     if ($unreadable.Count -eq 0 -or $relink.Count -gt 0) { log "Re-link   : $($relink.Count) portable package(s) on Path as a folder with no link in WinGet\Links$(if ($split.Due.Count -gt 0 -and $developerMode -ne $true) { ", $due -Packages reinstalls once Developer Mode is on, and a reinstall may still leave no link" } elseif ($split.Due.Count -gt 0) { ", $due -Packages reinstalls, and a reinstall may still leave no link" })" }
-    if ($split.Shadowed.Count -gt 0) { log "Re-link   : $($split.Shadowed.Count) of them skipped by -Packages, since another copy of a command runs today or could not be ruled out, which -Packages -DryRun lists" }
+    if ($split.Shadowed.Count -gt 0) { log "Re-link   : $($split.Shadowed.Count) of them skipped by -Packages for another copy of a command, found or not ruled out, which -Packages -DryRun lists" }
     if ($split.Recorded.Count -gt 0) { log "Re-link   : $($split.Recorded.Count) of them left unlinked by a reinstall at the installed version, which -Packages leaves alone until a new version or until its entry is removed from $(Get-RelinkRecordPath)" }
 
     $plan = Get-PathCleanup -Machine (Read-PathScope -Scope Machine).Raw -User (Read-PathScope -Scope User).Raw
@@ -2054,9 +2113,7 @@ function Save-RelinkRecord {
 
 # A recorded package is due again once its installed version differs from the one recorded, so a new version gets one attempt.
 # Only a recorded package has its version read here, and one whose version cannot be read is due, so the re-link reports why.
-# A package that is not recorded is Shadowed rather than due where another copy of one of its commands runs today.
-# It is Shadowed too where another copy could not be ruled out.
-# A re-link adds a WinGet\Links shortcut, which could then run ahead of that copy.
+# A package that is not recorded is Shadowed rather than due where Find-OtherCopy holds a re-link of it back.
 # One such command skips the whole package, since winget reinstalls a package whole.
 function Split-RelinkCandidate {
     param([object[]]$Candidates, [hashtable]$Record)
@@ -2074,10 +2131,10 @@ function Split-RelinkCandidate {
             $folder = Get-NormalizedFolder -Target $entry
             if ((Get-DirectoryState -Path $folder) -eq 'missing') { continue }
             $files = Get-FolderFile -Path $folder
-            if ($null -eq $files) { $copy = @{ Problem = "its folder $folder could not be read" }; break }
+            if ($null -eq $files) { $copy = @{ Problem = "its folder $folder could not be read. Make it readable and run this again" }; break }
             $programs += @($files | Where-Object { $_ -like '*.exe' } | ForEach-Object { "$folder\$_" })
         }
-        if (-not $copy) { $copy = Find-OtherCopy -Program $programs -SearchEntry $search -Root $root }
+        if (-not $copy) { $copy = Find-OtherCopy -Program $programs -SearchEntry $search -Root $root -Links (Get-PackageLocation)[0].Links }
         if ($copy) { $copy.Id = $candidate.Id; $shadowed += $copy } else { $due += $candidate }
     }
     return @{ Due = $due; Recorded = $recorded; Shadowed = $shadowed }
@@ -2119,12 +2176,13 @@ function Invoke-PackageRelink {
     }
     $copies = @($split.Shadowed | Where-Object { -not $_.Problem })
     if ($copies.Count -gt 0) {
-        info "Not re-linked, $($copies.Count) package(s) with another copy of a command that runs today, which a re-link could shadow:"
+        info "Not re-linked, $($copies.Count) package(s) with another copy of a command:"
         foreach ($copy in $copies) {
             info "  $($copy.Id)"
-            info "    Runs today as $($copy.Name): $($copy.Other)"
+            $lead = if ($copy.RunsToday) { "Runs today as $($copy.Name)" } else { "Would run as $($copy.Name) if winget dropped this package's folder from Path" }
+            info "    ${lead}: $($copy.Other)"
             info "    This package's: $($copy.Own)"
-            info "    To remove the winget copy: winget uninstall --id $($copy.Id) --exact"
+            foreach ($line in (Get-CopyAdvice -Copy $copy)) { info "    $line" }
         }
     }
     $doubts = @($split.Shadowed | Where-Object { $_.Problem })
@@ -2201,7 +2259,7 @@ function Invoke-PackageRelink {
     }
     info "Failed: $($failed.Count)"
     foreach ($row in $failed) { info "  $($row.Id)  winget exited $(Format-ExitCode -Code $row.Code)" }
-    if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove the Path entries these no longer need.' }
+    if ($relinked.Count -gt 0) { info 'Run -CleanPath to remove any Path entry left behind that these no longer need.' }
     if ($failed.Count -gt 0) { warn "$($failed.Count) package(s) did not re-link" }
 }
 
