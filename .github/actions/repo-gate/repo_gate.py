@@ -47,6 +47,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from urllib.parse import quote
 
 # GOVERNANCE.md documents exactly one floating-ref exception.
@@ -363,7 +364,7 @@ def check_eol(root: Path, files: list[str]) -> list[str]:
             f"global ending differs: .editorconfig is {ec_global}, "
             f".gitattributes is {ga_global.group(1)}"
         )
-    section_headers = re.findall(r"(?m)^\[(?P<header>[^]]+)\]\s*$", ec_text)
+    section_headers: list[str] = re.findall(r"(?m)^\[(?P<header>[^]]+)\]\s*$", ec_text)
     combined_windows = any(
         header.startswith("*.{")
         and header.endswith("}")
@@ -585,7 +586,7 @@ def load_documents(path: Path, reader: str = UVX_READER) -> list[object]:
     text. A key JSON cannot hold fails the read.
     """
     try:
-        import yaml  # type: ignore[import-untyped]
+        import yaml
     except ImportError:
         return load_through_uvx(path, reader)
     try:
@@ -700,7 +701,7 @@ def shellcheck_image(docker_lint: ModuleType) -> str:
     Raises ValueError where the manifest cannot be read, names a stage twice, or pins no shellcheck stage.
     """
     try:
-        pins = docker_lint.read_pins(docker_lint.manifest_path())
+        pins: dict[str, str] = docker_lint.read_pins(docker_lint.manifest_path())
         docker_lint.require_stages(pins, ["shellcheck"])
     except docker_lint.CommandFailed as error:
         raise ValueError(str(error)) from error
@@ -790,7 +791,7 @@ def check_composite_shell(root: Path, path: str, image: str) -> list[str]:
         if dialect is None:
             continue
         label = f"{path} step {index}"
-        name = step.get("name")
+        name: object = step.get("name")
         if name and not isinstance(name, (dict, list)):
             label += f" ({name})"
         hits.extend(shellcheck_body(label, dialect, substitute_expressions(body), image))
@@ -944,13 +945,13 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
         )
         return []
     try:
-        trees = carry.load_json(hub / "spec" / "files.json")["trees"]
+        trees: list[dict[str, Any]] = carry.load_json(hub / "spec" / "files.json")["trees"]
     except Exception as error:  # noqa: BLE001
         NOTES.append(f"no carried tree was compared: {error}")
         return []
     carried = 0
     for tree in trees:
-        target = tree["target"]
+        target: str = tree["target"]
         prefix = target + "/"
         # Git tracks a link to a directory as one path, so a target or an ancestor tracked that way hides every file beneath it.
         # A top-level ancestor such as `lib` is generic.
@@ -995,12 +996,16 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
                 if (root / target / relative).is_file()
             }
             source = carry.inventory(hub / tree["source"], tree["include"])
-            result = carry.compare_declaration(tree, source, carry.Inventory(copy, frozenset(), ""))
+            result: dict[str, Any] = carry.compare_declaration(
+                tree, source, carry.Inventory(copy, frozenset(), "")
+            )
         except Exception as error:  # noqa: BLE001
             NOTES.append(f"{target} could not be compared: {error}")
             continue
         carried += 1
-        changed, missing, extra = result["modified"], result["missing"], result["extra"]
+        changed: list[str] = result["modified"]
+        missing: list[str] = result["missing"]
+        extra: list[str] = result["extra"]
         if changed or missing or extra:
             warn_carried_tree(f"{target} differs from the hub's {tree['source']}")
             NOTES.append(
@@ -1312,36 +1317,38 @@ def main(argv: list[str] | None = None) -> int:
     )
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
-    files = tracked(root, a.exclude)
+    exclude: list[str] = a.exclude
+    files = tracked(root, exclude)
     if not files:
         # `tracked()` already printed git's own stderr above where the command itself failed.
         # This distinguishes that root cause from a caller's exclude matching every tracked file.
-        if a.exclude:
+        if exclude:
             print(
                 f"{root}: no tracked files remain after excluding "
-                f"{', '.join(a.exclude)} (or the ls-files command above failed)",
+                f"{', '.join(exclude)} (or the ls-files command above failed)",
                 file=sys.stderr,
             )
         else:
             print(f"{root}: not a git repo or no tracked files", file=sys.stderr)
         return 2
-    if a.exclude:
+    if exclude:
         # Compared against the unfiltered scan.
         # A pattern matching nothing tracked is not reported as narrowing, which would misreport a caller's own typo as having worked.
         excluded = len(tracked(root)) - len(files)
         if excluded > 0:
             print(
-                f"note: {len(a.exclude)} exclude pattern(s) narrowed the tracked-file scan "
-                f"by {excluded} file(s): {', '.join(a.exclude)}"
+                f"note: {len(exclude)} exclude pattern(s) narrowed the tracked-file scan "
+                f"by {excluded} file(s): {', '.join(exclude)}"
             )
         else:
             print(
-                f"note: {len(a.exclude)} exclude pattern(s) matched no tracked file, so "
-                f"nothing was narrowed: {', '.join(a.exclude)}"
+                f"note: {len(exclude)} exclude pattern(s) matched no tracked file, so "
+                f"nothing was narrowed: {', '.join(exclude)}"
             )
 
     total = 0
-    for name in a.check or sorted(CHECKS):
+    checks: list[str] | None = a.check
+    for name in checks or sorted(CHECKS):
         # Cleared per check, so a note is attributed to the check that raised it.
         NOTES.clear()
         hits = CHECKS[name](root, files)

@@ -50,8 +50,12 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from types import FrameType
-from typing import Any, NamedTuple
+from types import FrameType, ModuleType
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
+
+if TYPE_CHECKING:
+    from markdown_toc import Finding as TocFinding
+    from markdown_toc import Parsed
 
 MISSING = ""
 try:
@@ -79,22 +83,28 @@ if MISSING or not DATA_PATH.is_file():
 BASE: dict[str, Any] = json.loads(DATA_PATH.read_text(encoding="utf-8"))
 OVERRIDE_NAME = ".prose-gate.json"
 RULES: dict[str, str] = {name: rule["summary"] for name, rule in BASE["rules"].items()}
-DEFAULT_RULES = frozenset(name for name, rule in BASE["rules"].items() if rule["default"])
+DEFAULT_RULES: frozenset[str] = frozenset(
+    name for name, rule in BASE["rules"].items() if rule["default"]
+)
 FILE_EXEMPTION: dict[str, str] = {
     name: rule["file_exemption"] for name, rule in BASE["rules"].items() if "file_exemption" in rule
 }
 MESSAGES: dict[str, str] = BASE["messages"]
 SENTENCE_WORD_CAP: int = BASE["sentence_word_cap"]
 # The data file names each character as `U+XXXX`, which keeps the file itself ASCII.
-TIER1 = {chr(int(k.removeprefix("U+"), 16)): v for k, v in BASE["charset"]["tier1"].items()}
-TIER2 = {chr(int(k.removeprefix("U+"), 16)): v for k, v in BASE["charset"]["tier2"].items()}
+TIER1: dict[str, str] = {
+    chr(int(k.removeprefix("U+"), 16)): v for k, v in BASE["charset"]["tier1"].items()
+}
+TIER2: dict[str, str] = {
+    chr(int(k.removeprefix("U+"), 16)): v for k, v in BASE["charset"]["tier2"].items()
+}
 TIER3 = frozenset(chr(int(k.removeprefix("U+"), 16)) for k in BASE["charset"]["tier3"])
 TIER4 = frozenset(chr(int(k.removeprefix("U+"), 16)) for k in BASE["charset"]["tier4"])
 VARIATION_SELECTOR_16 = chr(0xFE0F)
 BOM = chr(0xFEFF)
-GENERATED_ROOTS = frozenset(BASE["generated_roots"])
-INSTRUCTION_DOCS = frozenset(BASE["instruction_docs"])
-DUP_ALLOW = frozenset(BASE["exemptions"]["dupword_allow"])
+GENERATED_ROOTS: frozenset[str] = frozenset(BASE["generated_roots"])
+INSTRUCTION_DOCS: frozenset[str] = frozenset(BASE["instruction_docs"])
+DUP_ALLOW: frozenset[str] = frozenset(BASE["exemptions"]["dupword_allow"])
 STOP_TIMEOUT = 10
 HELD_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # A floor on what a healthy sweep of this repo reaches, asserted by the tests.
@@ -119,7 +129,7 @@ def finding(line: int, rule: str, message: str | None = None, **fields: Any) -> 
 
 def british_spellings(spelling: dict[str, Any]) -> dict[str, str]:
     """Every banned spelling mapped to its US form, each family generating its own inflections."""
-    words = dict(spelling["odd"])
+    words: dict[str, str] = dict(spelling["odd"])
     for stem in spelling["ise_stems"]:
         words.update({stem + gb: stem + us for gb, us in spelling["ise_endings"]})
     for stem in spelling["our_stems"]:
@@ -143,7 +153,7 @@ class Config(NamedTuple):
 
 
 def build_config(data: dict[str, Any]) -> Config:
-    exempt = {k: frozenset(v) for k, v in data["exemptions"].items()}
+    exempt: dict[str, frozenset[str]] = {k: frozenset(v) for k, v in data["exemptions"].items()}
     british = {
         gb: us
         for gb, us in british_spellings(data["spelling"]).items()
@@ -170,7 +180,7 @@ def merged(base: dict[str, Any], override: object) -> dict[str, Any]:
         raise OverrideError("is not a JSON object")
     if unknown := sorted(set(override) - set(BASE["override_keys"])):
         raise OverrideError(f"holds keys it may not: {quoted(unknown)}")
-    out = json.loads(json.dumps(base))
+    out: dict[str, Any] = json.loads(json.dumps(base))
     for key, vals in override.items():
         if not isinstance(vals, list) or not all(isinstance(v, str) and v.strip() for v in vals):
             raise OverrideError(f"holds {key!r} as other than a list of nonblank strings")
@@ -186,7 +196,7 @@ def config_for(root: str | None) -> Config:
     if path is None or not path.is_file():
         return build_config(BASE)
     try:
-        override = json.loads(path.read_text(encoding="utf-8"))
+        override: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise OverrideError(f"cannot be read as JSON: {exc}") from exc
     return build_config(merged(BASE, override))
@@ -273,7 +283,7 @@ def hold_signals() -> Iterator[None]:
             put_back()
 
 
-def stop(child: subprocess.Popen, timeout: float) -> None:
+def stop(child: subprocess.Popen[str] | subprocess.Popen[bytes], timeout: float) -> None:
     """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
 
     The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor
@@ -805,6 +815,18 @@ CODE_FENCE = re.compile(r"^\s*(```|~~~)")
 SHEBANG = re.compile(r"^#!\s*(?:\S*/)?([\w.+-]+)(?:\s+(?:-\S+\s+|\w+=\S*\s+)*([\w.+-]+))?")
 
 
+class FileTypes(TypedDict):
+    """The data file's `files` table, which maps a file name or suffix to the lexer that reads it."""
+
+    markdown: list[str]
+    plain: list[str]
+    extensionless: str
+    runner: dict[str, str]
+    template: dict[str, str]
+    suffix: dict[str, str]
+    name: dict[str, str]
+
+
 def language_of(lexer: str | None) -> dict[str, Any] | None:
     """The normalization data for a lexer, or None where the gate reads no comments through it."""
     return next((s for s in BASE["languages"].values() if lexer in s["lexers"]), None)
@@ -817,7 +839,8 @@ def lexer_name(path: Path, first: str) -> str | None:
     A template suffix comes last, since Pygments names the markup a `.html.j2` holds.
     A shebang naming a runner, such as `uv run`, selects the interpreter that runner runs.
     """
-    files = BASE["files"]
+    files: FileTypes = BASE["files"]
+    alias: str
     name, suffix = path.name.lower(), path.suffix.lower()
     if suffix in files["markdown"]:
         return "markdown"
@@ -827,12 +850,14 @@ def lexer_name(path: Path, first: str) -> str | None:
         return files["suffix"][suffix]
     for candidate in (path.name, path.name.lower()):
         with contextlib.suppress(ClassNotFound):
-            return get_lexer_for_filename(candidate).aliases[0]
+            alias = get_lexer_for_filename(candidate).aliases[0]
+            return alias
     if m := SHEBANG.match(first):
         program = m.group(2) if m.group(1) == "env" and m.group(2) else m.group(1)
         program = files["runner"].get(program, program)
         with contextlib.suppress(ClassNotFound):
-            return get_lexer_by_name(program.rstrip("0123456789.")).aliases[0]
+            alias = get_lexer_by_name(program.rstrip("0123456789.")).aliases[0]
+            return alias
     if suffix in files["template"]:
         return files["template"][suffix]
     return None if suffix else files["extensionless"]
@@ -855,13 +880,15 @@ def patched(base: type[RegexLexer], stock: str, rule: tuple[str, Any] | None) ->
     """`base` with the rule it spells as `stock` replaced by `rule`, or removed where that is None."""
 
     def fix(states: dict[str, list[Any]]) -> dict[str, list[Any]]:
-        hit = lambda r: isinstance(r, tuple) and r[0] == stock
+        hit: Callable[[object], bool] = lambda r: isinstance(r, tuple) and r[0] == stock
         return {
             k: [rule if hit(r) else r for r in v if rule or not hit(r)] for k, v in states.items()
         }
 
     variants = getattr(base, "token_variants", False)
-    tokens = {k: fix(v) for k, v in base.tokens.items()} if variants else fix(base.tokens)
+    tokens: dict[str, Any] = (
+        {k: fix(v) for k, v in base.tokens.items()} if variants else fix(base.tokens)
+    )
     if tokens == base.tokens:
         raise RuntimeError(f"this Pygments release spells {base.__name__}'s rule differently")
     extra: dict[str, Any] = {"tokens": tokens, "aliases": [], "filenames": [], "_all_tokens": {}}
@@ -940,8 +967,8 @@ def comment_lines(
     """
     starts = Starts(text)
     out: list[tuple[Line, bool]] = []
-    blocks = sorted(spec.get("block", ()), key=lambda b: -len(b[0]))
-    markers = sorted(spec.get("line", ()), key=len, reverse=True)
+    blocks: list[list[str]] = sorted(spec.get("block", ()), key=lambda b: -len(b[0]))
+    markers: list[str] = sorted(spec.get("line", ()), key=len, reverse=True)
     found = comment_tokens(text, lexer)
     for k, (offset, value) in enumerate(found):
         value = value.rstrip("\r\n")
@@ -1023,7 +1050,9 @@ def nested_spans(text: str, rules: list[dict[str, str]]) -> list[tuple[int, int,
 def step_shell(starts: Starts, key: int) -> str:
     """The program `shell:` names beside the YAML key at offset `key`, or "" where none is named."""
     (row, col), last = starts.at(key), len(starts.starts)
-    inside = lambda n: not starts.line(n)[:col].strip() or starts.line(n).lstrip().startswith("#")
+    inside: Callable[[int], bool] = lambda n: (
+        not starts.line(n)[:col].strip() or starts.line(n).lstrip().startswith("#")
+    )
     top, end = row, row + 1
     while top > 1 and inside(top):
         top -= 1
@@ -1171,7 +1200,7 @@ def front_matter_end(lines: list[str]) -> int:
 
 
 MARKDOWN = MarkdownIt("commonmark").enable("table")
-HTML = BASE["languages"]["markup"]
+HTML: dict[str, Any] = BASE["languages"]["markup"]
 TAG = re.compile(r"<[^<>]*>")
 BLOCK_PARENTS = (["paragraph_open"], ["th_open"], ["td_open"])
 
@@ -1262,9 +1291,9 @@ def extract_markdown(lines: list[str]) -> Extracted:
     return units, skip, False
 
 
-COMMANDS = BASE["commands"]
-COMMAND_NAMES = frozenset(COMMANDS["names"])
-COMMAND_SUFFIXES = tuple(COMMANDS["script_suffixes"])
+COMMANDS: dict[str, Any] = BASE["commands"]
+COMMAND_NAMES: frozenset[str] = frozenset(COMMANDS["names"])
+COMMAND_SUFFIXES: tuple[str, ...] = tuple(COMMANDS["script_suffixes"])
 COMMAND_FENCES: dict[str, str] = COMMANDS["fences"]
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=(?:\\.|\"[^\"]*\"|'[^']*'|[^\s\"'\\])*")
 SUBSTITUTED = re.compile(r"[A-Za-z_]\w*=[\"']?\$\((\S+)")
@@ -1756,10 +1785,12 @@ def path_candidate(token: str, in_span: bool = True) -> str | None:
 def carried_paths(root: str) -> frozenset[str]:
     """Paths the manifest declares as carried, which docs name as fleet layout."""
     try:
-        data = json.loads((Path(root) / "spec" / "files.json").read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(
+            (Path(root) / "spec" / "files.json").read_text(encoding="utf-8")
+        )
     except (OSError, ValueError):
         return frozenset()
-    entries = data.get("baseline", [])
+    entries: list[object] = data.get("baseline", [])
     return frozenset(
         e["path"] for e in entries if isinstance(e, dict) and isinstance(e.get("path"), str)
     )
@@ -1827,7 +1858,7 @@ def rule_dead_path(unit: Unit, ctx: Context) -> list[Finding]:
 TOC_MODULE = Path(__file__).resolve().with_name("markdown_toc.py")
 
 
-def toc_module() -> Any:
+def toc_module() -> ModuleType:
     """The sibling Table of Contents module, imported for the `toc` rule and the generated-list exemption.
 
     The exemption reads it for each Markdown file any other rule judges, so most runs import it.
@@ -1842,7 +1873,8 @@ def toc_module() -> Any:
 @functools.cache
 def toc_levels(root: str) -> tuple[int, int]:
     """The heading levels the repository's workspace file lists in a Table of Contents."""
-    return toc_module().repo_levels(Path(root))  # type: ignore[no-any-return]
+    levels: tuple[int, int] = toc_module().repo_levels(Path(root))
+    return levels
 
 
 def generated_toc_lines(text: str, root: Path | None) -> frozenset[int]:
@@ -1855,13 +1887,13 @@ def generated_toc_lines(text: str, root: Path | None) -> frozenset[int]:
         toc = toc_module()
     except ImportError:
         return frozenset()
-    levels = toc_levels(str(root)) if root else toc.DEFAULT_LEVELS
+    levels: tuple[int, int] = toc_levels(str(root)) if root else toc.DEFAULT_LEVELS
     lines = [line.rstrip("\r") for line in text.split("\n")]
-    parsed = toc.parse(lines)
+    parsed: Parsed = toc.parse(lines)
     if parsed.toc_at is None or not parsed.list_spans:
         return frozenset()
     start, end = parsed.list_spans[0]
-    owed = toc.expected_entries(parsed.headings, parsed.toc_at, levels)
+    owed: list[str] = toc.expected_entries(parsed.headings, parsed.toc_at, levels)
     shown = [n for n in range(start, end) if lines[n].strip()]
     return frozenset(n + 1 for n, entry in zip(shown, owed) if lines[n] == entry)
 
@@ -1874,13 +1906,11 @@ def rule_toc(unit: Unit, ctx: Context) -> list[Finding]:
     if ctx.path.suffix.lower() != ".md":
         return []
     root = ctx.root
-    levels = toc_levels(str(root)) if root else toc_module().DEFAULT_LEVELS
+    levels: tuple[int, int] = toc_levels(str(root)) if root else toc_module().DEFAULT_LEVELS
     top = root is not None and ctx.path.resolve() == (root / "README.md").resolve()
     text = "\n".join(line.text for line in unit.lines)
-    return [
-        finding(f.line, "toc", "toc", detail=f.message)
-        for f in toc_module().check_text(text, levels, top)
-    ]
+    stale: list[TocFinding] = toc_module().check_text(text, levels, top)
+    return [finding(f.line, "toc", "toc", detail=f.message) for f in stale]
 
 
 PASTE_SHAPES = {
@@ -1938,7 +1968,7 @@ SECOND_SHELLS: dict[str, dict[str, Any]] = {
     name: spec for spec in COMMANDS["second_shells"]["shells"] for name in spec["names"]
 }
 LAUNCHERS: dict[str, dict[str, Any]] = COMMANDS["second_shells"]["launchers"]
-RESERVED = frozenset(COMMANDS["second_shells"]["reserved"])
+RESERVED: frozenset[str] = frozenset(COMMANDS["second_shells"]["reserved"])
 SECOND_SHELL_NAME = re.compile(
     rf"(?<![^\s;&|(`])(?:[^\s;&|()`]*/)?(?:{'|'.join(map(re.escape, SECOND_SHELLS))})(?![^\s;&|)])"
 )
@@ -2065,8 +2095,9 @@ def launcher_span(words: list[ShellWord], spec: dict[str, Any]) -> int | None:
 
     None means an option in `no_run` is set, such as `command -v`, so the launcher runs nothing.
     """
-    values, operands = set(spec["values"]), spec["operands"]
-    no_run = set(spec.get("no_run", []))
+    values: set[str] = set(spec["values"])
+    operands: int = spec["operands"]
+    no_run: set[str] = set(spec.get("no_run", []))
     options, pending = True, False
     for at, word in enumerate(words):
         v = word.value
@@ -2103,8 +2134,10 @@ def handed_strings(
     `values` takes the rest of its cluster or the next word, as getopt reads it. A redirection's
     operator standing alone takes the next word too.
     """
-    mode, flags, values = spec["string"], set(spec["flags"]), set(spec["values"])
-    commands = set(spec.get("commands", []))
+    mode: str = spec["string"]
+    flags: set[str] = set(spec["flags"])
+    values: set[str] = set(spec["values"])
+    commands: set[str] = set(spec.get("commands", []))
     out: list[ShellWord] = []
     marked = ended = runs = string_next = False
     options = True
@@ -2263,7 +2296,8 @@ def placeholders(
     globs = [range(m.start(1), m.end(1)) for m in GLOB_OPERAND.finditer(bare)]
     out: list[tuple[int, str, re.Match[str], str]] = []
     found: list[range] = []
-    for shape in dialect["shapes"]:
+    shapes: list[str] = dialect["shapes"]
+    for shape in shapes:
         for m in PASTE_SHAPES[shape].finditer(bare):
             exempt = regexes if shape == "alternation" else regexes + globs
             if any(m.start() in r for r in taken) or (
@@ -2290,7 +2324,7 @@ def rule_paste_safe(unit: Unit, ctx: Context) -> list[Finding]:
     """
     out: list[Finding] = []
     for line in unit.lines:
-        dialect = COMMANDS["dialects"][line.dialect]
+        dialect: dict[str, Any] = COMMANDS["dialects"][line.dialect]
         for row, shape, m, shell in placeholders(line.text, dialect, wrapped=line.wrapped):
             at = line.number + row
             fields: dict[str, str] = {"shell": shell} if shell else {}
@@ -2313,6 +2347,8 @@ def is_instruction_text(path: Path, root: Path | None) -> bool:
     key = repo_key(path, root) if root is not None else rel(path)
     if key in INSTRUCTION_DOCS or key.startswith(tuple(BASE["skill_roots"])):
         return True
+    plugin: str
+    skills: str
     plugin, skills = BASE["plugin_skills"]
     return key.startswith(plugin) and skills in key[len(plugin) :]
 
@@ -2371,7 +2407,8 @@ def rule_issue_ref(unit: Unit, ctx: Context) -> list[Finding]:
 
 def without_trailing_directive(ctx: Context, body: str) -> str:
     """The body up to the first directive this language's checker reads after prose on a line."""
-    for pattern in ctx.language.get("trailing_directives", ()):
+    patterns: Iterable[str] = ctx.language.get("trailing_directives", ())
+    for pattern in patterns:
         m = re.search(pattern, body)
         body = body[: m.start()].rstrip() if m else body
     return body
@@ -2466,7 +2503,7 @@ def without_metadata_blocks(unit: Unit, ctx: Context) -> Unit:
     A tool reads such a block rather than a person, so no comment rule reads it. A line off the
     block's form, or a gap, abandons the block, so an unclosed one is left whole.
     """
-    form = ctx.language.get("metadata_block")
+    form: list[str] | None = ctx.language.get("metadata_block")
     if unit.kind != "comment" or not form:
         return unit
     opener, body, closer = (re.compile(pattern) for pattern in form)
@@ -2678,7 +2715,7 @@ def docstring_margin(unit: Unit, texts: list[str], closer: str) -> int:
 def docstring_sentences(unit: Unit, ctx: Context) -> list[Finding]:
     """Over-cap docstring sentences, its doctests, code blocks, and section structure skipped."""
     language = ctx.language
-    numpy = {s.lower() for s in language.get("numpy_sections", ())}
+    numpy: set[str] = {s.lower() for s in language.get("numpy_sections", ())}
     google, google_prose = (
         re.compile(r"^\s*(?:" + "|".join(map(re.escape, language.get(k, ()))) + r"):\s*$")
         for k in ("google_sections", "google_prose_sections")
@@ -2906,7 +2943,7 @@ def hub_identical(key: str, path: Path) -> str | None:
 
 HUB_MAIN_URL = "https://raw.githubusercontent.com/ptr727/ProjectTemplate/main/"
 HUB_READ_TIMEOUT = 10
-HUB_SAME_PATH = frozenset(BASE["hub_same_path"])
+HUB_SAME_PATH: frozenset[str] = frozenset(BASE["hub_same_path"])
 
 
 def hub_main_identical(key: str, path: Path) -> bool:
@@ -2922,7 +2959,8 @@ def hub_main_identical(key: str, path: Path) -> bool:
     url = HUB_MAIN_URL + key
     try:
         with urllib.request.urlopen(url, timeout=HUB_READ_TIMEOUT) as response:
-            return response.read() == path.read_bytes()
+            body: bytes = response.read()
+            return body == path.read_bytes()
     except (OSError, ValueError, http.client.HTTPException) as exc:
         note("note-hub-unread", path=key, url=url, why=exc)
         return False
@@ -2963,8 +3001,8 @@ def main(argv: list[str] | None = None) -> int:
     a = argument_parser(BASE).parse_args(argv)
     if a.diff is not None and a.diff_commit:
         return refuse("error-diff-twice")
-    rules = set(a.checks or DEFAULT_RULES)
-    scan_paths = a.paths or ["."]
+    rules: set[str] = set(a.checks or DEFAULT_RULES)
+    scan_paths: list[str] = a.paths or ["."]
     # An empty exclusion matches every key and empties the scan while the run exits 0.
     if any(not x.strip(ASCII_BLANK) for x in a.exclude):
         return refuse("error-empty-exclude")

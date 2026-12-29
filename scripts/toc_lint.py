@@ -38,6 +38,10 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType, ModuleType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from markdown_toc import Finding
 
 CORE = (
     Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "markdown_toc.py"
@@ -122,7 +126,7 @@ def hold_signals() -> Iterator[None]:
             put_back()
 
 
-def stop(child: subprocess.Popen, timeout: float) -> None:
+def stop(child: subprocess.Popen[str] | subprocess.Popen[bytes], timeout: float) -> None:
     """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
 
     The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor
@@ -254,9 +258,10 @@ def main(argv: list[str]) -> int:
     if root is None:
         print("toc_lint.py: not inside a git repository.", file=sys.stderr)
         return 2
-    levels = core.repo_levels(root)
-    if args.paths:
-        paths = [Path(p) for p in args.paths]
+    levels: tuple[int, int] = core.repo_levels(root)
+    named: list[str] = args.paths
+    if named:
+        paths = [Path(p) for p in named]
     else:
         try:
             listed = git_fields("ls-files", "-z", "--full-name", "--", ":(top)*.md")
@@ -279,11 +284,11 @@ def main(argv: list[str]) -> int:
             continue
         real = Path(os.path.realpath(path.parent)) / path.name
         require = real == root / "README.md"
-        has_toc = core.toc_index(core.headings(core.split(data)[0])) is not None
-        if not has_toc and not require and not args.paths:
+        has_toc: bool = core.toc_index(core.headings(core.split(data)[0])) is not None
+        if not has_toc and not require and not named:
             continue
         if args.fix:
-            fixed = core.fix(data, levels)
+            fixed: bytes = core.fix(data, levels)
             if fixed != data:
                 try:
                     write_atomic(path, fixed)
@@ -293,7 +298,8 @@ def main(argv: list[str]) -> int:
                     continue
                 data = fixed
         shown = shown_path(real)
-        for finding in core.check(data, levels, require):
+        findings: list[Finding] = core.check(data, levels, require)
+        for finding in findings:
             print(f"{shown}:{finding.line}: {finding.message}")
             status = status or 1
     return status
