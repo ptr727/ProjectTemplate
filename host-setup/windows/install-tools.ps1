@@ -121,7 +121,8 @@ marks optional, which join it under -Optional.
 Actions, name one, default -Report:
   -r, -Report       Report installed and available versions, change nothing
   -i, -Install      Install what is missing, leave an installed tool at its version
-  -u, -Upgrade      Install what is missing and upgrade what is behind
+  -u, -Upgrade      Install what is missing, upgrade what is behind where it can, and name
+                    each tool it leaves alone
       -Reinstall    Remove the installed copy, then install it again
   -l, -List         List the managed tools and their winget package ids
   -h, -Help         Show this help
@@ -1704,16 +1705,15 @@ function Invoke-ToolApply {
         log "${ToolName}: winget lists $($state.Rows -join ', ') under one id, so -Reinstall is the action that resolves it"
         return
     } elseif (($script:MODE -eq 'upgrade' -or $script:MODE -eq 'install') -and $state.Status -eq 'outdated' -and $target -ne $state.Package) {
-        # Named ahead of the plain install-mode branch below, since -Upgrade would hit this same fixed-release wall.
-        # So pointing -Install at -Upgrade here would only trade one dead end for another.
+        # Ahead of the plain install-mode branch, whose line never names -Reinstall, the one action that moves this tool.
         log "${ToolName}: $($state.Package) at $($state.Installed) is a fixed release and cannot advance under that id, -Reinstall $ToolName replaces it with $target"
         return
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'outdated') {
-        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), -Upgrade moves it"
+        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), leaving it alone"
         if ($optional.Count -eq 0) { return }
         $leaveTool = $true
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'unknown' -and $state.Rows.Count -gt 0) {
-        log "${ToolName}: winget lists $($state.Rows -join ', ') and no version comparison is possible, -Upgrade or -Reinstall acts on it"
+        log "${ToolName}: winget lists $($state.Rows -join ', '), leaving it alone, since no version comparison is possible"
         return
     }
 
