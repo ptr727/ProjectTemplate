@@ -33,7 +33,7 @@ SIGHUP is registered like the other stop signals, with no check for a run starte
 
 A later SIGHUP is cancelled and not counted. When a terminal closes, an app in the foreground of an interactive Bash receives two, less than a millisecond apart. Bash sends one to its jobs, and the kernel sends one to the foreground process group when Bash exits. Counted as two stops, they would kill the tools at once.
 
-`LogBounded` writes a stop's line on another thread and waits at most 500 milliseconds for it. When a reader stops reading the app's output, the console sink blocks. The stop then goes on without the line. The line comes before the cancel, since a stopped run can otherwise flush the log and exit first. A third stop writes no line, so it always ends the process. `OnUnhandledException` cancels the kill token before it writes, and the main path waits in `Exit` there, so nothing is lost.
+`RunBounded` writes a stop's line on another thread and waits at most 500 milliseconds for it. When a reader stops reading the app's output, the console sink blocks. The stop then reaches the tools without the line, and the app can stay blocked on its own output. The line comes before the cancel, since a stopped run can otherwise flush the log and exit first. A third stop writes no line and waits at most 500 milliseconds for the kill callbacks. It cancels through `CancelAsync`, since a plain `Cancel` can run the main path on the handler's thread, which can then block on the log. `OnUnhandledException` cancels the kill token before it writes the exception. The main path waits in `Exit` there, so it cannot end the process before that text is written.
 
 ```csharp
 using System.Runtime.InteropServices;
@@ -95,7 +95,7 @@ internal sealed partial class Lifetime
     public void Fault(Exception exception)
     {
         _ = Interlocked.CompareExchange(ref _fault, exception, null);
-        LogBounded(() => Log.Error(exception, "Stopping on a fault"));
+        RunBounded(() => Log.Error(exception, "Stopping on a fault"));
         RequestStop();
     }
 
@@ -143,7 +143,7 @@ internal sealed partial class Lifetime
             )
             {
                 _ = Interlocked.CompareExchange(ref _signalNumber, SignalNumber(context.Signal), 0);
-                LogBounded(() =>
+                RunBounded(() =>
                     Log.Warning(
                         "{Signal} received, the process ends when this returns",
                         context.Signal
@@ -170,19 +170,20 @@ internal sealed partial class Lifetime
             int count = Interlocked.Increment(ref _stopCount);
             if (count >= 3)
             {
-                _kill.Cancel();
+                _ = _kill.CancelAsync();
+                _ = _killDone.Wait(TimeSpan.FromMilliseconds(500));
                 return;
             }
             context.Cancel = true;
             if (count == 2)
             {
-                LogBounded(() =>
+                RunBounded(() =>
                     Log.Warning("{Signal} received again, killing tools", context.Signal)
                 );
                 _ = _kill.CancelAsync();
                 return;
             }
-            LogBounded(() => Log.Warning("{Signal} received, stopping", context.Signal));
+            RunBounded(() => Log.Warning("{Signal} received, stopping", context.Signal));
             RequestStop();
         }
         catch (Exception exception)
@@ -192,11 +193,11 @@ internal sealed partial class Lifetime
     }
 
     // A reader that stalls the output stalls the log too, and the stop must not wait for it.
-    private static void LogBounded(Action write)
+    private static void RunBounded(Action write, int milliseconds = 500)
     {
-        Thread line = new(write.Invoke) { IsBackground = true };
-        line.Start();
-        _ = line.Join(TimeSpan.FromMilliseconds(500));
+        Thread thread = new(write.Invoke) { IsBackground = true };
+        thread.Start();
+        _ = thread.Join(milliseconds);
     }
 
     private void RequestStop()
@@ -230,9 +231,7 @@ internal sealed partial class Lifetime
         {
             Console.Error.WriteLine($"Killing the tools failed: {exception.Message}");
         }
-        Thread flush = new(Log.CloseAndFlush) { IsBackground = true };
-        flush.Start();
-        _ = flush.Join(TimeSpan.FromSeconds(3));
+        RunBounded(Log.CloseAndFlush, 3000);
     }
 
     private static void OnUnobservedTaskException(
@@ -486,6 +485,6 @@ The abort handler's wait was measured on the same SDK and platform, with a kill 
 
 The hangup and the stalled output were measured on the same SDK and platform. A pseudo-terminal closed over an interactive Bash 5.2, and a program in its foreground received two SIGHUPs in every run. A background job received one, and so did a program in the foreground of an interactive dash. With the skeleton in the foreground, the tool got one SIGINT and finished its own cleanup.
 
-In the next runs, standard output was a full pipe that nothing read. One SIGTERM stopped the tool, and a tool that hung in its cleanup was killed at the bound. The app itself stayed blocked on its output until a third SIGTERM ended it.
+In the next runs, standard output was a full pipe that nothing read. One SIGTERM stopped the tool, and a tool that hung in its cleanup was killed at the bound. The app itself stayed blocked on its output until a third SIGTERM ended it. Three SIGTERMs 100 milliseconds apart ended it too, with the main path waiting on the kill token.
 
 The order of the line and the cancel was measured with an action that only waits for the stop, on one busy CPU. With the cancel first, 20 of 60 runs ended without the line that names the signal. With the line first, none did.
