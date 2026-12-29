@@ -334,7 +334,7 @@ def thread_ids(pr: dict) -> tuple[str, ...]:
 def reading(node: dict, login: str = REVIEWER, pr: dict | None = None) -> adapter.Reading:
     """The adapter's reading of one body, by the vocabulary for its author's login."""
     threads = thread_ids(pr) if pr is not None else None
-    carriers = adapter.carriers(((pr or {}).get("reviewThreads") or {}).get("nodes") or [])
+    carriers = adapter.carriers(((pr or {}).get("reviewThreads") or {}).get("nodes") or [], login)
     return adapter.read(
         node.get("body") or "", adapter.LOGINS.get(login, "copilot"), threads, carriers
     )

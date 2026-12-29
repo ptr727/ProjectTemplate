@@ -481,9 +481,10 @@ def read(
     """The reading of one body by `reviewer`'s vocabulary, never raising.
 
     `threads` is the database id of each thread's first comment on the pull request, which an
-    open entry's link names. None counts every linked entry as threaded. `thread_texts` is each
-    thread's path and opening text, which an item naming no line is matched against. A headed
-    finding is matched against it by id, so without it every headed finding counts.
+    open entry's link names. None counts every linked entry as threaded. `thread_texts` is the
+    path and opening text of each thread `reviewer` opened, which an item naming no line is
+    matched against. A headed finding is matched against it by id, so without it every headed
+    finding counts.
     """
     try:
         return _read(body or "", reviewer, threads, thread_texts)
@@ -1058,9 +1059,18 @@ def first_comment(thread: dict) -> dict:
     return ((thread.get("comments") or {}).get("nodes") or [{}])[0]
 
 
-def carriers(threads: list[dict]) -> tuple[tuple[str, str], ...]:
-    """Each thread's path and opening text, what `carried` matches an item naming no line against."""
-    firsts = [first_comment(t) for t in threads]
+def raised(threads: list[dict], login: str) -> list[dict]:
+    """The threads `login` opened, the only ones that can carry a finding of that reviewer's.
+
+    Anyone can open a thread on a public pull request, repeat a finding's words or id in it, and
+    resolve it. So another account's thread answers nothing.
+    """
+    return [t for t in threads if (first_comment(t).get("author") or {}).get("login") == login]
+
+
+def carriers(threads: list[dict], login: str) -> tuple[tuple[str, str], ...]:
+    """The path and opening text of each thread `login` opened, which `read` matches findings against."""
+    firsts = [first_comment(t) for t in raised(threads, login)]
     return tuple((c.get("path") or "", c.get("body") or "") for c in firsts)
 
 
@@ -1097,8 +1107,12 @@ def listed_lines(
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item no read thread sits on is unknown. An
-    item naming a path and no line is marked by `carried`.
+    item naming a path and no line is marked by `carried`. Only a thread Copilot opened marks an
+    item, while any thread's path makes a span a line.
     """
+    login = VOCABULARIES["copilot"]["login"]
+    known = {n.get("path") for n in files} | {first_comment(t).get("path") for t in threads}
+    threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
         (c["path"], c.get("startLine") or c["line"], c["line"])
@@ -1110,8 +1124,7 @@ def listed_lines(
         for t, c in zip(threads, firsts, strict=True)
         if c.get("path") and t.get("isOutdated")
     }
-    known = {n.get("path") for n in files} | {c.get("path") for c in firsts}
-    held = carried(items, carriers(threads))
+    held = carried(items, carriers(threads, login))
     out = []
     unmatched = 0
     for n, item in enumerate(items):

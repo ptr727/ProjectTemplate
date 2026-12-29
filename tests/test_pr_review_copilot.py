@@ -580,9 +580,7 @@ class TestOpenFindings(unittest.TestCase):
             ("`a.py`: [P1] Guard the empty input.", "`a.py`: [P2] Rename the helper."),
             tuple(i.text for i in found.listed_items),
         )
-        threads = [
-            {"comments": {"nodes": [{"path": "a.py", "body": "Guard the empty input here."}]}}
-        ]
+        threads = self.threads({"path": "a.py", "body": "Guard the empty input here."})
         self.assertEqual(
             1, adapter.listed_lines(found.listed_items, threads, [{"path": "a.py"}], False)[0]
         )
@@ -671,8 +669,9 @@ class TestOpenFindings(unittest.TestCase):
 
     @staticmethod
     def threads(*comments: dict) -> list[dict]:
-        """Thread nodes whose first comments are `comments`."""
-        return [{"comments": {"nodes": [c]}} for c in comments]
+        """Thread nodes whose first comments are `comments`, by Copilot unless one names an author."""
+        author = {"author": {"login": pr_review_rounds.REVIEWER}}
+        return [{"comments": {"nodes": [{**author, **c}]}} for c in comments]
 
     def test_each_listed_item_is_marked_by_whether_a_thread_sits_on_its_line(self) -> None:
         items = (
@@ -706,6 +705,28 @@ class TestOpenFindings(unittest.TestCase):
             (0, ["    [no path:line code span] Pin `node:20`."]),
             adapter.listed_lines(items, [], [{"path": "Dockerfile"}], False),
         )
+
+    def test_another_account_s_thread_answers_no_listed_item(self) -> None:
+        said = "guard the empty input here."
+        spanned = adapter.Item("one.", (("a.py", 12, 12),))
+        pathed = adapter.Item(f"`a.py`: {said}", (), ("a.py",))
+        comment = {"path": "a.py", "line": 12, "body": said}
+        for login, want in ((pr_review_rounds.REVIEWER, 0), ("someone", 1), ("coderabbitai", 1)):
+            for item, outdated in ((spanned, False), (spanned, True), (pathed, False)):
+                with self.subTest(login=login, item=item.text, outdated=outdated):
+                    (node,) = self.threads({**comment, "author": {"login": login}})
+                    threads = [{**node, "isOutdated": outdated}]
+                    self.assertEqual(want, adapter.listed_lines((item,), threads, [], False)[0])
+        listed = f"**Review findings:**\n- `a.py`: {said}\n\n"
+        text = body(sections=what_changed(extra=listed))
+        for login, want in ((pr_review_rounds.REVIEWER, 0), ("someone", 1)):
+            with self.subTest(login=login, read="body"):
+                pr = {
+                    "reviewThreads": {
+                        "nodes": self.threads({**comment, "author": {"login": login}})
+                    }
+                }
+                self.assertEqual(want, pr_review_rounds.reading({"body": text}, pr=pr).unthreaded)
 
     def test_an_outdated_thread_on_an_item_s_path_is_named_rather_than_counted(self) -> None:
         items = (adapter.Item("one.", (("src/x.py", 12, 12),)),)
@@ -1653,18 +1674,21 @@ def cr_group(level: str, count: int, items: str) -> str:
 
 def cr_linked(level: str, *ids: str) -> str:
     """A group CodeRabbit threads, each finding a titled link ending on the id its thread carries."""
-    items = "".join(
-        f'<li><a href="https://example.test/files?file=a.py#finding-{i}">Threaded {i}.</a>'
-        f"<!-- actionable-inline:0{i} --></li>\n"
-        for i in ids
+    return cr_group(level, len(ids), "".join(cr_item(i) for i in ids))
+
+
+def cr_item(finding: str) -> str:
+    """One threaded finding's item, its title linking to its id."""
+    return (
+        f'<li><a href="https://example.test/files?file=a.py#finding-{finding}">Threaded {finding}.'
+        f"</a><!-- actionable-inline:0{finding} --></li>\n"
     )
-    return cr_group(level, len(ids), items)
 
 
-def cr_thread(*ids: str) -> dict:
+def cr_thread(*ids: str, login: str = "coderabbitai") -> dict:
     """The thread CodeRabbit opens for one finding, or for several it posts as one comment."""
     said = "\n\n".join(f"**Threaded {i}.**\n\n<!-- cr-comment:v1:{i} -->" for i in ids)
-    return fixtures.thread(f"T_{ids[0]}", login="coderabbitai", body=said, resolved=True)
+    return fixtures.thread(f"T_{ids[0]}", login=login, body=said, resolved=True)
 
 
 CR_ARCHITECTURE = cr_findings_layout(
@@ -1700,7 +1724,7 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
 
     def test_each_architecture_entry_is_a_section_of_its_own(self) -> None:
         found = adapter.read(
-            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS)
+            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS, "coderabbitai")
         )
         self.assertEqual(
             [("previously_missed", 1), ("previously_missed", 2)],
@@ -1739,12 +1763,17 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
                 self.assertEqual([], self.owed(answered, "2"))
 
     def test_an_inline_group_counts_only_the_findings_no_thread_carries(self) -> None:
+        loose = cr_unthreaded("nitpick", CR_LOG)
+        mixed = cr_group("minor", 2, f"{cr_item('a1')}<li><div>{CR_LOG}</div></li>\n")
         for name, group, threads, want in (
             ("one thread each", cr_linked("minor", "a1", "a2"), CR_THREADS, []),
             ("one thread for both", cr_linked("minor", "a1", "a2"), [cr_thread("a1", "a2")], []),
             ("one of two", cr_linked("minor", "a1", "a2"), [cr_thread("a1")], [1]),
             ("an unrelated thread", cr_linked("minor", "a1"), [cr_thread("a2")], [1]),
             ("no thread", cr_linked("minor", "a1", "a2"), [], [2]),
+            ("another's thread", cr_linked("minor", "a1"), [cr_thread("a1", login="someone")], [1]),
+            ("another's on a nitpick", loose, [cr_thread("b00", login="someone")], [1]),
+            ("one threaded, one with no id", mixed, [cr_thread("a1")], [1]),
             ("no id", cr_unthreaded("nitpick", CR_LOG, mark=False), CR_THREADS, [1]),
         ):
             with self.subTest(name=name):
@@ -1759,7 +1788,7 @@ class TestCodeRabbitFindingsLayout(fixtures.GqlCase):
 
     def test_the_inline_comments_and_the_prompt_block_are_not_findings_of_their_own(self) -> None:
         found = adapter.read(
-            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS)
+            CR_ARCHITECTURE, "coderabbit", thread_texts=adapter.carriers(CR_THREADS, "coderabbitai")
         )
         text = " ".join(s.text for s in found.sections)
         self.assertNotIn("Threaded a1.", text)
