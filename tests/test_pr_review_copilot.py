@@ -753,6 +753,42 @@ class TestOpenFindings(unittest.TestCase):
                     adapter.listed_lines((item,), threads, files, False),
                 )
 
+    def test_a_carried_item_holding_a_span_on_no_known_path_owes_nothing(self) -> None:
+        said = "pin the builder image to `node:20`."
+        listed = f"**Review findings:**\n- `Dockerfile`: {said}\n\n"
+        comment = {"path": "Dockerfile", "line": 9, "body": f"Please {said}"}
+        pinned = ("Dockerfile",)
+        for name, changed, threads, cut, want in (
+            ("carried", pinned, (comment,), {}, 0),
+            ("no thread", pinned, (), {}, 1),
+            ("span on a changed file", (*pinned, "node"), (comment,), {}, 1),
+            ("file list empty", (), (comment,), {}, 1),
+            ("file list cut", pinned, (comment,), {"files": True}, 1),
+            ("thread page cut", pinned, (comment,), {"reviewThreads": True}, 1),
+        ):
+            with self.subTest(name=name):
+                pr = self.listing(listed, threads, *changed)
+                for field, more in cut.items():
+                    pr[field]["pageInfo"] = {"hasNextPage": more}
+                self.assertEqual(want, answers.owed(pr)[0])
+                (node,) = pr["reviews"]["nodes"]
+                self.assertEqual(want, pr_review_rounds.reading(node, pr=pr).unthreaded)
+
+    def listing(self, listed: str, comments: tuple, *changed: str) -> dict:
+        """A payload whose head round lists `listed`, with those threads and changed files."""
+        node = {
+            "author": {"login": pr_review_rounds.REVIEWER},
+            "body": body(sections=what_changed(extra=listed)),
+            "commit": {"oid": "a" * 40},
+            "submittedAt": "2026-01-01T00:00:00Z",
+        }
+        return {
+            "headRefOid": "a" * 40,
+            "reviews": {"nodes": [node]},
+            "reviewThreads": {"nodes": self.threads(*comments)},
+            "files": {"nodes": [{"path": p} for p in changed]},
+        }
+
     def test_an_outdated_thread_on_an_item_s_path_is_named_rather_than_counted(self) -> None:
         items = (adapter.Item("one.", (("src/x.py", 12, 12),)),)
         threads = [

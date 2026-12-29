@@ -477,6 +477,7 @@ def read(
     reviewer: str = "copilot",
     threads: tuple[str, ...] | None = None,
     thread_texts: tuple[tuple[str, str], ...] = (),
+    known: frozenset[str] | None = None,
 ) -> Reading:
     """The reading of one body by `reviewer`'s vocabulary, never raising.
 
@@ -484,10 +485,11 @@ def read(
     open entry's link names. None counts every linked entry as threaded. `thread_texts` is the
     path and opening text of each thread `reviewer` opened, which an item naming no line is
     matched against. A headed finding is matched against it by id, so without it every headed
-    finding counts.
+    finding counts. `known` is `known_paths` over the pull request, and a listed item's span on any
+    other path is dropped before that match. None, where those paths are not all read, drops none.
     """
     try:
-        return _read(body or "", reviewer, threads, thread_texts)
+        return _read(body or "", reviewer, threads, thread_texts, known)
     except Exception as exc:  # noqa: BLE001
         failed = f"the reader failed on this body ({type(exc).__name__})"
         part = Unplaced(failed, (body or "").replace("\r\n", "\n").strip())
@@ -500,6 +502,7 @@ def _read(
     reviewer: str,
     threads: tuple[str, ...] | None,
     thread_texts: tuple[tuple[str, str], ...],
+    known: frozenset[str] | None,
 ) -> Reading:
     vocab = VOCABULARIES[reviewer]
     text = body.replace("\r\n", "\n")
@@ -833,7 +836,8 @@ def _read(
         listed_items = table_items
     listed = max(listed, tabled)
     named = max(open_count or 0, listed)
-    linked = max(linked, len(carried(listed_items, thread_texts)))
+    matched_items = listed_items if known is None else on_known(listed_items, known)
+    linked = max(linked, len(carried(matched_items, thread_texts)))
     return Reading(
         coverage=coverage,
         coverage_line=coverage_line,
@@ -1079,6 +1083,29 @@ def carriers(threads: list[dict], login: str) -> tuple[tuple[str, str], ...]:
     return tuple((c.get("path") or "", c.get("body") or "") for c in firsts)
 
 
+def known_paths(threads: list[dict], changed: Iterable[str]) -> frozenset[str]:
+    """The paths a listed item's code span can name a line on: each changed file's and thread's."""
+    threaded = (first_comment(t).get("path") for t in threads)
+    return frozenset(p for p in (*changed, *threaded) if p)
+
+
+def span_paths(pr: dict) -> frozenset[str] | None:
+    """`known_paths` over `pr`, None where its changed files or threads are not read whole.
+
+    None drops no span, since a span's path can be among those unread.
+    """
+    files, threads = pr.get("files") or {}, pr.get("reviewThreads") or {}
+    nodes = files.get("nodes") or []
+    if not nodes or any((c.get("pageInfo") or {}).get("hasNextPage") for c in (files, threads)):
+        return None
+    return known_paths(threads.get("nodes") or [], (n.get("path") or "" for n in nodes))
+
+
+def on_known(items: Iterable[Item], known: frozenset[str]) -> tuple[Item, ...]:
+    """Each item with its spans on a path outside `known` dropped, so `node:20` is no line."""
+    return tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
+
+
 def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[int]:
     """The positions of the items naming no line that a thread carries, one thread to an item.
 
@@ -1104,21 +1131,22 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 
 
 def listed_lines(
-    items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
+    items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool, whole: bool = True
 ) -> tuple[int, list[str]]:
-    """How many items naming a known path match no read Copilot thread, and each item marked.
+    """How many items naming a line or path that counts match no read Copilot thread.
 
-    A path is known where it is a changed file's or a thread's. A span on any other is dropped, so
-    `node:20` is no line and hides no path beside it.
+    Each item is returned marked. A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
+    so it hides no path beside it. Pass False where `span_paths` reads None.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
     that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
-    item naming a path and no known line is marked by `carried`. Only a thread Copilot opened marks an
-    item, while any thread's path is known.
+    item left naming no line is marked by `carried`, and otherwise counts where it names a known path,
+    or where not `whole` any path. Only a thread Copilot opened marks an item, while any thread's
+    path is known.
     """
     login = VOCABULARIES["copilot"]["login"]
-    known = {n.get("path") for n in files} | {first_comment(t).get("path") for t in threads}
-    items = tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
+    known = known_paths(threads, (n.get("path") or "" for n in files))
+    items = on_known(items, known) if whole else items
     threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
@@ -1137,7 +1165,7 @@ def listed_lines(
     for n, item in enumerate(items):
         if n in held:
             mark = "thread on its path"
-        elif not item.spans and known.intersection(item.paths):
+        elif not item.spans and (known.intersection(item.paths) if whole else item.paths):
             mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
         elif not item.spans:
