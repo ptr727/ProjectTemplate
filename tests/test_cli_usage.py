@@ -5,9 +5,10 @@ The checks below read that rule strictly, so a script can meet its words and sti
 
 Each entry point runs with `--help`, with `-h`, and with an unknown `--bogus-flag`. Stubs ahead of
 the real commands on PATH record a call to gh, git, or another command in RECORDED. The variables
-in WITHHELD, which hand a script the GitHub tokens, step files, or checkout, are removed. Each home and config-home variable in
-HOMES points into an empty scratch directory. An entry a run leaves in one is an effect, aside from
-a pwsh run's startup cache. The proxy is a local listener that records every connection made to it.
+in WITHHELD, which hand a script the GitHub tokens, step files, or checkout, are removed. Each
+home, config-home, and temporary directory variable in HOMES points into an empty scratch directory.
+An entry a run leaves in one is an effect, aside from a pwsh run's startup cache. The proxy is a
+local listener that records every connection made to it.
 
 Help exits 0 and prints the same text for both spellings. That text opens on a usage line naming
 the script, so a default mode whose report merely mentions usage fails. The unknown flag exits
@@ -211,6 +212,7 @@ HOMES = (
     "CLAUDE_CONFIG_DIR",
     "AGENTS_HOME",
     "CODEX_HOME",
+    "TMPDIR",
 )
 
 WITHHELD = (
@@ -588,12 +590,9 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
         homes = {name: scratch / name for name in HOMES}
         for home in homes.values():
             home.mkdir()
-        # A killed run leaves files in its temporary directory, as .NET's debug pipes are.
-        (scratch / "tmp").mkdir()
         token = secrets.token_hex(16)
         env = {key: value for key, value in os.environ.items() if key not in WITHHELD}
         env.update({name: str(home) for name, home in homes.items()})
-        env["TMPDIR"] = str(scratch / "tmp")
         env.update(
             PATH=f"{scratch / 'bin'}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
             GIT_CONFIG_GLOBAL=str(homes["HOME"] / ".gitconfig"),
@@ -624,7 +623,8 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
                 except subprocess.TimeoutExpired:
                     effects += "timed out\n"
                 finally:
-                    effects += stop_survivors(token)
+                    with signals_held():
+                        effects += stop_survivors(token)
         result = subprocess.CompletedProcess(
             command,
             -1 if returncode is None else returncode,
@@ -848,6 +848,11 @@ class ControlCase(unittest.TestCase):
         self.assertIn("wrote $XDG_STATE_HOME/example", effects)
         self.assertIn("wrote $XDG_CACHE_HOME/powershell", effects)
 
+    def test_a_temporary_directory_left_behind_is_seen(self) -> None:
+        leave = "import tempfile; tempfile.mkdtemp(prefix='left-')"
+        _, effects = run_sandboxed([sys.executable, "-c", leave])
+        self.assertIn("wrote $TMPDIR/left-", effects)
+
     def test_powershell_finds_the_stub_ahead_of_the_real_command(self) -> None:
         """On Windows this is the `.cmd` stub the PowerShell entry points rely on."""
         pwsh = shutil.which("pwsh")
@@ -1031,6 +1036,15 @@ class GateControlCase(unittest.TestCase):
         for name, changed in bad.items():
             with self.subTest(name):
                 self.assertGreater(self.failures(test, [self.SCRIPT], {**good, **changed}), 0)
+
+    def test_an_unknown_runtime_is_refused(self) -> None:
+        here = sys.modules[__name__]
+        with (
+            mock.patch.object(here, "sandbox_root", return_value=ROOT),
+            mock.patch.object(here, "interpreter", return_value=None),
+            self.assertRaisesRegex(AssertionError, "names no runtime"),
+        ):
+            EntryPointCase("test_discovery_finds_each_kind").command(self.SCRIPT)
 
     def test_the_help_check(self) -> None:
         good = (0, self.USAGE, "", "")
@@ -1239,6 +1253,7 @@ class SignalCase(unittest.TestCase):
 
     def test_an_interrupt_in_the_stub_removal_leaves_it_to_a_second_call(self) -> None:
         with (
+            signals_held(),
             mock.patch.object(unittest, "main"),
             mock.patch.object(no_live_gh, "remove_stub", side_effect=[Cut, None]) as remove,
             self.assertRaises(Cut),
