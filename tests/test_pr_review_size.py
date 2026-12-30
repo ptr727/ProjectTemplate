@@ -45,6 +45,7 @@ CEILINGS = {
     "pr_review_notes.py": 100,
     "pr_review_tables.py": 100,
     "pr_review_resolved.py": 100,
+    "pr_review_excerpt.py": 150,
 }
 
 

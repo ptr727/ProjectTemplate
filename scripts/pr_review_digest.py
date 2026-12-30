@@ -17,6 +17,7 @@ from pr_review_bot import covering_bot
 from pr_review_check_lines import check_lines
 from pr_review_checks import checks_stuck, checks_tally
 from pr_review_copilot import first_comment
+from pr_review_excerpt import thread_words
 from pr_review_payload import Node
 from pr_review_promotion import coverage
 from pr_review_rounds import (
@@ -330,8 +331,7 @@ def render(
     mark = "NEW " if seen is not None else ""
     for t in shown:
         c = first_comment(t)
-        body = " ".join((c.get("body") or "").split())
-        lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {body[:160]}")
+        lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {thread_words(t)[:160]}")
     # Printed whole, since a finding with no thread appears nowhere but here.
     lines += answers.unthreaded_lines(pr, owner, repo, num)
     return "\n".join(map(answers.one_line, lines)), len(unresolved)
