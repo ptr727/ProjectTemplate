@@ -429,7 +429,7 @@ class ContentKeyCase(RepoCase):
     def test_a_submodule_bump_is_a_state_not_a_crash(self) -> None:
         """A gitlink is a directory on disk, so reading it as a file would raise."""
         sub = self.outside / "sub"
-        git_fixtures.library_repository(sub, {"f.txt": "x\n"}, branch="main")
+        git_fixtures.library_repository(sub, {"f.txt": "x\n"})
         try:
             git_fixtures.add_submodule(self.tmp, sub, "sub")
         except subprocess.CalledProcessError as failed:
@@ -441,7 +441,7 @@ class ContentKeyCase(RepoCase):
         run(sub, "commit", "-am", "advance")
         # The same file-protocol allowance the add above needed.
         # Without it this call fails outright on a git that disables the protocol by default.
-        run(self.tmp / "sub", *git_fixtures.ALLOW_FILE, "pull", "--ff-only", str(sub), "main")
+        run(self.tmp / "sub", *git_fixtures.ALLOW_FILE, "pull", "--ff-only", str(sub), "develop")
         self.assertNotEqual(self.digest(), before, "a submodule bump did not move the key")
 
     def test_staging_the_worktree_writes_nothing_into_the_object_database(self) -> None:

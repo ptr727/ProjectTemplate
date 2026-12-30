@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -352,9 +351,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def test_a_repository_embedded_in_the_submodule_keeps_the_worktree(self) -> None:
         path, _, sub = self.populated()
         inner = os.path.join(sub, "emb")
-        subprocess.run(["git", "init", "-b", "develop", inner], check=True, capture_output=True)
-        self.configure(inner)
-        self.commit(inner, "embedded work")
+        git_fixtures.library_repository(inner)
         run_git(sub, "add", "emb")
         self.commit(sub, "embed")
         run_git(sub, "push", os.path.join(self.root, "library"), "HEAD:refs/heads/pushed")

@@ -17,31 +17,31 @@ ALLOW_FILE = ("-c", "protocol.file.allow=always")
 
 
 def _git(repo: str | os.PathLike[str], *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", os.fspath(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
+    try:
+        done = subprocess.run(
+            ["git", "-C", os.fspath(repo), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+    except subprocess.CalledProcessError as failed:
+        failed.add_note(failed.stderr.strip())
+        raise
     return done.stdout.strip()
 
 
-def init_repository(path: str | os.PathLike[str], branch: str = "develop") -> None:
-    """A new repository on `branch`, with a local identity and commit signing off."""
-    subprocess.run(["git", "init", "-q", "-b", branch, os.fspath(path)], check=True)
+def init_repository(path: str | os.PathLike[str]) -> None:
+    """A new repository on `develop`, with a local identity and commit signing off."""
+    subprocess.run(["git", "init", "-q", "-b", "develop", os.fspath(path)], check=True)
     _git(path, "config", "user.name", "Test")
     _git(path, "config", "user.email", "test@example.invalid")
     _git(path, "config", "commit.gpgsign", "false")
 
 
-def library_repository(
-    path: str | os.PathLike[str],
-    files: Mapping[str, str] | None = None,
-    branch: str = "develop",
-) -> str:
+def library_repository(path: str | os.PathLike[str], files: Mapping[str, str] | None = None) -> str:
     """A new repository holding `files` in one commit, to add as a submodule, returning that commit."""
-    init_repository(path, branch)
+    init_repository(path)
     for name, body in (files or {}).items():
         Path(path, name).write_text(body, encoding="utf-8")
         _git(path, "add", "--", name)

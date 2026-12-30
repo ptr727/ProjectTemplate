@@ -1169,9 +1169,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
     def test_a_gitlink_with_an_embedded_repository_is_kept(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         embedded = os.path.join(path, "deps", "emb")
-        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
-        self.configure(embedded)
-        self.commit(embedded, "embedded seed")
+        git_fixtures.library_repository(embedded)
         run_git(path, "add", "deps/emb")
         tip = self.commit(path, "add embedded repository")
         self.assertFalse(Path(run_git(path, "rev-parse", "--absolute-git-dir"), "modules").exists())
@@ -1183,9 +1181,7 @@ class TestCleanupLocalHalf(LocalCleanupCase):
     def test_a_gitlink_whose_git_entry_is_a_broken_symlink_is_removed(self) -> None:
         path, _ = self.worktree(CLEANUP_BRANCH)
         embedded = os.path.join(path, "deps", "emb")
-        subprocess.run(["git", "init", "-b", "develop", embedded], check=True, capture_output=True)
-        self.configure(embedded)
-        self.commit(embedded, "embedded seed")
+        git_fixtures.library_repository(embedded)
         run_git(path, "add", "deps/emb")
         tip = self.commit(path, "add embedded repository")
         os.rename(os.path.join(embedded, ".git"), os.path.join(self.root, "parked-git"))
