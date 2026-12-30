@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -301,7 +302,7 @@ class HubOnlyCollisionTests(unittest.TestCase):
             "files": audit.load("spec/files.json"),
             "divergences": audit.load("spec/divergences.json"),
         }
-        run = SimpleNamespace(
+        run: Any = SimpleNamespace(
             tree=tree,
             slug="owner/Carrier",
             ground="main",

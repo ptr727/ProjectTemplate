@@ -15,6 +15,8 @@ Usage: uv run --no-project --script spec/audit.py [RepoName ...] [--branch REF]
 A shallow hub clone makes a sweep report one ERROR per repo, and `--issue` exits 2 with "Run `git fetch --unshallow origin` in that checkout."
 """
 
+from __future__ import annotations
+
 import argparse
 import fnmatch
 import functools
@@ -28,6 +30,8 @@ import re
 import subprocess
 import sys
 import urllib.parse
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -82,6 +86,15 @@ from secret_names import (  # noqa: F401  # re-exported, since the tests and hel
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+Finding = tuple[str, str]
+Json = dict[str, Any]
+Paths = Collection[str]
+TextReader = Callable[[str], str | None]
+# A trailing copy's canonical, its (repo date, hub date, hub sha), the leaves it differs at, and the replaced lines it holds.
+Trail = tuple[str, tuple[str | None, str, str], list[str] | None, list[str]]
+# A commit's (date, sha, text) for one path.
+Revision = tuple[str, str, str | None]
+
 SETTINGS_KEYS = [
     "has_wiki",
     "has_projects",
@@ -99,12 +112,12 @@ PENDING_MARKERS = ["pending", "not yet", "owed", "todo", "still", "behind", "mis
 PENDING_MARKERS += ["planned", "yet"]
 
 
-def load(rel):
+def load(rel: str) -> Any:
     return json.loads((ROOT / rel).read_text(encoding="utf-8"))
 
 
 @functools.cache
-def hub_tracked(rev=None):
+def hub_tracked(rev: str | None = None) -> frozenset[str]:
     """The hub's own tracked paths at the resolved `main` commit.
 
     A git failure raises, since an empty set would clear every hub-only finding.
@@ -119,7 +132,7 @@ def hub_tracked(rev=None):
         raise RuntimeError(
             f"git ls-tree -r {walk_rev} failed in {ROOT}: {stderr or 'non-zero exit'}"
         )
-    paths = set()
+    paths: set[str] = set()
     for record in r.stdout.split(b"\0"):
         if not record:
             continue
@@ -130,7 +143,9 @@ def hub_tracked(rev=None):
     return frozenset(paths)
 
 
-def hub_paths_below(source, include=("**/*",), rev=None):
+def hub_paths_below(
+    source: str, include: Collection[str] = ("**/*",), rev: str | None = None
+) -> dict[str, str]:
     """Hub-tracked paths below a declared source directory, mapped from the path relative to it, that match its include patterns."""
     root = source.rstrip("/") + "/"
     return {
@@ -140,12 +155,12 @@ def hub_paths_below(source, include=("**/*",), rev=None):
     }
 
 
-def hub_only_paths(spec, rev=None):
+def hub_only_paths(spec: Json, rev: str | None = None) -> frozenset[str]:
     """Hub-tracked paths the manifest does not declare, so a downstream copy is hub-hosted content rather than a carry.
 
     A path below a declared repo-owned tree is left out, since a downstream file there is that repo's own.
     """
-    excluded = {e["path"] for e in spec["files"]["baseline"]}
+    excluded: set[str] = {e["path"] for e in spec["files"]["baseline"]}
     for declaration in spec["files"].get("trees", []):
         excluded.update(
             hub_paths_below(declaration["source"], declaration["include"], rev).values()
@@ -155,12 +170,12 @@ def hub_only_paths(spec, rev=None):
     return hub_tracked(rev) - excluded
 
 
-def retired_paths(spec):
+def retired_paths(spec: Json) -> set[str]:
     """The ledger's `retire` paths, owed a deletion downstream whether or not the hub still tracks them."""
     return {path for path, (kind, _) in gap_dispositions(spec).items() if kind == "retire"}
 
 
-def deletion_candidates(spec, rev=None):
+def deletion_candidates(spec: Json, rev: str | None = None) -> frozenset[str]:
     """Paths a downstream copy may owe a deletion: the hub-hosted set and every path the ledger retires.
 
     A hit is a candidate rather than a verdict, since only its `retire` disposition asserts the deletion.
@@ -168,12 +183,13 @@ def deletion_candidates(spec, rev=None):
     return hub_only_paths(spec, rev) | retired_paths(spec)
 
 
-def gap_rows(ledger):
+def gap_rows(ledger: Json) -> tuple[list[Json], list[Json]]:
     """The ledger's well-formed `gaps` rows, split into fleet-wide rows and rows scoped by `repos`.
 
     A scoped row is those repositories' keep decision rather than the fleet's.
     """
-    fleet, scoped = [], []
+    fleet: list[Json] = []
+    scoped: list[Json] = []
     for g in ledger.get("gaps", []):
         if (
             isinstance(g, dict)
@@ -187,56 +203,57 @@ def gap_rows(ledger):
     return fleet, scoped
 
 
-def gap_dispositions(spec):
+def gap_dispositions(spec: Json) -> dict[str, tuple[str, Any]]:
     """The curated ledger's fleet-wide manifest-gap dispositions, as path -> (disposition, reason)."""
     fleet, _ = gap_rows(spec.get("divergences", {}))
     return {g["path"]: (g["disposition"], g.get("reason", "")) for g in fleet}
 
 
-def repo_kept_paths(spec, name):
+def repo_kept_paths(spec: Json, name: str) -> set[str]:
     """The paths whose `accepted` gap rows scoped by `repos` let the named repository keep its own copy."""
     _, scoped = gap_rows(spec.get("divergences", {}))
     return {g["path"] for g in scoped if g["disposition"] == "accepted" and name in g["repos"]}
 
 
-def repo_tree_blobs(slug, ground_head):
+def repo_tree_blobs(slug: str, ground_head: Json | None) -> dict[str, tuple[Any, Any]] | None:
     """Every blob path on a repo branch mapped to its object SHA and file mode, or None when it cannot be read in full."""
-    sha = (((ground_head or {}).get("commit") or {}).get("commit") or {}).get("tree", {}).get("sha")
+    commit: Json = ((ground_head or {}).get("commit") or {}).get("commit") or {}
+    sha: str | None = commit.get("tree", {}).get("sha")
     if not sha:
         return None
     return read_tree_blobs(sha, lambda s: gh(f"repos/{slug}/git/trees/{s}?recursive=1", ok404=True))
 
 
-def blob_field(blobs, index):
+def blob_field(blobs: dict[str, tuple[Any, Any]] | None, index: int) -> dict[str, Any] | None:
     """One field of each repo_tree_blobs() entry, 0 for the SHA and 1 for the mode, or None for None."""
     return None if blobs is None else {path: entry[index] for path, entry in blobs.items()}
 
 
-def repo_tree_entries(slug, ground_head):
+def repo_tree_entries(slug: str, ground_head: Json | None) -> dict[str, Any] | None:
     """Every blob path and object SHA on a repo branch, or None when it cannot be read in full."""
     return blob_field(repo_tree_blobs(slug, ground_head), 0)
 
 
-def repo_tree(slug, ground_head):
+def repo_tree(slug: str, ground_head: Json | None) -> set[str] | None:
     entries = repo_tree_entries(slug, ground_head)
     return None if entries is None else set(entries)
 
 
-def python_directories_of(entry):
+def python_directories_of(entry: Json) -> list[str]:
     """The registry's declared `pythonDirectories` for entry, or [] where none is declared.
 
     A malformed declaration drops rather than raises, since spec/validate.py reports it.
     """
-    dirs = entry.get("pythonDirectories")
+    dirs: object = entry.get("pythonDirectories")
     return [d for d in dirs if isinstance(d, str)] if isinstance(dirs, list) else []
 
 
-def python_directory_covers(directory, path):
+def python_directory_covers(directory: str, path: str) -> bool:
     """Mirrors python_directories.py's covers(): '.' covers every path, any other directory its own subtree."""
     return directory == "." or path.startswith(directory + "/")
 
 
-def expected_python_directories(entry, tree):
+def expected_python_directories(entry: Json, tree: Container[str] | None) -> list[str]:
     """The directories a caller's `python-directories` declaration is expected to resolve to.
 
     `tree` is the blob path set, or None when unread.
@@ -253,43 +270,42 @@ def expected_python_directories(entry, tree):
 CARRIED_PYTHON_HELPERS = {audit_hooks.HELPER, audit_hooks.FORMER}
 
 
-def is_repo_python(path):
+def is_repo_python(path: str) -> bool:
     return path.endswith(".py") and posixpath.basename(path) not in CARRIED_PYTHON_HELPERS
 
 
-def notes_naming(entry, cid):
+def notes_naming(entry: Json, cid: str) -> list[str]:
     """The registry driftNotes naming check id `cid` in its parenthesized form."""
     return [n for n in entry.get("driftNotes", []) if f"({cid})" in n]
 
 
-def quote_note(note):
+def quote_note(note: str) -> str:
     """A driftNote, or a line of a copy, quoted for a finding and cut at 70 characters."""
     return f'"{note[:70]}{"..." if len(note) > 70 else ""}"'
 
 
-def spanned_notes(entry, cid, pattern, what):
+def spanned_notes(
+    entry: Json, cid: str, pattern: re.Pattern[str], what: str
+) -> tuple[list[Finding], list[list[Any]]]:
     """`(findings, [matches])` over the driftNotes naming (cid), one list of `pattern` matches per note.
 
     A note matching nothing clears nothing, so it is reported, `what` naming the span it lacks.
     """
-    findings, spanned = [], []
+    findings: list[Finding] = []
+    spanned: list[list[Any]] = []
     for note in notes_naming(entry, cid):
-        matches = pattern.findall(note)
+        matches: list[Any] = pattern.findall(note)
         if not matches:
-            findings.append(
-                (
-                    "DRIFT",
-                    (
-                        f"registry: a driftNote naming ({cid}) names no {what} as a code span, so it "
-                        f"clears nothing. Name each {what}, or delete the note: {quote_note(note)}"
-                    ),
-                )
+            msg = (
+                f"registry: a driftNote naming ({cid}) names no {what} as a code span, so it "
+                f"clears nothing. Name each {what}, or delete the note: {quote_note(note)}"
             )
+            findings.append(("DRIFT", msg))
         spanned.append(matches)
     return findings, spanned
 
 
-def python_type_findings(run):
+def python_type_findings(run: Run) -> list[Finding]:
     """The discovery advisory for tracked `.py` files while the registry's `types` omits 'python'.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
@@ -301,32 +317,24 @@ def python_type_findings(run):
     present = any(is_repo_python(p) for p in tree)
     # The note-freshness check skips this note on a repo without the type, so its staleness is reported here, where the tree is.
     if suppressed and not present:
-        return [
-            (
-                "DRIFT",
-                (
-                    "registry: a driftNote suppresses the Python advisory (python.directories.declared), "
-                    "but the tree carries no .py file. Delete the note."
-                ),
-            )
-        ]
+        msg = (
+            "registry: a driftNote suppresses the Python advisory (python.directories.declared), "
+            "but the tree carries no .py file. Delete the note."
+        )
+        return [("DRIFT", msg)]
     if suppressed:
         return []
     if present:
-        return [
-            (
-                "DRIFT",
-                (
-                    "registry: tracked .py file(s) present on the tree but types omits 'python'. "
-                    "Declare the type, or record a driftNote naming (python.directories.declared) "
-                    "with the reason Python is not tracked."
-                ),
-            )
-        ]
+        msg = (
+            "registry: tracked .py file(s) present on the tree but types omits 'python'. "
+            "Declare the type, or record a driftNote naming (python.directories.declared) "
+            "with the reason Python is not tracked."
+        )
+        return [("DRIFT", msg)]
     return []
 
 
-def python_undeclared_root_findings(run):
+def python_undeclared_root_findings(run: Run) -> list[Finding]:
     """DRIFT where a registry declaring no Python directory leaves a root suite no gate runs.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
@@ -340,24 +348,20 @@ def python_undeclared_root_findings(run):
         return []
     if any("/" not in p and audit_dependabot.manifest_ecosystem(p) for p in tree):
         return []
-    return [
-        (
-            "DRIFT",
-            (
-                "python-directories: the root carries a tests/ suite with no uv.lock or "
-                "requirements*.txt, which the undeclared root default never runs. A lint-only root "
-                "declares '.' in the validator's python-directories input and the registry's "
-                "pythonDirectories, and a root whose pyproject.toml declares [project] adds a "
-                "uv.lock or requirements*.txt instead."
-            ),
-        )
-    ]
+    msg = (
+        "python-directories: the root carries a tests/ suite with no uv.lock or "
+        "requirements*.txt, which the undeclared root default never runs. A lint-only root "
+        "declares '.' in the validator's python-directories input and the registry's "
+        "pythonDirectories, and a root whose pyproject.toml declares [project] adds a "
+        "uv.lock or requirements*.txt instead."
+    )
+    return [("DRIFT", msg)]
 
 
 PYTHON_COVERAGE_ID = "python.directories.coverage"
 
 
-def python_directory_coverage_findings(run):
+def python_directory_coverage_findings(run: Run) -> list[Finding]:
     """DRIFT naming tracked `.py` files outside every directory the registry's declaration expects, or that the root ruff config excludes.
 
     `run.tree` is the blob path set, or None when unread, which reports nothing.
@@ -376,7 +380,7 @@ def python_directory_coverage_findings(run):
         for p in sorted(tree)
         if typed and is_repo_python(p) and not any(python_directory_covers(d, p) for d in nested)
     ]
-    excluded = set()
+    excluded: set[str] = set()
     rooted = "." in directories
     if python and rooted:
         excluded, unread = audit_pyconfig.ruff_excluded(run, python)
@@ -440,7 +444,7 @@ FILE_NAMING_ID = "filenaming.scripts"
 CODE_SPAN = re.compile(r"`([^`]+)`")
 
 
-def file_naming_findings(run):
+def file_naming_findings(run: Run) -> list[Finding]:
     """DRIFT for script file names that break CODESTYLE.md "Script and Utility File Names".
 
     `run.blobs` maps each blob path to its SHA and mode, or is None when unread, which reports nothing.
@@ -449,13 +453,13 @@ def file_naming_findings(run):
     entry, blobs, read_text = run.entry, blob_field(run.blobs, 1), run.read_text
     if blobs is None:
         return []
-    python_stems = {}
+    python_stems: dict[str, set[str]] = {}
     for path in blobs:
         directory, name = posixpath.split(path)
         if name.endswith(".py"):
             python_stems.setdefault(name[: -len(".py")], set()).add(directory)
-    broken = []
-    undecided = []
+    broken: list[str] = []
+    undecided: list[tuple[str, str]] = []
     for path in sorted(blobs):
         directory, name = posixpath.split(path)
         stem, dot, extension = name.rpartition(".")
@@ -506,43 +510,35 @@ def file_naming_findings(run):
     )
     findings.extend(stale)
     broken = [p for p in broken if p not in exempt]
-    undecided = [f"{path} ({why})" for path, why in undecided if path not in exempt]
+    unsettled = [f"{path} ({why})" for path, why in undecided if path not in exempt]
     if broken:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"file-naming: {len(broken)} file(s) break {rule}. Rename each, or where a "
-                    f"tool or platform fixes the name, record a driftNote naming "
-                    f"({FILE_NAMING_ID}) and the path as a code span: {audit_dependabot.capped_paths(broken)}"
-                ),
-            )
+        msg = (
+            f"file-naming: {len(broken)} file(s) break {rule}. Rename each, or where a "
+            f"tool or platform fixes the name, record a driftNote naming "
+            f"({FILE_NAMING_ID}) and the path as a code span: {audit_dependabot.capped_paths(broken)}"
         )
-    if undecided:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"file-naming: {len(undecided)} file(s) the per-extension patterns cannot "
-                    f"decide, judge each by hand against {rule}: {audit_dependabot.capped_paths(undecided)}"
-                ),
-            )
+        findings.append(("DRIFT", msg))
+    if unsettled:
+        msg = (
+            f"file-naming: {len(unsettled)} file(s) the per-extension patterns cannot "
+            f"decide, judge each by hand against {rule}: {audit_dependabot.capped_paths(unsettled)}"
         )
+        findings.append(("DRIFT", msg))
     return findings
 
 
-def secret_name_breaks(name, in_secrets):
+def secret_name_breaks(name: str, in_secrets: bool) -> bool:
     """Whether a file name breaks the env and secret file rule, a .txt in a secrets directory included."""
     named = name.removesuffix(ENV_SECRET_TEMPLATE)
     return not ENV_SECRET_NAME.fullmatch(named) or (in_secrets and named.endswith(".txt"))
 
 
-def dotted_secrets(segment):
+def dotted_secrets(segment: str) -> bool:
     """Whether one path or .gitignore segment names .secrets itself, a class such as [Ss] included, with no wildcard."""
     return not set(segment) & set("*?") and fnmatch.fnmatchcase(".secrets", segment)
 
 
-def misnamed_secrets(segment):
+def misnamed_secrets(segment: str) -> bool:
     """Whether one path or .gitignore segment names a secrets folder other than .secrets, in any letter case.
 
     A class such as [Ss] matches as its letters do, and a segment able to name .secrets itself is not one.
@@ -552,7 +548,7 @@ def misnamed_secrets(segment):
     return any(fnmatch.fnmatchcase(name, segment.lower()) for name in ("secrets", ".secrets"))
 
 
-def ignored_secrets_folder(line):
+def ignored_secrets_folder(line: str) -> tuple[str, bool] | None:
     """The secrets folder one .gitignore line ignores, itself or its files by glob, and whether it is literal.
 
     A literal line is anchored with no glob before the folder, so it names one path. Any other floats.
@@ -575,14 +571,16 @@ def ignored_secrets_folder(line):
     return folder, not floating
 
 
-def secret_folders(tree):
+def secret_folders(tree: Paths) -> tuple[set[str], set[str], set[str]]:
     """Each tracked directory, each secrets one tracking more than its own files, and each file a bare one holds.
 
     A secrets directory's own files are its README.md, .gitignore, .gitkeep, and .example templates,
     and each file beside its own template.
     A held file is one of those other than README.md, in a secrets directory that is not code.
     """
-    directories, holding, owned = set(), set(), {}
+    directories: set[str] = set()
+    holding: set[str] = set()
+    owned: dict[str, list[str]] = {}
     for path in tree:
         segments = path.split("/")
         name = segments[-1]
@@ -603,11 +601,12 @@ def secret_folders(tree):
     return directories, holding, held
 
 
-class ComposeLoader(yaml.SafeLoader):
-    """The safe loader, plus the !reset and !override tags compose files may carry."""
+# The safe loader, plus the !reset and !override tags compose files may carry.
+# A call makes it, since a strict checker refuses a class statement over a base PyYAML leaves untyped.
+ComposeLoader: Any = type("ComposeLoader", (yaml.SafeLoader,), {})
 
 
-def _compose_tag(loader, node):
+def _compose_tag(loader: Any, node: Any) -> Any:
     if isinstance(node, yaml.SequenceNode):
         return loader.construct_sequence(node)
     if isinstance(node, yaml.MappingNode):
@@ -619,7 +618,7 @@ ComposeLoader.add_constructor("!reset", _compose_tag)
 ComposeLoader.add_constructor("!override", _compose_tag)
 
 
-def compose_host_paths(document):
+def compose_host_paths(document: object) -> list[tuple[str, bool]]:
     """Each path a compose document resolves on the host, and whether it is always a file.
 
     Secret, config, and env files are files. A bind source or a build context may be a directory.
@@ -627,7 +626,8 @@ def compose_host_paths(document):
     """
     if not isinstance(document, dict):
         return []
-    files, others = [], []
+    files: list[object] = []
+    others: list[object] = []
     for section in ("secrets", "configs"):
         entries = document.get(section)
         for entry in entries.values() if isinstance(entries, dict) else []:
@@ -651,7 +651,9 @@ def compose_host_paths(document):
     return [(path, file) for path, file in paired if isinstance(path, str)]
 
 
-def secret_path_target(tree, directories, holding, root, written, rest):
+def secret_path_target(
+    tree: Paths, directories: Paths, holding: Paths, root: str, written: str, rest: str | None
+) -> tuple[str, str | None] | None:
     """The secrets folder one repo-relative path names and the file it judges there, or None for neither.
 
     No folder is named by a path that climbs out of the repo or ends at a tracked file. Nor by one
@@ -672,31 +674,33 @@ def secret_path_target(tree, directories, holding, root, written, rest):
     return within, resolved
 
 
-def editor_text(text):
+def editor_text(text: str) -> str:
     """An editor config file's text with its // comments dropped and each path separator form read as /."""
     live = EDITOR_COMMENT.sub("", text).replace("\\\\", "/")
     return live.replace("${/}", "/").replace("${pathSeparator}", "/")
 
 
-def compose_project_bases(tree, read_text):
+def compose_project_bases(tree: Iterable[str], read_text: TextReader) -> dict[str, set[str]]:
     """The directories each compose file a devcontainer lists resolves its paths against, each set's first file's.
 
     Compose resolves every relative path in a multi-file set against the first file's directory.
     A file two sets list resolves against each set's base. One no devcontainer lists keeps its own directory.
     """
-    bases = {}
+    bases: dict[str, set[str]] = {}
     for path in sorted(tree):
         if not EDITOR_CONFIG.fullmatch(path) or not path.endswith("devcontainer.json"):
             continue
         listing = DOCKER_COMPOSE_FILES.search(editor_text(read_text(path) or ""))
-        named = re.findall(r'"([^"]*)"', listing[1]) if listing else []
+        named: list[str] = re.findall(r'"([^"]*)"', listing[1]) if listing else []
         listed = [posixpath.normpath(posixpath.join(posixpath.dirname(path), n)) for n in named]
         for file in listed:
             bases.setdefault(file, set()).add(posixpath.dirname(listed[0]))
     return bases
 
 
-def named_secret_signals(tree, read_text, directories, holding):
+def named_secret_signals(
+    tree: Paths, read_text: TextReader, directories: Paths, holding: Paths
+) -> tuple[list[str], list[str], list[str]]:
     """What tracked files say of the secrets directories the tree cannot show, since one is ignored by design.
 
     The files read are each .gitignore and each compose or editor config file. A compose file is
@@ -715,7 +719,9 @@ def named_secret_signals(tree, read_text, directories, holding):
     is each file read that returned no text. A compose file that does not parse, such as a template,
     is no signal. Neither is an editor file's // comment, whether it opens a line or follows a space.
     """
-    bare, named, unread = set(), {}, []
+    bare: set[str] = set()
+    named: dict[str, set[str]] = {}
+    unread: list[str] = []
     read_text = functools.cache(read_text)
     bases = compose_project_bases(tree, read_text)
     moved = any(".secrets" in path.split("/")[:-1] for path in tree)
@@ -735,12 +741,13 @@ def named_secret_signals(tree, read_text, directories, holding):
             if any(dotted_secrets(s) for line in live for s in line.lstrip("!").split("/")):
                 continue
             for line in lines:
-                found = ignored_secrets_folder(line)
-                if not found:
+                ignored = ignored_secrets_folder(line)
+                if not ignored:
                     continue
-                folder, literal = found
+                folder, literal = ignored
                 if literal:
-                    signal = secret_path_target(tree, directories, holding, directory, folder, None)
+                    judged = secret_path_target(tree, directories, holding, directory, folder, None)
+                    signal = judged is not None
                 else:
                     parts = folder.split("/")
                     stop = next(
@@ -756,41 +763,43 @@ def named_secret_signals(tree, read_text, directories, holding):
                 if signal:
                     bare.add(path)
         else:
+            found: list[tuple[re.Match[str] | None, bool, str]] = []
             if compose:
-                document = _yaml(text, loader=ComposeLoader)[0]
+                document: object = _yaml(text, loader=ComposeLoader)[0]
                 found = [
                     (SECRET_PATH.fullmatch(value), file, root)
                     for root in sorted(bases.get(path, {directory}))
                     for value, file in compose_host_paths(document)
                 ]
-            else:
-                live = editor_text(text)
+            elif editor:
+                source = editor_text(text)
                 root = editor.group(1)
                 listing = (
-                    WORKSPACE_FOLDER.search(live) if path.endswith(".code-workspace") else None
+                    WORKSPACE_FOLDER.search(source) if path.endswith(".code-workspace") else None
                 )
                 root = posixpath.join(root, listing[1]) if listing else root
                 file = ".devcontainer" not in path
-                found = [(match, file, root) for match in SECRET_REFERENCE.finditer(live)]
+                found = [(match, file, root) for match in SECRET_REFERENCE.finditer(source)]
             for match, file, root in found:
                 if not match:
                     continue
                 written, folder, rest = match.group(1, 2, 3)
                 if compose and file and rest is None:
                     continue
-                file = file and (compose or "." in (rest or "").rstrip("."))
+                named_file = file and (compose or "." in (rest or "").rstrip("."))
                 target = secret_path_target(tree, directories, holding, root, written, rest)
                 if not target:
                     continue
                 if folder != ".secrets":
                     bare.add(path)
-                if file and target[1] and secret_name_breaks(posixpath.basename(target[1]), True):
-                    named.setdefault(target[1], set()).add(path)
+                resolved = target[1] if named_file else None
+                if resolved and secret_name_breaks(posixpath.basename(resolved), True):
+                    named.setdefault(resolved, set()).add(path)
     listed = [f"{p} (named in {', '.join(sorted(f))})" for p, f in sorted(named.items())]
     return sorted(bare), listed, unread
 
 
-def secret_stem_findings(run):
+def secret_stem_findings(run: Run) -> list[Finding]:
     """DRIFT naming each env or secret file whose name breaks CODESTYLE.md's env and secret file rule.
 
     Every tracked file directly in a `.secrets/` directory, in any letter case, is one. So is a
@@ -806,7 +815,7 @@ def secret_stem_findings(run):
     tree, read_text = run.tree, run.read_text
     if tree is None:
         return []
-    broken = []
+    broken: list[str] = []
     directories, holding, held = secret_folders(tree)
     for path in sorted(tree):
         segments = path.split("/")
@@ -822,50 +831,39 @@ def secret_stem_findings(run):
             continue
         if secret_name_breaks(name, in_secrets):
             broken.append(path)
-    bare, named, unread = ([], [], [])
-    if read_text:
-        bare, named, unread = named_secret_signals(tree, read_text, directories, holding)
+    signals: tuple[list[str], list[str], list[str]] = ([], [], [])
+    if read_text is not None:
+        signals = named_secret_signals(tree, read_text, directories, holding)
+    bare, named, unread = signals
     broken += named
     bare = sorted(set(bare) | set(held))
-    findings = []
+    findings: list[Finding] = []
     if broken:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"runtime-secrets: {len(broken)} env or secret file(s) break the env and secret "
-                    f'file rule of CODESTYLE.md "Script and Utility File Names", or are a .txt or '
-                    f'bare .env file in a secrets directory, which GOVERNANCE.md "Repo-Scoped '
-                    f'Secrets" rules out: {audit_dependabot.capped_paths(broken)}'
-                ),
-            )
+        msg = (
+            f"runtime-secrets: {len(broken)} env or secret file(s) break the env and secret "
+            f'file rule of CODESTYLE.md "Script and Utility File Names", or are a .txt or '
+            f'bare .env file in a secrets directory, which GOVERNANCE.md "Repo-Scoped '
+            f'Secrets" rules out: {audit_dependabot.capped_paths(broken)}'
         )
+        findings.append(("DRIFT", msg))
     if bare:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"runtime-secrets: {len(bare)} tracked file(s) name or sit in a secrets directory "
-                    f'not named .secrets/, which GOVERNANCE.md "Repo-Scoped Secrets" rules out. Rename '
-                    f"it .secrets/ and update each: {audit_dependabot.capped_paths(bare)}"
-                ),
-            )
+        msg = (
+            f"runtime-secrets: {len(bare)} tracked file(s) name or sit in a secrets directory "
+            f'not named .secrets/, which GOVERNANCE.md "Repo-Scoped Secrets" rules out. Rename '
+            f"it .secrets/ and update each: {audit_dependabot.capped_paths(bare)}"
         )
+        findings.append(("DRIFT", msg))
     if unread:
-        findings.append(
-            (
-                "DRIFT",
-                (
-                    f"runtime-secrets: could not read {len(unread)} file(s) to look for a bare "
-                    f"secrets/ directory or a named secret file, verify by hand: {audit_dependabot.capped_paths(unread)}"
-                ),
-            )
+        msg = (
+            f"runtime-secrets: could not read {len(unread)} file(s) to look for a bare "
+            f"secrets/ directory or a named secret file, verify by hand: {audit_dependabot.capped_paths(unread)}"
         )
+        findings.append(("DRIFT", msg))
     return findings
 
 
 @functools.cache
-def canonical_blob_sha(path):
+def canonical_blob_sha(path: str) -> str:
     """The hub's git blob identity for path at the resolved `main` commit, not the working tree.
 
     Raises OSError where path is absent from that commit or is not a regular file there.
@@ -877,7 +875,7 @@ def canonical_blob_sha(path):
     return sha
 
 
-def tree_path_included(path, patterns):
+def tree_path_included(path: str, patterns: Iterable[str]) -> bool:
     return any(
         pattern == "**/*"
         or fnmatch.fnmatchcase(path, pattern)
@@ -887,7 +885,7 @@ def tree_path_included(path, patterns):
 
 
 @functools.cache
-def hub_name():
+def hub_name() -> tuple[str, bool]:
     """This repo's name on the remote, and whether it came from the remote."""
     r = subprocess.run(
         ["git", "config", "--get", "remote.origin.url"],
@@ -906,27 +904,28 @@ def hub_repo_name() -> str:
     return hub_name()[0]
 
 
-def hub_slug(run):
+def hub_slug(run: Run) -> str:
     """The hub's `<owner>/<repo>`, read under the audited repository's owner."""
     return f"{run.slug.split('/')[0]}/{hub_repo_name()}"
 
 
-def gh(path, ok404=False) -> Any:
+def gh(path: str, ok404: bool = False) -> Any:
     """GET a REST path via gh, returning parsed JSON, or None on a 404 (when ok404) or an empty response body.
 
     The run is scripts/gh_graphql.py's, which pins the host to github.com, where the registry names every repository.
     """
     transport = validate.scripts_module("gh_graphql")
-    code, out, err = transport.run_read(["gh", "api", path])
+    result: tuple[int, str, str] = transport.run_read(["gh", "api", path])
+    code, out, err = result
     if code != 0:
-        status = transport.HTTP_STATUS.search(err)
+        status: re.Match[str] | None = transport.HTTP_STATUS.search(err)
         if ok404 and status is not None and status.group(1) == "404":
             return None
         raise RuntimeError(f"gh api {path}: {err.strip().splitlines()[-1] if err else 'failed'}")
     return json.loads(out) if out.strip() else None
 
 
-def _repository_page(batch, page):
+def _repository_page(batch: object, page: int) -> list[Json]:
     """One page of the owner's repository list, a failed read or a wrong shape raising."""
     if batch is None:
         raise RuntimeError(f"GitHub returned an empty repository-list response (page {page})")
@@ -935,24 +934,26 @@ def _repository_page(batch, page):
     return batch
 
 
-def owner_repos(owner):
+def owner_repos(owner: str) -> list[Json]:
     """Every non-fork repository the registry owner actually owns on GitHub, read a page at a time.
 
     Run as the owner's own account, since a repository-scoped token returns an incomplete list with no error.
     """
-    me = gh("user")
-    login = me.get("login") if isinstance(me, dict) else None
+    me: object = gh("user")
+    login: str | None = me.get("login") if isinstance(me, dict) else None
     # GitHub logins are case-insensitive.
     if (login or "").lower() != owner.lower():
         raise RuntimeError(
             f"gh is authenticated as '{login}', not registry owner '{owner}'. "
             "The membership check would query the wrong account's repos."
         )
-    repos = audit_paging.paged(gh, "user/repos?affiliation=owner", 100, _repository_page)
+    repos: list[Json] = audit_paging.paged(
+        gh, "user/repos?affiliation=owner", 100, _repository_page
+    )
     return [r for r in repos if not r.get("fork")]
 
 
-def repo_identity(url):
+def repo_identity(url: object) -> str | None:
     """owner/repo, lowercased, parsed from a github.com URL, or None if it does not parse."""
     if not isinstance(url, str):
         return None
@@ -960,11 +961,11 @@ def repo_identity(url):
     return slug.lower() if slug is not None else None
 
 
-def membership_findings(spec):
+def membership_findings(spec: Json) -> list[Finding]:
     """Fleet-wide: every non-fork repo the owner has on GitHub must have a registry entry."""
-    findings = []
+    findings: list[Finding] = []
     # A bare-name match would treat a same-named repo under a different owner as this one's entry.
-    registry_by_identity = {}
+    registry_by_identity: dict[str, Json] = {}
     for r in spec["registry"]["repos"]:
         identity = repo_identity(r.get("url")) if isinstance(r, dict) else None
         if identity is not None:
@@ -972,12 +973,8 @@ def membership_findings(spec):
     for gh_repo in owner_repos(spec["registry"]["owner"]):
         entry = registry_by_identity.get(str(gh_repo.get("full_name", "")).strip().lower())
         if entry is None:
-            findings.append(
-                (
-                    "DEFECT",
-                    f"{gh_repo['full_name']}: exists on GitHub with no registry/repos.json entry",
-                )
-            )
+            msg = f"{gh_repo['full_name']}: exists on GitHub with no registry/repos.json entry"
+            findings.append(("DEFECT", msg))
             continue
         gh_archived = bool(gh_repo.get("archived"))
         reg_archived = entry.get("status") == "archived"
@@ -996,21 +993,21 @@ def membership_findings(spec):
     return findings
 
 
-def normalize_ruleset(payload):
-    sub = {k: payload.get(k) for k in RULESET_SUBSET}
+def normalize_ruleset(payload: Json) -> str:
+    sub: Json = {k: payload.get(k) for k in RULESET_SUBSET}
     if isinstance(sub.get("rules"), list):
         sub["rules"] = sorted(sub["rules"], key=lambda r: json.dumps(r, sort_keys=True))
     return json.dumps(sub, sort_keys=True)
 
 
-def registered_check(cid):
+def registered_check(cid: str) -> Json:
     """The spec/checks.json entry registering `cid`, or {} where none does."""
     return next((c for c in registered_checks() if c["id"] == cid), {})
 
 
-def catalog_owner(spec, cid):
+def catalog_owner(spec: Json, cid: str) -> tuple[str | None, bool]:
     """`(owning project type or None, whether spec/project-types.json defines the id)`."""
-    types = spec.get("types")
+    types: Json | None = spec.get("types")
     if not types:
         raise KeyError(
             "spec['types'] (spec/project-types.json) is required to resolve a driftNote check id"
@@ -1022,21 +1019,23 @@ def catalog_owner(spec, cid):
     return None, any(c.get("id") == cid for c in cross)
 
 
-def is_suppression_id(entry, cid):
+def is_suppression_id(entry: Json, cid: str) -> bool:
     """Whether a driftNote naming `cid` suppresses a registered check's finding on this repo, rather than naming a check to judge."""
     check = registered_check(cid)
     if "suppression" not in check:
         return False
-    ending_type = check["suppression"]["endsWithType"]
+    ending_type: str | None = check["suppression"]["endsWithType"]
     return ending_type is None or ending_type not in declared_types(entry)
 
 
-def driftnote_findings(run):
+def driftnote_findings(run: Run) -> list[Finding]:
     """Freshness findings over one repo's registry driftNotes, given how many findings the audit already has."""
-    entry, spec, out = run.entry, run.spec, []
+    entry, spec = run.entry, run.spec
+    out: list[Finding] = []
     open_count = sum(k != "ADVISORY" for k, _ in run.findings)
-    known = lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
-    for note in entry.get("driftNotes", []):
+    known: Callable[[str], bool] = lambda c: bool(registered_check(c)) or catalog_owner(spec, c)[1]
+    notes: list[str] = entry.get("driftNotes", [])
+    for note in notes:
         quoted = quote_note(note)
         for cid in validate.driftnote_check_ids(note, known):
             if is_suppression_id(entry, cid):
@@ -1068,7 +1067,7 @@ UNRESOLVED_OWNER = "_unresolved"
 UNNAMED_ENTRY = "_unnamed"
 
 
-def repo_slug(entry):
+def repo_slug(entry: Json) -> str:
     """The `<owner>/<repo>` every `repos/{slug}/...` read addresses.
 
     An unparseable url never raises, it answers with UNRESOLVED_OWNER and the entry's name.
@@ -1084,14 +1083,14 @@ def repo_slug(entry):
 ENTRY_SELECTORS = ("workflowModel", "releaseTrigger", "consumerModel", "publicInteraction")
 
 
-def repo_selectors(entry):
+def repo_selectors(entry: Json) -> set[str]:
     """The scope-selector set a files.json appliesTo is matched against (see spec/scope-model.md)."""
     sel = set(declared_types(entry))
     sel.update(v for v in (entry.get(k) for k in ENTRY_SELECTORS) if v)
     return sel
 
 
-def applies(applies_to, sel):
+def applies(applies_to: str | list[str], sel: AbstractSet[str]) -> bool:
     """True if an appliesTo selector applies to a repo's selector set."""
     if applies_to == "*":
         return True
@@ -1099,14 +1098,14 @@ def applies(applies_to, sel):
     return bool(set(tokens) & sel)
 
 
-def _section_spec(elt):
+def _section_spec(elt: str | Json) -> tuple[str, str | list[str], str]:
     """Normalize a sections[] entry to (name, appliesTo, fidelity)."""
     if isinstance(elt, str):
         return elt, "*", "intent"
     return elt.get("name", ""), elt.get("appliesTo", "*"), elt.get("fidelity", "intent")
 
 
-def required_sections(item, sel):
+def required_sections(item: Json, sel: AbstractSet[str]) -> list[str]:
     """Section names to presence-check (heading grep) for this repo, the non-verbatim sections."""
     out = []
     for elt in item.get("sections", []):
@@ -1116,7 +1115,7 @@ def required_sections(item, sel):
     return out
 
 
-def verbatim_sections(item, sel):
+def verbatim_sections(item: Json, sel: AbstractSet[str]) -> list[str]:
     """Section names marked fidelity verbatim for this repo, checked byte-for-byte against the hub canonical."""
     out = []
     for elt in item.get("sections", []):
@@ -1136,19 +1135,19 @@ VERSION_LITERAL_SCANNED = validate.VERSION_LITERAL_SCANNED
 VERSION_LITERAL = validate.VERSION_LITERAL
 
 
-def version_literals_outside_verbatim(text, verbatim_names):
+def version_literals_outside_verbatim(text: str, verbatim_names: Iterable[str]) -> list[str]:
     """Every version literal or commit SHA in `text` outside its verbatim sections, sorted and deduplicated."""
     return sorted(
         set(VERSION_LITERAL.findall(strip_sections(text, verbatim_names, keep_pins=True)))
     )
 
 
-def template_ref_outside_verbatim(text, verbatim_names, hub_name):
+def template_ref_outside_verbatim(text: str, verbatim_names: Iterable[str], hub_name: str) -> bool:
     """True when `hub_name` appears in `text` outside every one of its verbatim sections."""
     return hub_name.lower() in strip_sections(text, verbatim_names).lower()
 
 
-def workspace_cspell_words(text):
+def workspace_cspell_words(text: str) -> bool:
     """True if workspace/settings JSON carries its own cSpell word list."""
     low = text.lower()
     return any(
@@ -1156,7 +1155,7 @@ def workspace_cspell_words(text):
     )
 
 
-def _yaml(text, compose=False, loader=yaml.SafeLoader):
+def _yaml(text: str, compose: bool = False, loader: Any = yaml.SafeLoader) -> tuple[Any, bool]:
     """`(document, True)`, the node tree with `compose`, or `(None, False)` where `text` does not parse."""
     try:
         return (
@@ -1168,19 +1167,19 @@ def _yaml(text, compose=False, loader=yaml.SafeLoader):
         return None, False
 
 
-def _compose(text):
+def _compose(text: str) -> Any:
     """The YAML node tree of `text`, or None where it is empty or does not parse."""
     return _yaml(text, compose=True)[0]
 
 
-def _mapping(node):
+def _mapping(node: object) -> dict[str, Any]:
     """A mapping node's children as `{key: node}`, `{}` for any other node."""
     if not isinstance(node, yaml.MappingNode):
         return {}
     return {str(k.value): v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
 
 
-def _plain_list(node):
+def _plain_list(node: object) -> list[str]:
     """The scalar values of a sequence node, one for a scalar node, `[]` for any other node."""
     if isinstance(node, yaml.ScalarNode):
         return [node.value]
@@ -1189,26 +1188,26 @@ def _plain_list(node):
     return [c.value for c in node.value if isinstance(c, yaml.ScalarNode)]
 
 
-def _plain(node):
+def _plain(node: Any) -> Any:
     """The Python value a node constructs, as the safe loader reads it."""
     return yaml.SafeLoader("").construct_object(node, deep=True)
 
 
-def job_nodes(text):
+def job_nodes(text: str) -> dict[str, Any]:
     """The workflow's jobs as `{key: node}`, `{}` where it has none or does not parse."""
     return _mapping(_mapping(_compose(text)).get("jobs"))
 
 
-def job_hub_tasks(job, hub, is_hub):
+def job_hub_tasks(job: object, hub: str, is_hub: bool) -> set[str]:
     """The hub tasks a job node's own `uses:` reaches, per audit_contract.hub_tasks, so a carried local copy elsewhere, or another owner's copy, is none."""
     return audit_contract.hub_tasks(_plain_list(_mapping(job).get("uses")), hub, is_hub)
 
 
-def code_view(node, depth=0):
+def code_view(node: Any, depth: int = 0) -> str:
     """A node's keys and scalar values as lines indented per level, the shape a contract token is read in."""
-    out = []
+    out: list[str] = []
 
-    def walk(child, key, level):
+    def walk(child: Any, key: object, level: int) -> None:
         label = "  " * level + ("" if key is None else f"{key}:")
         if isinstance(child, yaml.MappingNode):
             out.extend([label] if key else [])
@@ -1230,15 +1229,15 @@ def code_view(node, depth=0):
     return "\n".join(out)
 
 
-def split_jobs(text):
+def split_jobs(text: str) -> dict[str, str]:
     """Each job's own source lines, `{key: text}`, cut at the parser's marks for the verbatim job hash."""
     jobs = _mapping(_compose(text)).get("jobs")
     if not isinstance(jobs, yaml.MappingNode) or jobs.flow_style or not jobs.value:
         return {}
     lines = text.splitlines(keepends=True)
-    indent = jobs.value[0][0].start_mark.column
-    end = jobs.end_mark.line + (1 if jobs.end_mark.column else 0)
-    starts = [k.start_mark.line for k, _ in jobs.value] + [end]
+    indent: int = jobs.value[0][0].start_mark.column
+    end: int = jobs.end_mark.line + (1 if jobs.end_mark.column else 0)
+    starts: list[int] = [k.start_mark.line for k, _ in jobs.value] + [end]
     return {
         str(k.value): "".join(
             ln
@@ -1255,18 +1254,18 @@ PULL_REQUEST_TYPES = {"opened", "synchronize", "reopened"}
 PR_ONLY_NAME = re.compile(r"\$\{\{github\.event_name=='pull_request'&&'([^']*)'\|\|'([^']*)'\}\}")
 
 
-def workflow_events(doc):
+def workflow_events(doc: object) -> set[str]:
     """The event names a safe-loaded workflow's `on:` declares, in any of its string, list, or mapping forms."""
     # PyYAML reads a bare `on` key as the boolean true, per YAML 1.1.
-    on = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+    on: object = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
     if on is None:
         return set()
     return {str(event) for event in on} if isinstance(on, (dict, list)) else {str(on)}
 
 
-def job_names(jobs):
+def job_names(jobs: dict[str, Any]) -> tuple[dict[str, str], dict[str, re.Match[str]]]:
     """`(names, matches)` over the jobs posting their own `name:`, which a `uses:` call does not, and their PR_ONLY_NAME matches."""
-    names = {
+    names: dict[str, str] = {
         key: node.value
         for key, job in jobs.items()
         if "uses" not in _mapping(job)
@@ -1280,7 +1279,7 @@ def job_names(jobs):
     return names, matches
 
 
-def posts_check(text, name, branch):
+def posts_check(text: str, name: str, branch: str) -> bool:
     """Whether every pull request into `branch` runs the workflow `text` with a job posting the check `name`."""
     root = _compose(text)
     if "pull_request" not in workflow_events(_plain(root) if root is not None else None):
@@ -1298,14 +1297,14 @@ def posts_check(text, name, branch):
     return name in {matches[key][1] if key in matches else v for key, v in names.items()}
 
 
-def check_interface(path, contract, text, hub, is_hub):
+def check_interface(path: str, contract: Json, text: str, hub: str, is_hub: bool) -> list[Finding]:
     """DRIFT or PENDING where a workflow breaks its fixed contract by name and wiring, never its body (spec/fidelity-model.md)."""
     root, parsed = _yaml(text, compose=True)
     if not parsed:
         return [("DRIFT", f"interface: {path} does not parse as YAML, so its contract is unread")]
-    findings = []
+    findings: list[Finding] = []
     jobs = _mapping(_mapping(root).get("jobs"))
-    name = contract.get("requiredCheckName")
+    name: str | None = contract.get("requiredCheckName")
     names, matches = job_names(jobs)
     gated = {m[1] for m in matches.values() if m[1] != m[2]}
     # Each job is its own finding, since neither a gated job nor a missing one excuses another yielding the name off a pull_request run.
@@ -1336,7 +1335,7 @@ def check_interface(path, contract, text, hub, is_hub):
 PYTHON_DIRECTORIES_CALLERS = audit_python_lines.CALLERS
 
 
-def normalize_declared_python_directory(line):
+def normalize_declared_python_directory(line: str) -> str | None:
     """Mirror python_directories.py's normalize() for a valid line, None for one the hub validator refuses."""
     path = line.strip()
     if not path or "\t" in path or path.startswith("/") or "\\" in path or ".." in path.split("/"):
@@ -1344,7 +1343,7 @@ def normalize_declared_python_directory(line):
     return posixpath.normpath(path)
 
 
-def python_directories_caller_findings(run, path):
+def python_directories_caller_findings(run: Run, path: str) -> list[Finding]:
     """DRIFT where a caller read at interface fidelity declares a `python-directories` input other than the registry's own."""
     text, entry = run.content.get(path), run.entry
     if (
@@ -1358,7 +1357,7 @@ def python_directories_caller_findings(run, path):
         k for k, job in jobs.items() if "validate-task.yml" in job_hub_tasks(job, hub, run.hub)
     }
     others = sorted(callers - {"validate"})
-    unread = []
+    unread: list[Finding] = []
     if others:
         unread = [
             (
@@ -1394,7 +1393,9 @@ def python_directories_caller_findings(run, path):
 WORKFLOW_MODEL_CALLER = ".github/workflows/test-pull-request.yml"
 
 
-def workflow_model_caller_findings(path, text, model, hub, is_hub):
+def workflow_model_caller_findings(
+    path: str, text: str, model: object, hub: str, is_hub: bool
+) -> list[Finding]:
     """DRIFT where a caller's `workflow-model` input to the hub's validate-task.yml disagrees with the registry's workflow model.
 
     The input defaults to release, so a release caller may omit it, while an operational one must name itself.
@@ -1436,7 +1437,7 @@ _DISPATCH_TEST = "github.event_name=='workflow_dispatch'"
 _EXPRESSION_SPACE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 
 
-def _strip_unquoted_space(value):
+def _strip_unquoted_space(value: str) -> str:
     """Whitespace removed except inside single-quoted strings, so `'a b'` stays distinct from `'ab'`."""
     parts = value.split("'")
     return "'".join(
@@ -1444,11 +1445,11 @@ def _strip_unquoted_space(value):
     )
 
 
-def _tight(value):
+def _tight(value: str) -> str:
     return _EXPRESSION_SPACE.sub(lambda m: "${{" + m.group(1) + "}}", value)
 
 
-def _scalar_text(value):
+def _scalar_text(value: object) -> str | None:
     """A YAML scalar as the string GitHub reads, or None for a mapping or a sequence."""
     if isinstance(value, bool):
         return str(value).lower()
@@ -1457,7 +1458,7 @@ def _scalar_text(value):
     return "" if value is None else str(value)
 
 
-def _schedule_never_publishes(doc):
+def _schedule_never_publishes(doc: dict[Any, Any]) -> bool:
     """True where `on:` admits a `schedule` and no `push`, and every build-release-task.yml job requires a dispatch."""
     triggers = workflow_events(doc)
     if "schedule" not in triggers or "push" in triggers:
@@ -1476,7 +1477,7 @@ def _schedule_never_publishes(doc):
     return release_jobs > 0
 
 
-def concurrency_caller_findings(run, path):
+def concurrency_caller_findings(run: Run, path: str) -> list[Finding]:
     """DRIFT where the publisher or the merge-bot, read at interface fidelity, declares a concurrency group other than the one WORKFLOW.md pins."""
     base, text = CONCURRENCY_CALLERS.get(path), run.content.get(path)
     if base is None or text is None or _fidelity(run, path)[1] != "interface":
@@ -1492,20 +1493,18 @@ def concurrency_caller_findings(run, path):
         return []
     if not isinstance(doc, dict):
         return unreadable
-    concurrency = doc.get("concurrency")
+    concurrency: object = doc.get("concurrency")
     if concurrency is None:
-        return [
-            (
-                "DRIFT",
-                f"concurrency: {path} declares no workflow-level concurrency, expected group '{base}'",
-            )
-        ]
-    raw_cancel = concurrency.get("cancel-in-progress") if isinstance(concurrency, dict) else None
+        msg = f"concurrency: {path} declares no workflow-level concurrency, expected group '{base}'"
+        return [("DRIFT", msg)]
+    raw_cancel: object = (
+        concurrency.get("cancel-in-progress") if isinstance(concurrency, dict) else None
+    )
     group = _scalar_text(concurrency.get("group") if isinstance(concurrency, dict) else concurrency)
     cancel = None if raw_cancel is None else _scalar_text(raw_cancel)
     if group is None or (raw_cancel is not None and cancel is None):
         return unreadable
-    findings = []
+    findings: list[Finding] = []
     if not group:
         findings.append(("DRIFT", f"concurrency: {path} reads no group value, expected '{base}'"))
     else:
@@ -1520,12 +1519,8 @@ def concurrency_caller_findings(run, path):
             or (schedule_suffix and _schedule_never_publishes(doc))
         )
         if not suffix_ok and schedule_suffix:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"concurrency: {path} gives a schedule its own group, but the audit cannot read its schedule as never publishing. That needs an on: with no push trigger, and github.event_name == 'workflow_dispatch' as a top-level conjunct of each build-release-task.yml job's if:, an if: holding no || or negated group.",
-                )
-            )
+            msg = f"concurrency: {path} gives a schedule its own group, but the audit cannot read its schedule as never publishing. That needs an on: with no push trigger, and github.event_name == 'workflow_dispatch' as a top-level conjunct of each build-release-task.yml job's if:, an if: holding no || or negated group."
+            findings.append(("DRIFT", msg))
         elif not suffix_ok:
             findings.append(("DRIFT", f"concurrency: {path} group is '{group}', expected '{base}'"))
     if cancel is not None and _tight(cancel).lower() not in ("false", "${{false}}"):
@@ -1538,16 +1533,18 @@ def concurrency_caller_findings(run, path):
 @functools.lru_cache(
     maxsize=1024
 )  # bounded; the keys that recur across repos are the canonical and its history
-def _hash_normalized(norm_text):
+def _hash_normalized(norm_text: str) -> str:
     return hashlib.sha256(norm_text.encode("utf-8")).hexdigest()
 
 
-def content_hash(text):
+def content_hash(text: str) -> str:
     # Cache on the normalized form, not raw text, so EOL-only variants (CRLF vs LF) share one entry.
     return _hash_normalized(normalize(text))
 
 
-def history_keys(past_texts, key=content_hash):
+def history_keys(
+    past_texts: Iterable[str | None], key: Callable[[str], str] = content_hash
+) -> set[str]:
     """`key` of every past text, so one membership test asks whether a copy matches any of them.
 
     A None, such as a section absent from an old revision, contributes nothing.
@@ -1555,7 +1552,7 @@ def history_keys(past_texts, key=content_hash):
     return {key(past) for past in past_texts if past is not None}
 
 
-def matches_hub_history(down_text, rel_path):
+def matches_hub_history(down_text: str, rel_path: str) -> bool:
     """Whether a downstream copy matches any past hub revision of rel_path, line endings aside.
 
     Only line endings are normalized. A copy differing in an action pin or a `needs:` list goes to
@@ -1565,7 +1562,9 @@ def matches_hub_history(down_text, rel_path):
     return normalize_line_endings(down_text) in past
 
 
-def classify_verbatim(down_text, canon_text, past_texts):
+def classify_verbatim(
+    down_text: str, canon_text: str, past_texts: Iterable[str | None]
+) -> str | None:
     """None if the copy matches the current canonical, 'stale' if it matches a past hub revision, else 'modified'."""
     dh = content_hash(down_text)
     if dh == content_hash(canon_text):
@@ -1578,7 +1577,7 @@ class ShallowCloneError(RuntimeError):
 
 
 @functools.cache
-def _require_full_history(root):
+def _require_full_history(root: pathlib.Path) -> None:
     """Raise when `root` is a shallow clone, since every history read there is silently wrong."""
     probe = subprocess.run(
         ["git", "rev-parse", "--git-path", "shallow"],
@@ -1599,23 +1598,23 @@ def _require_full_history(root):
 
 
 @functools.cache
-def _hub_main_fetch():
+def _hub_main_fetch() -> tuple[str, None] | tuple[None, str]:
     """`(sha, error)` for the hub's own `main`, fetched fresh from `origin` once per run."""
     return audit_develop.fetch(ROOT, "main")
 
 
-def _hub_main_rev():
+def _hub_main_rev() -> str:
     """The hub's own `main` as a commit SHA, raising on every read once its fetch failed.
 
     The failure is cached with the result, so a retry never reads a `main` the run stamp called unknown.
     """
     sha, error = _hub_main_fetch()
-    if error:
+    if sha is None:
         raise RuntimeError(error)
     return sha
 
 
-def short_rev(rev):
+def short_rev(rev: str) -> str:
     """The hub's abbreviated SHA for `rev`, or "unknown" where git cannot resolve it."""
     r = subprocess.run(
         ["git", "rev-parse", "--short", rev],
@@ -1632,7 +1631,7 @@ def short_rev(rev):
 AUDIT_READS = ("registry", "repo-config", "scripts", "spec")
 
 
-def hub_head(paths=AUDIT_READS):
+def hub_head(paths: Iterable[str] = AUDIT_READS) -> str:
     """The checkout's short HEAD, with a `-dirty` suffix where the working tree under `paths` differs from it."""
     head = short_rev("HEAD")
     status = subprocess.run(
@@ -1646,7 +1645,7 @@ def hub_head(paths=AUDIT_READS):
     return f"{head}-dirty" if head != "unknown" and status.stdout.strip() else head
 
 
-def hub_stamp():
+def hub_stamp() -> str:
     """The run stamp's hub field, `hub_head()`, then `| main <sha>` where `_hub_main_rev()` differs from it.
 
     The canonicals, their history, and the tracked paths come from `main`, and every other read comes from the working tree.
@@ -1661,7 +1660,7 @@ def hub_stamp():
 
 
 @functools.cache
-def _git_revisions(rel_path, rev=None):
+def _git_revisions(rel_path: str, rev: str | None = None) -> list[Revision]:
     """Every commit that touched rel_path in the hub's history, newest first, as (date, sha, text).
 
     `text` is None where rel_path is absent or not a regular file at that revision, and any other git failure raises.
@@ -1681,11 +1680,11 @@ def _git_revisions(rel_path, rev=None):
         raise RuntimeError(f"git log failed for {rel_path}: {r.stderr.strip()}")
     if not r.stdout.strip():
         return []
-    out = []
+    out: list[Revision] = []
     for line in r.stdout.splitlines():
         date, sha = line.split(" ", 1)
         blob, why = audit_develop.tree_blob(ROOT, sha, rel_path)
-        if blob is None and why.startswith("unreadable"):
+        if blob is None and why and why.startswith("unreadable"):
             raise RuntimeError(f"git ls-tree failed for {sha}:{rel_path}: {why}")
         if blob is None:
             out.append((date, sha, None))
@@ -1705,12 +1704,12 @@ def _git_revisions(rel_path, rev=None):
     return out
 
 
-def git_file_history(rel_path):
+def git_file_history(rel_path: str) -> list[str]:
     """Every past revision's content of a hub-tracked file (to tell a stale copy from a modified one)."""
     return [text for _, _, text in _git_revisions(rel_path) if text is not None]
 
 
-def canonical_current_text(rel_path):
+def canonical_current_text(rel_path: str) -> str | None:
     """The hub's current canonical content of rel_path, from the same history read the stale check uses.
 
     None if rel_path has no history at `main`, or its newest revision has no file content.
@@ -1719,7 +1718,7 @@ def canonical_current_text(rel_path):
     return revisions[0][2] if revisions else None
 
 
-def _last_effective_change(revisions):
+def _last_effective_change(revisions: Sequence[Revision]) -> tuple[str, str] | None:
     """The (date, sha) of the newest revision whose content differs from its predecessor after normalize().
 
     `revisions` is newest-first (date, sha, text) triples, and an empty list returns None.
@@ -1736,7 +1735,7 @@ def _last_effective_change(revisions):
 
 
 @functools.cache
-def git_blob_in_file_history(rel_path, blob_sha, rev=None):
+def git_blob_in_file_history(rel_path: str, blob_sha: str, rev: str | None = None) -> bool:
     """Whether a blob occurred in a path's hub history."""
     _require_full_history(ROOT)
     walk_rev = _hub_main_rev() if rev is None else rev
@@ -1752,7 +1751,7 @@ def git_blob_in_file_history(rel_path, blob_sha, rev=None):
 
 
 @functools.cache
-def hub_last_change(rel_path, anchor=None):
+def hub_last_change(rel_path: str, anchor: str | None = None) -> tuple[str, str] | None:
     """The hub's most recent EFFECTIVE change to rel_path, as (iso_date, short_sha), or None if untracked.
 
     With `anchor`, each revision is narrowed to the region that anchor names, so an edit elsewhere
@@ -1773,13 +1772,13 @@ def hub_last_change(rel_path, anchor=None):
     return date, sha[:7]
 
 
-def intent_ref(item, path):
+def intent_ref(item: Json, path: str) -> tuple[str, str | None]:
     """`(canonical, anchor)`: the hub path an intent unit's copy is judged against, and its intentRef's `#anchor` or None."""
     # Validation in spec/validate.py shape-checks these fields, but this engine runs standalone and does not invoke it first.
-    ref = item.get("reference")
+    ref: object = item.get("reference")
     if isinstance(ref, str) and ref:
         return ref, None
-    intent = item.get("intentRef")
+    intent: object = item.get("intentRef")
     if isinstance(intent, str) and intent:
         canonical, _, anchor = intent.partition("#")
         if canonical:
@@ -1787,12 +1786,14 @@ def intent_ref(item, path):
     return path, None
 
 
-def read_baseline_file(slug, ref, path):
+def read_baseline_file(slug: str, ref: str, path: str) -> Any:
     """A baseline file's contents response at `ref`, a branch or a commit, or None where it is absent."""
     return gh(f"repos/{slug}/contents/{path}?ref={ref}", ok404=True)
 
 
-def baseline_file_findings(slug, ground, path, item, ref=None):
+def baseline_file_findings(
+    slug: str, ground: str, path: str, item: Json | None, ref: str | None = None
+) -> tuple[Any, str | None, list[Finding]]:
     """Read one baseline file, returning `(content, text, findings)` for what reading it alone owes.
 
     `text` is None where the API returned no inline content, and an empty file is an empty string.
@@ -1819,7 +1820,9 @@ def baseline_file_findings(slug, ground, path, item, ref=None):
 fleet_owned_differences = validate.fleet_owned_differences
 
 
-def intent_trail(slug, ref, path, item, down_text, verbatim=()):
+def intent_trail(
+    slug: str, ref: str, path: str, item: Json, down_text: str | None, verbatim: Iterable[str] = ()
+) -> Trail | None:
     """`(canonical, (repo_date, hub_date, hub_sha), differences, replaced)` where a copy possibly trails its intent canonical, else None.
 
     A copy trails where its last change is older than the canonical's, or where it holds lines the
@@ -1846,13 +1849,13 @@ def intent_trail(slug, ref, path, item, down_text, verbatim=()):
         )
         if differences == []:
             return None
-    replaced = []
+    replaced: list[str] = []
     if down_text is not None and not anchor and not item.get("repoOwnedKeys"):
         replaced = audit_replaced.held_lines(down_text, [canonical_rel], _git_revisions, verbatim)
-    commits = gh(f"repos/{slug}/commits?path={path}&sha={ref}&per_page=1")
+    commits: list[Json] | None = gh(f"repos/{slug}/commits?path={path}&sha={ref}&per_page=1")
     if not commits:
         return None
-    repo_date = commits[0]["commit"]["committer"]["date"]
+    repo_date: str = commits[0]["commit"]["committer"]["date"]
     hub_date, hub_sha = hub_change
     current = datetime.fromisoformat(hub_date) <= datetime.fromisoformat(repo_date)
     if differences is None and current and not replaced:
@@ -1864,7 +1867,7 @@ INTENT_ID = "files.intent"
 INTENT_ACK = re.compile(r"`([^`@]+)@([0-9a-f]{7,40})`")
 
 
-def intent_findings(entry, ground, trails):
+def intent_findings(entry: Json, ground: str, trails: Mapping[str, Trail]) -> list[Finding]:
     """The intent advisory over `trails`, `{path: (canonical, (repo_date, hub_date, hub_sha), differences, replaced)}`.
 
     A driftNote naming (files.intent) acknowledges a copy verified against the canonical change the
@@ -1872,7 +1875,7 @@ def intent_findings(entry, ground, trails):
     """
     out, spanned = spanned_notes(entry, INTENT_ID, INTENT_ACK, "`<path>@<sha>` acknowledgement")
 
-    def cited(ack):
+    def cited(ack: str) -> str:
         path, _, sha = ack.rpartition("@")
         return f"{path}@{sha[:7]}"
 
@@ -1903,71 +1906,71 @@ def intent_findings(entry, ground, trails):
     return out + stale
 
 
-def _develop_matches(canonical_rel, text, extract=None):
+def _develop_matches(
+    canonical_rel: str, text: str | None, extract: TextReader | None = None
+) -> bool:
     """True where text, already reduced to its region, equals the develop tip's canonical or that canonical's region."""
     develop_text = audit_develop.text(ROOT, canonical_rel)
     if develop_text is not None and extract is not None:
         develop_text = extract(develop_text)
-    return None not in (text, develop_text) and content_hash(text) == content_hash(develop_text)
+    if text is None or develop_text is None:
+        return False
+    return content_hash(text) == content_hash(develop_text)
 
 
-def _stale_verbatim(label):
-    return [
-        (
-            "DRIFT",
-            f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it",
-        )
-    ]
+def _stale_verbatim(label: str) -> list[Finding]:
+    msg = f"verbatim: {label} matches a past hub revision, not the current canonical - the base advanced, re-vendor it"
+    return [("DRIFT", msg)]
 
 
-def _modified_verbatim(label):
-    return [
-        (
-            "DRIFT",
-            f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it",
-        )
-    ]
+def _modified_verbatim(label: str) -> list[Finding]:
+    msg = f"verbatim: {label} differs from the canonical and matches no past hub revision - the repo modified fixed content, review it"
+    return [("DRIFT", msg)]
 
 
-def check_verbatim(label, down_text, canonical_rel, extract=None, former_rels=()):
+def check_verbatim(
+    label: str,
+    down_text: str,
+    canonical_rel: str,
+    extract: TextReader | None = None,
+    former_rels: Iterable[str] = (),
+) -> list[Finding]:
     """Compare a copy, or the region `extract` returns, against the hub canonical, classifying a mismatch.
 
     Each of `former_rels` is a path the canonical had before a rename, whose revisions count as past ones too.
     """
     # Current text and history read the same _git_revisions() call, so a copy matching main cannot mismatch its own history.
     main_text = canonical_current_text(canonical_rel)
-    canon_text = main_text
-    history = [text for rel in (canonical_rel, *former_rels) for text in git_file_history(rel)]
-    if extract is not None:
-        down_text = extract(down_text)
-        canon_text = None if main_text is None else extract(main_text)
-        history = [extract(t) for t in history]
+    past = [text for rel in (canonical_rel, *former_rels) for text in git_file_history(rel)]
+    region = down_text if extract is None else extract(down_text)
+    canon_text = main_text if extract is None or main_text is None else extract(main_text)
+    history = past if extract is None else [extract(t) for t in past]
     if canon_text is None:
-        if _develop_matches(canonical_rel, down_text, extract):
-            if content_hash(down_text) in history_keys(history):
+        if _develop_matches(canonical_rel, region, extract) and region is not None:
+            if content_hash(region) in history_keys(history):
                 return _stale_verbatim(label)
             return [audit_develop.advisory(label)]
         if main_text is None:
-            return [
-                (
-                    "DRIFT",
-                    f"verbatim: {label} canonical {canonical_rel} is unreadable from the hub (spec error?)",
-                )
-            ]
+            msg = f"verbatim: {label} canonical {canonical_rel} is unreadable from the hub (spec error?)"
+            return [("DRIFT", msg)]
         return [("DRIFT", f"verbatim: {label} region absent in the canonical (spec error?)")]
-    if down_text is None:
+    if region is None:
         return [("DRIFT", f"verbatim: {label} region absent downstream, cannot compare")]
-    verdict = classify_verbatim(down_text, canon_text, history)
+    verdict = classify_verbatim(region, canon_text, history)
     if verdict is None:
         return []
     if verdict == "stale":
         return _stale_verbatim(label)
-    if _develop_matches(canonical_rel, down_text, extract):
+    if _develop_matches(canonical_rel, region, extract):
         return [audit_develop.advisory(label)]
     return _modified_verbatim(label)
 
 
-def classify_branch_drift(base, main, develop):
+def classify_branch_drift(
+    base: Mapping[str, str | None],
+    main: Mapping[str, str | None],
+    develop: Mapping[str, str | None],
+) -> tuple[list[str], list[str]]:
     """`(behind, diverged)` paths main changed since the merge-base, from {path: object-sha} maps of the three trees."""
     changed_on_main = {p for p in set(base) | set(main) if base.get(p) != main.get(p)}
     differ = [p for p in changed_on_main if main.get(p) != develop.get(p)]
@@ -1977,12 +1980,12 @@ def classify_branch_drift(base, main, develop):
 
 
 @functools.cache
-def registered_checks():
+def registered_checks() -> tuple[Json, ...]:
     """spec/checks.json's checks, in the order the audit runs them."""
     return tuple(load("spec/checks.json")["checks"])
 
 
-def check_function(check):
+def check_function(check: Json) -> functools.partial[list[Finding]]:
     """The callable a registered check names, resolved as spec/checks.json's description states, its helpers bound.
 
     A module or function that does not resolve raises here, and spec/validate.py refuses that registry first.
@@ -1998,58 +2001,59 @@ def check_function(check):
 class Run:
     """One repository's audit: what every registered check reads, and the findings so far."""
 
-    entry: dict
-    spec: dict
+    entry: Json
+    spec: Json
     slug: str
     ground: str
-    live: dict
+    live: Json
     main: Any
     develop: Any
     head: Any = None
-    findings: list = field(default_factory=list)
-    content: dict = field(default_factory=dict)
-    projects: dict = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)
+    content: dict[str, str | None] = field(default_factory=dict)
+    projects: dict[str, str | None] = field(default_factory=dict)
 
     @functools.cached_property
-    def hub(self):
+    def hub(self) -> bool:
         return self.entry.get("name") == hub_repo_name()
 
     @functools.cached_property
-    def sel(self):
+    def sel(self) -> set[str]:
         return repo_selectors(self.entry)
 
     @functools.cached_property
-    def blobs(self):
+    def blobs(self) -> dict[str, tuple[Any, Any]] | None:
         return repo_tree_blobs(self.slug, self.head)
 
     @functools.cached_property
-    def entries(self):
+    def entries(self) -> dict[str, Any] | None:
         return blob_field(self.blobs, 0)
 
     @functools.cached_property
-    def tree(self):
+    def tree(self) -> set[str] | None:
         return None if self.entries is None else set(self.entries)
 
     @functools.cached_property
-    def coverage_types(self):
+    def coverage_types(self) -> list[str]:
         return coverage_types(self.spec["secrets"], self.entry, self.tree, self.read_project)
 
     @functools.cached_property
-    def blob_text(self):
+    def blob_text(self) -> TextReader:
         return blob_reader(self.blobs or {}, lambda sha: gh(f"repos/{self.slug}/git/blobs/{sha}"))
 
-    def read_project(self, path):
+    def read_project(self, path: str) -> str | None:
         """A C# project's text at the blob the tree listing named, read once per run, for the coverage detection."""
         if path not in self.projects:
             self.projects[path] = self.blob_text(path)
         return self.projects[path]
 
     @functools.cached_property
-    def baseline(self):
+    def baseline(self) -> dict[str, tuple[Json | None, set[str], set[str]]]:
         """`{path: (item, sections, verbatim sections)}` for each baseline file applying here, in manifest order."""
-        out = {}
-        for item in self.spec["files"]["baseline"]:
-            path = item["path"]
+        out: dict[str, tuple[Json | None, set[str], set[str]]] = {}
+        baseline: list[Json] = self.spec["files"]["baseline"]
+        for item in baseline:
+            path: str = item["path"]
             if not applies(item.get("appliesTo", "*"), self.sel):
                 continue
             if path == ".codecov.yml" and not self.coverage_types:
@@ -2062,41 +2066,42 @@ class Run:
         return out
 
     @property
-    def docs(self):
+    def docs(self) -> dict[str, str]:
         """README.md and HISTORY.md as read, for the checks that compare them."""
         return {
-            p: self.content[p]
+            p: text
             for p in ("README.md", "HISTORY.md")
-            if self.content.get(p) is not None
+            if (text := self.content.get(p)) is not None
         }
 
     @property
-    def ref(self):
+    def ref(self) -> str:
         """The head commit the tree was listed at, so a push landing mid-run cannot split the file reads across two commits."""
-        return self.head["commit"]["sha"]
+        sha: str = self.head["commit"]["sha"]
+        return sha
 
-    def read_text(self, path):
+    def read_text(self, path: str) -> str | None:
         url = f"repos/{self.slug}/contents/{urllib.parse.quote(path)}?ref={self.ref}"
         return contents_text(gh(url))
 
-    def branch_workflow(self, branch):
+    def branch_workflow(self, branch: str) -> str | None:
         """The pull request workflow's text at `branch`'s head, None where the branch or the file is absent."""
         head = {"main": self.main, "develop": self.develop}.get(branch)
-        sha = head and head["commit"]["sha"]
+        sha: str | None = head and head["commit"]["sha"]
         return sha and contents_text(read_baseline_file(self.slug, sha, WORKFLOW_MODEL_CALLER))
 
-    def unread(self, family, path, purpose):
+    def unread(self, family: str, path: str, purpose: str) -> Finding:
         return (
             "DRIFT",
             f"{family}: could not read {path} content on {self.ground} to {purpose} (no inline content returned); verify by hand",
         )
 
 
-def audit_repo(entry, spec, branch=None):
+def audit_repo(entry: Json, spec: Json, branch: str | None = None) -> tuple[list[Finding], str]:
     """Run every registered check against one repository, returning `(findings, audited sha)`."""
     slug = repo_slug(entry)
     try:
-        live = gh(f"repos/{slug}")
+        live: Json = gh(f"repos/{slug}")
     except RuntimeError as e:
         return [("ERROR", str(e))], ""
     run = Run(
@@ -2133,7 +2138,7 @@ def audit_repo(entry, spec, branch=None):
     return run.findings, run.head.get("commit", {}).get("sha", "")
 
 
-def check_branch_facts(run):
+def check_branch_facts(run: Run) -> list[Finding]:
     findings = [] if run.main is not None else [("DEFECT", "branch: main does not exist")]
     if bool(run.entry.get("hasDevelop")) != (run.develop is not None):
         state = "exists" if run.develop is not None else "is absent"
@@ -2143,7 +2148,7 @@ def check_branch_facts(run):
     return findings
 
 
-def check_branch_drift(run):
+def check_branch_drift(run: Run) -> list[Finding]:
     """Main-side changes develop lacks, split by direction, from the merge-base tree rather than the capped compare."""
     if run.main is None or run.develop is None:
         return []
@@ -2152,25 +2157,23 @@ def check_branch_drift(run):
         == run.develop["commit"]["commit"]["tree"]["sha"]
     ):
         return []
-    cmp = gh(f"repos/{run.slug}/compare/develop...main", ok404=True)
+    cmp: Json | None = gh(f"repos/{run.slug}/compare/develop...main", ok404=True)
     if not cmp or not cmp.get("files"):
         return []
-    shas = {
+    shas: dict[str, str] = {
         "base": cmp["merge_base_commit"]["commit"]["tree"]["sha"],
         "develop": run.develop["commit"]["commit"]["tree"]["sha"],
         "main": run.main["commit"]["commit"]["tree"]["sha"],
     }
-    trees = {k: gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1") for k, sha in shas.items()}
+    trees: dict[str, Any] = {
+        k: gh(f"repos/{run.slug}/git/trees/{sha}?recursive=1") for k, sha in shas.items()
+    }
     if not all(isinstance(t, dict) for t in trees.values()) or any(
         t.get("truncated") for t in trees.values()
     ):
-        return [
-            (
-                "DRIFT",
-                f"branch: {len(cmp['files'])}+ path(s) differ between main and develop (forward-sync or reconciliation may be needed; tree unavailable or too large to classify direction)",
-            )
-        ]
-    objs = {
+        msg = f"branch: {len(cmp['files'])}+ path(s) differ between main and develop (forward-sync or reconciliation may be needed; tree unavailable or too large to classify direction)"
+        return [("DRIFT", msg)]
+    objs: dict[str, dict[str, str | None]] = {
         name: {e["path"]: e["sha"] for e in t["tree"] if e["type"] in ("blob", "commit")}
         for name, t in trees.items()
     }
@@ -2187,8 +2190,8 @@ def check_branch_drift(run):
     ]
 
 
-def check_settings_general(run):
-    expected = dict(run.spec["settings"])
+def check_settings_general(run: Run) -> list[Finding]:
+    expected: Json = dict(run.spec["settings"])
     expected["has_discussions"] = (
         not run.live.get("private", True) and run.entry.get("publicInteraction") == "community"
     )
@@ -2206,20 +2209,24 @@ def check_settings_general(run):
     return findings
 
 
-def expected_rulesets(registry_data, entry, model):
+def expected_rulesets(
+    registry_data: Json, entry: Json, model: Any
+) -> tuple[dict[str, str], dict[str, Json]]:
     """Each branch's source payload path and the payload `entry` should carry, as configure.sh composes it."""
     policy = validate.agent_policy_module()
     config = ROOT / "repo-config"
-    sources = policy.ruleset_sources(model, config)
+    sources: dict[str, pathlib.Path] = policy.ruleset_sources(model, config)
     paths = {branch: path.relative_to(ROOT).as_posix() for branch, path in sources.items()}
     return paths, policy.rulesets(registry_data, entry["name"], model, config)
 
 
-def stale_pull_request_check(entry, sources, read):
+def stale_pull_request_check(
+    entry: Json, sources: Mapping[str, str], read: TextReader
+) -> list[Finding]:
     """DRIFT where `pullRequestCheck: false` drops a check each branch's source payload requires, and `read` finds it posted."""
     if entry.get("pullRequestCheck") is not False:
         return []
-    gated = {
+    gated: dict[str, list[str]] = {
         branch: [
             check["context"]
             for rule in load(path)["rules"]
@@ -2240,15 +2247,15 @@ def stale_pull_request_check(entry, sources, read):
     return [("DRIFT", stale)]
 
 
-def check_rulesets_payload(run):
+def check_rulesets_payload(run: Run) -> list[Finding]:
     sources, expect = expected_rulesets(
         run.spec["registry"], run.entry, run.entry.get("workflowModel")
     )
     # A repo with no rulesets returns an empty list, so a 404 is a failed call and raises.
-    live_list = gh(f"repos/{run.slug}/rulesets?per_page=100") or []
-    findings = []
+    live_list: list[Json] = gh(f"repos/{run.slug}/rulesets?per_page=100") or []
+    findings: list[Finding] = []
     for name, payload in expect.items():
-        ids = [r["id"] for r in live_list if r["name"] == name]
+        ids: list[int] = [r["id"] for r in live_list if r["name"] == name]
         if not ids:
             findings.append(("DEFECT", f"ruleset: {name} missing"))
             continue
@@ -2256,7 +2263,7 @@ def check_rulesets_payload(run):
             findings.append(
                 ("DRIFT", f"ruleset: {len(ids)} rulesets named {name} (resolve the duplicates)")
             )
-        live_rs = gh(f"repos/{run.slug}/rulesets/{ids[0]}")
+        live_rs: Json = gh(f"repos/{run.slug}/rulesets/{ids[0]}")
         if normalize_ruleset(live_rs) != normalize_ruleset(payload):
             diverged = f"ruleset: {name} diverges from the payload configure.sh composes from {sources[name]} (normalized diff)"
             findings.append(("DEFECT", diverged))
@@ -2265,7 +2272,7 @@ def check_rulesets_payload(run):
     return findings + stale_pull_request_check(run.entry, sources, run.branch_workflow)
 
 
-def check_dependabot_ecosystems(run):
+def check_dependabot_ecosystems(run: Run) -> list[Finding]:
     """An ecosystem the tree implies is declared: github-actions for workflows, devcontainers for .devcontainer/ or .devcontainer.json, and pip or uv per Python directory."""
     text = contents_text(
         gh(f"repos/{run.slug}/contents/.github/dependabot.yml?ref={run.ref}", ok404=True)
@@ -2274,14 +2281,10 @@ def check_dependabot_ecosystems(run):
         return []
     doc, parsed = _yaml(text)
     if not parsed:
-        return [
-            (
-                "DRIFT",
-                "dependabot: .github/dependabot.yml does not parse as YAML, so its ecosystems are unread",
-            )
-        ]
-    implied = {}
-    workflows = gh(f"repos/{run.slug}/contents/.github/workflows?ref={run.ref}", ok404=True)
+        msg = "dependabot: .github/dependabot.yml does not parse as YAML, so its ecosystems are unread"
+        return [("DRIFT", msg)]
+    implied: dict[str, str] = {}
+    workflows: object = gh(f"repos/{run.slug}/contents/.github/workflows?ref={run.ref}", ok404=True)
     if isinstance(workflows, list) and any(
         e["name"].endswith((".yml", ".yaml")) for e in workflows
     ):
@@ -2305,7 +2308,7 @@ def check_dependabot_ecosystems(run):
     return findings
 
 
-def check_files_presence(run, path):
+def check_files_presence(run: Run, path: str) -> list[Finding]:
     content, text, findings = baseline_file_findings(
         run.slug, run.ground, path, run.baseline[path][0], run.ref
     )
@@ -2314,10 +2317,12 @@ def check_files_presence(run, path):
     return findings
 
 
-def check_files_intent(run):
-    trails = audit_replaced.reference_trails(run, applies, _git_revisions, hub_last_change)
+def check_files_intent(run: Run) -> list[Finding]:
+    trails: dict[str, Trail] = audit_replaced.reference_trails(
+        run, applies, _git_revisions, hub_last_change
+    )
     for path, (item, _, verbatim) in run.baseline.items():
-        if path not in run.content or (item or {}).get("fidelity") != "intent":
+        if path not in run.content or item is None or item.get("fidelity") != "intent":
             continue
         trail = intent_trail(run.slug, run.ref, path, item, run.content[path], verbatim)
         if trail is not None:
@@ -2325,66 +2330,73 @@ def check_files_intent(run):
     return intent_findings(run.entry, run.ground, trails)
 
 
-def _fidelity(run, path):
-    item = run.baseline[path][0]
-    return item, (item or {}).get("fidelity", "presence")
+def _fidelity(run: Run, path: str) -> tuple[Json, str]:
+    item = run.baseline[path][0] or {}
+    return item, item.get("fidelity", "presence")
 
 
-def check_interface_contract(run, path):
+def check_interface_contract(run: Run, path: str) -> list[Finding]:
     item, fid = _fidelity(run, path)
     if fid != "interface":
         return []
-    if run.content[path] is None:
+    text = run.content[path]
+    if text is None:
         return [run.unread("interface", path, "verify its contract")]
-    contract, hub = item.get("contract", {}), hub_slug(run)
-    return check_interface(path, contract, run.content[path], hub, run.hub)
+    contract: Json = item.get("contract", {})
+    return check_interface(path, contract, text, hub_slug(run), run.hub)
 
 
-def check_interface_workflow_model(run, path):
-    if _fidelity(run, path)[1] != "interface" or run.content[path] is None:
+def check_interface_workflow_model(run: Run, path: str) -> list[Finding]:
+    if _fidelity(run, path)[1] != "interface" or (text := run.content[path]) is None:
         return []
-    model = run.entry.get("workflowModel")
-    return workflow_model_caller_findings(path, run.content[path], model, hub_slug(run), run.hub)
+    model: object = run.entry.get("workflowModel")
+    return workflow_model_caller_findings(path, text, model, hub_slug(run), run.hub)
 
 
-def check_verbatim_jobs(run, path):
+def _job_text(job: str, text: str) -> str | None:
+    return split_jobs(text).get(job)
+
+
+def check_verbatim_jobs(run: Run, path: str) -> list[Finding]:
     item, fid = _fidelity(run, path)
-    if fid != "interface" or run.content[path] is None:
+    if fid != "interface" or (text := run.content[path]) is None:
         return []
     return [
         finding
         for job in item.get("contract", {}).get("verbatimJobs", [])
         for finding in check_verbatim(
             f"{path} job '{job}'",
-            run.content[path],
+            text,
             item.get("reference") or path,
-            extract=lambda t, j=job: split_jobs(t).get(j),
+            extract=functools.partial(_job_text, job),
         )
     ]
 
 
-def check_verbatim_file(run, path):
+def check_verbatim_file(run: Run, path: str) -> list[Finding]:
     item, fid = _fidelity(run, path)
     if fid != "verbatim":
         return []
-    if run.content[path] is None:
+    text = run.content[path]
+    if text is None:
         return [run.unread("verbatim", path, "compare")]
-    return check_verbatim(path, run.content[path], item.get("reference") or path)
+    return check_verbatim(path, text, item.get("reference") or path)
 
 
-def _sections(run, path):
+def _sections(run: Run, path: str) -> tuple[set[str], set[str]]:
     """The sections a Markdown file owes here, `(presence, verbatim)`, empty for any other file."""
     _, needed, verbatim = run.baseline[path]
     return (needed, verbatim) if path.endswith(".md") else (set(), set())
 
 
-def check_sections_presence(run, path):
+def check_sections_presence(run: Run, path: str) -> list[Finding]:
     needed, verbatim = _sections(run, path)
     if not (needed or verbatim):
         return []
-    if run.content[path] is None:
+    text = run.content[path]
+    if text is None:
         return [run.unread("section", path, "verify sections")]
-    present = heading_texts(run.content[path])
+    present = heading_texts(text)
     return [
         (
             "DRIFT",
@@ -2395,26 +2407,26 @@ def check_sections_presence(run, path):
     ]
 
 
-def check_sections_verbatim(run, path):
+def check_sections_verbatim(run: Run, path: str) -> list[Finding]:
     needed, verbatim = _sections(run, path)
-    if not (needed or verbatim) or run.content[path] is None:
+    if not (needed or verbatim) or (text := run.content[path]) is None:
         return []
     return [
         finding
         for name in sorted(verbatim)
         for finding in check_verbatim(
             f"{path} section '{name}'",
-            run.content[path],
+            text,
             path,
-            extract=lambda t, n=name: extract_section(t, n),
+            extract=functools.partial(extract_section, heading=name),
         )
     ]
 
 
-def check_sections_undeclared(run, path):
+def check_sections_undeclared(run: Run, path: str) -> list[Finding]:
     """Advisory: an undeclared H2 is a candidate duplicate of a verbatim section, or content to relocate."""
     needed, verbatim = _sections(run, path)
-    if not (needed or verbatim) or run.content[path] is None:
+    if not (needed or verbatim) or (text := run.content[path]) is None:
         return []
     if path not in UNDECLARED_HEADING_SCANNED:
         return []
@@ -2423,62 +2435,52 @@ def check_sections_undeclared(run, path):
             "DRIFT",
             f"section: '{h}' in {path} is not a declared section - reconcile it (a duplicate of a verbatim section, or repo-specific content that moves to a topical doc), or confirm it is intentional (spec/section-model.md)",
         )
-        for h in undeclared_h2_headings(run.content[path], needed | verbatim)
+        for h in undeclared_h2_headings(text, needed | verbatim)
     ]
 
 
-def check_carried_template_ref(run, path):
+def check_carried_template_ref(run: Run, path: str) -> list[Finding]:
     if path not in TEMPLATE_REF_SCANNED:
         return []
-    if run.content[path] is None:
+    text = run.content[path]
+    if text is None:
         return [run.unread("carried", path, "scan for a coordination reference")]
-    if not template_ref_outside_verbatim(run.content[path], run.baseline[path][2], hub_repo_name()):
+    if not template_ref_outside_verbatim(text, run.baseline[path][2], hub_repo_name()):
         return []
-    return [
-        (
-            "DRIFT",
-            f"carried: {path} references the template repo by name or link outside its verbatim sections (the coordination flow is machinery this repo's readers should not see; state the behavior, not the destination)",
-        )
-    ]
+    msg = f"carried: {path} references the template repo by name or link outside its verbatim sections (the coordination flow is machinery this repo's readers should not see; state the behavior, not the destination)"
+    return [("DRIFT", msg)]
 
 
-def check_carried_version_literal(run, path):
+def check_carried_version_literal(run: Run, path: str) -> list[Finding]:
     if path not in VERSION_LITERAL_SCANNED:
         return []
-    if run.content[path] is None:
+    text = run.content[path]
+    if text is None:
         return [run.unread("carried", path, "scan for a version literal")]
     # The hub is scanned whole, since its verbatim sections are the copies every repo carries.
     excised = set() if run.hub else run.baseline[path][2]
-    literals = version_literals_outside_verbatim(run.content[path], excised)
+    literals = version_literals_outside_verbatim(text, excised)
     if not literals:
         return []
-    return [
-        (
-            "DRIFT",
-            f"carried: {path} names a three-part version or a commit SHA, full or abbreviated ({', '.join(literals)}); name a pin by its mechanism, never its value, and write a versioning example with a placeholder such as 1.0.N (GOVERNANCE.md, Documentation Style Conventions, References)",
-        )
-    ]
+    msg = f"carried: {path} names a three-part version or a commit SHA, full or abbreviated ({', '.join(literals)}); name a pin by its mechanism, never its value, and write a versioning example with a placeholder such as 1.0.N (GOVERNANCE.md, Documentation Style Conventions, References)"
+    return [("DRIFT", msg)]
 
 
-def check_tree_readable(run):
+def check_tree_readable(run: Run) -> list[Finding]:
     if run.entries is not None:
         return []
-    return [
-        (
-            "DRIFT",
-            f"tree: could not read the file tree for {run.slug}@{run.ground} in full, so verbatim trees, script file names, and env and secret file names are undecided",
-        )
-    ]
+    msg = f"tree: could not read the file tree for {run.slug}@{run.ground} in full, so verbatim trees, script file names, and env and secret file names are undecided"
+    return [("DRIFT", msg)]
 
 
-def check_tree_verbatim(run):
+def check_tree_verbatim(run: Run) -> list[Finding]:
     if run.entries is None:
         return []
-    findings = []
+    findings: list[Finding] = []
     for declaration in run.spec["files"].get("trees", []):
         if not applies(declaration.get("appliesTo", "*"), run.sel):
             continue
-        target_root = declaration["target"].rstrip("/")
+        target_root: str = declaration["target"].rstrip("/")
         source_files = hub_paths_below(declaration["source"], declaration["include"])
         target_files = {
             path.removeprefix(target_root + "/"): path
@@ -2497,7 +2499,7 @@ def check_tree_verbatim(run):
             )
         if declaration.get("prune"):
             for relative in sorted(set(target_files) - set(source_files)):
-                blob = run.entries[target_files[relative]]
+                blob: str | None = run.entries[target_files[relative]]
                 source = f"{declaration['source'].rstrip('/')}/{relative}"
                 included = tree_path_included(relative, declaration["include"])
                 if included and blob and audit_develop.blob_sha(ROOT, source) == blob:
@@ -2512,51 +2514,43 @@ def check_tree_verbatim(run):
     return findings
 
 
-def _stale_tree_file(target_path):
+def _stale_tree_file(target_path: str) -> Finding:
     return ("DRIFT", f"tree: {target_path} matches a past hub revision, not the current canonical")
 
 
-def _tree_file_findings(source_path, target_path, entries):
+def _tree_file_findings(
+    source_path: str, target_path: str, entries: Mapping[str, Any]
+) -> list[Finding]:
     try:
         source_sha = canonical_blob_sha(source_path)
     except OSError as exc:
         return [
             ("DRIFT", f"tree: canonical {source_path} is unreadable, comparison undecided: {exc}")
         ]
-    target_sha = entries[target_path]
+    target_sha: str | None = entries[target_path]
     if source_sha == target_sha:
         return []
     if not target_sha:
-        return [
-            (
-                "DRIFT",
-                f"tree: {target_path} differs but its blob identity is unreadable, comparison undecided",
-            )
-        ]
+        msg = (
+            f"tree: {target_path} differs but its blob identity is unreadable, comparison undecided"
+        )
+        return [("DRIFT", msg)]
     if git_blob_in_file_history(source_path, target_sha):
         return [_stale_tree_file(target_path)]
     if audit_develop.blob_sha(ROOT, source_path) == target_sha:
         return [audit_develop.advisory(target_path)]
-    return [
-        (
-            "DRIFT",
-            f"tree: {target_path} differs from the canonical and matches no past hub revision",
-        )
-    ]
+    msg = f"tree: {target_path} differs from the canonical and matches no past hub revision"
+    return [("DRIFT", msg)]
 
 
-def check_hubonly_carried(run):
+def check_hubonly_carried(run: Run) -> list[Finding]:
     """A hub-hosted path, or one the ledger retires, converges downstream by deletion rather than by a re-vendor."""
     if run.tree is None:
-        return [
-            (
-                "DRIFT",
-                f"hub-only: could not read the file tree for {run.slug}@{run.ground} in full, so no hub-hosted file this repo carries was checked; verify by hand",
-            )
-        ]
+        msg = f"hub-only: could not read the file tree for {run.slug}@{run.ground} in full, so no hub-hosted file this repo carries was checked; verify by hand"
+        return [("DRIFT", msg)]
     disp = gap_dispositions(run.spec)
     kept = repo_kept_paths(run.spec, run.entry["name"])
-    findings = []
+    findings: list[Finding] = []
     for path in sorted((run.tree & deletion_candidates(run.spec)) - kept):
         kind = disp.get(path, ("", ""))[0]
         if kind == "accepted":
@@ -2580,35 +2574,27 @@ def check_hubonly_carried(run):
     return findings
 
 
-def check_history_mirror(run):
+def check_history_mirror(run: Run) -> list[Finding]:
     """HISTORY.md opens as the README's twin, the same H1 and the same tagline (spec/readme-structure.md)."""
     if len(run.docs) < 2:
         return []
     r_title, r_intro = title_and_intro(run.docs["README.md"])
     h_title, h_intro = title_and_intro(run.docs["HISTORY.md"])
     if r_title != h_title:
-        return [
-            (
-                "LETTER",
-                f"history: HISTORY.md title '{h_title}' does not match README.md title '{r_title}' - the changelog opens as the README's twin (spec/readme-structure.md)",
-            )
-        ]
+        msg = f"history: HISTORY.md title '{h_title}' does not match README.md title '{r_title}' - the changelog opens as the README's twin (spec/readme-structure.md)"
+        return [("LETTER", msg)]
     if tagline(r_intro) != tagline(h_intro):
-        return [
-            (
-                "LETTER",
-                "history: HISTORY.md tagline does not mirror the README tagline - copy the README's first line after the H1 (spec/readme-structure.md)",
-            )
-        ]
+        msg = "history: HISTORY.md tagline does not mirror the README tagline - copy the README's first line after the H1 (spec/readme-structure.md)"
+        return [("LETTER", msg)]
     return []
 
 
-def _readme(run):
+def _readme(run: Run) -> str | None:
     """The README text where the README model is loaded and the README was read, else None."""
     return run.docs.get("README.md") if run.spec.get("readme") else None
 
 
-def check_readme_sections(run):
+def check_readme_sections(run: Run) -> list[Finding]:
     text = _readme(run)
     if text is None:
         return []
@@ -2617,47 +2603,39 @@ def check_readme_sections(run):
     )
 
 
-def check_readme_shields(run):
+def check_readme_shields(run: Run) -> list[Finding]:
     text = _readme(run)
     if text is None:
         return []
     return readme_shield_findings(text, run.spec["readme"], run.entry, run.coverage_types)
 
 
-def check_readme_tools(run):
+def check_readme_tools(run: Run) -> list[Finding]:
     text = _readme(run)
     if text is None or not run.spec.get("tools"):
         return []
     return third_party_tool_findings(text, run.spec["tools"])
 
 
-def check_cspell_workspace(run):
+def check_cspell_workspace(run: Run) -> list[Finding]:
     """cspell.json is the one word list, so a workspace file's own cSpell list duplicates it."""
     if gh(f"repos/{run.slug}/contents/cspell.json?ref={run.ref}", ok404=True) is None:
         return []
-    findings = []
+    findings: list[Finding] = []
     for ws_name in root_workspaces(run, gh):
         ws_text = contents_text(
             gh(f"repos/{run.slug}/contents/{ws_name}?ref={run.ref}", ok404=True)
         )
         if ws_text is None:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"cspell: could not read {ws_name} on {run.ground} to check for a duplicated word list; verify by hand",
-                )
-            )
+            msg = f"cspell: could not read {ws_name} on {run.ground} to check for a duplicated word list; verify by hand"
+            findings.append(("DRIFT", msg))
         elif workspace_cspell_words(ws_text):
-            findings.append(
-                (
-                    "LETTER",
-                    f"cspell: {ws_name} carries a cSpell word list while cspell.json is the single source of truth - delete the workspace copy (CODESTYLE.md Markdown and Spelling)",
-                )
-            )
+            msg = f"cspell: {ws_name} carries a cSpell word list while cspell.json is the single source of truth - delete the workspace copy (CODESTYLE.md Markdown and Spelling)"
+            findings.append(("LETTER", msg))
     return findings
 
 
-def _selftest_cases():
+def _selftest_cases() -> int:
     """A smoke check of each helper family on constructed fixtures."""
     pr = "name: T\non: pull_request\njobs:\n  check:\n    name: Check job\n    runs-on: ubuntu-latest\n"
     contract = {"requiredJobKeys": ["check"], "requiredCheckName": "Check job"}
@@ -2676,7 +2654,7 @@ def _selftest_cases():
         baseline={caller: ({"fidelity": "interface"}, (), ())}, tree={".secrets/Bad.txt"}
     )
     run.content[caller] = publisher
-    cases = [
+    cases: list[tuple[str, object, object]] = [
         ("a conformant workflow", len(check_interface("wf", contract, pr, *hub)), 0),
         ("a workflow missing its job", len(check_interface("wf", contract, "jobs: {}\n", *hub)), 2),
         ("a pinned concurrency group", concurrency_caller_findings(run, caller), []),
@@ -2706,7 +2684,15 @@ def _selftest_cases():
 MANUAL_HEADING = "## Manual findings"
 
 
-def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=None):
+def render_issue(
+    entry: Json,
+    findings: Collection[Finding],
+    ground: str,
+    audited_sha: str,
+    run_utc: str,
+    hub_sha: str,
+    branch: str | None = None,
+) -> tuple[str, str]:
     """A ready-to-file convergence issue (title, body) generated from one repo's audit findings.
 
     The body ends at the fixed MANUAL_HEADING, the one section written by hand, per AUDIT.md section 8.
@@ -2728,7 +2714,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
     count = len(findings) - len(advisory)
     title = f"Converge {name} with the hub baseline ({count} detected finding{'' if count == 1 else 's'})"
 
-    out = []
+    out: list[str] = []
     w = out.append
     # No H1, since GitHub renders the issue title as the heading.
     override = f" | branch override {branch}" if branch else ""
@@ -2794,7 +2780,7 @@ def render_issue(entry, findings, ground, audited_sha, run_utc, hub_sha, branch=
     return title, "\n".join(out).rstrip() + "\n"
 
 
-def parse_args(argv=None):
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Live fleet audit: the deterministic subset of AUDIT.md."
     )
@@ -2814,7 +2800,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     a = parse_args(argv)
     if a.selftest:
         return _selftest_cases()
@@ -2822,7 +2808,7 @@ def main(argv=None):
         shape = validate.GROUND_TRUTH_BRANCH_SHAPE
         print(f"--branch {a.branch!r} does not address unencoded ({shape})", file=sys.stderr)
         return 2
-    spec = {
+    spec: Json = {
         "registry": load("registry/repos.json"),
         "settings": load("repo-config/settings.json"),
         "secrets": load("spec/secrets.json"),
@@ -2832,10 +2818,10 @@ def main(argv=None):
         "tools": load("spec/third-party-tools.json"),
         "divergences": load("spec/divergences.json"),
     }
-    issue_mode = a.issue
-    reg_defaults = spec["registry"].get("defaults", {})
+    issue_mode: bool = a.issue
+    reg_defaults: Json = spec["registry"].get("defaults", {})
     wanted = {n.casefold() for n in a.names}
-    repos = [r for r in spec["registry"]["repos"] if r.get("status") == "cataloged"]
+    repos: list[Json] = [r for r in spec["registry"]["repos"] if r.get("status") == "cataloged"]
     if wanted:
         # Keyed on the entry name rather than the owner/repo identity.
         # A name is unambiguous because spec/validate.py refuses one that duplicates another up to case, when it is run.

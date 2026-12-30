@@ -193,7 +193,7 @@ PUBLISH_CONTRACT = {
         "publish": ["build-release-task.yml", "needs.validate.result == 'success'"],
     },
 }
-INTERFACE_CASES = [
+INTERFACE_CASES: list[tuple[str, str, dict[str, Any], int | list[str]]] = [
     ("conformant PR workflow", PR_HEAD + PR_CHECK, PR_CONTRACT, 0),
     ("PR workflow missing the required job and its check name", PR_HEAD, PR_CONTRACT, 2),
     (
@@ -1423,7 +1423,7 @@ class LastEffectiveChangeCase(unittest.TestCase):
     """Holds _last_effective_change, which skips a normalized-only bump."""
 
     def test_last_effective_change(self) -> None:
-        cases = [
+        cases: list[tuple[str, list[audit.Revision], tuple[str, str] | None]] = [
             (
                 "every bump back to creation is pin-only -> creation wins",
                 [(D3, "sha3", PIN_B), (D2, "sha2", PIN_A), (D1, "sha1", PIN_A)],
@@ -1716,6 +1716,7 @@ class SectionCase(unittest.TestCase):
         self.assertIsNotNone(
             forked_region, "verbatim: forked github-release region should hash differently"
         )
+        assert region is not None and forked_region is not None
         self.assertNotEqual(
             audit.content_hash(region),
             audit.content_hash(forked_region),
@@ -1729,6 +1730,7 @@ class SectionCase(unittest.TestCase):
             audit.extract_section(md, "Beta"),
             audit.extract_section(md, "Gamma"),
         )
+        lowered = audit.extract_section(md.replace("## Alpha", "## alpha"), "Alpha")
         spaced = audit.extract_section("##   Alpha\n\nbody a\n", "Alpha")
         msg = "section: extract_section region/hash behavior"
         self.assertIsNotNone(a, msg)
@@ -1747,11 +1749,8 @@ class SectionCase(unittest.TestCase):
         self.assertIsNotNone(spaced, msg)
         assert spaced is not None
         self.assertTrue(spaced.startswith("##   Alpha"), msg)
-        self.assertNotEqual(
-            audit.content_hash(a),
-            audit.content_hash(audit.extract_section(md.replace("## Alpha", "## alpha"), "Alpha")),
-            msg,
-        )
+        assert lowered is not None
+        self.assertNotEqual(audit.content_hash(a), audit.content_hash(lowered), msg)
 
     def test_mismatched_marker_in_fence_is_not_a_boundary(self) -> None:
         nested = "## Alpha\n```md\n~~~\n## Fake\n```\nreal content\n"
@@ -2244,6 +2243,7 @@ class ShallowCloneCase(GitRepoCase):
                     audit._hub_main_fetch.cache_clear()
                     self.addCleanup(audit._hub_main_fetch.cache_clear)
                     out, err = io.StringIO(), io.StringIO()
+                    code: int | str
                     try:
                         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                             code = audit.main(flag_argv)
@@ -2611,7 +2611,7 @@ INLINE_ALL = re.sub(
     CONFORMANT,
 )
 
-SHIELD_CASES = [
+SHIELD_CASES: list[tuple[Any, ...]] = [
     ("base shields only, a repo publishing nothing", CONFORMANT, {}, 0),
     ("a ToC-omit comment on every heading changes nothing", OMIT_TOC, {}, 0),
     ("a docker repo owes a version shield", CONFORMANT, {"publish": [{"target": "docker"}]}, 1),
@@ -3436,7 +3436,7 @@ class ReadmeCase(unittest.TestCase):
     def test_the_audit_hands_its_coverage_types_to_the_shield_check(self) -> None:
         for types, wantn in ((["csharp"], 1), ([], 0)):
             with self.subTest(types=types):
-                run = types_module.SimpleNamespace(
+                run: Any = types_module.SimpleNamespace(
                     docs={"README.md": CONFORMANT},
                     spec={"readme": self.rm},
                     entry={},
@@ -6734,7 +6734,7 @@ class IntentCanonicalRelCase(unittest.TestCase):
     """Holds the intent_ref canonical resolution check."""
 
     def test_intent_ref_canonical(self) -> None:
-        canonical_cases = [
+        canonical_cases: list[tuple[str, dict[str, Any], str, str]] = [
             (
                 "no reference or intentRef falls back to the file's own path",
                 {},
@@ -6808,7 +6808,7 @@ class RegistryCase(unittest.TestCase):
         import audit_environments
         import audit_hooks
 
-        cases = [
+        cases: list[tuple[str, dict[str, Any], Any, dict[str, Any]]] = [
             ("neither key", {"id": "branch.facts"}, audit.check_branch_facts, {}),
             (
                 "a function",

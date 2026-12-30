@@ -37,33 +37,11 @@ import difflib
 import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any
 
+import audit  # sibling, import-safe (its main is guarded)
 from fidelity_text import normalize
 from secret_names import contents_text, ground_branch_of
-
-if TYPE_CHECKING:
-    import audit as _audit_module
-
-    class _Audit(Protocol):
-        """The part of spec/audit.py this tool reads, where most functions declare no types."""
-
-        ROOT: Path
-
-        def load(self, rel: str) -> Any: ...
-
-        def gh(self, path: str, *, ok404: bool = False) -> Any: ...
-
-        def hub_repo_name(self) -> str: ...
-
-        def repo_slug(self, entry: dict[str, Any]) -> str: ...
-
-        def hub_head(self, paths: Sequence[str]) -> str: ...
-
-    audit: _Audit = _audit_module
-else:
-    import audit  # sibling, import-safe (its main is guarded)
 
 REPORT_PATH = "reports/workflow-reuse.md"  # the generated, checked-in burn-down report (--report)
 WORKFLOW_DIR = ".github/workflows"

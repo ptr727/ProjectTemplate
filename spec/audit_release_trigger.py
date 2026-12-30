@@ -6,12 +6,22 @@ The header is the file's first comment line, which names the model so a reader n
 """
 
 import re
+from collections.abc import Callable
+from typing import Any
+
+Finding = tuple[str, str]
+Compose = Callable[[str], Any]
+Children = Callable[[Any], dict[str, Any]]
+Plain = Callable[[Any], Any]
+Events = Callable[[Any], set[str]]
+NeverPublishes = Callable[[dict[Any, Any]], bool]
+Helpers = tuple[Compose, Children, Plain, Events, NeverPublishes]
 
 PUBLISHER = ".github/workflows/publish-release.yml"
 HEADER = re.compile(r"# Publishing model: ([a-z-]+)\.")
 
 # Each model's required and forbidden `on:` keys, and whether a schedule it carries publishes, None where it carries none.
-MODELS = {
+MODELS: dict[str, tuple[set[str], set[str], bool | None]] = {
     "dispatch-only": ({"workflow_dispatch"}, {"push"}, False),
     "scheduled": ({"workflow_dispatch", "schedule"}, {"push"}, True),
     "scheduled-upstream-pin": ({"workflow_dispatch", "schedule", "push"}, set(), True),
@@ -19,7 +29,7 @@ MODELS = {
 }
 
 
-def header_model(text):
+def header_model(text: str) -> str | None:
     """The model the first comment line names, or None where that line names none."""
     for line in text.splitlines():
         if line.lstrip().startswith("#"):
@@ -28,7 +38,7 @@ def header_model(text):
     return None
 
 
-def pin_only(paths):
+def pin_only(paths: list[Any]) -> bool:
     """Whether `paths` names one file and no pattern, the shape of a push naming only the upstream pin.
 
     Which file is the pin is the repository's own, so a single literal path naming another file passes.
@@ -36,7 +46,7 @@ def pin_only(paths):
     return len(paths) == 1 and isinstance(paths[0], str) and not re.search(r"[*?\[\]!]", paths[0])
 
 
-def findings(path, text, model, helpers):
+def findings(path: str, text: str, model: str, helpers: Helpers) -> list[Finding]:
     """DRIFT for each way the publisher `text` disagrees with the declared `model`."""
     compose, mapping, plain, workflow_events, schedule_never_publishes = helpers
     root = compose(text)
@@ -55,11 +65,11 @@ def findings(path, text, model, helpers):
         for event in sorted(forbids & events)
     ]
     push = mapping(mapping(root).get("on")).get("push")
-    push_filter = plain(push) if push is not None else None
-    push_filter = push_filter if isinstance(push_filter, dict) else {}
+    declared: object = plain(push) if push is not None else None
+    push_filter = declared if isinstance(declared, dict) else {}
     if "push" in events and push_filter.get("branches") != ["main"]:
         out.append(("DRIFT", f"{where} its push names branches other than [main]"))
-    paths = push_filter.get("paths")
+    paths: Any = push_filter.get("paths")
     if "push" in events and not (isinstance(paths, list) and paths):
         out.append(("DRIFT", f"{where} its push carries no paths: filter of the shipped inputs"))
     elif "push" in events and model == "scheduled-upstream-pin" and not pin_only(paths):
@@ -88,15 +98,22 @@ def findings(path, text, model, helpers):
 
 
 def check(
-    run, path, _fidelity, _compose, _mapping, _plain, workflow_events, _schedule_never_publishes
-):
+    run: Any,
+    path: str,
+    _fidelity: Callable[[Any, str], tuple[Any, str]],
+    _compose: Compose,
+    _mapping: Children,
+    _plain: Plain,
+    workflow_events: Events,
+    _schedule_never_publishes: NeverPublishes,
+) -> list[Finding]:
     """The registered check, on the publisher read at interface fidelity in a repo declaring a known model.
 
     spec/audit.py passes in its fidelity reader and its YAML helpers. Imported here, it would be a second copy when it runs
     as a script, holding none of that run's state or patches.
     """
-    text = run.content.get(path)
-    model = run.entry.get("releaseTrigger")
+    text: str | None = run.content.get(path)
+    model: str | None = run.entry.get("releaseTrigger")
     if text is None or path != PUBLISHER or model not in MODELS:
         return []
     if _fidelity(run, path)[1] != "interface":

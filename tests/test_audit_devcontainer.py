@@ -129,7 +129,9 @@ class DevcontainerCheckCase(unittest.TestCase):
             {"X.code-workspace": "{}", ".devcontainer/devcontainer.json": devcontainer([])},
             {"docs"},
         )
-        got = md.workspace_check_findings(run, None, audit.applies, lambda rel_path: None)
+        got = md.workspace_check_findings(
+            run, unittest.mock.Mock(), audit.applies, lambda rel_path: None
+        )
         self.assertEqual(
             [
                 (
