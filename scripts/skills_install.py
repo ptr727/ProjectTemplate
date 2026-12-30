@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -63,6 +64,9 @@ STAMP_VERSION = 1
 # The markers the bootstrap writes into the tree it keeps, which is where the marketplace points on a bootstrapped host.
 BOOTSTRAP_OWNED_MARKER = ".bootstrap-owned"
 BOOTSTRAP_COMMIT_MARKER = ".bootstrap-commit"
+# What in_wsl reads, and where WSL mounts the Windows drives.
+PROC_VERSION = Path("/proc/version")
+WINDOWS_MOUNT_ROOT = "/mnt/"
 
 
 def agents_home() -> Path:
@@ -216,17 +220,56 @@ def materialize_global_skills(target: Path) -> None:
         (dest / INSTALLED_MARKER).write_text("", encoding="utf-8")
 
 
+def in_wsl() -> bool:
+    """Whether this is Linux under WSL, decided as host-setup/linux/install-agents.sh decides it."""
+    if os.name != "posix":
+        return False
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return b"microsoft" in PROC_VERSION.read_bytes().lower()
+    except OSError:
+        return False
+
+
+def is_windows_path(path: str) -> bool:
+    """Whether `path` is on a Windows drive as WSL mounts it, one letter under the mount root."""
+    return re.match(rf"{re.escape(WINDOWS_MOUNT_ROOT)}[a-z](/|\Z)", path) is not None
+
+
+def find_claude() -> str | None:
+    """The `claude` on `PATH`, or None. Under WSL the Windows folders on `PATH` are passed over."""
+    if not in_wsl():
+        return shutil.which("claude")
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    linux = os.pathsep.join(entry for entry in entries if not is_windows_path(entry))
+    return shutil.which("claude", path=linux)
+
+
 def claude_available() -> bool:
-    return shutil.which("claude") is not None
+    return find_claude() is not None
+
+
+def claude_missing() -> str:
+    """What to say where `find_claude` finds none."""
+    if in_wsl():
+        return "no Linux `claude` found on PATH, and a Windows copy is not counted"
+    return "`claude` not found on PATH"
 
 
 def claude_argv(*args: str) -> list[str]:
-    """The argv running `claude <args>`, naming the path `which` found.
+    """The argv running `claude <args>`, naming the path `find_claude` found.
 
     `CreateProcess` searches for a bare name with `.exe` alone, so it misses the `claude.cmd` an
     npm install puts on `PATH`, which `which` finds through `PATHEXT`.
+
+    Under WSL, raises FileNotFoundError where none is found, since running the bare name would
+    search the whole `PATH` and reach a Windows copy.
     """
-    return [shutil.which("claude") or "claude", *args]
+    found = find_claude()
+    if found is None and in_wsl():
+        raise FileNotFoundError(claude_missing())
+    return [found or "claude", *args]
 
 
 def claude_json(*args: str) -> list[object] | None:
@@ -449,7 +492,7 @@ def marketplace_channel() -> dict[str, Any]:
     clone is the ordinary case. So the registered path is read back from the CLI.
     """
     if not claude_available():
-        return {"registered": None, "reason": "`claude` not found on PATH"}
+        return {"registered": None, "reason": claude_missing()}
     entry = marketplace_entry()
     if entry is None:
         return {
@@ -612,7 +655,7 @@ def main() -> int:
     claude_registered = register_claude_marketplace() if claude_present else False
     if not claude_present:
         print(
-            "`claude` not found on PATH, skipping Claude Code marketplace registration "
+            f"{claude_missing()}, skipping Claude Code marketplace registration "
             "(Codex/opencode global skills were still installed).",
             file=sys.stderr,
         )

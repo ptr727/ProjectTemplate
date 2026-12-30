@@ -631,6 +631,126 @@ class ClaudeCmdShimCase(unittest.TestCase):
         self.assertIn("plugin install", self.logged())
 
 
+@unittest.skipIf(os.name == "nt", "WSL is a Linux, and its PATH is a posix one")
+class WslClaudeLookupCase(unittest.TestCase):
+    """Under WSL, a `claude` on a Windows drive counts as absent and is never run."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.windows = self.stub(self.tmp / "mnt" / "c" / "npm")
+        self.linux = self.stub(self.tmp / "linux")
+        self.empty = self.tmp / "empty"
+        self.empty.mkdir()
+        self.proc_version = self.tmp / "version"
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(skills_install, "PROC_VERSION", self.proc_version).start()
+        mock.patch.object(skills_install, "WINDOWS_MOUNT_ROOT", f"{self.tmp}/mnt/").start()
+        mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Test"}).start()
+
+    def stub(self, directory: Path) -> Path:
+        directory.mkdir(parents=True)
+        claude = directory / "claude"
+        claude.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+        claude.chmod(0o755)
+        return claude
+
+    def path(self, *directories: Path) -> None:
+        os.environ["PATH"] = os.pathsep.join(map(str, directories))
+
+    def assert_absent(self) -> None:
+        self.assertFalse(skills_install.claude_available())
+        with self.assertRaises(FileNotFoundError):
+            skills_install.claude_argv("plugin", "list")
+        with mock.patch("skills_install.run_with_deadline") as runner:
+            self.assertIsNone(skills_install.claude_json("plugin", "list"))
+        runner.assert_not_called()
+
+    def assert_linux(self) -> None:
+        self.assertTrue(skills_install.claude_available())
+        self.assertEqual(skills_install.claude_argv("plugin"), [str(self.linux), "plugin"])
+
+    def test_a_windows_copy_alone_is_absent(self) -> None:
+        self.path(self.windows.parent)
+        self.assert_absent()
+
+    def test_the_kernel_version_alone_says_wsl(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.proc_version.write_text("Linux version 1.0-Microsoft-standard\n", encoding="utf-8")
+        self.path(self.windows.parent)
+        self.assert_absent()
+
+    def test_a_linux_copy_alone_is_found(self) -> None:
+        self.path(self.linux.parent)
+        self.assert_linux()
+
+    def test_the_linux_copy_is_found_in_either_order(self) -> None:
+        for order in ((self.windows, self.linux), (self.linux, self.windows)):
+            with self.subTest(first=order[0].parent.name):
+                self.path(*(claude.parent for claude in order))
+                self.assert_linux()
+
+    def test_no_copy_is_absent(self) -> None:
+        self.path(self.empty)
+        self.assert_absent()
+
+    def test_outside_wsl_a_folder_under_the_mount_root_is_searched(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.proc_version.write_text("Linux version 1.0-generic\n", encoding="utf-8")
+        self.path(self.windows.parent)
+        self.assertEqual(skills_install.claude_argv(), [str(self.windows)])
+
+    def test_an_install_skips_the_registration_for_a_windows_copy_alone(self) -> None:
+        self.path(self.windows.parent)
+        mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
+        mock.patch("skills_install.materialize_global_skills").start()
+        mock.patch("skills_install.build_stamp", return_value={}).start()
+        register = mock.patch("skills_install.register_claude_marketplace").start()
+        mock.patch("sys.argv", ["skills_install.py"]).start()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(skills_install.main(), 0)
+        register.assert_not_called()
+
+    def test_the_report_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"],
+            "no Linux `claude` found on PATH, and a Windows copy is not counted",
+        )
+
+    def test_an_install_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
+        mock.patch("skills_install.materialize_global_skills").start()
+        mock.patch("skills_install.build_stamp", return_value={}).start()
+        mock.patch("sys.argv", ["skills_install.py"]).start()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(skills_install.main(), 0)
+        self.assertIn(
+            "no Linux `claude` found on PATH, and a Windows copy is not counted, skipping",
+            err.getvalue(),
+        )
+
+    def test_outside_wsl_the_message_names_no_linux_copy(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.path(self.empty)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"], "`claude` not found on PATH"
+        )
+
+
+class WindowsPathCase(unittest.TestCase):
+    """The same paths install-agents.sh calls Windows ones."""
+
+    def test_one_letter_under_the_mount_root_is_a_windows_drive(self) -> None:
+        for path in ("/mnt/c", "/mnt/c/", "/mnt/d/tools/npm"):
+            with self.subTest(path=path):
+                self.assertTrue(skills_install.is_windows_path(path))
+        for path in ("", "/mnt", "/mnt/data/bin", "/mnt/wsl", "/mnt/C", "/usr/mnt/c", "mnt/c"):
+            with self.subTest(path=path):
+                self.assertFalse(skills_install.is_windows_path(path))
+
+
 class IntendedCommitCase(unittest.TestCase):
     """The default intended revision is the promoted main, remote-tracking ref first."""
 
@@ -697,6 +817,7 @@ class LiveChannelCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
         mock.patch("skills_install.claude_available", return_value=True).start()
         mock.patch(
             "skills_install.plugin_state",
@@ -917,6 +1038,7 @@ class PluginStateCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
 
     def plugin_list(self, stdout: str, returncode: int = 0) -> None:
         result = mock.Mock(returncode=returncode, stdout=stdout)
@@ -1054,6 +1176,7 @@ class RegisterCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
         self.elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.calls: list[list[str]] = []
         self.entries: list[dict[str, str]] | None = []
