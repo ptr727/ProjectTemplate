@@ -89,8 +89,37 @@ refuse_sudo() {
     die "Running under sudo installs the kit for root rather than for $SUDO_USER. This script needs no elevation. Re-run it as $SUDO_USER without sudo."
 }
 
+# WSL puts the Windows PATH on its own, under /mnt, and a claude there belongs to Windows.
+# These tests are the ones install-agents.sh makes, so the two scripts agree on what a Windows copy is.
+in_wsl() {
+    grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
+}
+
+is_windows_path() {
+    [[ $1 == /mnt/[a-z] || $1 == /mnt/[a-z]/* ]]
+}
+
+# The body is a subshell, so the PATH the kit installer inherits stays as it was.
+claude_on_path() (
+    if in_wsl; then
+        local dir
+        local -a parts=() kept=()
+        IFS=: read -r -a parts <<<"$PATH"
+        for dir in "${parts[@]}"; do
+            is_windows_path "$dir" || kept+=("$dir")
+        done
+        PATH=$(
+            IFS=:
+            printf '%s' "${kept[*]}"
+        )
+        # An empty PATH would search the current directory.
+        [[ -n $PATH ]] || return 1
+    fi
+    command -v claude >/dev/null
+)
+
 claude_present() {
-    command -v claude >/dev/null || [[ -d ${CLAUDE_HOME:-$HOME/.claude} ]]
+    claude_on_path || [[ -d ${CLAUDE_HOME:-$HOME/.claude} ]]
 }
 
 main() {

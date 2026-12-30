@@ -340,6 +340,84 @@ class TestKitWrapperReport(Case):
         self.assertEqual(list(claude_home.iterdir()), [])
 
 
+@unittest.skipIf(sys.platform == "win32", "runs the Linux wrapper")
+class TestKitWrapperUnderWsl(Case):
+    """A copy of the wrapper reads a kernel version file and drive mounts in the test's own directory."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        text = (ROOT / "host-setup" / "linux" / "install-safety-kit.sh").read_text(encoding="utf-8")
+        self.assertIn("/mnt/[a-z]", text)
+        self.assertIn("/proc/version", text)
+        self.proc_version = self.root / "version"
+        tree = self.root / "tree" / "host-setup"
+        self.wrapper = tree / "linux" / "install-safety-kit.sh"
+        self.wrapper.parent.mkdir(parents=True)
+        self.wrapper.write_text(
+            text.replace("/mnt/[a-z]", f"{self.root}/mnt/[a-z]").replace(
+                "/proc/version", str(self.proc_version)
+            ),
+            encoding="utf-8",
+        )
+        installer = tree / "agent-safety" / "claude" / "install.sh"
+        installer.parent.mkdir(parents=True)
+        installer.write_text("exit 1\n", encoding="utf-8")
+        # Only what the wrapper calls, so a claude installed on this host is never on PATH.
+        self.tools = self.root / "tools"
+        self.tools.mkdir()
+        for name in ("dirname", "grep"):
+            found = shutil.which(name)
+            assert found is not None
+            (self.tools / name).symlink_to(found)
+        self.windows = self.stub(self.root / "mnt" / "c" / "npm")
+        self.linux = self.stub(self.root / "linux")
+
+    def stub(self, directory: Path) -> Path:
+        directory.mkdir(parents=True)
+        (directory / "claude").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (directory / "claude").chmod(0o755)
+        return directory
+
+    def installs(self, *path: Path, distro: str = "Test") -> bool:
+        bash = shutil.which("bash")
+        assert bash is not None
+        env = {
+            "PATH": os.pathsep.join(map(str, [*path, self.tools])),
+            "HOME": self.env["HOME"],
+            "CLAUDE_HOME": str(self.root / "claude-home"),
+            "WSL_DISTRO_NAME": distro,
+        }
+        result = subprocess.run(
+            [bash, str(self.wrapper), "--dry-run"],
+            capture_output=True, text=True, encoding="utf-8", check=False, env=env, timeout=60,
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual("[dry run]" in result.stdout, "is skipped" in result.stdout)
+        return "[dry run]" in result.stdout
+
+    def test_a_windows_copy_alone_is_skipped(self) -> None:
+        self.assertFalse(self.installs(self.windows))
+
+    def test_the_kernel_version_alone_says_wsl(self) -> None:
+        self.proc_version.write_text("Linux version 1.0-Microsoft-standard\n", encoding="utf-8")
+        self.assertFalse(self.installs(self.windows, distro=""))
+
+    def test_a_linux_copy_counts_alone_and_in_either_order(self) -> None:
+        for order in ((self.linux,), (self.windows, self.linux), (self.linux, self.windows)):
+            with self.subTest(order=[p.name for p in order]):
+                self.assertTrue(self.installs(*order))
+
+    def test_no_copy_is_skipped(self) -> None:
+        self.assertFalse(self.installs())
+
+    def test_outside_wsl_a_folder_under_the_mount_root_is_searched(self) -> None:
+        self.assertTrue(self.installs(self.windows, distro=""))
+
+    def test_a_claude_directory_still_counts(self) -> None:
+        (self.root / "claude-home").mkdir()
+        self.assertTrue(self.installs(self.windows))
+
+
 class TestWriting(Case):
     def setUp(self) -> None:
         super().setUp()
