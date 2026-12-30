@@ -250,6 +250,13 @@ def claude_available() -> bool:
     return find_claude() is not None
 
 
+def claude_missing() -> str:
+    """What to say where `find_claude` finds none."""
+    if in_wsl():
+        return "no Linux `claude` found on PATH, and a Windows copy is not counted"
+    return "`claude` not found on PATH"
+
+
 def claude_argv(*args: str) -> list[str]:
     """The argv running `claude <args>`, naming the path `find_claude` found.
 
@@ -261,7 +268,7 @@ def claude_argv(*args: str) -> list[str]:
     """
     found = find_claude()
     if found is None and in_wsl():
-        raise FileNotFoundError("no Linux `claude` on PATH")
+        raise FileNotFoundError(claude_missing())
     return [found or "claude", *args]
 
 
@@ -485,7 +492,7 @@ def marketplace_channel() -> dict[str, Any]:
     clone is the ordinary case. So the registered path is read back from the CLI.
     """
     if not claude_available():
-        return {"registered": None, "reason": "`claude` not found on PATH"}
+        return {"registered": None, "reason": claude_missing()}
     entry = marketplace_entry()
     if entry is None:
         return {
@@ -648,7 +655,7 @@ def main() -> int:
     claude_registered = register_claude_marketplace() if claude_present else False
     if not claude_present:
         print(
-            "`claude` not found on PATH, skipping Claude Code marketplace registration "
+            f"{claude_missing()}, skipping Claude Code marketplace registration "
             "(Codex/opencode global skills were still installed).",
             file=sys.stderr,
         )

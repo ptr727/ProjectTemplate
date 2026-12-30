@@ -710,6 +710,34 @@ class WslClaudeLookupCase(unittest.TestCase):
             self.assertEqual(skills_install.main(), 0)
         register.assert_not_called()
 
+    def test_the_report_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"],
+            "no Linux `claude` found on PATH, and a Windows copy is not counted",
+        )
+
+    def test_an_install_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
+        mock.patch("skills_install.materialize_global_skills").start()
+        mock.patch("skills_install.build_stamp", return_value={}).start()
+        mock.patch("sys.argv", ["skills_install.py"]).start()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(skills_install.main(), 0)
+        self.assertIn(
+            "no Linux `claude` found on PATH, and a Windows copy is not counted, skipping",
+            err.getvalue(),
+        )
+
+    def test_outside_wsl_the_message_names_no_linux_copy(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.path(self.empty)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"], "`claude` not found on PATH"
+        )
+
 
 class WindowsPathCase(unittest.TestCase):
     """The same paths install-agents.sh calls Windows ones."""
