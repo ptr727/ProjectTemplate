@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,14 +16,16 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import git_fixtures
 import no_live_gh  # noqa: F401
+from git_fixtures import run_git
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_cleanup_clear
 import pr_cleanup_modules
 import test_pr_cleanup as base
-from test_pr_cleanup import CLEANUP_BRANCH, run_git
+from test_pr_cleanup import CLEANUP_BRANCH
 
 
 class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
@@ -281,12 +282,10 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
 
     def test_a_shallow_submodule_keeps_the_worktree(self) -> None:
         library = os.path.join(self.root, "library")
-        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
-        self.configure(library)
-        self.commit(library, "library release")
+        git_fixtures.library_repository(library)
         path, _ = self.worktree(CLEANUP_BRANCH)
-        add = ("submodule", "add", "--depth", "1", Path(library).as_uri(), "deps/lib")
-        run_git(path, "-c", "protocol.file.allow=always", *add)
+        url = Path(library).as_uri()
+        git_fixtures.add_submodule(path, url, "deps/lib", "--depth", "1")
         tip = self.commit(path, "pin a shallow library")
         self.wire_merged(tip)
         self.assertEqual(1, self.run_local())
@@ -308,12 +307,9 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         self.assertTrue(os.path.isdir(modules))
 
     def test_a_husk_nested_in_the_primary_never_clears_the_primary_s_submodules(self) -> None:
-        allow = ("-c", "protocol.file.allow=always")
         library = os.path.join(self.root, "library")
-        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
-        self.configure(library)
-        self.commit(library, "library seed")
-        run_git(self.primary, *allow, "submodule", "add", library, "deps/lib")
+        git_fixtures.library_repository(library)
+        git_fixtures.add_submodule(self.primary, library, "deps/lib")
         primary_modules = os.path.join(self.primary, ".git", "modules")
         husk = os.path.join(self.primary, "nested-wt")
         run_git(self.primary, "worktree", "add", "-b", CLEANUP_BRANCH, husk, "origin/develop")
@@ -356,9 +352,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def test_a_repository_embedded_in_the_submodule_keeps_the_worktree(self) -> None:
         path, _, sub = self.populated()
         inner = os.path.join(sub, "emb")
-        subprocess.run(["git", "init", "-b", "develop", inner], check=True, capture_output=True)
-        self.configure(inner)
-        self.commit(inner, "embedded work")
+        git_fixtures.library_repository(inner)
         run_git(sub, "add", "emb")
         self.commit(sub, "embed")
         run_git(sub, "push", os.path.join(self.root, "library"), "HEAD:refs/heads/pushed")
@@ -371,18 +365,14 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
     def nested_submodules(self) -> tuple[str, str]:
         """A worktree holding `deps/lib`, which holds the submodule `inner`, its path and tip."""
         inner = os.path.join(self.root, "inner")
-        subprocess.run(["git", "init", "-b", "develop", inner], check=True, capture_output=True)
-        self.configure(inner)
-        self.commit(inner, "inner seed")
+        git_fixtures.library_repository(inner)
         library = os.path.join(self.root, "library")
-        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
-        self.configure(library)
-        run_git(library, "-c", "protocol.file.allow=always", "submodule", "add", inner, "inner")
+        git_fixtures.init_repository(library)
+        git_fixtures.add_submodule(library, inner, "inner")
         self.commit(library, "library with inner")
         path, _ = self.worktree(CLEANUP_BRANCH)
-        allow = ("-c", "protocol.file.allow=always")
-        run_git(path, *allow, "submodule", "add", library, "deps/lib")
-        run_git(path, *allow, "submodule", "update", "--init", "--recursive")
+        git_fixtures.add_submodule(path, library, "deps/lib")
+        run_git(path, *git_fixtures.ALLOW_FILE, "submodule", "update", "--init", "--recursive")
         tip = self.commit(path, "add nested submodules")
         return path, tip
 
@@ -425,15 +415,7 @@ class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):
         run_git(nested, "add", "task.txt")
         self.commit(nested, "task work")
         run_git(nested, "push", "origin", "task-work")
-        run_git(
-            path,
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "update",
-            "--checkout",
-            "--recursive",
-        )
+        run_git(path, *git_fixtures.ALLOW_FILE, "submodule", "update", "--checkout", "--recursive")
         self.wire_merged(tip)
         self.out.truncate(0)
         self.out.seek(0)
