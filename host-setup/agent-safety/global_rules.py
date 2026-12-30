@@ -7,8 +7,9 @@ global file, so every agent on the host reads one set of rules. Only the top dif
 names this script, and a note says no hook guards this agent yet. It writes rules and registers no hook. Codex and opencode have no hook
 installer yet.
 
-An agent counts as present when its CLI is on PATH or its configuration directory exists. A missing
-agent is skipped, so running this never creates a directory for an agent nobody installed.
+An agent counts as present when its CLI is on PATH or its configuration directory exists.
+Under WSL, a CLI on a Windows drive does not count.
+A missing agent is skipped, so running this never creates a directory for an agent nobody installed.
 
 Usage: python3 global_rules.py                 (write the file of each present agent).
        python3 global_rules.py --agent codex   (one agent only).
@@ -37,6 +38,16 @@ from types import FrameType
 
 HERE = pathlib.Path(__file__).resolve().parent
 KIT_INSTALL = HERE / "claude" / "install.py"
+
+# What in_wsl and windows_drives read.
+PROC_VERSION = pathlib.Path("/proc/version")
+MOUNT_TABLE = pathlib.Path("/proc/self/mountinfo")
+# The mount table lines of a Windows drive, in the two patterns host-setup/linux/install-agents.sh explains.
+NAMED_DRIVE = re.compile(
+    r"^[^ ]+ [^ ]+ [^ ]+ / ([^ ]+) .* - (drvfs [A-Za-z]:([\\/]|\\134)? "
+    r"|9p [^ ]+ ([^ ]*,)?aname=drvfs;path=[A-Za-z]:([\\/]|\\134)?([;, ]|$))"
+)
+UNNAMED_DRIVE = re.compile(r"^[^ ]+ [^ ]+ [^ ]+ /[0-9A-Fa-f-]* ([^ ]*/[a-z]) .* - virtiofs ")
 
 # What a file written by this script opens with.
 # A prior file without it was written by a person or another tool, so it is backed up before it is replaced.
@@ -92,15 +103,73 @@ def agents(which: str) -> list[Agent]:
     return [a for a in every if which in ("all", a.name)]
 
 
+# The WSL lookup from in_wsl through find_cli follows scripts/skills_install.py.
+# They are a copy, since the installers under agent-safety/ import nothing from scripts/.
+def in_wsl() -> bool:
+    """Whether this is Linux under WSL, decided as host-setup/linux/install-agents.sh decides it."""
+    if os.name != "posix":
+        return False
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return b"microsoft" in PROC_VERSION.read_bytes().lower()
+    except OSError:
+        return False
+
+
+def windows_drives() -> list[str]:
+    """Where the Windows drives are mounted under WSL, empty where the mount table cannot be read."""
+    try:
+        table = os.fsdecode(MOUNT_TABLE.read_bytes())
+    except OSError:
+        return []
+    drives = []
+    for line in table.split("\n"):
+        found = NAMED_DRIVE.match(line) or UNNAMED_DRIVE.match(line)
+        if found:
+            # The kernel writes a space or a backslash in a path as a backslash and three octal digits.
+            drives.append(
+                re.sub(r"\\([0-7]{3})", lambda octal: chr(int(octal.group(1), 8)), found.group(1))
+            )
+    return drives
+
+
+def is_windows_path(path: str, drives: list[str]) -> bool:
+    """Whether `path` is on a Windows drive, one of `drives` or a letter under `/mnt`.
+
+    The letter always counts, so an unreadable mount table hides no drive in the default place.
+    """
+    return re.match(r"/mnt/[a-z](/|\Z)", path) is not None or any(
+        path == drive or path.startswith(f"{drive}/") for drive in drives
+    )
+
+
+def find_cli(command: str) -> str | None:
+    """`command` on `PATH`, or None. Under WSL the Windows folders on `PATH` are passed over."""
+    if not in_wsl():
+        return shutil.which(command)
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    drives = windows_drives()
+    linux = os.pathsep.join(entry for entry in entries if not is_windows_path(entry, drives))
+    return shutil.which(command, path=linux)
+
+
+def cli_missing(agent: Agent) -> str:
+    """What to say where `find_cli` finds no CLI for the agent."""
+    if in_wsl():
+        return f"no Linux `{agent.command}` found on PATH, and a Windows copy is not counted"
+    return f"no {agent.command} CLI on PATH"
+
+
 def present(agent: Agent) -> bool:
-    return shutil.which(agent.command) is not None or agent.config_dir.is_dir()
+    return find_cli(agent.command) is not None or agent.config_dir.is_dir()
 
 
 def presence_note(agent: Agent) -> str:
-    """Why a present agent counts when its CLI is not on PATH, or "" where the CLI is."""
-    if shutil.which(agent.command) is not None:
+    """Why a present agent counts when its CLI is not found, or "" where the CLI is."""
+    if find_cli(agent.command) is not None:
         return ""
-    return f" (config directory present, no {agent.command} CLI on PATH)"
+    return f" (config directory present, {cli_missing(agent)})"
 
 
 # Said under the header because the blocks below describe Claude Code's hooks as the mechanical layer.
@@ -239,7 +308,8 @@ def run(args: argparse.Namespace) -> int:
     wanted = [agent for agent in agents(args.agent) if present(agent)]
     for agent in agents(args.agent):
         if agent not in wanted:
-            print(f"  {agent.name}: not installed, skipped")
+            why = f" ({cli_missing(agent)})" if in_wsl() else ""
+            print(f"  {agent.name}: not installed, skipped{why}")
     if not wanted:
         return 0
     # A capability probe rather than a version tuple, which the linter reads as dead code under the py313 target.
