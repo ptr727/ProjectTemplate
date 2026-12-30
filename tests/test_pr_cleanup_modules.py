@@ -18,13 +18,14 @@ from unittest import mock
 
 import git_fixtures
 import no_live_gh  # noqa: F401
+from git_fixtures import run_git
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_cleanup_clear
 import pr_cleanup_modules
 import test_pr_cleanup as base
-from test_pr_cleanup import CLEANUP_BRANCH, run_git
+from test_pr_cleanup import CLEANUP_BRANCH
 
 
 class TestCleanupRemovesASavedSubmodule(base.LocalCleanupCase):

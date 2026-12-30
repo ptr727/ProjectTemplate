@@ -27,6 +27,7 @@ from unittest import mock
 
 import git_fixtures
 import no_live_gh  # noqa: F401
+from git_fixtures import run_git
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import gh_graphql as shared
@@ -461,14 +462,6 @@ EDIT_PICKS = (
     r"p.write_text(re.sub(r\"^pick\", \"edit\", p.read_text(), flags=re.M))"
 )
 SEQUENCE_EDITOR = shlex.quote(sys.executable) + ' -c "' + EDIT_PICKS + '"'
-
-
-def run_git(cwd: str, *args: str) -> str:
-    """One git call in a throwaway repository, failing the test on a nonzero exit."""
-    done = subprocess.run(
-        ["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", check=True
-    )
-    return done.stdout.strip()
 
 
 class TestCleanupRecognizesAPromotionCutFromTheDefaultBranch(CleanupCase):

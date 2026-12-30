@@ -16,7 +16,8 @@ ALLOW_FILE = ("-c", "protocol.file.allow=always")
 """The git arguments that let one command clone or fetch a submodule from a local path."""
 
 
-def _git(repo: str | os.PathLike[str], *args: str) -> str:
+def run_git(repo: str | os.PathLike[str], *args: str) -> str:
+    """One git call in `repo`, returning its output, a failure carrying git's own reason."""
     try:
         done = subprocess.run(
             ["git", "-C", os.fspath(repo), *args],
@@ -34,9 +35,9 @@ def _git(repo: str | os.PathLike[str], *args: str) -> str:
 def init_repository(path: str | os.PathLike[str]) -> None:
     """A new repository on `develop`, with a local identity and commit signing off."""
     subprocess.run(["git", "init", "-q", "-b", "develop", os.fspath(path)], check=True)
-    _git(path, "config", "user.name", "Test")
-    _git(path, "config", "user.email", "test@example.invalid")
-    _git(path, "config", "commit.gpgsign", "false")
+    run_git(path, "config", "user.name", "Test")
+    run_git(path, "config", "user.email", "test@example.invalid")
+    run_git(path, "config", "commit.gpgsign", "false")
 
 
 def library_repository(path: str | os.PathLike[str], files: Mapping[str, str] | None = None) -> str:
@@ -44,13 +45,13 @@ def library_repository(path: str | os.PathLike[str], files: Mapping[str, str] | 
     init_repository(path)
     for name, body in (files or {}).items():
         Path(path, name).write_text(body, encoding="utf-8")
-        _git(path, "add", "--", name)
-    _git(path, "commit", "-q", "--allow-empty", "-m", "library seed")
-    return _git(path, "rev-parse", "HEAD")
+        run_git(path, "add", "--", name)
+    run_git(path, "commit", "-q", "--allow-empty", "-m", "library seed")
+    return run_git(path, "rev-parse", "HEAD")
 
 
 def add_submodule(
     repo: str | os.PathLike[str], url: str | os.PathLike[str], path: str, *options: str
 ) -> None:
     """Run `git submodule add` of `url` at `path` in `repo`, raising with git's stderr on failure."""
-    _git(repo, *ALLOW_FILE, "submodule", "add", *options, os.fspath(url), path)
+    run_git(repo, *ALLOW_FILE, "submodule", "add", *options, os.fspath(url), path)
