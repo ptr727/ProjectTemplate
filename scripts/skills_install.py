@@ -64,9 +64,15 @@ STAMP_VERSION = 1
 # The markers the bootstrap writes into the tree it keeps, which is where the marketplace points on a bootstrapped host.
 BOOTSTRAP_OWNED_MARKER = ".bootstrap-owned"
 BOOTSTRAP_COMMIT_MARKER = ".bootstrap-commit"
-# What in_wsl reads, and where WSL mounts the Windows drives.
+# What in_wsl and windows_drives read.
 PROC_VERSION = Path("/proc/version")
-WINDOWS_MOUNT_ROOT = "/mnt/"
+MOUNT_TABLE = Path("/proc/self/mountinfo")
+# The mount table lines of a Windows drive, in the two patterns host-setup/linux/install-agents.sh explains.
+NAMED_DRIVE = re.compile(
+    r"^[^ ]+ [^ ]+ [^ ]+ / ([^ ]+) .* - (drvfs [A-Za-z]:([\\/]|\\134)? "
+    r"|9p [^ ]+ ([^ ]*,)?aname=drvfs;path=[A-Za-z]:([\\/]|\\134)?([;, ]|$))"
+)
+UNNAMED_DRIVE = re.compile(r"^[^ ]+ [^ ]+ [^ ]+ /[0-9A-Fa-f-]* ([^ ]*/[a-z]) .* - virtiofs ")
 
 
 def agents_home() -> Path:
@@ -232,9 +238,31 @@ def in_wsl() -> bool:
         return False
 
 
-def is_windows_path(path: str) -> bool:
-    """Whether `path` is on a Windows drive as WSL mounts it, one letter under the mount root."""
-    return re.match(rf"{re.escape(WINDOWS_MOUNT_ROOT)}[a-z](/|\Z)", path) is not None
+def windows_drives() -> list[str]:
+    """Where the Windows drives are mounted under WSL, empty where the mount table cannot be read."""
+    try:
+        table = os.fsdecode(MOUNT_TABLE.read_bytes())
+    except OSError:
+        return []
+    drives = []
+    for line in table.split("\n"):
+        found = NAMED_DRIVE.match(line) or UNNAMED_DRIVE.match(line)
+        if found:
+            # The kernel writes a space or a backslash in a path as a backslash and three octal digits.
+            drives.append(
+                re.sub(r"\\([0-7]{3})", lambda octal: chr(int(octal.group(1), 8)), found.group(1))
+            )
+    return drives
+
+
+def is_windows_path(path: str, drives: list[str]) -> bool:
+    """Whether `path` is on a Windows drive, one of `drives` or a letter under `/mnt`.
+
+    The letter always counts, so an unreadable mount table hides no drive in the default place.
+    """
+    return re.match(r"/mnt/[a-z](/|\Z)", path) is not None or any(
+        path == drive or path.startswith(f"{drive}/") for drive in drives
+    )
 
 
 def find_claude() -> str | None:
@@ -242,7 +270,8 @@ def find_claude() -> str | None:
     if not in_wsl():
         return shutil.which("claude")
     entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
-    linux = os.pathsep.join(entry for entry in entries if not is_windows_path(entry))
+    drives = windows_drives()
+    linux = os.pathsep.join(entry for entry in entries if not is_windows_path(entry, drives))
     return shutil.which("claude", path=linux)
 
 

@@ -342,19 +342,24 @@ class TestKitWrapperReport(Case):
 
 @unittest.skipIf(sys.platform == "win32", "runs the Linux wrapper")
 class TestKitWrapperUnderWsl(Case):
-    """A copy of the wrapper reads a kernel version file and drive mounts in the test's own directory."""
+    """A copy of the wrapper reads a kernel version file and a mount table in the test's own directory."""
 
     def setUp(self) -> None:
         super().setUp()
         text = (ROOT / "host-setup" / "linux" / "install-safety-kit.sh").read_text(encoding="utf-8")
-        self.assertIn("/mnt/[a-z]", text)
+        self.assertIn("/proc/self/mountinfo", text)
         self.assertIn("/proc/version", text)
         self.proc_version = self.root / "version"
+        self.mount_table = self.root / "mountinfo"
+        self.mount_table.write_text(
+            f"148 68 0:78 / {self.root}/mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;uid=1000\n",
+            encoding="utf-8",
+        )
         tree = self.root / "tree" / "host-setup"
         self.wrapper = tree / "linux" / "install-safety-kit.sh"
         self.wrapper.parent.mkdir(parents=True)
         self.wrapper.write_text(
-            text.replace("/mnt/[a-z]", f"{self.root}/mnt/[a-z]").replace(
+            text.replace("/proc/self/mountinfo", str(self.mount_table)).replace(
                 "/proc/version", str(self.proc_version)
             ),
             encoding="utf-8",
@@ -412,6 +417,10 @@ class TestKitWrapperUnderWsl(Case):
 
     def test_outside_wsl_a_folder_under_the_mount_root_is_searched(self) -> None:
         self.assertTrue(self.installs(self.windows, distro=""))
+
+    def test_a_folder_no_drive_is_mounted_on_is_searched(self) -> None:
+        self.mount_table.unlink()
+        self.assertTrue(self.installs(self.windows))
 
     def test_a_claude_directory_still_counts(self) -> None:
         (self.root / "claude-home").mkdir()

@@ -138,12 +138,17 @@ class TestInstallAgents(unittest.TestCase):
         self.bin.mkdir()
         self.calls = self.dir / "calls.log"
         self.calls.touch()
-        # A copy that reads this file for the kernel's, so a WSL host runs the plain Linux cases as any other does.
+        # A copy that reads these files for the kernel's, so a WSL host runs the plain Linux cases as any other does.
         self.script = self.dir / "install-agents.sh"
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(" /proc/version ", text)
+        self.assertIn("</proc/self/mountinfo ", text)
+        self.mount_table = self.dir / "mountinfo"
         self.script.write_text(
-            text.replace("/proc/version", f"{self.dir}/proc_version"), encoding="utf-8"
+            text.replace("/proc/version", f"{self.dir}/proc_version").replace(
+                "/proc/self/mountinfo", str(self.mount_table)
+            ),
+            encoding="utf-8",
         )
         shutil.copymode(SCRIPT, self.script)
         (self.dir / "status.json").write_text(
@@ -709,11 +714,10 @@ class TestInstallAgents(unittest.TestCase):
         self.assertNotIn("mise unuse", result.stderr)
 
     def wsl_mount(self) -> Path:
-        """A claude on a Windows drive, read by a copy of the script whose drive mounts sit in the test's own directory."""
-        text = self.script.read_text(encoding="utf-8")
-        self.assertIn("/mnt/[a-z]", text)
-        self.script.write_text(
-            text.replace("/mnt/[a-z]", f"{self.dir}/mnt/[a-z]"), encoding="utf-8"
+        """A claude on a Windows drive, which the mount table puts in the test's own directory."""
+        self.mount_table.write_text(
+            f"148 68 0:78 / {self.dir}/mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;uid=1000\n",
+            encoding="utf-8",
         )
         windows = self.dir / "mnt" / "c" / "npm"
         windows.mkdir(parents=True)
@@ -772,6 +776,13 @@ class TestInstallAgents(unittest.TestCase):
             self.assertIn("comes first on the PATH this run was started with", result.stderr)
             self.assertNotIn("remove", result.stdout + result.stderr)
         self.assertEqual(self.called(), ["claude update"])
+
+    def test_a_wsl_folder_no_drive_is_mounted_on_is_a_linux_one(self) -> None:
+        folder = self.wsl_mount()
+        self.mount_table.unlink()
+        report = self.run_wsl(folder, "--report", "--json", "claude")
+        row = json.loads(report.stdout)["tools"][0]
+        self.assertEqual((row["status"], row["path"]), ("present", str(folder / "claude")))
 
     def test_a_wsl_host_with_the_linux_claude_first_draws_no_note(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")

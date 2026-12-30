@@ -215,10 +215,10 @@ leave the tool alone while one is first on PATH, and act on the managed copy onc
 copy behind the managed one is reported too, with the copy this run's PATH reaches and how to remove
 the other, and it stops nothing.
 
-Under WSL the script passes over every PATH entry on a Windows drive under /mnt, so a Windows copy is
-never managed, upgraded, or removed here. Where a Linux copy is installed and a Windows one comes
-first on PATH, the script says so, and that putting the Linux folder ahead of the Windows ones on PATH
-fixes it.
+Under WSL the script passes over every PATH entry on a Windows drive, under /mnt or wherever the
+[automount] root in wsl.conf puts it, so a Windows copy is never managed, upgraded, or removed here.
+Where a Linux copy is installed and a Windows one comes first on PATH, the script says so, and that
+putting the Linux folder ahead of the Windows ones on PATH fixes it.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -719,7 +719,7 @@ own_mise_key() {
 
 # --- WSL ---
 
-# WSL puts the Windows PATH on its own, under /mnt, and a copy of a tool there belongs to Windows.
+# WSL puts the Windows PATH on its own, and a copy of a tool in one of those folders belongs to Windows.
 # This run drops those directories, so it resolves, installs, and upgrades as a plain Linux host does.
 # The PATH it was started with is kept, to say where a Windows copy still runs ahead of the Linux one.
 ORIGINAL_PATH=""
@@ -730,13 +730,38 @@ in_wsl() {
     grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
 }
 
+# The folders the Windows drives are mounted on, since wsl.conf or a mount by hand can put one outside /mnt.
+# WSL 1 mounts a drive as drvfs.
+# WSL 2 uses 9p, where the share name tells a drive from a mount such as /usr/lib/wsl/drivers.
+# A virtiofs mount names no drive, so one on a folder of a single letter counts.
+# The same two patterns are in install-safety-kit.sh and scripts/skills_install.py.
+WINDOWS_DRIVES=()
+read_windows_drives() {
+    local line point
+    local named='^[^ ]+ [^ ]+ [^ ]+ / ([^ ]+) .* - (drvfs [A-Za-z]:([\\/]|\\134)? |9p [^ ]+ ([^ ]*,)?aname=drvfs;path=[A-Za-z]:([\\/]|\\134)?([;, ]|$))'
+    local unnamed='^[^ ]+ [^ ]+ [^ ]+ /[0-9A-Fa-f-]* ([^ ]*/[a-z]) .* - virtiofs '
+    while IFS= read -r line; do
+        [[ $line =~ $named || $line =~ $unnamed ]] || continue
+        # The kernel writes a space or a backslash in a path as a backslash and three octal digits.
+        printf -v point '%b' "${BASH_REMATCH[1]//\\/\\0}"
+        WINDOWS_DRIVES+=("$point")
+    done 2>/dev/null </proc/self/mountinfo || return 0
+}
+
+# A drive letter under /mnt always counts, so a mount table that cannot be read hides no drive in the default place.
 is_windows_path() {
-    [[ $1 == /mnt/[a-z] || $1 == /mnt/[a-z]/* ]]
+    [[ $1 != /mnt/[a-z] && $1 != /mnt/[a-z]/* ]] || return 0
+    local drive
+    for drive in "${WINDOWS_DRIVES[@]}"; do
+        [[ $1 != "$drive" && $1 != "$drive"/* ]] || return 0
+    done
+    return 1
 }
 
 drop_windows_path() {
     ORIGINAL_PATH="$PATH"
     in_wsl || return 0
+    read_windows_drives
     local dir
     local -a parts=() kept=()
     IFS=: read -r -a parts <<<"$PATH"

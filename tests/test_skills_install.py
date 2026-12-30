@@ -644,7 +644,12 @@ class WslClaudeLookupCase(unittest.TestCase):
         self.proc_version = self.tmp / "version"
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(skills_install, "PROC_VERSION", self.proc_version).start()
-        mock.patch.object(skills_install, "WINDOWS_MOUNT_ROOT", f"{self.tmp}/mnt/").start()
+        self.mount_table = self.tmp / "mountinfo"
+        self.mount_table.write_text(
+            f"148 68 0:78 / {self.tmp}/mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;uid=1000\n",
+            encoding="utf-8",
+        )
+        mock.patch.object(skills_install, "MOUNT_TABLE", self.mount_table).start()
         mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Test"}).start()
 
     def stub(self, directory: Path) -> Path:
@@ -699,6 +704,11 @@ class WslClaudeLookupCase(unittest.TestCase):
         self.path(self.windows.parent)
         self.assertEqual(skills_install.claude_argv(), [str(self.windows)])
 
+    def test_a_folder_no_drive_is_mounted_on_is_searched(self) -> None:
+        self.mount_table.unlink()
+        self.path(self.windows.parent)
+        self.assertEqual(skills_install.claude_argv(), [str(self.windows)])
+
     def test_an_install_skips_the_registration_for_a_windows_copy_alone(self) -> None:
         self.path(self.windows.parent)
         mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
@@ -739,16 +749,136 @@ class WslClaudeLookupCase(unittest.TestCase):
         )
 
 
-class WindowsPathCase(unittest.TestCase):
-    """The same paths install-agents.sh calls Windows ones."""
+# The mounts beside the drives, in the shape of the table in https://github.com/microsoft/WSL/issues/11074.
+LINUX_MOUNTS = r"""68 60 8:32 / / rw,relatime - ext4 /dev/sdc rw,discard,errors=remount-ro
+69 68 0:28 / /usr/lib/wsl/drivers ro,nosuid,nodev,noatime - 9p none ro,dirsync,aname=drivers;fmask=222;dmask=222,trans=fd
+70 68 0:29 / /usr/lib/wsl/lib ro,nosuid,nodev,noatime - 9p lib ro,aname=lib;fmask=222;dmask=222,trans=fd
+71 68 0:30 / /mnt/wsl rw,relatime shared:1 - tmpfs none rw
+72 68 0:31 / /mnt/shared_memory rw,relatime - virtiofs wslg rw
+"""
+# A drive on WSL 2, where 9p names it in the options alone.
+PLAN9 = "148 68 0:78 / {} rw,noatime shared:2 - 9p {} rw,dirsync,aname=drvfs;path={};uid=1000,trans=fd\n"
+GUID = "0a1b2c3d-0000-4000-8000-0a1b2c3d4e5f"
 
-    def test_one_letter_under_the_mount_root_is_a_windows_drive(self) -> None:
-        for path in ("/mnt/c", "/mnt/c/", "/mnt/d/tools/npm"):
-            with self.subTest(path=path):
-                self.assertTrue(skills_install.is_windows_path(path))
-        for path in ("", "/mnt", "/mnt/data/bin", "/mnt/wsl", "/mnt/C", "/usr/mnt/c", "mnt/c"):
-            with self.subTest(path=path):
-                self.assertFalse(skills_install.is_windows_path(path))
+# A name, the drive lines of a mount table or None for no table, the paths on a drive, and paths that are not.
+MOUNT_CASES: list[tuple[str, str | None, list[str], list[str]]] = [
+    (
+        "the default root",
+        PLAN9.format("/mnt/c", "C:\\134", "C:\\"),
+        ["/mnt/c/npm"],
+        ["/c/npm", "/usr/lib/wsl/drivers/x", "/usr/lib/wsl/lib", "/mnt/shared_memory/x"],
+    ),
+    (
+        "root = /",
+        PLAN9.format("/c", "drvfs", "C:\\") + PLAN9.format("/e", "drvfsa", "E:"),
+        ["/c", "/c/", "/c/npm", "/e/tools/npm"],
+        ["/d/npm", "/cache/bin", "/c2/npm", "/usr/c/npm", "/", "/C/npm", "c/npm"],
+    ),
+    (
+        "a custom root",
+        PLAN9.format("/windows/c", "C:\\134", "C:\\"),
+        ["/windows/c", "/windows/c/npm"],
+        ["/windows", "/windows/d/npm", "/windows/data/bin", "/c/npm"],
+    ),
+    (
+        "WSL 1",
+        (
+            "9 2 0:7 / /c rw,noatime - drvfs C:\\134 rw,uid=0,gid=0,case=off\n"
+            "10 2 0:8 / /win rw,noatime - drvfs d: rw,case=off\n"
+            "11 2 0:9 / /work rw,noatime - drvfs C:\\134Work rw,case=off\n"
+        ),
+        ["/c/npm", "/win/npm"],
+        ["/work/bin", "/windows/npm"],
+    ),
+    (
+        "virtiofs",
+        (
+            "20 68 0:40 / /c rw,noatime - virtiofs drvfsC0 rw\n"
+            f"21 68 0:41 / /win/d rw,noatime - virtiofs {GUID} rw\n"
+            f"22 68 0:42 /{GUID} /e rw,noatime - virtiofs drvfsa rw\n"
+            "23 68 0:42 / /run/wsl/virtiofs-mounts/drvfsa rw,relatime - virtiofs drvfsa rw\n"
+            f"24 68 0:42 /{GUID}/Users /srv/u rw,noatime - virtiofs drvfsa rw\n"
+        ),
+        ["/c/npm", "/win/d/npm", "/e/npm"],
+        ["/run/wsl/virtiofs-mounts/drvfsa/x", "/srv/u/bin"],
+    ),
+    (
+        "a mount point the kernel escapes",
+        PLAN9.format("/my\\0401\\043drive", "C:\\134", "C:\\")
+        + PLAN9.format("/a\\134040b", "d:", "d:"),
+        ["/my 1#drive/npm", "/a\\040b/npm"],
+        ["/my/npm", "/my\\0401\\043drive/npm", "/a b/npm"],
+    ),
+    (
+        "a folder of a drive, which can hold Linux tools",
+        PLAN9.format("/work", "C:\\134Work", "C:\\Work")
+        + PLAN9.format("/srv/test", "C:\\134", "C:\\").replace(" / /srv", " /Tools /srv"),
+        [],
+        ["/work/bin", "/srv/test/bin"],
+    ),
+    ("no mount table", None, [], ["/c/npm"]),
+    ("a line cut short", "148 68 0:78 / /c rw\n\n- 9p\n", [], ["/c/npm"]),
+]
+# Counted with every table, the unreadable ones included.
+ALWAYS_WINDOWS = ["/mnt/c", "/mnt/c/", "/mnt/d/tools/npm"]
+NEVER_WINDOWS = ["", "/mnt", "/mnt/data/bin", "/mnt/wsl", "/mnt/C", "/usr/mnt/c", "mnt/c"]
+
+
+class WindowsPathCase(unittest.TestCase):
+    """The two Linux scripts and this one call the same paths Windows ones."""
+
+    def setUp(self) -> None:
+        self.table = Path(self.enterContext(tempfile.TemporaryDirectory())) / "mountinfo"
+
+    def python_says(self, paths: list[str]) -> list[bool]:
+        with mock.patch.object(skills_install, "MOUNT_TABLE", self.table):
+            drives = skills_install.windows_drives()
+        return [skills_install.is_windows_path(path, drives) for path in paths]
+
+    def script_says(self, name: str, paths: list[str]) -> list[bool]:
+        """What a copy of the script answers, with its run replaced by the question and its mount table by the test's."""
+        text = (skills_install.ROOT / "host-setup" / "linux" / name).read_text(encoding="utf-8")
+        self.assertIn("/proc/self/mountinfo", text)
+        self.assertTrue(text.endswith('\nmain "$@"\n'))
+        ask = 'read_windows_drives\nfor p; do is_windows_path "$p" && echo yes || echo no; done\n'
+        copy = self.table.with_name(name)
+        copy.write_text(
+            text.replace("/proc/self/mountinfo", str(self.table)).removesuffix('main "$@"\n') + ask,
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            ["bash", str(copy), *paths],
+            capture_output=True, text=True, encoding="utf-8", check=False, timeout=60,
+            env={"PATH": os.defpath, "LC_ALL": "C.UTF-8"},
+        )  # fmt: skip
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return [answer == "yes" for answer in result.stdout.splitlines()]
+
+    def check(self, windows: list[str], linux: list[str]) -> None:
+        windows, linux = ALWAYS_WINDOWS + windows, NEVER_WINDOWS + linux
+        expected = {**dict.fromkeys(windows, True), **dict.fromkeys(linux, False)}
+        paths = list(expected)
+        with self.subTest(script="skills_install.py"):
+            self.assertEqual(dict(zip(paths, self.python_says(paths), strict=True)), expected)
+        if sys.platform != "linux":
+            return
+        for name in ("install-agents.sh", "install-safety-kit.sh"):
+            with self.subTest(script=name):
+                answers = self.script_says(name, paths)
+                self.assertEqual(dict(zip(paths, answers, strict=True)), expected)
+
+    def test_a_folder_on_a_mounted_drive_is_a_windows_one(self) -> None:
+        for name, drives, windows, linux in MOUNT_CASES:
+            with self.subTest(table=name):
+                self.table.unlink(missing_ok=True)
+                if drives is not None:
+                    self.table.write_text(LINUX_MOUNTS + drives, encoding="utf-8", newline="\n")
+                self.check(windows, linux)
+
+    def test_a_table_that_cannot_be_read_leaves_the_default_root(self) -> None:
+        # Opening a directory succeeds and reading it fails, for root as well.
+        self.table.mkdir()
+        self.check([], ["/c/npm"])
 
 
 class IntendedCommitCase(unittest.TestCase):
