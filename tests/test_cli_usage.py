@@ -232,21 +232,29 @@ def has_shebang(path: Path) -> bool:
         return handle.read(2) == b"#!"
 
 
+def index_modes(root: Path) -> dict[str, str]:
+    """Each path tracked in `root`, with its index mode."""
+    records = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-s", "-z"],
+        capture_output=True,
+        check=True,
+        env=git_environment(),
+    ).stdout.decode("utf-8")
+    return {
+        record.split("\t", 1)[1]: record.split(" ", 1)[0]
+        for record in records.split("\0")
+        if record
+    }
+
+
 def entry_points(root: Path) -> list[str]:
     """Every tracked script run by name, tests and hooks aside.
 
     A script is a `.sh` or `.ps1` file, or a `.py` file that is executable or guards a main. A file
     with no extension that opens on a shebang is one too.
     """
-    listed = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-s", "-z"],
-        capture_output=True,
-        check=True,
-        env=git_environment(),
-    ).stdout.decode("utf-8")
     found = []
-    for record in filter(None, listed.split("\0")):
-        mode, path = record.split(" ", 1)[0], record.split("\t", 1)[1]
+    for path, mode in index_modes(root).items():
         if mode not in ("100644", "100755"):
             continue
         if path.startswith(("tests/", ".husky/")) or path in NOT_COMMAND_LINE:
@@ -309,17 +317,7 @@ def copy_tree(source: Path, into: Path) -> Path:
     """
     # The source is read under the host's git configuration, for its ignores and `safe.directory`.
     listed = ls_files(source)
-    records = subprocess.run(
-        ["git", "-C", str(source), "ls-files", "-s", "-z"],
-        capture_output=True,
-        check=True,
-        env=git_environment(),
-    ).stdout.decode("utf-8")
-    modes = {
-        record.split("\t", 1)[1]: record.split(" ", 1)[0]
-        for record in records.split("\0")
-        if record
-    }
+    modes = index_modes(source)
     into.mkdir()
     copied = []
     for name in dict.fromkeys(listed):
@@ -363,19 +361,28 @@ def copy_tree(source: Path, into: Path) -> Path:
 
 @cache
 def sandbox_root() -> Path:
-    """The copy of ROOT that every sandboxed run works in, built on first use.
-
-    From then until the module ends, a SIGTERM raises KeyboardInterrupt, as a SIGINT does. The
-    run's temporary directories, this copy among them, are then removed as Python exits. The exit
-    status is the interrupt's rather than SIGTERM's own.
-    """
-    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
-        signal.signal(signal.SIGTERM, interrupt.on_signal)
-        unittest.addModuleCleanup(signal.signal, signal.SIGTERM, signal.SIG_DFL)
+    """The copy of ROOT that every sandboxed run works in, built on first use."""
     holder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(holder.cleanup)
     unittest.addModuleCleanup(sandbox_root.cache_clear)
     return copy_tree(ROOT, Path(holder.name).resolve() / "tree")
+
+
+def setUpModule() -> None:
+    """Give SIGINT and SIGTERM one handler while this module's tests run.
+
+    The first signal raises KeyboardInterrupt and a later one is passed over, so it cannot cut short
+    the removal of temporary directories as Python exits. The exit status after a SIGTERM is then
+    the interrupt's rather than SIGTERM's own.
+    """
+    interrupt.received.clear()
+    for signum, default in (
+        (signal.SIGINT, signal.default_int_handler),
+        (signal.SIGTERM, signal.SIG_DFL),
+    ):
+        if signal.getsignal(signum) == default:
+            signal.signal(signum, interrupt.on_signal)
+            unittest.addModuleCleanup(signal.signal, signum, default)
 
 
 def sandboxed_entry_points() -> list[str]:
@@ -973,6 +980,59 @@ class SandboxCase(unittest.TestCase):
                         end_group(proc)
                 self.assertEqual(proc.returncode, -signal.SIGINT, log.read_text(encoding="utf-8"))
                 self.assertEqual(list(temporary.iterdir()), [])
+
+
+class SignalCase(unittest.TestCase):
+    """A second signal cannot cut short what an interrupted run removes as Python exits."""
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGINT or SIGTERM to a script")
+    def test_a_second_signal_leaves_the_exit_cleanup_running(self) -> None:
+        # The exit step stands in for the finalizers, and holds them open for the second signal.
+        driver = (
+            "import atexit, signal, time, test_cli_usage\n"
+            "assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL\n"
+            "assert signal.getsignal(signal.SIGINT) is signal.default_int_handler\n"
+            "def cleanup():\n"
+            "    print('cleaning', flush=True)\n"
+            "    time.sleep(1)\n"
+            "    print('cleaned', flush=True)\n"
+            "atexit.register(cleanup)\n"
+            "test_cli_usage.setUpModule()\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        signals = (signal.SIGINT, signal.SIGTERM)
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for first, second in itertools.product(signals, signals):
+            with self.subTest(first=first.name, second=second.name):
+                log = directory / f"{first.name}-{second.name}.log"
+                with (
+                    log.open("wb") as output,
+                    subprocess.Popen(
+                        [sys.executable, "-c", driver],
+                        cwd=Path(__file__).resolve().parent,
+                        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                        stdout=output,
+                        stderr=output,
+                        text=True,
+                        encoding="utf-8",
+                        start_new_session=True,
+                    ) as proc,
+                ):
+                    try:
+                        for line, signum in (("ready", first), ("cleaning", second)):
+                            deadline = time.monotonic() + 60
+                            while line not in log.read_text(encoding="utf-8").splitlines():
+                                self.assertIsNone(proc.poll(), log.read_text(encoding="utf-8"))
+                                self.assertLess(time.monotonic(), deadline, f"never {line}")
+                                time.sleep(0.01)
+                            proc.send_signal(signum)
+                        proc.wait(timeout=60)
+                    finally:
+                        end_group(proc)
+                self.assertIn("cleaned", log.read_text(encoding="utf-8").splitlines())
 
 
 class DashLeadingNameCase(unittest.TestCase):
