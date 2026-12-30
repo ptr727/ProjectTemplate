@@ -1299,14 +1299,16 @@ function Get-MsixRegisteredVersion {
 # Whether winget holds a pin on the package, where a failed read counts as pinned so that it fails closed.
 # The pin list winget prints holds every pin, whatever id it is given.
 # So the id is matched whole, and a pin on the Preview package does not count.
-# An id winget shortened counts where it could be this one.
+# A pin on the installed copy holds the MSI's product code or the MSIX's family name, which is the id with a publisher suffix.
+# An id winget shortened counts where it could be one of these.
 function Test-PackagePinned {
     param([string]$Id)
     $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String -Width 500)
     if ($LASTEXITCODE -ne 0) { return $true }
+    $names = @($Id, (Get-MsiProductCode) | Where-Object { $_ })
     foreach ($word in ($text -split '\s+')) {
-        if ($word -ieq $Id) { return $true }
-        if ($word -cmatch '^([\x21-\x7E]+)[^\x21-\x7E]+$' -and $Id.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($names -contains $word -or $word.StartsWith("${Id}_", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($word -cmatch '^([\x21-\x7E]+)[^\x21-\x7E]+$' -and @($names | Where-Object { $_.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $true }
     }
     return $false
 }
@@ -1316,13 +1318,22 @@ function Get-RunningPowerShellVersion { return $PSVersionTable.PSVersion.ToStrin
 # This user on this machine, which the helper's log records, so a log copied from elsewhere shows no move of this host's.
 function Get-MoveOwner { return "$([Environment]::MachineName)/$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" }
 
+# Whether Windows still lists the MSI under its product code.
+function Test-MsiRegistered {
+    param([string]$ProductCode)
+    return (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ProductCode")
+}
+
 # The product code of the MSI that a helper run began to replace and has not removed, or nothing.
 # Only the helper's own log says so, since an MSI beside an MSIX can as well be two installs someone keeps on purpose.
+# An MSI that is gone ended its move, so its record is not passed on to a later log.
+# There it could meet the same MSI installed again.
 function Get-MoveRecord {
     $last = Read-HelperOutcome
     if (-not $last) { return $null }
     foreach ($name in 'moving', 'owner') { if (-not $last.PSObject.Properties[$name]) { return $null } }
     if ([string]$last.moving -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or [string]$last.owner -ne (Get-MoveOwner)) { return $null }
+    if (-not (Test-MsiRegistered -ProductCode $last.moving)) { return $null }
     return [string]$last.moving
 }
 
@@ -1915,11 +1926,12 @@ function Get-HandoffRefusal {
         }
         # A pin that allows the version still lets winget offer it, and the helper's forced install ignores every pin.
         if ((Get-HelperMode -Row $Row) -eq 'MsiToMsix' -and (Test-PackagePinned -Id $Row.Id)) {
-            return "$($Row.Id) is not moved from its MSI, because winget holds a pin on it or its pins could not be read. See them with winget pin list. To let the next run move it, remove the pin: winget pin remove --id $($Row.Id) --exact"
+            return "$($Row.Id) is not moved from its MSI, because winget holds a pin on it or its pins could not be read. See them with winget pin list. To let the next run move it, remove the pin: winget pin remove --id $($Row.Id) --exact, with --installed added for a pin that was made with it"
         }
     }
     if (-not (Get-HelperMode -Row $Row)) {
-        $byHand = if ($finish) { '' } else { " To upgrade the MSIX to $($Row.Available), close its windows and run: winget install --id $($Row.Id) --exact --source winget --version $($Row.Available) --force" }
+        $msix = ConvertTo-ComparableVersion -Text (Get-MsixRegisteredVersion)
+        $byHand = if ($null -eq $msix -or $msix -ge (ConvertTo-ComparableVersion -Text $Row.Available)) { '' } else { " To upgrade the MSIX to $($Row.Available), close its windows and run: winget install --id $($Row.Id) --exact --source winget --version $($Row.Available) --force" }
         return "$($Row.Id) is not upgraded. $(Get-KeptMsiText)$byHand"
     }
     $last = Read-HelperOutcome
