@@ -22,6 +22,7 @@ import tomllib
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -562,7 +563,7 @@ class CarriedExclusionCase(unittest.TestCase):
         )
 
 
-def agent_policy_yaml_load(text: str) -> dict[str, dict[str, dict[str, object]]]:
+def agent_policy_yaml_load(text: str) -> Any:
     from ruamel.yaml import YAML
 
     return YAML(typ="safe").load(text)

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 from host_capability import NO_SYMLINK, can_symlink, requires_symlink
@@ -57,7 +58,14 @@ class TreeCase(unittest.TestCase):
         build_dist.GITHUB_SKILLS = self.github_skills
 
     def _restore(
-        self, src, dist, manifest, stamp, github_skills, include_root, destinations
+        self,
+        src: Path,
+        dist: Path,
+        manifest: Path,
+        stamp: Path,
+        github_skills: Path,
+        include_root: Path,
+        destinations: tuple[str, ...],
     ) -> None:
         build_dist.INCLUDE_ROOT = include_root
         build_dist.INCLUDE_DESTINATIONS = destinations
@@ -1224,7 +1232,7 @@ class DeclaredDestinationCase(TreeCase):
         """
         (self.tmp / "docs").mkdir(parents=True, exist_ok=True)
         (self.tmp / "docs" / "map.md").write_text("## Own\n\nOwn.\n", encoding="utf-8")
-        cases: dict[str, dict] = {
+        cases: dict[str, dict[str, Any]] = {
             "absent": {"target": "docs"},
             "null": {"source": None, "target": "docs"},
             "a number": {"source": 7, "target": "docs"},

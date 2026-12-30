@@ -26,6 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
 import audit_markdown
 import carry
+import fidelity_text
 
 
 def git_repository(root: pathlib.Path) -> Callable[..., None]:
@@ -941,8 +942,8 @@ class CarrySectionTests(unittest.TestCase):
         self.assertIn("The hub's current table.\n\n## Repository Local Rule\n", result)
         self.assertIn("Written after a local fault.", result)
         self.assertEqual(
-            audit.extract_section(result, "Where the Rules Live"),
-            audit.extract_section(HUB_DOC, "Where the Rules Live"),
+            fidelity_text.extract_section(result, "Where the Rules Live"),
+            fidelity_text.extract_section(HUB_DOC, "Where the Rules Live"),
         )
 
     def test_a_section_ending_the_target_file_keeps_no_trailing_blank_line(self) -> None:
@@ -955,8 +956,8 @@ class CarrySectionTests(unittest.TestCase):
 
         self.assertTrue(result.endswith("The hub's current table.\n"))
         self.assertEqual(
-            audit.extract_section(result, "Where the Rules Live"),
-            audit.extract_section(
+            fidelity_text.extract_section(result, "Where the Rules Live"),
+            fidelity_text.extract_section(
                 HUB_DOC + "\n## Release Model\n\nHub only.\n", "Where the Rules Live"
             ),
         )
@@ -976,7 +977,7 @@ class CarrySectionTests(unittest.TestCase):
             carry.comparable_region(carry.split_lines(padded), padded_span),
         )
         self.assertEqual(
-            audit.extract_section(hub, "X"),
+            fidelity_text.extract_section(hub, "X"),
             carry.comparable_region(carry.split_lines(hub), hub_span),
         )
         self.assertNotEqual(
@@ -1572,7 +1573,7 @@ class CarryStatusTests(unittest.TestCase):
             with self.subTest(output=output):
                 listed = subprocess.CompletedProcess([], 0, stdout=output, stderr=b"")
                 with (
-                    mock.patch.object(carry.subprocess, "run", return_value=listed),
+                    mock.patch.object(subprocess, "run", return_value=listed),
                     self.assertRaisesRegex(carry.CarryError, message),
                 ):
                     carry.git_status_records(pathlib.Path("."))
@@ -1580,7 +1581,7 @@ class CarryStatusTests(unittest.TestCase):
     def test_a_failed_status_is_refused(self) -> None:
         failed = subprocess.CompletedProcess([], 128, stdout=b"", stderr=b"not a git repository")
         with (
-            mock.patch.object(carry.subprocess, "run", return_value=failed),
+            mock.patch.object(subprocess, "run", return_value=failed),
             self.assertRaisesRegex(carry.CarryError, "not a git repository"),
         ):
             carry.git_status_paths(pathlib.Path("."))

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import shutil
 import unittest
 from collections.abc import Iterable
 from unittest import mock
@@ -96,7 +97,7 @@ class BashPathCase(WindowsCase):
     def test_off_windows_shutil_which_answers_relative_entries_included(self) -> None:
         with (
             mock.patch.object(host_capability, "_WINDOWS", False),
-            mock.patch.object(host_capability.shutil, "which", return_value="bin/bash") as which,
+            mock.patch.object(shutil, "which", return_value="bin/bash") as which,
         ):
             self.assertEqual("bin/bash", host_capability.bash_path())
         which.assert_called_once_with("bash")

@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -438,7 +438,7 @@ class SecretScopeCase(unittest.TestCase):
         "repos": [{"name": "Fixture", "requiredSecrets": ["REPO_ONE"]}]
     }
 
-    def errors(self, secrets: dict[str, Any], repos: dict[str, Any] | None = None):
+    def errors(self, secrets: dict[str, Any], repos: dict[str, Any] | None = None) -> list[str]:
         return validate.secret_scope_errors(secrets, self.REPOS if repos is None else repos)
 
     def test_the_shipped_spec_is_clean(self) -> None:
@@ -1033,7 +1033,9 @@ def copy_host_gate(root: Path, extra: tuple[str, ...] = ()) -> None:
         shutil.copy(validate.ROOT / "scripts" / module, root / "scripts" / module)
 
 
-def run_gate_on_files(overrides: dict[str, object], make_tree=None) -> str:
+def run_gate_on_files(
+    overrides: dict[str, object], make_tree: Callable[[Path], object] | None = None
+) -> str:
     """Run the real spec gate against a scratch tree whose files.json carries `overrides`, returning its output.
 
     The scratch tree holds spec/, registry/, an empty real/sub directory for a declared source to name, and the shipped repo-owned tests directory.
@@ -1071,7 +1073,9 @@ class TreePathGateCase(unittest.TestCase):
     Every run adds a marker tree carrying one deliberate defect the loop always reports, which is how each case proves the loop ran.
     """
 
-    def run_against(self, trees: list[dict], make_tree=None) -> str:
+    def run_against(
+        self, trees: list[dict[str, Any]], make_tree: Callable[[Path], object] | None = None
+    ) -> str:
         marker = self.tree("real", "marker-target", fidelity="verbatim")
         output = run_gate_on_files({"trees": trees + [marker]}, make_tree)
         self.assertIn(
@@ -1082,7 +1086,7 @@ class TreePathGateCase(unittest.TestCase):
         return output
 
     @staticmethod
-    def tree(source: str, target: str, fidelity: str = "verbatim-tree") -> dict:
+    def tree(source: str, target: str, fidelity: str = "verbatim-tree") -> dict[str, Any]:
         return {
             "source": source,
             "target": target,
@@ -1155,7 +1159,10 @@ class RepoOwnedTreeGateCase(unittest.TestCase):
     """
 
     def run_against(
-        self, owned: list[object], make_tree=None, overrides: dict[str, object] | None = None
+        self,
+        owned: list[object],
+        make_tree: Callable[[Path], object] | None = None,
+        overrides: dict[str, object] | None = None,
     ) -> str:
         output = run_gate_on_files(
             {**(overrides or {}), "repoOwnedTrees": [*owned, {"source": "real"}]}, make_tree
@@ -1498,7 +1505,7 @@ class RegistryNameNormalizerCase(unittest.TestCase):
         block = "\n".join(found)
         # One dict as both globals and locals.
         # This is because with two, a comprehension's free variable resolves against the empty globals and raises below 3.12 rather than reading the local.
-        scope: dict = {
+        scope: dict[str, Any] = {
             "a": type("Args", (), {"names": typed})(),
             "repos": [{"name": n} for n in declared],
         }
@@ -1530,7 +1537,7 @@ class RegistryNameNormalizerCase(unittest.TestCase):
 class RegistryEnvironmentCase(unittest.TestCase):
     """A registry `environments` entry is shape-checked here, since CI runs no JSON-schema validation."""
 
-    def errors(self, envs) -> list[str]:
+    def errors(self, envs: object) -> list[str]:
         return validate.environment_errors_for_repo({"environments": envs}, "Fixture")
 
     def test_a_repo_declaring_no_environments_is_clean(self) -> None:
@@ -1837,7 +1844,10 @@ class RegistryEntryGateCase(unittest.TestCase):
     """
 
     def run_against(
-        self, entry: dict, defaults: dict | None = None, ansi_console: bool = False
+        self,
+        entry: dict[str, Any],
+        defaults: dict[str, Any] | None = None,
+        ansi_console: bool = False,
     ) -> str:
         """The gate's output for one entry, its child's streams in UTF-8 unless `ansi_console` asks for cp1252."""
         with tempfile.TemporaryDirectory() as d:
@@ -1874,7 +1884,7 @@ class RegistryEntryGateCase(unittest.TestCase):
             )
             return output
 
-    def entry(self, **overrides: object) -> dict:
+    def entry(self, **overrides: object) -> dict[str, Any]:
         base = {
             "name": "Fixture",
             "url": "https://github.com/owner/Fixture",
@@ -1941,7 +1951,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         output = self.run_against(self.cataloged(), defaults={"workflowModel": "release"})
         self.assertIn("defaults: unknown key(s) workflowModel", output)
 
-    def cataloged(self, **overrides: object) -> dict:
+    def cataloged(self, **overrides: object) -> dict[str, Any]:
         fields: dict[str, object] = {
             "status": "cataloged",
             "classificationPending": None,
@@ -3139,7 +3149,7 @@ class RegistryPythonDirectoriesCase(unittest.TestCase):
 class InvestigateTrackingCase(unittest.TestCase):
     """`investigate` is the one disposition naming no outcome, so it names where its decision is being made."""
 
-    def errors(self, entry: dict) -> list[str]:
+    def errors(self, entry: dict[str, Any]) -> list[str]:
         return validate.investigate_tracking_errors("gap 'pyproject.toml'", entry)
 
     def test_a_null_tracking_value_is_rejected(self) -> None:
@@ -3517,14 +3527,14 @@ class HubTrackedPathsCase(unittest.TestCase):
             b"160000 " + b"0" * 40 + b" 0\tsub\0"
         )
         done = subprocess.CompletedProcess([], 0, stdout=listing, stderr=b"")
-        with unittest.mock.patch.object(validate.subprocess, "run", return_value=done):
+        with unittest.mock.patch.object(subprocess, "run", return_value=done):
             self.assertEqual(validate.hub_tracked_paths(validate.ROOT), {"README.md", "run.sh"})
 
     def test_a_path_that_is_not_utf8_is_listed_rather_than_raising(self) -> None:
         """The audit decodes the hub's tracked paths with surrogateescape, so the gate does too."""
         listing = b"100644 " + b"0" * 40 + b" 0\tbad-\xff.md\0"
         done = subprocess.CompletedProcess([], 0, stdout=listing, stderr=b"")
-        with unittest.mock.patch.object(validate.subprocess, "run", return_value=done):
+        with unittest.mock.patch.object(subprocess, "run", return_value=done):
             self.assertEqual(validate.hub_tracked_paths(validate.ROOT), {"bad-\udcff.md"})
 
     def test_a_tree_git_cannot_list_is_reported_rather_than_checked(self) -> None:

@@ -15,12 +15,14 @@ Run as `python3 tests/test_secrets_sync.py`, or under
 from __future__ import annotations
 
 import contextlib
+import datetime
 import hashlib
 import io
 import itertools
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -40,6 +42,7 @@ from test_interrupt import InterruptCase
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "secrets_sync.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import interrupt
+import run_deadline
 import secrets_sync as ss
 
 REAL_RUN_OP = ss.run_op
@@ -326,7 +329,7 @@ class Case(unittest.TestCase):
         self.enterContext(unittest.mock.patch.object(ss, "home_dir", lambda: self.home))
         self.enterContext(unittest.mock.patch.object(ss, "stdin_is_tty", lambda: self.tty))
         self.enterContext(unittest.mock.patch.object(ss, "ask", self.answer))
-        self.enterContext(unittest.mock.patch.object(ss.time, "sleep", lambda _seconds: None))
+        self.enterContext(unittest.mock.patch.object(time, "sleep", lambda _seconds: None))
         if RUNNING_AS_ROOT:
             self.enterContext(unittest.mock.patch.object(ss, "refuse_root", lambda: None))
         interrupt.received.clear()
@@ -474,7 +477,7 @@ class TestSession(Case):
     def test_root_is_refused_before_any_call(self) -> None:
         with (
             unittest.mock.patch.object(ss, "refuse_root", REAL_REFUSE_ROOT),
-            unittest.mock.patch.object(ss.os, "geteuid", lambda: 0, create=True),
+            unittest.mock.patch.object(os, "geteuid", lambda: 0, create=True),
         ):
             code, _, err = self.run_main("status")
         self.assertEqual(code, 1)
@@ -986,7 +989,7 @@ class TestPush(Case):
         mtime = ss.read_local(path).mtime
         assert mtime is not None
         (field,) = stamps(self.item(vid, ".secrets/alpha")["fields"])
-        self.assertGreaterEqual(ss.datetime.datetime.fromisoformat(field[len(CONTENT) :]), mtime)
+        self.assertGreaterEqual(datetime.datetime.fromisoformat(field[len(CONTENT) :]), mtime)
 
     def test_a_named_forced_push_never_moves_a_content_time_backward(self) -> None:
         vid = self.vault()
@@ -1590,7 +1593,7 @@ class TestPull(Case):
             seen.append(stat.S_IMODE(os.fstat(fd).st_mode))
             real_fsync(fd)
 
-        with unittest.mock.patch.object(ss.os, "fsync", observed):
+        with unittest.mock.patch.object(os, "fsync", observed):
             code, _, err = self.run_main("pull", "--bucket", "alpha")
         self.assertEqual(code, 0, err)
         self.assertEqual(seen, [0o600])
@@ -1607,7 +1610,7 @@ class TestPull(Case):
             self.assertEqual(uid, -1)
             seen.append(gid)
 
-        with unittest.mock.patch.object(ss.os, "fchown", chown):
+        with unittest.mock.patch.object(os, "fchown", chown):
             code, _, err = self.run_main("pull", "--bucket", "alpha", "--yes")
         self.assertEqual(code, 0, err)
         self.assertEqual(seen, [path.stat().st_gid])
@@ -1620,7 +1623,7 @@ class TestPull(Case):
         def refuse(fd: int, uid: int, gid: int) -> None:
             raise PermissionError(1, "Operation not permitted")
 
-        with unittest.mock.patch.object(ss.os, "fchown", refuse):
+        with unittest.mock.patch.object(os, "fchown", refuse):
             code, _, err = self.run_main("pull", "--bucket", "alpha", "--yes")
         self.assertEqual(code, 1)
         self.assertIn("cannot keep its group", err)
@@ -1633,7 +1636,7 @@ class TestPull(Case):
         def broken(_src: object, _dst: object) -> None:
             raise OSError("constructed rename failure")
 
-        with unittest.mock.patch.object(ss.os, "replace", broken):
+        with unittest.mock.patch.object(os, "replace", broken):
             code, _, err = self.run_main("pull", "--bucket", "alpha")
         self.assertEqual(code, 2)
         self.assertNotIn("constructed rename failure", err)
@@ -1701,7 +1704,7 @@ class TestPull(Case):
         def refuse(target: object, *args: object, **kwargs: object) -> None:
             raise PermissionError(1, "Operation not permitted")
 
-        with unittest.mock.patch.object(ss.os, "utime", refuse):
+        with unittest.mock.patch.object(os, "utime", refuse):
             code, _, _ = self.run_main("pull", "--bucket", "alpha", "--yes")
         self.assertNotEqual(code, 0)
         self.assertEqual(path.read_bytes(), b"local\n")
@@ -1772,7 +1775,7 @@ class TestContentTime(Case):
     """Staleness is judged by the content-time field, so a fields-only write never reads as newer content."""
 
     def stamped(self, path: Path, moment: str) -> Path:
-        ns = ss.to_ns(ss.datetime.datetime.fromisoformat(moment))
+        ns = ss.to_ns(datetime.datetime.fromisoformat(moment))
         os.utime(path, ns=(ns, ns))
         return path
 
@@ -1793,8 +1796,8 @@ class TestContentTime(Case):
         code, _, err = self.run_main("push", "--bucket", "alpha", str(path))
         self.assertEqual(code, 0, err)
         (after,) = stamps(self.item(vid, ".secrets/alpha")["fields"])
-        moved = ss.datetime.datetime.fromisoformat(after[len(CONTENT) :])
-        self.assertGreater(moved, ss.datetime.datetime.fromisoformat(EARLY))
+        moved = datetime.datetime.fromisoformat(after[len(CONTENT) :])
+        self.assertGreater(moved, datetime.datetime.fromisoformat(EARLY))
 
     def test_a_fields_only_write_keeps_the_content_time(self) -> None:
         vid = self.vault()
@@ -1821,8 +1824,8 @@ class TestContentTime(Case):
         code, _, err = self.run_main("push", "--bucket", "alpha", "--overwrite-newer", str(path))
         self.assertEqual(code, 0, err)
         (field,) = stamps(self.item(vid, ".secrets/alpha")["fields"])
-        moment = ss.datetime.datetime.fromisoformat(field[len(CONTENT) :])
-        self.assertGreater(moment, ss.datetime.datetime.fromisoformat(LATER))
+        moment = datetime.datetime.fromisoformat(field[len(CONTENT) :])
+        self.assertGreater(moment, datetime.datetime.fromisoformat(LATER))
         second = self.scratch / "second"
         second.mkdir(mode=0o700)
         self.home = second
@@ -1859,12 +1862,10 @@ class TestContentTime(Case):
         self.stamped(path, "2010-03-01T00:00:00.000000Z")
         os.chmod(path, 0o640)
         self.assertEqual(self.run_main("push", "--bucket", "alpha")[0], 0)
-        moved = ss.datetime.datetime.fromisoformat(
-            str(self.item(vid, ".secrets/alpha")["updated_at"])
-        )
+        moved = datetime.datetime.fromisoformat(str(self.item(vid, ".secrets/alpha")["updated_at"]))
         self.assertGreater(
             moved,
-            ss.datetime.datetime.fromisoformat(LATER),
+            datetime.datetime.fromisoformat(LATER),
             "the fields-only write moved updated_at past it",
         )
         self.assertEqual(stamps(self.item(vid, ".secrets/alpha")["fields"]), [f"mtime={EARLY}"])
@@ -1888,7 +1889,7 @@ class TestContentTime(Case):
             (".secrets/unstamped", "2011-01-01T00:00:00Z"),
         ):
             with self.subTest(title=title):
-                want = ss.to_ns(ss.datetime.datetime.fromisoformat(moment))
+                want = ss.to_ns(datetime.datetime.fromisoformat(moment))
                 self.assertEqual((self.home / title).stat().st_mtime_ns, want)
         code, out, _ = self.run_main("pull", "--bucket", "alpha")
         self.assertEqual(code, 0)
@@ -1908,7 +1909,7 @@ class TestContentTime(Case):
                     code, _, err = self.run_main("pull", "--bucket", "alpha")
                     self.assertEqual(code, 0, err)
                     self.assertIn("malformed or repeated sync.mtime field", err)
-                    want = ss.to_ns(ss.datetime.datetime.fromisoformat("2011-01-01T00:00:00Z"))
+                    want = ss.to_ns(datetime.datetime.fromisoformat("2011-01-01T00:00:00Z"))
                     self.assertEqual(path.stat().st_mtime_ns, want)
                     os.chmod(path, 0o640)
                     code, _, err = self.run_main("push", "--bucket", "alpha")
@@ -1940,7 +1941,7 @@ class TestContentTime(Case):
         self.assertIn("re-timed 1 file(s)", out)
         self.assertNotIn("write", out)
         self.assertEqual(self.asked, [])
-        want = ss.to_ns(ss.datetime.datetime.fromisoformat(EARLY))
+        want = ss.to_ns(datetime.datetime.fromisoformat(EARLY))
         self.assertEqual(path.stat().st_mtime_ns, want)
         code, out, _ = self.run_main("pull", "--bucket", "alpha")
         self.assertIn("Nothing to pull", out)
@@ -2004,7 +2005,7 @@ class TestOwnership(Case):
     """A pull refuses to replace a file another uid owns, since the owner cannot be kept."""
 
     def other_uid(self) -> unittest.mock._patch[object]:
-        return unittest.mock.patch.object(ss.os, "geteuid", lambda: os.getuid() + 1, create=True)
+        return unittest.mock.patch.object(os, "geteuid", lambda: os.getuid() + 1, create=True)
 
     def test_a_file_another_user_owns_is_refused_and_left_alone(self) -> None:
         self.fake.add_item(self.vault(), ".secrets/alpha", SECRET, updated="2099-01-01T00:00:00Z")
@@ -2266,7 +2267,7 @@ class TestSelftest(Case):
 
         with (
             unittest.mock.patch.object(tempfile, "tempdir", str(self.scratch)),
-            unittest.mock.patch.object(ss.shutil, "rmtree", broken),
+            unittest.mock.patch.object(shutil, "rmtree", broken),
         ):
             _, out, _ = self.run_main("selftest")
         self.assertIn("document round-trip, crlf", out)
@@ -2286,7 +2287,7 @@ class TestSelftest(Case):
 
         with (
             unittest.mock.patch.object(tempfile, "tempdir", str(self.scratch)),
-            unittest.mock.patch.object(ss.shutil, "rmtree", broken),
+            unittest.mock.patch.object(shutil, "rmtree", broken),
         ):
             code, _, _ = self.run_main("selftest")
         self.assertEqual(code, 2)
@@ -2648,10 +2649,10 @@ class TestInterruptExit(InterruptCase):
             return 0
 
         with (
-            unittest.mock.patch.object(ss.subprocess, "Popen", return_value=child),
+            unittest.mock.patch.object(subprocess, "Popen", return_value=child),
             unittest.mock.patch.object(ss, "main", interrupted),
             contextlib.redirect_stderr(io.StringIO()),
-            signal_as_called(ss.run_deadline.stop.__code__),
+            signal_as_called(run_deadline.stop.__code__),
         ):
             self.assertEqual(signal.SIGTERM, interrupt.run("secrets_sync", lambda: ss.main([])))
         self.assertEqual(["communicate", "terminate", "timed-wait", "kill", "reap"], child.calls)
@@ -2682,7 +2683,7 @@ class TestInterruptExit(InterruptCase):
             return 0
 
         with (
-            unittest.mock.patch.object(ss.subprocess, "Popen", side_effect=start),
+            unittest.mock.patch.object(subprocess, "Popen", side_effect=start),
             unittest.mock.patch.object(ss, "main", interrupted),
             contextlib.redirect_stderr(io.StringIO()),
         ):

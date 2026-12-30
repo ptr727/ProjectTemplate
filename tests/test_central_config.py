@@ -24,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import agent_policy
 import central_config
+import gh_graphql
 from agent_policy import Refusal, Unreadable
 from test_agent_policy import make_checkout
 
@@ -123,11 +125,11 @@ class DefaultRunnerCase(unittest.TestCase):
         ):
             with self.subTest(entry=entry.__name__):
                 default = inspect.signature(entry).parameters["run"].default
-                self.assertIs(default, central_config.gh_graphql.run_read)
+                self.assertIs(default, gh_graphql.run_read)
 
 
 class PreconditionCase(unittest.TestCase):
-    def holds(self, gh: FakeGh, data: object = FLEET) -> list[central_config.Result]:
+    def holds(self, gh: FakeGh, data: object = FLEET) -> list[agent_policy.Result]:
         return central_config.precondition(CODERABBIT, data, gh)
 
     def test_it_holds_where_every_repo_sets_the_key(self) -> None:
@@ -192,7 +194,7 @@ class PreconditionCase(unittest.TestCase):
     def test_an_entry_naming_no_readable_url_refuses(self) -> None:
         for bad in ("not a mapping", {"name": "Widget", "status": "cataloged"}):
             data: dict[str, object] = {"repos": [bad]}
-            with self.subTest(bad=bad), self.assertRaises(central_config.Refusal):
+            with self.subTest(bad=bad), self.assertRaises(agent_policy.Refusal):
                 self.holds(fleet_files(), data)
 
     def test_an_owner_with_no_live_repository_refuses(self) -> None:
@@ -202,7 +204,7 @@ class PreconditionCase(unittest.TestCase):
             registry(("Acme/Old", "archived"), ("Acme/Settings", "excluded")),
             empty,
         ):
-            with self.subTest(data=data), self.assertRaises(central_config.Refusal):
+            with self.subTest(data=data), self.assertRaises(agent_policy.Refusal):
                 self.holds(fleet_files(), data)
 
     def test_the_qodo_key_must_be_a_bool_too(self) -> None:
@@ -316,7 +318,7 @@ class WriteCase(unittest.TestCase):
 class CheckCase(unittest.TestCase):
     def run_check(
         self, remote: dict[str, str | Exception], gh: FakeGh
-    ) -> list[central_config.Result]:
+    ) -> list[agent_policy.Result]:
         gh.files[CODERABBIT] = remote
         return central_config.check(CODERABBIT, FLEET, "main", gh)
 

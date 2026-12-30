@@ -28,6 +28,7 @@ import typing
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 
@@ -35,6 +36,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import backlog_metrics as bm
 import gh_graphql
+import pr_review_checks
 import pr_review_copilot
 import pr_review_rounds
 from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended, end_group, wait_until_started
@@ -458,7 +460,7 @@ class RunGhTests(unittest.TestCase):
     def test_a_missing_binary_raises(self) -> None:
         with (
             unittest.mock.patch.object(
-                bm, "run_subprocess", side_effect=bm.GraphQLError("could not run gh")
+                bm, "run_subprocess", side_effect=gh_graphql.GraphQLError("could not run gh")
             ),
             self.assertRaisesRegex(bm.GhError, "could not run"),
         ):
@@ -1014,7 +1016,7 @@ class ReviewCollectTests(unittest.TestCase):
     def test_a_graphql_error_becomes_a_gh_error(self) -> None:
         with (
             unittest.mock.patch.object(
-                bm, "request", side_effect=bm.GraphQLError("boom", "detail")
+                bm, "request", side_effect=gh_graphql.GraphQLError("boom", "detail")
             ),
             self.assertRaises(bm.GhError) as raised,
         ):
@@ -1421,7 +1423,7 @@ class AttentionTests(unittest.TestCase):
 
     def test_the_query_reads_the_head_check_suites_the_gate_reads(self) -> None:
         self.assertIn("checkSuites(last: 50)", bm.ATTENTION_QUERY)
-        self.assertIn(f"contexts(first: {bm.CHECKS_WINDOW})", bm.ATTENTION_QUERY)
+        self.assertIn(f"contexts(first: {pr_review_checks.CHECKS_WINDOW})", bm.ATTENTION_QUERY)
 
     def test_the_lean_query_reads_no_check_detail_and_walks_the_same_connection(self) -> None:
         for field in sorted(bm.CHECK_DETAIL_FIELDS):
@@ -1473,7 +1475,7 @@ class AttentionTests(unittest.TestCase):
 
         def read(
             owner: str, name: str, since: object, now: object, stale_days: int, branch_days: int
-        ) -> dict:
+        ) -> dict[str, Any]:
             seen.append(stale_days)
             return {}
 
@@ -1492,7 +1494,8 @@ class AttentionTests(unittest.TestCase):
             "hasNextPage": True
         }
         self.assertEqual(
-            self.attention([pr])["truncated"], [f"checks of #5 cut at {bm.CHECKS_WINDOW}"]
+            self.attention([pr])["truncated"],
+            [f"checks of #5 cut at {pr_review_checks.CHECKS_WINDOW}"],
         )
 
     def test_a_failing_latest_run_names_the_workflow_and_a_recovered_one_is_apart(self) -> None:
@@ -1621,7 +1624,7 @@ class AttentionTests(unittest.TestCase):
     def test_branch_days_reaches_the_read(self) -> None:
         seen: list[int] = []
 
-        def read(*args: object) -> dict:
+        def read(*args: object) -> dict[str, Any]:
             seen.append(args[5])  # type: ignore[arg-type]
             return {}
 
@@ -1738,8 +1741,8 @@ class TokenLimitTests(unittest.TestCase):
         """The full query's answer: the errors, and the forbidden nodes read back null."""
         pr = open_pr(1)
         commit = pr["commits"]["nodes"][0]["commit"]  # type: ignore[index]
-        commit["statusCheckRollup"]["contexts"]["nodes"] = [None]  # type: ignore[index]
-        commit["checkSuites"] = {"nodes": [None]}  # type: ignore[index]
+        commit["statusCheckRollup"]["contexts"]["nodes"] = [None]
+        commit["checkSuites"] = {"nodes": [None]}
         return {"data": attention_page([pr], more=more), "errors": self.FULL_ERRORS}
 
     def read(
@@ -1931,7 +1934,7 @@ class TokenLimitTests(unittest.TestCase):
         path = ("statusCheckRollup", "contexts", "nodes", 0, "checkSuite", "workflowRun")
         page_ = attention_page([open_pr(1, check("compile", "FAILURE"))])
         seen: list[dict[str, object]] = []
-        keyed = bm.check_nodes
+        keyed = pr_review_checks.check_nodes
 
         def spy(pr: dict[str, object]) -> list[dict[str, object]]:
             seen.append(pr)
@@ -1945,7 +1948,9 @@ class TokenLimitTests(unittest.TestCase):
             [(p["number"], p["failing_checks"]) for p in result["failing_pull_requests"]],  # type: ignore[attr-defined]
             [(1, ["compile"])],
         )
-        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True])
+        self.assertEqual(
+            [pr.get(pr_review_checks.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True]
+        )
         self.assertEqual(result["unread"], [bm.workflow_unread(1)])
 
     def test_an_unread_workflow_run_marks_only_its_own_page(self) -> None:
@@ -1956,7 +1961,7 @@ class TokenLimitTests(unittest.TestCase):
             {"data": attention_page([open_pr(2, check("lint", "FAILURE"))])},
         ]
         seen: list[dict[str, object]] = []
-        keyed = bm.check_nodes
+        keyed = pr_review_checks.check_nodes
 
         def spy(pr: dict[str, object]) -> list[dict[str, object]]:
             seen.append(pr)
@@ -1965,7 +1970,9 @@ class TokenLimitTests(unittest.TestCase):
         with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
             result, sent, _ = self.read(answers)
         self.assertEqual([self.lean_sent(a) for a in sent], [False, False])
-        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None])
+        self.assertEqual(
+            [pr.get(pr_review_checks.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [True, None]
+        )
         self.assertEqual(result["unread"], [bm.workflow_unread(1)])
 
     def test_an_unread_workflow_run_marks_only_the_pull_request_it_names(self) -> None:
@@ -1984,7 +1991,7 @@ class TokenLimitTests(unittest.TestCase):
         error = {**forbidden(*path), "path": on_second}
         prs = [open_pr(1, check("compile", "FAILURE")), open_pr(2, check("lint", "FAILURE"))]
         seen: list[dict[str, object]] = []
-        keyed = bm.check_nodes
+        keyed = pr_review_checks.check_nodes
 
         def spy(pr: dict[str, object]) -> list[dict[str, object]]:
             seen.append(pr)
@@ -1992,7 +1999,9 @@ class TokenLimitTests(unittest.TestCase):
 
         with unittest.mock.patch.object(bm, "check_nodes", side_effect=spy):
             result, _, _ = self.read([{"data": attention_page(prs), "errors": [error]}])
-        self.assertEqual([pr.get(bm.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [None, True])
+        self.assertEqual(
+            [pr.get(pr_review_checks.WORKFLOW_KEYS_UNAVAILABLE) for pr in seen], [None, True]
+        )
         self.assertEqual(result["unread"], [bm.workflow_unread(2)])
 
     def test_an_unread_workflow_run_beside_forbidden_detail_reads_lean(self) -> None:

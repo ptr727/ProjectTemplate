@@ -275,7 +275,7 @@ class TestWindowsCopyUnderWsl(Case):
     def test_native_windows_is_never_wsl(self) -> None:
         with (
             mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Debian"}),
-            mock.patch.object(global_rules.os, "name", "nt"),
+            mock.patch.object(os, "name", "nt"),
         ):
             answer = global_rules.in_wsl()
         self.assertFalse(answer)
@@ -1021,7 +1021,8 @@ def main_as_run(module: ModuleType) -> ModuleType:
             mock.patch.object(module, "run", shim.main),
             mock.patch.object(sys, "argv", [str(SCRIPT), *argv]),
         ):
-            return module.main()
+            code: int | signal.Signals = module.main()
+            return code
 
     vars(shim).update(main=module.run, run=run, reraise=module.reraise)
     return shim

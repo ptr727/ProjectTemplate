@@ -94,7 +94,9 @@ class FetchCase(DevelopCase):
         real_git = audit_develop._git
         interleaved = []
 
-        def fetch_main_after_each_fetch(root, *args):
+        def fetch_main_after_each_fetch(
+            root: pathlib.Path, *args: str
+        ) -> subprocess.CompletedProcess[str]:
             done = real_git(root, *args)
             if args[0] == "fetch":
                 interleaved.append(real_git(root, "fetch", "-q", "origin", "main").returncode)
@@ -142,7 +144,9 @@ class FetchCase(DevelopCase):
 
 
 class VerbatimCase(DevelopCase):
-    def verbatim(self, down: str, main: str | None, history: list[str], rel: str = "doc.md", **kw):
+    def verbatim(
+        self, down: str, main: str | None, history: list[str], rel: str = "doc.md", **kw: Any
+    ) -> list[tuple[str, str]]:
         with (
             mock.patch.object(audit, "canonical_current_text", return_value=main),
             mock.patch.object(audit, "git_file_history", return_value=history),
@@ -257,7 +261,7 @@ class TreeCase(DevelopCase):
         entries: dict[str, str],
         include: tuple[str, ...] = ("**/*",),
         in_main_history: tuple[str, str] | None = None,
-    ):
+    ) -> list[tuple[str, str]]:
         declaration = {"source": "src", "target": "dst", "include": list(include), "prune": True}
         run: Any = SimpleNamespace(
             entries=entries,

@@ -270,7 +270,7 @@ STEP_END = r"(?=^      (?:- |#)|^  \S|\Z)"
 
 def step_text(body: str, name: str) -> str:
     """The raw text of the one step of that name in a job body."""
-    matches = re.findall(rf"(?ms)^      - name: {re.escape(name)}\n.*?{STEP_END}", body)
+    matches: list[str] = re.findall(rf"(?ms)^      - name: {re.escape(name)}\n.*?{STEP_END}", body)
     assert len(matches) == 1, name
     return matches[0]
 
