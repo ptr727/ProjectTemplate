@@ -59,7 +59,7 @@ Subcommands
            per `pr-review-conduct`'s Merge Gate.
            A run that may merge ends on one `next=` line naming the route its status lines
            decide. With `--open-promotions` it only reads, and prints none.
-  status   One digest line, any unresolved threads, any comment left in a resolved thread, and any
+  status   One digest line, any unresolved threads, any late reply in a resolved thread, and any
            finding no thread carries. Read-only.
            Exit 0 = no Copilot review covers the head yet. 0 is also the exit where the review
            covering the head states no partial coverage and its verdict counts what it flags. 42 = the
@@ -1346,7 +1346,7 @@ def reply_to_thread(
 
     count = f" ({len(hits)} identical threads)" if len(hits) > 1 else ""
     if late_reply:
-        print(f"status=REPLIED{count} answered in a thread already resolved, which stays resolved")
+        print(f"status=REPLIED{count} answered in a thread that was resolved already")
         return 0
     if not resolve:
         print(
@@ -1369,7 +1369,7 @@ def answer_thread(target: Node, body: str, resolve: bool) -> int:
     if not comment.get("url") or not (comment.get("body") or "").strip():
         return unconfirmed(
             "REPLY_NOT_CONFIRMED",
-            "the reply returned no url or an empty body, so the thread is NOT resolved and the "
+            "the reply returned no url or an empty body, so this run resolved nothing and the "
             "answer is not recorded. Read the response below before retrying, since a write "
             "that appears to fail may have taken on the server.",
             reply,

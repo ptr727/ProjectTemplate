@@ -10,8 +10,14 @@ thread's newest comment, where neither the login running this nor the one that r
 that comment. So a thread whose last word is the driver's is silent, whichever fleet login
 answered and resolved it. A reviewer that accepts an answer and resolves the thread itself is
 silent too, which is how CodeRabbit closes a finding it withdraws. That reading needs none of the
-reviewer's wording. Its one blind spot is a reviewer objecting in a thread that same reviewer
-resolved, since GitHub gives no time for a resolve.
+reviewer's wording.
+
+Some late replies are not named:
+- One written under the login running this, such as the maintainer's own on a session that runs
+  as the maintainer. GitHub gives both the same author.
+- An objection followed by a later comment of ours that did not answer it, since only the newest
+  comment is read.
+- One in a thread its own author resolved, since GitHub gives no time for a resolve.
 
 The lines are a note. They decide no exit code and hold no merge, since a remark that needs no
 answer reads the same here as an objection.

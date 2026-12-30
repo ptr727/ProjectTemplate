@@ -73,6 +73,11 @@ class TestReading(unittest.TestCase):
             ("the reviewer resolved it itself", answered(resolver=f"{BOT}[bot]"), False),
             ("resolved with no comment but the finding", answered(total=1), False),
             ("still unresolved", answered(resolved=False), False),
+            (
+                "the maintainer objects under the login a session runs as",
+                answered(mine=True),
+                False,
+            ),
         )
         for name, thread, expected in cases:
             with self.subTest(name):
@@ -172,7 +177,14 @@ class TestReplyReachesIt(fixtures.ReplyCase):
         self.assertEqual(0, self.run_reply("--late-reply"))
         self.assertTrue(self.wrote())
         self.assertFalse(self.resolved_a_thread())
-        self.assertIn("status=REPLIED answered in a thread already resolved", self.out.getvalue())
+        self.assertIn("status=REPLIED answered in a thread that was resolved", self.out.getvalue())
+
+    def test_an_unconfirmed_reply_claims_nothing_about_the_thread_being_open(self) -> None:
+        self.wire(fixtures.page([answered()]), reply={"id": "c1", "url": None, "body": ""})
+        self.assertEqual(62, self.run_reply("--late-reply"))
+        self.assertIn("this run resolved nothing", self.out.getvalue())
+        self.assertNotIn("NOT resolved", self.out.getvalue())
+        self.assertNotIn("status=REPLIED", self.out.getvalue())
 
     def test_a_thread_whose_last_word_is_ours_is_no_candidate(self) -> None:
         """So a second run after an unconfirmed reply that did land posts nothing."""
