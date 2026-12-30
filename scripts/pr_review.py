@@ -153,7 +153,7 @@ Subcommands
            threads `status` names under `LATE REPLIES` in place of the unresolved ones, and takes
            no --resolve. Exit 0 = done. 60 = no thread matched.
            61 = more than one did and the flag did not apply. 62 = the reply returned
-           no comment url so nothing was resolved. 63 = the resolve did not report the
+           no comment url so its thread was not resolved. 63 = the resolve did not report the
            thread resolved. 64 = the write scope could not be established or excludes the target.
   wait     Request a review where none is outstanding, then poll until Copilot's review lands on the
            current head, then print the digest. The auto-request is skipped:
@@ -1369,7 +1369,7 @@ def answer_thread(target: Node, body: str, resolve: bool) -> int:
     if not comment.get("url") or not (comment.get("body") or "").strip():
         return unconfirmed(
             "REPLY_NOT_CONFIRMED",
-            "the reply returned no url or an empty body, so this run resolved nothing and the "
+            "the reply returned no url or an empty body, so this run did not resolve this thread and the "
             "answer is not recorded. Read the response below before retrying, since a write "
             "that appears to fail may have taken on the server.",
             reply,

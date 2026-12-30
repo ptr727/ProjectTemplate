@@ -7270,6 +7270,8 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         with mock.patch.object(pr_review, "gh_graphql", side_effect=fake):
             self.assertEqual(62, self.run_reply("--resolve", "--all-identical"))
         self.assertEqual(["t1", "t1", "t2"], ids)
+        self.assertIn("this run did not resolve this thread", self.out.getvalue())
+        self.assertNotIn("resolved nothing", self.out.getvalue())
         self.assertIn(
             "1 of 3 identical threads are confirmed to carry this reply", self.out.getvalue()
         )

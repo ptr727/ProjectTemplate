@@ -182,7 +182,7 @@ class TestReplyReachesIt(fixtures.ReplyCase):
     def test_an_unconfirmed_reply_claims_nothing_about_the_thread_being_open(self) -> None:
         self.wire(fixtures.page([answered()]), reply={"id": "c1", "url": None, "body": ""})
         self.assertEqual(62, self.run_reply("--late-reply"))
-        self.assertIn("this run resolved nothing", self.out.getvalue())
+        self.assertIn("this run did not resolve this thread", self.out.getvalue())
         self.assertNotIn("NOT resolved", self.out.getvalue())
         self.assertNotIn("status=REPLIED", self.out.getvalue())
 
