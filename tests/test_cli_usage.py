@@ -41,6 +41,7 @@ finds only an `.exe`.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -337,8 +338,10 @@ def copy_tree(source: Path, into: Path) -> Path:
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
     def git(*args: str, paths: list[str] | None = None) -> None:
+        # With `core.filemode` off, the disk's executable bits stay out of the copy's index.
+        settings = ("-c", "core.longpaths=true", "-c", "core.filemode=false")
         subprocess.run(
-            ["git", "-C", str(into), "-c", "core.longpaths=true", *args],
+            ["git", "-C", str(into), *settings, *args],
             input=None if paths is None else "".join(f"{p}\0" for p in paths).encode("utf-8"),
             capture_output=True,
             check=True,
@@ -362,8 +365,9 @@ def copy_tree(source: Path, into: Path) -> Path:
 def sandbox_root() -> Path:
     """The copy of ROOT that every sandboxed run works in, built on first use.
 
-    From then until the module ends, a SIGTERM unwinds the run as a SIGINT does, so the copy is
-    removed rather than left behind.
+    From then until the module ends, a SIGTERM raises KeyboardInterrupt, as a SIGINT does. The
+    run's temporary directories, this copy among them, are then removed as Python exits. The exit
+    status is the interrupt's rather than SIGTERM's own.
     """
     if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
         signal.signal(signal.SIGTERM, interrupt.on_signal)
@@ -909,6 +913,11 @@ class SandboxCase(unittest.TestCase):
         (self.source / "bin" / "example.py").write_text("print()\n", encoding="utf-8")
         self.git("add", "--", "bin")
         self.git("update-index", "--chmod=+x", "--", "bin/example.py")
+        # Executable on disk alone, as every file is on some mounts where `core.filemode` is off.
+        module = self.source / "bin" / "module.py"
+        module.write_text("print()\n", encoding="utf-8")
+        module.chmod(0o755)
+        self.git("-c", "core.filemode=false", "add", "--", "bin/module.py")
         (self.source / "bin" / "untracked").write_text("#!/bin/sh\n", encoding="utf-8")
         copy = copy_tree(self.source, self.dir / "copy")
         (self.source / "bin" / "later").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -921,16 +930,21 @@ class SandboxCase(unittest.TestCase):
         ):
             self.assertEqual(sandboxed_entry_points(), ["bin/example", "bin/example.py"])
 
-    @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGTERM to a script")
-    def test_a_run_ended_by_sigterm_leaves_no_copy(self) -> None:
-        selected = "EntryPointCase.test_help_prints_usage_and_exits_zero"
+    @unittest.skipUnless(sys.platform == "linux", "signals a test that runs on Linux alone")
+    def test_an_interrupted_run_leaves_no_temporary_directory(self) -> None:
+        """Neither the copy nor the folder the running test holds is left."""
+        selected = "HostSetupExitStatusCase.test_each_refusal_exits_the_reserved_status"
         tests = Path(__file__).resolve().parent
-        for name, command in (
-            ("the file", [str(tests / "test_cli_usage.py"), selected]),
+        forms = (
+            ("file", [str(tests / "test_cli_usage.py"), selected]),
             ("unittest", ["-m", "unittest", f"test_cli_usage.{selected}"]),
-        ):
-            with self.subTest(run=name):
-                temporary = self.dir / name.replace(" ", "-")
+        )
+        # A background run ignores SIGINT, which a child would inherit; a handler is reset in one.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        for (form, command), signum in itertools.product(forms, (signal.SIGINT, signal.SIGTERM)):
+            with self.subTest(run=form, signal=signum.name):
+                temporary = self.dir / f"{form}-{signum.name}"
                 temporary.mkdir()
                 log = temporary.with_suffix(".log")
                 with (
@@ -938,7 +952,7 @@ class SandboxCase(unittest.TestCase):
                     subprocess.Popen(
                         [sys.executable, *command],
                         cwd=tests,
-                        env={**os.environ, "TMPDIR": str(temporary)},
+                        env={**os.environ, "TMPDIR": str(temporary), "PYTHONIOENCODING": "utf-8"},
                         stdout=output,
                         stderr=output,
                         text=True,
@@ -947,19 +961,18 @@ class SandboxCase(unittest.TestCase):
                     ) as proc,
                 ):
                     try:
-                        # A second directory is a run's own scratch, so the copy is built.
+                        # A run's own scratch holds the stubs, so the copy is built by then.
                         deadline = time.monotonic() + 60
-                        while len(list(temporary.iterdir())) < 2:
+                        while not any(temporary.glob("*/bin")):
                             self.assertIsNone(proc.poll(), log.read_text(encoding="utf-8"))
                             self.assertLess(time.monotonic(), deadline, "no run started")
                             time.sleep(0.01)
-                        proc.send_signal(signal.SIGTERM)
+                        proc.send_signal(signum)
                         proc.wait(timeout=60)
                     finally:
                         end_group(proc)
-                self.assertEqual(list(temporary.glob("*/tree")), [])
-                if name == "the file":
-                    self.assertEqual(proc.returncode, -signal.SIGTERM)
+                self.assertEqual(proc.returncode, -signal.SIGINT, log.read_text(encoding="utf-8"))
+                self.assertEqual(list(temporary.iterdir()), [])
 
 
 class DashLeadingNameCase(unittest.TestCase):
@@ -1142,12 +1155,5 @@ class HostSetupInterruptCase(unittest.TestCase):
                     assert_group_ended(group)
 
 
-def main() -> int:
-    try:
-        return 0 if unittest.main(exit=False).result.wasSuccessful() else 1
-    finally:
-        unittest.doModuleCleanups()  # An interrupted run reaches no cleanup of unittest's own.
-
-
 if __name__ == "__main__":
-    interrupt.exit_with(interrupt.run("test_cli_usage.py", main))
+    unittest.main()
