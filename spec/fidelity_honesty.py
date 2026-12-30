@@ -29,54 +29,11 @@ Usage: uv run --no-project --script spec/fidelity_honesty.py [--report]
 import argparse
 import sys
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from collections.abc import Set as AbstractSet
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any
 
+import audit  # sibling, import-safe (its main is guarded)
 from fidelity_text import extract_section
 from secret_names import contents_text, ground_branch_of
-
-if TYPE_CHECKING:
-    import audit as _audit_module
-
-    class _Audit(Protocol):
-        """The part of spec/audit.py this tool reads, where most functions declare no types."""
-
-        ROOT: Path
-
-        def load(self, rel: str) -> Any: ...
-
-        def gh(self, path: str, *, ok404: bool = False) -> Any: ...
-
-        def read_baseline_file(self, slug: str, ref: str, path: str) -> Any: ...
-
-        def hub_repo_name(self) -> str: ...
-
-        def repo_slug(self, entry: dict[str, Any]) -> str: ...
-
-        def repo_selectors(self, entry: dict[str, Any]) -> set[str]: ...
-
-        def applies(self, applies_to: str | list[str], sel: set[str]) -> bool: ...
-
-        def content_hash(self, text: str) -> str: ...
-
-        def history_keys(self, past_texts: Iterable[str | None]) -> set[str]: ...
-
-        def git_file_history(self, rel_path: str) -> list[str]: ...
-
-        def repo_tree(self, slug: str, ground_head: dict[str, Any]) -> set[str] | None: ...
-
-        def deletion_candidates(self, spec: dict[str, Any]) -> AbstractSet[str]: ...
-
-        def gap_rows(
-            self, ledger: dict[str, Any]
-        ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]: ...
-
-        def repo_kept_paths(self, spec: dict[str, Any], name: str) -> set[str]: ...
-
-    audit: _Audit = _audit_module
-else:
-    import audit  # sibling, import-safe (its main is guarded)
 
 REPORT_PATH = "reports/divergences.md"  # the generated, checked-in burn-down report (--report)
 

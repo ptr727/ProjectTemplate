@@ -20,6 +20,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
@@ -503,7 +504,7 @@ class AuditDiscussionsCase(unittest.TestCase):
         self.addCleanup(sys.path.remove, str(ROOT / "spec"))
         import audit  # spec/ joins the path only for this case
 
-        run = SimpleNamespace(
+        run: Any = SimpleNamespace(
             spec={"settings": {}},
             live={
                 "private": private,

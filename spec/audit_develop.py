@@ -6,12 +6,13 @@ Only the tip is read, never develop's history, and every failure answers None so
 
 import functools
 import subprocess
+from pathlib import Path
 
 REGULAR_FILE_MODES = ("100644", "100755")
 ABSENT = "absent"
 
 
-def _git(root, *args):
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
         cwd=root,
@@ -23,7 +24,7 @@ def _git(root, *args):
     )
 
 
-def fetch(root, branch):
+def fetch(root: Path, branch: str) -> tuple[str, None] | tuple[None, str]:
     """`(sha, error)` for `origin/<branch>`, fetched into its own remote-tracking ref and read from it, never from FETCH_HEAD.
 
     FETCH_HEAD is one file per checkout, so a concurrent fetch of another branch could replace it before it is read.
@@ -38,7 +39,7 @@ def fetch(root, branch):
     return resolved.stdout.strip(), None
 
 
-def tree_blob(root, rev, path):
+def tree_blob(root: Path, rev: str, path: str) -> tuple[str, None] | tuple[None, str]:
     """`(sha, None)` for a regular file at `rev`, else `(None, reason)` where reason is ABSENT or says why it is unreadable.
 
     Read with ls-tree, since rev-parse would resolve a directory to a tree id as readily as a file to a blob id.
@@ -56,42 +57,42 @@ def tree_blob(root, rev, path):
 
 
 @functools.cache
-def rev(root):
+def rev(root: Path) -> str | None:
     """The `origin/develop` tip as a commit SHA, fetched once per run, or None where it cannot be fetched or resolved."""
     return fetch(root, "develop")[0]
 
 
 @functools.cache
-def blob_sha(root, path):
+def blob_sha(root: Path, path: str) -> str | None:
     """The git blob identity of a regular file at the develop tip, or None where it is unreadable or absent."""
     tip = rev(root)
     return tree_blob(root, tip, path)[0] if tip else None
 
 
-def absent(root, path):
+def absent(root: Path, path: str) -> bool:
     """True only where the develop tip was read and holds no such path, so a failed read never counts as a removal."""
     tip = rev(root)
-    return bool(tip) and tree_blob(root, tip, path)[1] == ABSENT
+    return tree_blob(root, tip, path)[1] == ABSENT if tip else False
 
 
 @functools.cache
-def text(root, path):
+def text(root: Path, path: str) -> str | None:
     """The content of path at the develop tip, or None where it is unreadable or absent."""
     tip = rev(root)
     shown = _git(root, "show", f"{tip}:{path}") if tip else None
     return shown.stdout if shown and shown.returncode == 0 else None
 
 
-def advisory(path, what="matches the hub develop canonical"):
+def advisory(path: str, what: str = "matches the hub develop canonical") -> tuple[str, str]:
     """The ADVISORY finding for a carried file that is ahead of `main` because the hub's develop tip already differs."""
     return ("ADVISORY", f"{path} {what}, ahead of main - it clears at the next hub promotion")
 
 
-def added_advisory(path):
+def added_advisory(path: str) -> tuple[str, str]:
     """The ADVISORY for a target file the develop tip added under the source, so `main` does not hold it yet."""
     return advisory(path, "was added on hub develop")
 
 
-def removed_advisory(path):
+def removed_advisory(path: str) -> tuple[str, str]:
     """The ADVISORY for a source file the develop tip removed, so `main` still holds it."""
     return advisory(path, "was removed on hub develop")
