@@ -5,7 +5,7 @@ The checks below read that rule strictly, so a script can meet its words and sti
 
 Each entry point runs with `--help`, with `-h`, and with an unknown `--bogus-flag`. Stubs ahead of
 the real commands on PATH record a call to gh, git, or another command in RECORDED. The variables
-in WITHHELD, the GitHub tokens and step files, are removed. Each home and config-home variable in
+in WITHHELD, which hand a script the GitHub tokens, step files, or checkout, are removed. Each home and config-home variable in
 HOMES points into an empty scratch directory. An entry a run leaves in one is an effect, aside from
 a pwsh run's startup cache. The proxy is a local listener that records every connection made to it.
 
@@ -20,8 +20,13 @@ where its parser reads a leading flag before its required argument. Its run with
 must name the flag. An entry point declared nowhere fails, since one needing an argument could warn
 on the flag and then stop on the missing argument.
 
-No run reaches a stub or the listener, leaves a process running, or changes the working tree. The
-tree check covers ignored paths and a directory created or emptied anywhere in the tree.
+Each of those runs starts from a private copy of the tree, built once per test run, and works in it.
+So a write another process makes in the worktree is not read as a script's. The copy holds the
+tracked and untracked files, ignored ones aside, in a git repository with one commit and no remote.
+
+No run reaches a stub or the listener, leaves a process running, or changes that copy. The check
+covers every path in it, ignored ones and `.git` included, and a directory created or emptied
+anywhere in it.
 
 The set is discovered from the tree rather than listed, so a new script is held to the rule the
 moment it is tracked. An extensionless file opening on a shebang counts. A hook its own host runs,
@@ -44,6 +49,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,12 +58,10 @@ import time
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 import no_live_gh  # noqa: F401
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import carry
 from host_capability import bash_or_skip
 from test_configure_archived import lift, run_bash
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
@@ -210,6 +214,8 @@ WITHHELD = (
     "GITHUB_ENV",
     "GITHUB_PATH",
     "GITHUB_STEP_SUMMARY",
+    "GITHUB_WORKSPACE",
+    "OLDPWD",
 )
 
 RUN_TOKEN = "CLI_USAGE_RUN"
@@ -287,31 +293,76 @@ def opens_on_usage(stdout: str, path: str) -> bool:
     )
 
 
-def tree_state() -> dict[str, tuple[str, int, int]]:
-    """Every changed, untracked, or ignored path, and every directory, with its size and time.
+def copy_tree(source: Path, into: Path) -> Path:
+    """A git repository at `into` holding `source`'s tracked and untracked files as they are now.
 
-    The size and time catch a second write to a path that was already listed, which its status line
-    alone would not show. A directory's time moves when an entry in it is created or removed, which
-    is what catches an empty directory, since git lists none.
+    It has one commit and no remote. Ignored files are left out.
+    """
+    # A git hook exports GIT_DIR and its kin, which would aim these commands at another repository.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def git(where: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(where), "-c", "core.longpaths=true", *args],
+            capture_output=True,
+            check=True,
+            env=env,
+        ).stdout.decode("utf-8")
+
+    listed = git(source, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    into.mkdir()
+    for name in dict.fromkeys(filter(None, listed.split("\0"))):
+        origin, target = source / name, into / name
+        # A directory here is a nested repository or a submodule.
+        if origin.is_dir() and not origin.is_symlink():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(origin, target, follow_symlinks=False)
+        except FileNotFoundError:
+            continue  # Deleted and not yet staged, or removed by another process since the listing.
+    git(into, "init", "--quiet", "--template=")
+    git(into, "add", "--all", "--force")
+    identity = ("-c", "user.name=Example", "-c", "user.email=example@example.invalid")
+    # Automatic maintenance would go on writing under `.git` while a run is being checked.
+    quiet = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
+    git(into, *identity, *quiet, "commit", "--quiet", "--allow-empty", "--message", "Copy")
+    git(into, "repack", "-a", "-d", "--quiet")  # Every run walks `.git`, so keep it small.
+    return into
+
+
+@cache
+def sandbox_root() -> Path:
+    """The copy of ROOT that every sandboxed run works in, built on first use."""
+    holder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(holder.cleanup)
+    unittest.addModuleCleanup(sandbox_root.cache_clear)
+    return copy_tree(ROOT, Path(holder.name).resolve() / "tree")
+
+
+def tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
+    """Every path under `root`, and `root` itself, with its mode, size, and time.
+
+    A directory's time moves when an entry in it is created or removed. That catches an entry that
+    is gone again by the time the run ends.
     """
     state = {}
-    for status, path in carry.git_status_records(ROOT, ignored=True):
-        try:
-            stat = os.lstat(ROOT / path)
-        except FileNotFoundError:
-            state[path] = (status, -1, -1)
-        else:
-            state[path] = (status, stat.st_size, stat.st_mtime_ns)
-    for directory, subdirectories, _ in os.walk(ROOT):
-        if directory == str(ROOT) and ".git" in subdirectories:
-            subdirectories.remove(".git")
-        stat = os.lstat(directory)
-        state[os.path.relpath(directory, ROOT) + "/"] = ("dir", 0, stat.st_mtime_ns)
+    prefix = len(os.path.join(root, ""))
+    # `os.lstat` rather than a `scandir` entry's stat, which on Windows can report a stale time.
+    for directory, subdirectories, files in os.walk(root):
+        for path in (directory, *(os.path.join(directory, n) for n in (*subdirectories, *files))):
+            status = os.lstat(path)
+            name = path[prefix:].replace(os.sep, "/")
+            if not stat.S_ISDIR(status.st_mode):
+                state[name] = (status.st_mode, status.st_size, status.st_mtime_ns)
+            elif path == directory:
+                state[name + "/"] = (status.st_mode, 0, status.st_mtime_ns)
     return state
 
 
-def tree_changes(before: dict[str, tuple[str, int, int]]) -> str:
-    after = tree_state()
+def tree_changes(root: Path, before: dict[str, tuple[int, int, int]]) -> str:
+    after = tree_state(root)
     changed = sorted(
         path for path in before.keys() | after.keys() if before.get(path) != after.get(path)
     )
@@ -424,9 +475,12 @@ def home_writes(homes: dict[str, Path], pwsh: bool) -> str:
 def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
     """The run's result and its effects, one line per stub call, connection, survivor, or change.
 
+    The run works in `sandbox_root()`, so a command naming a script names it there.
+
     Output goes to files rather than pipes, so a survivor holding an inherited stream cannot keep
     the run waiting. A run that times out is an effect too.
     """
+    root = sandbox_root()
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
         calls = scratch / "calls"
@@ -441,6 +495,7 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
             PATH=f"{scratch / 'bin'}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
             GIT_CONFIG_GLOBAL=str(homes["HOME"] / ".gitconfig"),
             PYTHONDONTWRITEBYTECODE="1",
+            PWD=str(root),
             NO_PROXY="",
             no_proxy="",
         )
@@ -448,7 +503,7 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
         out, err = scratch / "stdout", scratch / "stderr"
         effects = ""
         returncode = None
-        before = tree_state()
+        before = tree_state(root)
         with recording_proxy() as (proxy, connections):
             env.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy, http_proxy=proxy, https_proxy=proxy)
             with out.open("wb") as stdout, err.open("wb") as stderr:
@@ -461,7 +516,7 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
                         timeout=120,
                         check=False,
                         env=env,
-                        cwd=ROOT,
+                        cwd=root,
                     ).returncode
                 except subprocess.TimeoutExpired:
                     effects += "timed out\n"
@@ -480,14 +535,15 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
             + effects
             + home_writes(homes, Path(command[0]).stem.lower() == "pwsh")
         )
-    return result, effects + tree_changes(before)
+    return result, effects + tree_changes(root, before)
 
 
 class EntryPointCase(unittest.TestCase):
     """Help answers with usage and exit 0, and `--bogus-flag` is refused, each touching nothing."""
 
     def command(self, path: str) -> list[str]:
-        kind = interpreter(ROOT, path)
+        root = sandbox_root()
+        kind = interpreter(root, path)
         if kind is None:
             self.fail(f"{path} names no runtime this case knows, by extension or by shebang")
         if os.name == "nt" and kind != "pwsh":
@@ -495,13 +551,13 @@ class EntryPointCase(unittest.TestCase):
                 "a stub shadows a command only for PowerShell's lookup on Windows"
             )
         if kind == "python":
-            return [sys.executable, str(ROOT / path)]
+            return [sys.executable, str(root / path)]
         if kind == "bash":
-            return [bash_or_skip(), str(ROOT / path)]
+            return [bash_or_skip(), str(root / path)]
         pwsh = shutil.which("pwsh")
         if pwsh is None:
             raise unittest.SkipTest("no pwsh on PATH to run a PowerShell entry point")
-        return [pwsh, "-NoProfile", "-NonInteractive", "-File", str(ROOT / path)]
+        return [pwsh, "-NoProfile", "-NonInteractive", "-File", str(root / path)]
 
     def run_entry(self, path: str, *args: str) -> tuple[subprocess.CompletedProcess[str], str]:
         return run_sandboxed([*self.command(path), *args])
@@ -703,28 +759,74 @@ class ControlCase(unittest.TestCase):
         self.assertIn("left running:", effects)
         self.assertLess(time.monotonic() - started, 60)
 
-    def test_a_write_into_an_ignored_path_is_seen(self) -> None:
-        """A new empty directory and a rewrite of an ignored file each count as a change."""
-        cache = ROOT / ".ruff_cache"
-        made = not cache.exists()
-        target = cache / f"cli-usage-{secrets.token_hex(8)}"
-
-        def remove() -> None:
-            shutil.rmtree(target, ignore_errors=True)
-            if made:
-                cache.rmdir()
-
-        self.addCleanup(remove)
-        _, effects = run_sandboxed(
-            [sys.executable, "-c", f"import os; os.makedirs({str(target)!r})"]
+    def test_a_script_writing_into_its_own_tree_is_seen(self) -> None:
+        """A new ignored directory, a rewritten ignored file, and a directory's time each count."""
+        cache_dir = sandbox_root() / ".ruff_cache"
+        cache_dir.mkdir(exist_ok=True)
+        own = Path(tempfile.mkdtemp(prefix="cli-usage-", dir=cache_dir))
+        self.addCleanup(shutil.rmtree, own)
+        script = own / "writes.py"
+        script.write_text(
+            "import os, sys\n"
+            "here = os.path.dirname(os.path.abspath(__file__))\n"
+            "target = os.path.join(here, 'example')\n"
+            "if sys.argv[1] == 'make':\n"
+            "    os.mkdir(target)\n"
+            "elif sys.argv[1] == 'append':\n"
+            "    open(os.path.join(target, 'file'), 'a').write('after')\n"
+            "else:\n"
+            "    open(os.path.join(target, 'gone'), 'w').close()\n"
+            "    os.remove(os.path.join(target, 'gone'))\n",
+            encoding="utf-8",
         )
-        self.assertIn("changed", effects)
-        ignored = target / "example"
-        ignored.write_text("before\n", encoding="utf-8")
-        _, effects = run_sandboxed(
-            [sys.executable, "-c", f"open({str(ignored)!r}, 'a').write('after')"]
-        )
-        self.assertIn(f"changed {ignored.relative_to(ROOT).as_posix()}", effects)
+        made = (own / "example").relative_to(sandbox_root()).as_posix()
+
+        _, effects = run_sandboxed([sys.executable, str(script), "make"])
+        self.assertIn(f"changed {made}/\n", effects)
+        (own / "example" / "file").write_text("before\n", encoding="utf-8")
+        _, effects = run_sandboxed([sys.executable, str(script), "append"])
+        self.assertEqual(effects, f"changed {made}/file\n")
+        # A time an earlier step set could tie with this one where the filesystem's clock is coarse.
+        os.utime(own / "example", ns=(0, 0))
+        _, effects = run_sandboxed([sys.executable, str(script), "gone"])
+        self.assertEqual(effects, f"changed {made}/\n")
+
+    def test_a_run_works_outside_the_worktree(self) -> None:
+        result, effects = run_sandboxed([sys.executable, "-c", "import os; print(os.getcwd())"])
+        self.assertEqual(effects, "")
+        self.assertEqual(Path(result.stdout.strip()).resolve(), sandbox_root())
+        self.assertFalse(sandbox_root().is_relative_to(ROOT))
+
+    def test_the_copy_holds_the_tree_as_it_stands(self) -> None:
+        """Uncommitted and untracked files are copied, ignored ones are not, and no remote is set."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            git = ["git", "-C", str(source)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (source / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+            (source / "staged").write_text("staged\n", encoding="utf-8")
+            (source / "deleted").write_text("deleted\n", encoding="utf-8")
+            subprocess.run([*git, "add", "--", ".gitignore", "staged", "deleted"], check=True)
+            (source / "staged").write_bytes(b"edited\r\n")
+            (source / "deleted").unlink()
+            (source / "untracked").write_text("untracked\n", encoding="utf-8")
+            (source / "ignored").mkdir()
+            (source / "ignored" / "file").write_text("ignored\n", encoding="utf-8")
+
+            copy = copy_tree(source, Path(tmp) / "copy")
+
+            self.assertEqual(
+                sorted(path.name for path in copy.iterdir()),
+                [".git", ".gitignore", "staged", "untracked"],
+            )
+            self.assertEqual((copy / "staged").read_bytes(), b"edited\r\n")
+            for args, expected in ((("remote",), ""), (("rev-list", "--count", "HEAD"), "1\n")):
+                with self.subTest(args=args):
+                    ran = subprocess.run(
+                        ["git", "-C", str(copy), *args], capture_output=True, text=True, check=True
+                    )
+                    self.assertEqual(ran.stdout, expected)
 
 
 class DashLeadingNameCase(unittest.TestCase):
@@ -815,7 +917,7 @@ class HostSetupExitStatusCase(unittest.TestCase):
             ("setup-github.sh", ("--status", "--configure"), "More than one action"),
         ]:
             with self.subTest(script=name, arguments=arguments):
-                script = ROOT / "host-setup" / "linux" / name
+                script = sandbox_root() / "host-setup" / "linux" / name
                 result, effects = run_sandboxed([bash_or_skip(), str(script), *arguments])
                 self.assertEqual(result.returncode, 64, result.stderr)
                 self.assertIn(message, result.stderr)
