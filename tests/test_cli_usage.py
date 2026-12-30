@@ -497,17 +497,32 @@ def write_stubs(stubs: Path, calls: Path) -> None:
 
 
 @contextmanager
+def signals_held() -> Iterator[None]:
+    """Keep SIGINT and SIGTERM pending while the block runs, off Windows."""
+    if sys.platform == "win32":
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGINT, signal.SIGTERM))
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
 def recording_proxy() -> Iterator[tuple[str, list[int]]]:
     """A proxy URL whose listener counts each connection and answers none, so every fetch fails."""
     connections: list[int] = []
-    stop = threading.Event()
+    # A list, not an `Event`, whose lock a signal landing inside `set` can leave taken.
+    stopped: list[bool] = []
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
         server.settimeout(0.1)
 
         def accept() -> None:
-            while not stop.is_set():
+            while not stopped:
                 try:
                     peer, _ = server.accept()
                 except TimeoutError:
@@ -518,13 +533,15 @@ def recording_proxy() -> Iterator[tuple[str, list[int]]]:
         worker = threading.Thread(target=accept, daemon=True)
 
         def finish() -> None:
-            stop.set()
-            # A thread a cut-short start left not yet alive finds `stop` set and never accepts.
+            stopped.append(True)
+            # A thread a cut-short start left not yet alive finds `stopped` set and never accepts.
             if worker.is_alive():
                 worker.join()
 
         try:
-            worker.start()
+            # A signal inside `start`'s own wait can surface as a RuntimeError from its lock.
+            with signals_held():
+                worker.start()
             yield f"http://127.0.0.1:{server.getsockname()[1]}", connections
         finally:
             # The socket closes only once the thread has ended, or its `accept` fails on it.
@@ -571,9 +588,12 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
         homes = {name: scratch / name for name in HOMES}
         for home in homes.values():
             home.mkdir()
+        # A killed run leaves files in its temporary directory, as .NET's debug pipes are.
+        (scratch / "tmp").mkdir()
         token = secrets.token_hex(16)
         env = {key: value for key, value in os.environ.items() if key not in WITHHELD}
         env.update({name: str(home) for name, home in homes.items()})
+        env["TMPDIR"] = str(scratch / "tmp")
         env.update(
             PATH=f"{scratch / 'bin'}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
             GIT_CONFIG_GLOBAL=str(homes["HOME"] / ".gitconfig"),
@@ -742,6 +762,10 @@ class EntryPointCase(unittest.TestCase):
             self.assertEqual(interpreter(root, "bin/example"), "python")
 
 
+class Cut(BaseException):
+    """Stands for the KeyboardInterrupt of a signal, so no test takes a real one for its own."""
+
+
 class ControlCase(unittest.TestCase):
     """The controls for the hardened checks: each catches the shape it exists for."""
 
@@ -884,35 +908,39 @@ class ControlCase(unittest.TestCase):
 
     def test_an_interrupt_in_the_proxy_start_or_stop_ends_its_thread_cleanly(self) -> None:
         join = threading.Thread.join
-        for method in ("start", "join"):
-            with self.subTest(method=method):
+        # The interrupted method, and whether the thread is started when the interrupt lands.
+        for method, started in (("start", True), ("start", False), ("join", True)):
+            with self.subTest(method=method, started=started):
                 real = getattr(threading.Thread, method)
                 threads: list[threading.Thread] = []
 
                 def interrupted(
                     thread: threading.Thread,
                     method: str = method,
+                    started: bool = started,
                     real: Callable[[threading.Thread], None] = real,
                     threads: list[threading.Thread] = threads,
                 ) -> None:
                     first = not threads
                     threads.append(thread)
-                    # The interrupted start has started its thread, and the interrupted join has not joined.
-                    if method == "start" or not first:
+                    # The interrupted start may have started its thread, and the interrupted join has not joined.
+                    if (method == "start" and started) or not first:
                         real(thread)
                     if first:
-                        raise KeyboardInterrupt
+                        raise Cut
 
-                with mock.patch.object(threading, "excepthook") as failed:
+                # A real signal waits, since beside the constructed one it would be a second.
+                with signals_held(), mock.patch.object(threading, "excepthook") as failed:
                     with (
                         mock.patch.object(
                             threading.Thread, method, autospec=True, side_effect=interrupted
                         ),
-                        self.assertRaises(KeyboardInterrupt),
+                        self.assertRaises(Cut),
                         recording_proxy(),
                     ):
                         pass
-                    join(threads[0], 5)
+                    if started:
+                        join(threads[0], 5)
                     self.assertFalse(threads[0].is_alive())
                     failed.assert_not_called()
 
@@ -959,9 +987,10 @@ class ControlCase(unittest.TestCase):
 
 
 class GateControlCase(unittest.TestCase):
-    """Each assertion of the entry point checks fails on the one outcome it exists to refuse.
+    """Each assertion the entry point checks make fails on the outcome it exists to refuse.
 
-    The case runs against one constructed entry point and outcome, so no script is started.
+    The checks run against a constructed set of entry points and outcomes, so no script is started.
+    The extensionless-shebang case builds its own tree and is not held here.
     """
 
     SCRIPT = "host-setup/linux/example.sh"
@@ -1048,6 +1077,16 @@ class GateControlCase(unittest.TestCase):
             self.assert_each_fails(
                 test, {"check": (0, "", "", "")}, {"silent refusal": {"check": (1, "", "", "")}}
             )
+
+    def test_the_discovery_check(self) -> None:
+        test = "test_discovery_finds_each_kind"
+        declared = sorted({*BEFORE_FLAG, *NO_REQUIRED_ARGUMENT, *REFUSES_A_LEADING_FLAG})
+        missing = [path for path in declared if path != "host-setup/bootstrap.ps1"]
+        with mock.patch.object(sys.modules[__name__], "sandbox_root", return_value=ROOT):
+            self.assertEqual(self.failures(test, declared, {}), 0)
+            self.assertEqual(self.failures(test, missing, {}), 1, "an expected script not found")
+            with mock.patch.dict(NOT_COMMAND_LINE, {"bin/example": "example"}):
+                self.assertEqual(self.failures(test, declared, {}), 1, "a stale exclusion")
 
     def test_the_declaration_check(self) -> None:
         test = "test_each_entry_point_declares_how_the_flag_alone_is_refused"
@@ -1197,6 +1236,15 @@ class SignalCase(unittest.TestCase):
         self.assertEqual(ran.returncode, 130 if os.name == "nt" else -signal.SIGINT, ran.stderr)
         self.assertIn("no-live-gh-", ran.stdout, ran.stderr)
         self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_an_interrupt_in_the_stub_removal_leaves_it_to_a_second_call(self) -> None:
+        with (
+            mock.patch.object(unittest, "main"),
+            mock.patch.object(no_live_gh, "remove_stub", side_effect=[Cut, None]) as remove,
+            self.assertRaises(Cut),
+        ):
+            main()
+        self.assertEqual(remove.call_count, 2)
 
     @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGINT or SIGTERM to a script")
     def test_a_second_signal_leaves_the_exit_cleanup_running(self) -> None:
@@ -1409,6 +1457,8 @@ class HostSetupInterruptCase(unittest.TestCase):
             text=True,
             encoding="utf-8",
             start_new_session=True,
+            # An interrupted test kills the script, whose directory then goes with this one.
+            env={**os.environ, "TMPDIR": str(self.dir)},
         ) as proc:
             try:
                 try:
