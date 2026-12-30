@@ -2440,11 +2440,13 @@ class TestPowerShellHandoff(unittest.TestCase):
                 self.assertIn("winget pin remove --id Microsoft.PowerShell --exact", text)
 
     def test_a_pin_is_read_from_the_whole_id_in_the_list_winget_prints(self) -> None:
-        def pins(*ids: str) -> str:
-            head = "Name        Id                            Version  Source  Pin type  Pinned version"
-            return "\r\n".join(
-                [head, "-" * 80, *(f"PowerShell  {i}  7.6.1.0  winget  Gating    7.*" for i in ids)]
-            )
+        def pins(*ids: str, name: str = "PowerShell", name_header: str = "Name") -> str:
+            head = f"{name_header:<22}{'Id':<44}Version  Source  Pin type  Pinned version"
+            rows = [f"{name:<22}{i:<44}7.6.1.0  winget  Gating    7.*" for i in ids]
+            return "\r\n".join([head, "-" * 100, *rows])
+
+        # A name winget cut inside a word that begins as the stable id does.
+        cut = "Contoso Suite for M\u2026"
 
         cases: dict[str, tuple[str, int, bool]] = {
             "no pin": ("There are no pins configured.", 0, False),
@@ -2461,6 +2463,13 @@ class TestPowerShellHandoff(unittest.TestCase):
             "the installed MSIX, shortened": (pins("Microsoft.PowerShell_8w\u2026"), 0, True),
             "shortened": (pins("Microsoft.Power\u2026"), 0, True),
             "another id shortened": (pins("Microsoft.Visual\u2026"), 0, False),
+            "another package with its name cut": (pins("Contoso.Suite", name=cut), 0, False),
+            "pinned beside a name that was cut": (pins("Microsoft.Pow\u2026", name=cut), 0, True),
+            "a name cut in a table with no known header": (
+                pins("Contoso.Suite", name=cut, name_header="Navn"),
+                0,
+                True,
+            ),
             "unreadable": ("An unexpected error occurred", 1, True),
         }
         for label, (text, code, expected) in cases.items():

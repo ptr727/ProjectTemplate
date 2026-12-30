@@ -1300,15 +1300,22 @@ function Get-MsixRegisteredVersion {
 # The pin list winget prints holds every pin, whatever id it is given.
 # So the id is matched whole, and a pin on the Preview package does not count.
 # A pin on the installed copy holds the MSI's product code or the MSIX's family name, which is the id with a publisher suffix.
-# An id winget shortened counts where it could be one of these.
+# A shortened id counts where it could be one of these.
+# Only the Id column is read for that, since a package name cut short can end in the letters these begin with.
+# Without the header the column is unknown, and a shortened word anywhere counts.
 function Test-PackagePinned {
     param([string]$Id)
     $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String -Width 500)
     if ($LASTEXITCODE -ne 0) { return $true }
     $names = @($Id, (Get-MsiProductCode) | Where-Object { $_ })
-    foreach ($word in ($text -split '\s+')) {
+    $lines = $text -split "`r?`n"
+    $header = $lines | Where-Object { $_ -match '^Name\s+Id\s+Version\s' } | Select-Object -First 1
+    $from = if ($header) { $header.IndexOf('Id') } else { 0 }
+    $to = if ($header) { $header.IndexOf('Version') } else { [int]::MaxValue }
+    foreach ($cell in ($lines | ForEach-Object { [regex]::Matches($_, '\S+') })) {
+        $word = $cell.Value
         if ($names -contains $word -or $word.StartsWith("${Id}_", [StringComparison]::OrdinalIgnoreCase)) { return $true }
-        if ($word -cmatch '^([\x21-\x7E]+)[^\x21-\x7E]+$' -and @($names | Where-Object { $_.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $true }
+        if ($cell.Index -ge $from -and $cell.Index -lt $to -and $word -cmatch '^([\x21-\x7E]+)[^\x21-\x7E]+$' -and @($names | Where-Object { $_.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $true }
     }
     return $false
 }
