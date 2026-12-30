@@ -614,7 +614,7 @@ function Test-NpmShimName {
 
 # Whether the tool is bun's global install of the recorded package.
 # On Windows bun copies a shim into its bin directory rather than linking into the package, so the shim alone names no package.
-# There the shim must sit in bun's bin directory and the recorded package must be installed globally, as the npm branch checks package.json.
+# There the shim must sit in bun's bin directory, and the recorded package must be the only one bun installed globally that provides its command.
 # The .bunx file beside the shim records the target, but its format is undocumented, so it is not read.
 # Bun's bin directory, where its copied shims sit, and its global package directory, each resolved and without a trailing separator.
 # BUN_INSTALL and BUN_INSTALL_GLOBAL_DIR are honored, and the install.globalDir in bunfig.toml is not read.
@@ -637,7 +637,23 @@ function Test-BunPackageOwnership {
     $bin = $bun.Bin
     $cut = $resolved.LastIndexOf('\')
     $shimDirectory = if ($cut -gt 0) { $resolved.Substring(0, $cut) } else { '' }
-    return ($shimDirectory -ieq $bin -and (Test-Path -LiteralPath (Join-Path $directory 'package.json')))
+    if ($shimDirectory -ine $bin) { return $false }
+    try { $providers = @(Get-BunCommandPackage -Command ([IO.Path]::GetFileNameWithoutExtension($Path))) } catch { return $false }
+    return ($providers.Count -eq 1 -and $providers[0] -ieq $Package)
+}
+
+# The packages bun installed globally that provide a command, throwing where a manifest cannot be read, since the answer is then not known.
+# Bun links the commands of the packages its global manifest lists, and none of a package installed only for another.
+function Get-BunCommandPackage {
+    param([string]$Command)
+    $global = (Get-BunDirectory).Global
+    $read = { param([string]$File) Get-Content -LiteralPath $File -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable }
+    foreach ($name in (& $read (Join-Path $global 'package.json'))['dependencies'].Keys) {
+        $provided = (& $read (Join-Path (Join-Path (Join-Path $global 'node_modules') $name) 'package.json'))['bin']
+        # A bin given as one path is a command named after the package, without its scope.
+        $commands = if ($provided -is [string]) { @(($name -split '/')[-1]) } elseif ($provided) { @($provided.Keys) } else { @() }
+        if ($Command -in $commands) { $name }
+    }
 }
 
 # The package among the given npm names that owns a tool's files under a manager, npm or bun, or nothing where none does.
@@ -660,6 +676,19 @@ function Get-NamedNpmPackage {
     return $null
 }
 
+# The npm package a copy belongs to, whatever its name, or nothing where its path, or else its shim's text, does not show exactly one.
+# The outermost package on a path is the one npm installed, so the tool's package nested inside a fork does not count.
+function Get-ShownNpmPackage {
+    param([string]$Path)
+    $pattern = '(?<![\w.-])node_modules[\\/]((?:@[^\\/\s"]+[\\/])?[^\\/\s"@.][^\\/\s"]*)[\\/][^\s"]*'
+    foreach ($text in (Resolve-FinalPath -Path $Path), (Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue)) {
+        $names = @([regex]::Matches("$text", $pattern) | ForEach-Object { $_.Groups[1].Value -replace '\\', '/' } | Sort-Object -Unique)
+        if ($names.Count -eq 1) { return $names[0] }
+        if ($names.Count -gt 1) { return $null }
+    }
+    return $null
+}
+
 # What an npm step or a bun removal runs for the package owning a tool's files, as Command and Arguments, or Why none runs.
 # An upgrade and a stray's removal share it.
 # An npm upgrade matches only the recorded package, while a removal also matches a name the tool shipped under earlier.
@@ -676,13 +705,21 @@ function Get-PackageStep {
     # An upgrade under an earlier name would reinstall the version that name replaced.
     $names = if ($Step -eq 'upgrade') { @($recorded) } else { Get-KnownNpmPackage -Tool $Tool }
     $pkg = Get-OwningNpmPackage -Names $names -Path $Path -Manager $Manager
-    # Where npm or bun cannot say which package owns the files, a removal names the one the path or its shim shows.
-    $name = if ($pkg) { $pkg } elseif ($Step -eq 'remove') { Get-NamedNpmPackage -Tool $Tool -Path $Path } else { $null }
-    if (-not $name) { $name = $recorded }
+    $name = if ($pkg) { $pkg } else { $recorded }
+    if ($Step -eq 'remove' -and $Manager -eq 'npm') {
+        # A removal names only the package the copy itself shows, whether or not npm can say where it installs.
+        $shownPackage = Get-ShownNpmPackage -Path $Path
+        $name = $names | Where-Object { $_ -ieq $shownPackage } | Select-Object -First 1
+        if ($pkg -ne $name) { $pkg = $null }
+    } elseif ($Step -eq 'remove') {
+        $name = $pkg
+    }
     # Installing the latest tag rather than npm update, which keeps a global package inside the range it was installed at.
     $arguments = if ($Step -eq 'upgrade') { Get-NpmInstallArgument -Package $name -Spec "$name@latest" } elseif ($Manager -eq 'bun') { @('remove', '-g', $name) } else { @('uninstall', '-g', $name) }
     $shown = "$Manager $($arguments -join ' ')"
-    if (-not (Get-Command $Manager -CommandType Application -ErrorAction SilentlyContinue)) {
+    if (-not $name -and $Manager -eq 'npm' -and -not (Get-NpmPrefix)) {
+        $plan.Why = "its files at $(Hide-Home -Path $Path) could not be read as a global npm package of $Tool, so remove it where it was installed"
+    } elseif ($name -and -not (Get-Command $Manager -CommandType Application -ErrorAction SilentlyContinue)) {
         $plan.Why = "$Manager is not on PATH, so run: $shown"
     } elseif ($Step -eq 'remove' -and $Manager -eq 'npm' -and -not (Get-NpmPrefix)) {
         $plan.Why = "the npm on PATH did not report its prefix, so run: $shown"
@@ -691,7 +728,7 @@ function Get-PackageStep {
     } elseif ($Manager -eq 'npm' -and -not $pkg) {
         $plan.Why = "its files at $(Hide-Home -Path $Path) are not the npm package $recorded, so that package does not own it, $action it where it was installed"
     } elseif ($Manager -eq 'bun' -and -not $pkg) {
-        $plan.Why = "its files at $(Hide-Home -Path $Path) are not under bun's global package $recorded, so that package does not own it, $action it where it was installed"
+        $plan.Why = "its files at $(Hide-Home -Path $Path) could not be read as bun's global package $recorded, so $action it where it was installed"
     } elseif ($Manager -eq 'npm' -and -not (Test-DirectoryWritable -Directory (Get-NpmPrefix))) {
         $plan.Why = "the npm prefix $(Hide-Home -Path (Get-NpmPrefix)) is not writable by this user, so run in an elevated shell: $shown"
     } else {
@@ -704,7 +741,8 @@ function Get-PackageStep {
 # What a scoop step, update or uninstall, runs for a tool's app, as Command and Arguments, or Why none runs.
 # An upgrade and a stray's removal share it, so both leave scoop's Node and a global app alone.
 # A removal names an app only where the tool's record lists it, so it never removes a runtime the copy sits in.
-# A removal passes the copy's path, and reads the app from that path or its .shim file, since scoop which names only the first copy.
+# A removal passes the copy's path, and reads the app from that path or its .shim file.
+# It asks scoop which about the first copy on PATH alone, since that is the one scoop names.
 function Get-ScoopStep {
     param([string]$Tool, [string]$Verb, [string]$Path)
     $plan = [pscustomobject]@{ Command = $null; Arguments = @(); Why = '' }
@@ -715,7 +753,7 @@ function Get-ScoopStep {
         $target = if ((Test-Path -LiteralPath $shim -PathType Leaf) -and (Get-Content -LiteralPath $shim -Raw) -match '(?m)^\s*path\s*=\s*"?([^"\r\n]+)') { $Matches[1].Trim() } else { $Path }
         $app = Get-ScoopApp -Path $target
     }
-    if (-not $app -and (Get-Command scoop -CommandType Application -ErrorAction SilentlyContinue)) {
+    if (-not $app -and (-not $Path -or $Path -eq (Get-ToolPath $Tool)) -and (Get-Command scoop -CommandType Application -ErrorAction SilentlyContinue)) {
         $which = Invoke-Captured -Command 'scoop' -Arguments @('which', $Tool) -TimeoutSec $script:READ_TIMEOUT
         if ($which.ExitCode -eq 0) { $app = Get-ScoopApp -Path $which.Output.Trim() }
     }
@@ -737,15 +775,43 @@ function Get-ScoopStep {
     return $plan
 }
 
-# The choco package holding a tool, read from the choco lib directory, or a placeholder where it cannot be read.
+# The choco lib directory, or nothing where Chocolatey names none.
+function Get-ChocoLibrary {
+    if ($env:ChocolateyInstall) { return (Join-Path $env:ChocolateyInstall 'lib') }
+    return $null
+}
+
+# Each choco package holding a tool's exe, read from the choco lib directory.
+function Get-ChocoHolder {
+    param([string]$Tool)
+    $lib = Get-ChocoLibrary
+    if (-not $lib -or -not (Test-Path -LiteralPath $lib -PathType Container)) { return }
+    Get-ChildItem -LiteralPath $lib -Recurse -Filter "$Tool.exe" -File -ErrorAction SilentlyContinue |
+        ForEach-Object { ($_.FullName.Substring($lib.Length).TrimStart('\', '/') -split '[\\/]')[0] } | Select-Object -Unique
+}
+
+# The choco package an upgrade names, or a placeholder where none can be read.
 function Get-ChocoPackage {
     param([string]$Tool)
-    $lib = if ($env:ChocolateyInstall) { Join-Path $env:ChocolateyInstall 'lib' } else { $null }
-    if ($lib -and (Test-Path -LiteralPath $lib -PathType Container)) {
-        $hit = Get-ChildItem -LiteralPath $lib -Recurse -Filter "$Tool.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { return ($hit.FullName.Substring($lib.Length).TrimStart('\', '/') -split '[\\/]')[0] }
-    }
+    $first = Get-ChocoHolder -Tool $Tool | Select-Object -First 1
+    if ($first) { return $first }
     return '<package>'
+}
+
+# The choco package one copy belongs to, or nothing where it cannot be told.
+# A copy under lib sits in its package's folder.
+# A shim in choco's bin names no package, so its owner is read only where one package alone holds the tool.
+function Get-ChocoOwner {
+    param([string]$Tool, [string]$Path)
+    $lib = Get-ChocoLibrary
+    if (-not $lib) { return $null }
+    $root = (Resolve-FinalPath -Path $lib) -replace '/', '\'
+    $final = (Resolve-FinalPath -Path $Path) -replace '/', '\'
+    if (Test-PathUnder -Path $final -Root $root -Below) { return ($final.Substring($root.TrimEnd('\').Length + 1) -split '\\')[0] }
+    if (-not (Test-SameDirectory -Directory (Split-Path -Parent $Path) -Other (Join-Path $env:ChocolateyInstall 'bin'))) { return $null }
+    $holders = @(Get-ChocoHolder -Tool $Tool)
+    if ($holders.Count -eq 1) { return $holders[0] }
+    return $null
 }
 
 # What an upgrade does for a tool a package manager owns.
@@ -996,6 +1062,15 @@ function Test-StrayCopy {
     return -not ((Test-NpmOwnership -Path $Path) -and (Test-NpmPackageOwnership -Path $Path -Package (Get-NpmPackage -Tool $ToolName)))
 }
 
+# The id of the winget package a copy sits in, or nothing where its path shows none.
+# Winget keeps a package in a folder named by its id and its source, with an underscore between them.
+function Get-WingetPackage {
+    param([string]$Path)
+    $final = (Resolve-FinalPath -Path $Path) -replace '/', '\'
+    if ($final -match '\\WinGet\\Packages\\([^\\_]+)[^\\]*\\') { return $Matches[1] }
+    return $null
+}
+
 # The command that removes a stray copy through whatever owns it, as Command and Arguments, or Why where no one command does.
 function Get-StrayPlan {
     param([string]$ToolName, [string]$Path, [string]$Manager)
@@ -1004,10 +1079,10 @@ function Get-StrayPlan {
         { $_ -in 'npm', 'bun' } { $plan = Get-PackageStep -Step 'remove' -Tool $ToolName -Path $Path -Manager $Manager }
         'scoop' { $plan = Get-ScoopStep -Tool $ToolName -Verb 'uninstall' -Path $Path }
         'choco' {
-            $package = Get-ChocoPackage -Tool $ToolName
+            $package = Get-ChocoOwner -Tool $ToolName -Path $Path
             $plan.Why = if ($package -in (Get-Tool $ToolName).ChocoPackages) {
                 "choco needs an elevated shell and this script never elevates, so run in one: choco uninstall $package -y"
-            } elseif ($package -eq '<package>') {
+            } elseif (-not $package) {
                 "the choco package holding $(Hide-Home -Path $Path) could not be read, so remove it where it was installed"
             } else {
                 "choco's package $package holds a $ToolName.exe and is not the package of $ToolName, so remove $(Hide-Home -Path $Path) where it was installed"
@@ -1015,8 +1090,16 @@ function Get-StrayPlan {
         }
         'winget' {
             $tool = Get-Tool $ToolName
-            $query = if ($tool.ContainsKey('WingetId')) { "--id $($tool.WingetId) --exact" } else { $ToolName }
-            $plan.Why = "winget owns it, so remove it by hand: winget uninstall $query"
+            $package = Get-WingetPackage -Path $Path
+            $plan.Why = if (-not $tool.ContainsKey('WingetId')) {
+                "winget owns it, so remove it by hand: winget uninstall $ToolName"
+            } elseif ($package -eq $tool.WingetId) {
+                "winget owns it, so remove it by hand: winget uninstall --id $package --exact"
+            } elseif (-not $package) {
+                "the winget package holding $(Hide-Home -Path $Path) could not be read, so remove it where it was installed"
+            } else {
+                "its file $(Hide-Home -Path $Path) belongs to winget's package $package, which is not the package of $ToolName, so remove it where it was installed"
+            }
         }
         default { $plan.Why = "no package manager owns it, so delete $(Hide-Home -Path $Path) by hand" }
     }
