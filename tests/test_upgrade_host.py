@@ -68,6 +68,9 @@ FUNCTIONS = (
     "Show-HelperOutcome",
     "ConvertTo-ComparableVersion",
     "Get-MsiFinishRow",
+    "Get-MoveRecord",
+    "Get-HelperMode",
+    "Get-KeptMsiText",
 )
 
 HARNESS = r"""
@@ -167,7 +170,7 @@ function winget {
         }
         return
     }
-    $script:case.wingetText; $global:LASTEXITCODE = 0
+    $script:case.wingetText; $global:LASTEXITCODE = [int]$script:case.wingetCode
 }
 if ($wanted -notcontains 'Test-PackageModified') {
     function Test-PackageModified {
@@ -221,7 +224,9 @@ function Get-LinkEntryList {
 }
 $HELPERS = [Collections.Generic.List[string]]::new()
 if ($wanted -notcontains 'Get-PowerShellInstallKind') { function Get-PowerShellInstallKind { return $script:case.psKind } }
-function Test-PackagePinned { return [bool]$script:case.pinned }
+if ($wanted -notcontains 'Test-PackagePinned') { function Test-PackagePinned { return [bool]$script:case.pinned } }
+if ($wanted -notcontains 'Get-MoveOwner') { function Get-MoveOwner { return $script:case.moveOwner } }
+function Test-CanPrompt { return [bool]$script:case.canPrompt }
 function Get-MsixRegisteredVersion { return $script:case.msixRegistered }
 function Get-RunningPowerShellVersion { return $script:case.runningVersion }
 if ($wanted -notcontains 'Get-MsiProductCode') { function Get-MsiProductCode { return $script:case.productCode } }
@@ -243,7 +248,7 @@ function Remove-Item {
     # Only a directory this script made in the real temp directory is deleted, so the other cases touch nothing.
     if ($LiteralPath -like '*upgrade-host-check-*' -and (Test-Path -LiteralPath $LiteralPath)) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse -Force }
 }
-function Get-HelperLogPath { return 'C:\logs\powershell-helper.json' }
+function Get-HelperLogPath { return $script:case.helperLogPath }
 function Get-RelinkRecordPath { return $script:case.recordPath }
 function Write-HelperScript { return 'C:\temp\upgrade-host-pwsh-test.ps1' }
 function Start-HelperProcess {
@@ -251,7 +256,7 @@ function Start-HelperProcess {
     if ($script:case.helperFails) { throw 'no powershell.exe' }
     $script:HELPERS.Add(($Arguments -join ' '))
 }
-function Read-HelperOutcome { if ($script:case.helperOutcome) { return [pscustomobject]$script:case.helperOutcome } return $null }
+if ($wanted -notcontains 'Read-HelperOutcome') { function Read-HelperOutcome { if ($script:case.helperOutcome) { return [pscustomobject]$script:case.helperOutcome } return $null } }
 function Get-CimInstance {
     param($ClassName, $Filter, $ErrorAction)
     $live = $script:case.liveProcess
@@ -295,6 +300,9 @@ try {
         'upgraderelink' { Invoke-PackageUpgrade; Invoke-PackageRelink }
         'kind' { $found = Get-PowerShellInstallKind -InstallPath $case.holderId }
         'productcode' { $found = Get-MsiProductCode }
+        'owner' { $found = Get-MoveOwner }
+        'helpertext' { $found = Get-HelperScriptText }
+        'pinned' { $found = Test-PackagePinned -Id $case.holderId }
         'check' { $found = Test-PackageModified -Id 'Vendor.One' -Version '1.0' -Folder $case.folderPath }
         default { & $case.action }
     }
@@ -309,7 +317,7 @@ try {
     confirms   = $CONFIRMS
     broadcasts = $BROADCASTS
     plan       = if ($case.action -eq 'plan') { $plan } else { $null }
-    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'check', 'targetvariable') { $found } else { $null }
+    found      = if ($case.action -in 'upgradable', 'holder', 'version', 'type', 'candidates', 'othercopy', 'kind', 'productcode', 'pinned', 'owner', 'helpertext', 'check', 'targetvariable') { $found } else { $null }
     commands   = $COMMANDS
     helpers    = $HELPERS
     removed    = $REMOVED
@@ -319,6 +327,8 @@ try {
 """
 
 LIVE_ROOT = {"C:\\": "present"}
+MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
+MOVE_OWNER = "EXAMPLE-HOST/S-1-5-21-1-2-3-1001"
 
 
 def drive(
@@ -351,6 +361,7 @@ def drive(
         "holders": options.get("holders", {}),
         "exitCodes": options.get("exit_codes", {}),
         "wingetText": options.get("winget_text", ""),
+        "wingetCode": options.get("winget_code", 0),
         "processes": options.get("processes", []),
         "parents": options.get("parents", {}),
         "holderId": options.get("holder_id", ""),
@@ -375,6 +386,9 @@ def drive(
         "runningVersion": options.get("running_version", "7.6.1"),
         "helperFails": options.get("helper_fails", False),
         "helperOutcome": options.get("helper_outcome"),
+        "helperLogPath": "C:\\logs\\powershell-helper.json",
+        "moveOwner": MOVE_OWNER,
+        "canPrompt": options.get("can_prompt", True),
         "liveProcess": options.get("live_process"),
         "registry": options.get("registry"),
         "mode": options.get("mode", ""),
@@ -389,6 +403,10 @@ def drive(
             record.write_text(
                 stored if isinstance(stored, str) else json.dumps(stored), encoding="utf-8"
             )
+        if "helper_log" in options:
+            log = Path(directory, "powershell-helper.json")
+            log.write_text(options["helper_log"], encoding="utf-8")
+            case["helperLogPath"] = str(log)
         harness = Path(directory, "harness.ps1")
         harness.write_text(HARNESS, encoding="utf-8")
         data = Path(directory, "case.json")
@@ -2178,7 +2196,7 @@ class TestPackageRelink(unittest.TestCase):
 class TestPowerShellHandoff(unittest.TestCase):
     """PowerShell is handed to a helper and never upgraded in process."""
 
-    CODE = "{11111111-2222-3333-4444-555555555555}"
+    CODE = MSI_CODE
 
     def run_upgrade(self, **options: Any) -> dict[str, Any]:
         rows = [row("Vendor.Tool", "1.0", "1.1"), row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
@@ -2253,10 +2271,187 @@ class TestPowerShellHandoff(unittest.TestCase):
             text,
         )
 
+    def move_log(self, **fields: Any) -> dict[str, Any]:
+        """The log a helper leaves when its move installed the MSIX and did not remove the MSI."""
+        return {
+            "started": "2026-01-02T03:04:05",
+            "finished": "2026-01-02T03:19:05",
+            "outcome": "partial",
+            "detail": "the MSI was left in place",
+            "settings": [],
+            "moving": self.CODE,
+            "owner": MOVE_OWNER,
+            **fields,
+        }
+
     def finish_run(self, rows: list[dict[str, str]], **options: Any) -> dict[str, Any]:
         options.setdefault("ps_kind", "msi")
         options.setdefault("product_code", self.CODE)
+        if "helper_log" not in options:
+            options.setdefault("helper_outcome", self.move_log())
         return drive("upgradeflow", upgradable=upgradable(rows), **options)
+
+    def assert_msi_left_alone(self, result: dict[str, Any]) -> str:
+        """Nothing was started that could remove the MSI, and the run says so and is not a failure."""
+        self.assertEqual([line for line in result["helpers"] if "-Mode MsixToMsix" not in line], [])
+        self.assertNotIn("-ProductCode", "\n".join(result["helpers"]))
+        self.assertEqual(result["outcome"], "ok")
+        text = "\n".join(result["lines"])
+        self.assertIn("are both installed, and this script has no record", text)
+        self.assertIn(f'msiexec.exe /x "{self.CODE}"', text)
+        self.assertIn("Failed: 0", text)
+        self.assertNotIn("Nothing to upgrade", text)
+        return text
+
+    def test_an_msi_beside_an_msix_with_no_record_of_a_move_is_left_alone(self) -> None:
+        offers = {
+            "nothing offered": [],
+            "an offer the MSIX already meets": [row("Microsoft.PowerShell", "7.6.1", "7.7.1")],
+            "an offer for the MSI above the MSIX": [row("Microsoft.PowerShell", "7.6.1", "7.8.0")],
+        }
+        for label, rows in offers.items():
+            with self.subTest(label=label):
+                result = self.finish_run(rows, msix_registered="7.7.1.0", helper_outcome=None)
+                self.assertEqual(result["helpers"], [])
+                text = self.assert_msi_left_alone(result)
+                self.assertIn("Microsoft.PowerShell is not upgraded.", text)
+                self.assertIn("Not moved, see above: Microsoft.PowerShell", text)
+                self.assertEqual(
+                    "winget install --id Microsoft.PowerShell --exact --source winget --version 7.8.0 --force"
+                    in text,
+                    "above" in label,
+                )
+
+    def test_an_offer_for_the_msix_upgrades_it_and_never_the_msi_beside_it(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.7.1.0", "7.8.0")]
+        result = self.finish_run(rows, msix_registered="7.7.1.0", helper_outcome=None)
+        self.assertEqual(len(result["helpers"]), 1)
+        self.assertIn("-Mode MsixToMsix", result["helpers"][0])
+        self.assertIn("Only the MSIX is upgraded.", self.assert_msi_left_alone(result))
+
+    def test_an_offer_whose_version_is_that_of_both_installs_starts_nothing(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.7.1", "7.8.0")]
+        result = self.finish_run(
+            rows, msix_registered="7.7.1.0", running_version="7.7.1", helper_outcome=None
+        )
+        self.assertEqual(result["helpers"], [])
+        self.assert_msi_left_alone(result)
+
+    def test_a_recorded_move_behind_a_newer_offer_is_a_normal_move(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.7.1.0", "7.8.0")]
+        line = self.finish_run(rows, msix_registered="7.7.1.0")["helpers"][0]
+        self.assertIn("-Mode MsiToMsix", line)
+        self.assertIn(f'-Moving "{self.CODE}" -Owner "{MOVE_OWNER}"', line)
+
+    def test_only_a_whole_log_of_this_msi_user_and_machine_finishes_a_move(self) -> None:
+        whole = json.dumps(self.move_log())
+        cases = {
+            "whole": (whole, True),
+            "the case of the code differs": (whole.replace(self.CODE, self.CODE.upper()), True),
+            "half written": (whole[: len(whole) // 2], False),
+            "cut before its end": (whole[:-1], False),
+            "empty": ("", False),
+            "another MSI": (
+                json.dumps(self.move_log(moving="{99999999-2222-3333-4444-555555555555}")),
+                False,
+            ),
+            "a move that is done": (json.dumps(self.move_log(moving="", outcome="moved")), False),
+            "another machine": (
+                json.dumps(self.move_log(owner=MOVE_OWNER.replace("EXAMPLE-HOST", "OTHER-HOST"))),
+                False,
+            ),
+            "another user": (json.dumps(self.move_log(owner=f"{MOVE_OWNER}9")), False),
+            "a log from before the record": (
+                json.dumps(
+                    {k: v for k, v in self.move_log().items() if k not in ("moving", "owner")}
+                ),
+                False,
+            ),
+        }
+        for label, (log, finished) in cases.items():
+            with self.subTest(label=label):
+                result = self.finish_run(
+                    [], msix_registered="7.7.1.0", helper_log=log, real=["Read-HelperOutcome"]
+                )
+                if finished:
+                    self.assertIn("-Mode FinishMsiMove", result["helpers"][0])
+                else:
+                    self.assertEqual(result["helpers"], [])
+                    self.assert_msi_left_alone(result)
+
+    def test_the_log_a_cut_short_helper_leaves_makes_the_next_run_finish(self) -> None:
+        cases: dict[str, dict[str, Any]] = {
+            "the MSI stayed in use": {"stuck": ["msi"]},
+            "the administrator prompt was declined": {"codes": {"uninstall": 1602}},
+            "the registration came too late": {"no_package": True},
+        }
+        for label, options in cases.items():
+            with self.subTest(label=label):
+                state = run_helper("pwsh", "MsiToMsix", **options)["state"]
+                self.assertIn(state["outcome"], ("partial", "failed"))
+                result = self.finish_run(
+                    [],
+                    msix_registered="7.7.1.0",
+                    helper_log=json.dumps(state),
+                    real=["Read-HelperOutcome"],
+                )
+                self.assertIn("-Mode FinishMsiMove", result["helpers"][0])
+
+    def test_an_msix_upgrade_passes_the_record_of_an_unfinished_move_on(self) -> None:
+        line = self.run_upgrade(ps_kind="msix", helper_outcome=self.move_log())["helpers"][0]
+        self.assertIn("-Mode MsixToMsix", line)
+        self.assertIn(f'-Moving "{self.CODE}"', line)
+        self.assertNotIn("-Moving", self.run_upgrade(ps_kind="msix")["helpers"][0])
+
+    def test_a_pinned_msi_is_not_moved_by_an_offer(self) -> None:
+        rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
+        for label, options in {
+            "the MSI alone": {},
+            "a recorded move, the MSIX at the offer": {"msix_registered": "7.7.1.0"},
+            "a recorded move, the MSIX behind the offer": {"msix_registered": "7.7.0.0"},
+        }.items():
+            with self.subTest(label=label):
+                result = self.finish_run(rows, pinned=True, **options)
+                self.assertEqual(result["helpers"], [])
+                self.assertEqual(result["outcome"], "ok")
+                text = "\n".join(result["lines"])
+                self.assertIn("because winget holds a pin on it", text)
+                self.assertIn("winget pin remove --id Microsoft.PowerShell --exact", text)
+
+    def test_a_pin_is_read_from_the_whole_id_in_the_list_winget_prints(self) -> None:
+        def pins(*ids: str) -> str:
+            head = "Name        Id                            Version  Source  Pin type  Pinned version"
+            return "\r\n".join(
+                [head, "-" * 80, *(f"PowerShell  {i}  7.6.1.0  winget  Gating    7.*" for i in ids)]
+            )
+
+        cases: dict[str, tuple[str, int, bool]] = {
+            "no pin": ("There are no pins configured.", 0, False),
+            "pinned": (pins("Vendor.Tool", "Microsoft.PowerShell"), 0, True),
+            "only the preview": (pins("Microsoft.PowerShell.Preview"), 0, False),
+            "shortened": (pins("Microsoft.Power\u2026"), 0, True),
+            "another id shortened": (pins("Microsoft.Visual\u2026"), 0, False),
+            "unreadable": ("An unexpected error occurred", 1, True),
+        }
+        for label, (text, code, expected) in cases.items():
+            with self.subTest(label=label):
+                result = drive(
+                    "pinned",
+                    real=["Test-PackagePinned"],
+                    holder_id="Microsoft.PowerShell",
+                    winget_text=text,
+                    winget_code=code,
+                )
+                self.assertEqual(result["found"], expected)
+
+    def test_a_helper_no_one_can_answer_is_started_without_its_closing_pause(self) -> None:
+        for kind in ("msi", "msix"):
+            for answered in (True, False):
+                with self.subTest(kind=kind, answered=answered):
+                    line = self.run_upgrade(
+                        ps_kind=kind, product_code=self.CODE, can_prompt=answered
+                    )["helpers"][0]
+                    self.assertEqual("-NoPause" in line, not answered)
 
     def test_a_half_done_move_is_finished_with_no_upgrade_row_from_winget(self) -> None:
         result = self.finish_run([], msix_registered="7.7.1.0")
@@ -2285,7 +2480,7 @@ class TestPowerShellHandoff(unittest.TestCase):
     def test_a_pinned_package_with_an_offer_row_is_not_finished(self) -> None:
         rows = [row("Microsoft.PowerShell", "7.6.1", "7.7.1")]
         result = self.finish_run(rows, msix_registered="7.7.1.0", pinned=True)
-        self.assertNotIn("FinishMsiMove", "\n".join(result["helpers"]))
+        self.assertEqual(result["helpers"], [])
 
     def test_an_msix_below_the_offered_version_is_a_normal_move(self) -> None:
         rows = [row("Microsoft.PowerShell", "7.6.1", "7.8.0")]
@@ -2315,16 +2510,26 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn("-Mode FinishMsiMove", text)
 
     def test_status_reports_a_half_done_move(self) -> None:
-        for msix, reported in (("7.7.1.0", True), (None, False)):
-            with self.subTest(msix=msix):
+        for msix, record, reported in (
+            ("7.7.1.0", self.move_log(), True),
+            ("7.7.1.0", None, False),
+            (None, self.move_log(), False),
+        ):
+            with self.subTest(msix=msix, recorded=bool(record)):
                 result = drive(
                     "Show-Status",
                     ps_kind="msi",
                     msix_registered=msix,
                     product_code=self.CODE,
+                    helper_outcome=record,
                     upgradable=upgradable([]),
                 )
                 text = "\n".join(result["lines"])
+                self.assertEqual(
+                    "PowerShell: Microsoft.PowerShell is not upgraded. The MSI 7.6.1 and the MSIX build 7.7.1.0 are both installed"
+                    in text,
+                    bool(msix) and not record,
+                )
                 self.assertEqual(
                     "MSI and MSIX both installed; the next run finishes the move" in text,
                     reported,
@@ -2635,12 +2840,15 @@ param([string]$Helper, [string]$Cases)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $case = Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json
-. $Helper -NoPause
+. $Helper -NoPause -Moving $case.moving -Owner $case.owner
 $CALLS = New-Object System.Collections.ArrayList
+$LOGGED = $null
 $PROBES = New-Object System.Collections.ArrayList
 function Invoke-Winget {
     param([string[]]$Arguments)
     [void]$script:CALLS.Add(($Arguments -join ' '))
+    $script:LOGGED = (Get-Content -Raw -LiteralPath $script:case.logPath | ConvertFrom-Json).moving
+    if ($script:case.wingetThrows) { throw 'winget could not start' }
     $property = $script:case.codes.PSObject.Properties[$Arguments[0]]
     if ($property) { return [int]$property.Value }
     return 0
@@ -2727,10 +2935,8 @@ $script:TargetVersion = $case.targetVersion
 Invoke-HelperMain
 $state = Get-Content -Raw -LiteralPath $case.logPath | ConvertFrom-Json
 Write-Host '===RESULT==='
-[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; stopped = @($STOPPED); state = $state } | ConvertTo-Json -Depth 6
+[ordered]@{ calls = @($CALLS); probes = @($PROBES); sleeps = $SLEEPS; stopped = @($STOPPED); logged = $LOGGED; state = $state } | ConvertTo-Json -Depth 6
 """
-
-MSI_CODE = "{11111111-2222-3333-4444-555555555555}"
 
 
 def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
@@ -2739,6 +2945,9 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "mode": mode,
         "productCode": options.get("product_code", MSI_CODE),
         "codes": options.get("codes", {}),
+        "moving": options.get("moving", MSI_CODE if mode == "FinishMsiMove" else ""),
+        "owner": MOVE_OWNER,
+        "wingetThrows": options.get("winget_throws", False),
         "noPackage": options.get("no_package", False),
         "msixVersion": options.get("msix_version", "7.7.1"),
         "msixVersionLater": options.get("msix_version_later"),
@@ -2887,13 +3096,51 @@ class TestPowerShellHelper(unittest.TestCase):
         result = run_helper("pwsh", "MsiToMsix")
         self.assertIn("--force", result["calls"][0])
 
+    def test_the_helper_leaves_an_msi_beside_an_unrecorded_msix_alone(self) -> None:
+        other = "{99999999-2222-3333-4444-555555555555}"
+        for mode in ("MsiToMsix", "FinishMsiMove"):
+            for version in ("7.4.0.0", "7.7.1.0"):
+                for moving in ("", other):
+                    with self.subTest(mode=mode, version=version, moving=moving):
+                        result = run_helper(
+                            "pwsh", mode, preinstalled=True, package_version=version, moving=moving
+                        )
+                        self.assertEqual(result["calls"], [])
+                        self.assertEqual(result["state"]["outcome"], "skipped")
+
+    def test_the_record_names_the_msi_from_before_the_install_until_it_is_gone(self) -> None:
+        other = "{99999999-2222-3333-4444-555555555555}"
+        cases: dict[str, tuple[dict[str, Any], str]] = {
+            "moved": ({}, ""),
+            "the MSI stayed in use": ({"stuck": ["msi"]}, MSI_CODE),
+            "msiexec failed": ({"codes": {"uninstall": 1603}}, MSI_CODE),
+            "winget failed": ({"codes": {"install": 1}}, ""),
+            "winget failed over an earlier record": (
+                {"codes": {"install": 1}, "moving": other},
+                other,
+            ),
+            "winget did not start": ({"winget_throws": True}, ""),
+        }
+        for label, (options, left) in cases.items():
+            with self.subTest(label=label):
+                result = run_helper("pwsh", "MsiToMsix", **options)
+                self.assertEqual(result["logged"], MSI_CODE)
+                self.assertEqual(result["state"]["moving"], left)
+                self.assertEqual(result["state"]["owner"], MOVE_OWNER)
+
+    def test_an_msix_upgrade_keeps_the_record_it_was_given(self) -> None:
+        result = run_helper("pwsh", "MsixToMsix", moving=MSI_CODE)
+        self.assertEqual(result["state"]["moving"], MSI_CODE)
+
     def test_an_msix_that_is_already_installed_skips_the_install_and_removes_the_msi(self) -> None:
-        result = run_helper("pwsh", "MsiToMsix", preinstalled=True)
+        result = run_helper("pwsh", "MsiToMsix", preinstalled=True, moving=MSI_CODE)
         self.assertEqual(self.verbs(result), ["uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
 
     def test_an_older_msix_left_in_place_by_the_install_keeps_the_msi(self) -> None:
-        result = run_helper("pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0")
+        result = run_helper(
+            "pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0", moving=MSI_CODE
+        )
         self.assertEqual(self.verbs(result), ["install"])
         self.assertEqual(result["state"]["outcome"], "failed")
         self.assertIn("still older", result["state"]["detail"])
@@ -2906,6 +3153,7 @@ class TestPowerShellHelper(unittest.TestCase):
             preinstalled=True,
             package_version="7.4.0.0",
             package_version_after="7.7.1.0",
+            moving=MSI_CODE,
         )
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
@@ -2957,7 +3205,12 @@ class TestPowerShellHelper(unittest.TestCase):
 
     def test_an_older_msix_in_use_is_not_installed_over(self) -> None:
         result = run_helper(
-            "pwsh", "MsiToMsix", preinstalled=True, package_version="7.4.0.0", stuck=["msix"]
+            "pwsh",
+            "MsiToMsix",
+            preinstalled=True,
+            package_version="7.4.0.0",
+            stuck=["msix"],
+            moving=MSI_CODE,
         )
         self.assertEqual(result["calls"], [])
         self.assertEqual(result["state"]["outcome"], "failed")
@@ -3288,6 +3541,38 @@ class TestPowerShellHelper(unittest.TestCase):
         )
         self.assertEqual(result["state"]["outcome"], "moved")
         self.assertTrue(result["state"]["version"].startswith("5."))
+
+    def test_the_helper_file_started_with_no_pause_ends_and_keeps_its_record(self) -> None:
+        shells = ["pwsh", *(["powershell.exe"] if os.name == "nt" else [])]
+        text = drive("helpertext", real=["Get-HelperScriptText"])["found"]
+        for shell in shells:
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as directory:
+                helper = Path(directory, "helper.ps1")
+                helper.write_text(text, encoding="ascii")
+                log = Path(directory, "logs", "powershell-helper.json")
+                # A mode the helper does not know reaches its entry and its end, and runs nothing on the host.
+                command = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper)]
+                command += ["-Mode", "Other", "-LogPath", str(log), "-Moving", MSI_CODE]
+                command += ["-Owner", MOVE_OWNER, "-NoPause"]
+                ended = subprocess.run(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=120,
+                )
+                self.assertEqual(ended.returncode, 0, ended.stderr)
+                self.assertNotIn("Press Enter", ended.stdout)
+                state = json.loads(log.read_text(encoding="utf-8-sig"))
+                self.assertEqual((state["moving"], state["owner"]), (MSI_CODE, MOVE_OWNER))
+                self.assertFalse(helper.exists())
+
+    @unittest.skipUnless(os.name == "nt", "needs a Windows account")
+    def test_the_record_names_this_machine_and_a_user_sid(self) -> None:
+        found = drive("owner", real=["Get-MoveOwner"])["found"]
+        self.assertRegex(found, r"^[^/ ]+/S-1-[0-9-]+$")
 
     @unittest.skipUnless(
         os.name == "nt" and shutil.which("powershell.exe"), "needs Windows PowerShell 5.1"

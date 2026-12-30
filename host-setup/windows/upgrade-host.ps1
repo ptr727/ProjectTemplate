@@ -117,15 +117,17 @@ PowerShell cannot be upgraded from inside the pwsh running this script. So Micro
 handed to a Windows PowerShell 5.1 helper, started last in a window of its own. Each of its waits
 for PowerShell 7 processes to exit lasts up to 15 minutes. Its window names each process it waits
 on, with the process that started it, and offers to stop them. From an MSI install the helper first
-installs winget's MSIX build, after waiting for and replacing an older MSIX if one is registered.
-It checks that its pwsh starts and waits for the MSI's processes to exit. Only then does it
-remove the MSI by its product code, through msiexec. After the install it waits up to 60 seconds for the MSIX to
-register. Where an MSIX at or above the offered version is already registered, even with no
-winget upgrade listed, the helper skips the install and only finishes the move. A failure at any
-step leaves the MSI installed. From an MSIX install it upgrades in place once its pwsh processes have exited. The helper records its outcome in
-a log under %LOCALAPPDATA%\upgrade-host that the next run reports, and after a move it lists
-Windows Terminal and VS Code settings files that still name Program Files\PowerShell\7, or that
-it could not read to check, changing nothing. -DryRun prints the plan and starts no helper.
+installs winget's MSIX build beside it. It checks that its pwsh starts and waits for the MSI's
+processes to exit. Only then does it remove the MSI by its product code, through msiexec. After the
+install it waits up to 60 seconds for the MSIX to register. Where an earlier helper run began the move and the MSI is still there, the next run
+finishes it, even with no winget upgrade listed. Where both builds are installed and no such run is
+on record, the MSI is left alone, an offer for the MSIX upgrades the MSIX, and the run says how to
+remove the MSI. An MSI install that winget holds a pin on is not moved. A failure at any step leaves
+the MSI installed. From an MSIX install it upgrades in place once its pwsh processes have exited.
+The helper records its outcome in a log under %LOCALAPPDATA%\upgrade-host that the next run reports,
+and after a move it lists Windows Terminal and VS Code settings files that still name Program
+Files\PowerShell\7, or that it could not read to check, changing nothing. -DryRun prints the plan
+and starts no helper.
 
 A portable package that winget installed while Developer Mode was off sits on the user Path as its own
 folder, under WinGet\Packages. With Developer Mode on, -Packages reinstalls each such package at the
@@ -1065,7 +1067,10 @@ function Show-Status {
     log "PowerShell: $($PSVersionTable.PSVersion), installed as $(Get-PowerShellInstallKind)"
     $powershellRow = @($upgradable.Ready | Where-Object { $_.Id -ceq 'Microsoft.PowerShell' }) | Select-Object -First 1
     $finishRow = if ((Get-PowerShellInstallKind) -eq 'msi') { Get-MsiFinishRow -Row $powershellRow }
-    if ($finishRow -and -not (Get-HandoffRefusal -Row $finishRow)) { log 'PowerShell: MSI and MSIX both installed; the next run finishes the move' }
+    if ($finishRow) {
+        $refusal = Get-HandoffRefusal -Row $finishRow
+        log "PowerShell: $(if ($refusal) { $refusal } else { 'MSI and MSIX both installed; the next run finishes the move' })"
+    }
     Show-HelperOutcome
 
     $wslVersion = Get-WslVersion
@@ -1292,17 +1297,59 @@ function Get-MsixRegisteredVersion {
 }
 
 # Whether winget holds a pin on the package, where a failed read counts as pinned so that it fails closed.
+# The pin list winget prints holds every pin, whatever id it is given.
+# So the id is matched whole, and a pin on the Preview package does not count.
+# An id winget shortened counts where it could be this one.
 function Test-PackagePinned {
     param([string]$Id)
-    $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String)
-    return ($LASTEXITCODE -ne 0 -or $text.Contains($Id))
+    $text = (& winget pin list --id $Id --exact --disable-interactivity 2>&1 | Out-String -Width 500)
+    if ($LASTEXITCODE -ne 0) { return $true }
+    foreach ($word in ($text -split '\s+')) {
+        if ($word -ieq $Id) { return $true }
+        if ($word -cmatch '^([\x21-\x7E]+)[^\x21-\x7E]+$' -and $Id.StartsWith($Matches[1], [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
 }
 
 function Get-RunningPowerShellVersion { return $PSVersionTable.PSVersion.ToString() }
 
+# This user on this machine, which the helper's log records, so a log copied from elsewhere shows no move of this host's.
+function Get-MoveOwner { return "$([Environment]::MachineName)/$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" }
+
+# The product code of the MSI that a helper run began to replace and has not removed, or nothing.
+# Only the helper's own log says so, since an MSI beside an MSIX can as well be two installs someone keeps on purpose.
+function Get-MoveRecord {
+    $last = Read-HelperOutcome
+    if (-not $last) { return $null }
+    foreach ($name in 'moving', 'owner') { if (-not $last.PSObject.Properties[$name]) { return $null } }
+    if ([string]$last.moving -notmatch '^\{[0-9A-Fa-f-]{36}\}$' -or [string]$last.owner -ne (Get-MoveOwner)) { return $null }
+    return [string]$last.moving
+}
+
+# The mode the helper runs a PowerShell row in, or nothing where the row is left alone.
+# An MSI beside a registered MSIX is replaced only where the helper's log names it.
+# Otherwise an offer for the version of the MSIX upgrades the MSIX alone, in the mode that never removes an MSI.
+function Get-HelperMode {
+    param([Parameter(Mandatory)][hashtable]$Row)
+    if ((Get-PowerShellInstallKind) -ne 'msi') { return 'MsixToMsix' }
+    $finish = $Row.ContainsKey('Finish') -and $Row.Finish
+    $productCode = Get-MsiProductCode
+    $registered = Get-MsixRegisteredVersion
+    if (-not $productCode -or -not $registered -or (Get-MoveRecord) -eq $productCode) { return $(if ($finish) { 'FinishMsiMove' } else { 'MsiToMsix' }) }
+    $msix = ConvertTo-ComparableVersion -Text $registered
+    if (-not $finish -and $null -ne $msix -and $msix -eq (ConvertTo-ComparableVersion -Text $Row.Version) -and $msix -ne (ConvertTo-ComparableVersion -Text (Get-RunningPowerShellVersion))) { return 'MsixToMsix' }
+    return $null
+}
+
+# What a run says where it leaves the MSI alone beside an MSIX, with how to end up with the MSIX alone.
+function Get-KeptMsiText {
+    return "The MSI $(Get-RunningPowerShellVersion) and the MSIX build $(Get-MsixRegisteredVersion) are both installed, and this script has no record of starting to replace this MSI, so the MSI is left alone. winget has no MSI of 7.7.0 or later, so upgrade it where it came from. To keep only the MSIX, check that `"$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe`" starts, close every other PowerShell 7 window, and run in it: msiexec.exe /x `"$(Get-MsiProductCode)`""
+}
+
 # The row that finishes a half-done move, or nothing where the running PowerShell is not the MSI build or no MSIX is ahead of it.
-# A move is half done when the MSI build runs and an MSIX is registered at or above the offered version.
-# Where winget offers nothing, it is half done when the MSIX is above the running MSI.
+# A move looks half done when the MSI build runs and an MSIX is registered at or above the offered version.
+# Where winget offers nothing, it looks half done when the MSIX is above the running MSI.
+# Whether it is one is for Get-HelperMode, which gives no mode to a row the helper's log does not bear out.
 # Winget then correlates the package to the MSIX and lists no upgrade.
 # Row is the upgrade row for Microsoft.PowerShell, or nothing where winget lists none.
 function Get-MsiFinishRow {
@@ -1346,11 +1393,13 @@ param(
     [string]$Id = 'Microsoft.PowerShell',
     [string]$TargetVersion = '',
     [string]$Winget = 'winget',
+    [string]$Moving = '',
+    [string]$Owner = '',
     [switch]$NoPause
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$script:State = [ordered]@{ started = (Get-Date).ToString('s'); finished = $null; mode = $Mode; outcome = 'running'; pid = $PID; version = ''; detail = ''; steps = @(); settings = @() }
+$script:State = [ordered]@{ started = (Get-Date).ToString('s'); finished = $null; mode = $Mode; outcome = 'running'; pid = $PID; version = ''; moving = $Moving; owner = $Owner; detail = ''; steps = @(); settings = @() }
 $script:Blockers = @()
 
 function Save-State {
@@ -1655,6 +1704,11 @@ function Format-MsixShortfall {
 function Invoke-MsiToMsix {
     param([switch]$Finish)
     $package = Get-MsixPackage
+    # An MSIX that no recorded move put there may be kept beside the MSI on purpose, so the MSI is not removed for it.
+    if ($package -and $script:ProductCode -and $script:State.moving -ne $script:ProductCode) {
+        Set-Outcome 'skipped' 'the MSI and an MSIX are both installed, and there is no record of a started move of this MSI, so both were left alone'
+        return
+    }
     if ($package -and (Test-MsixCurrent -Package $package)) {
         Add-Step 'The MSIX build is already installed at the target version, so only the MSI is left to remove'
     } elseif ($Finish) {
@@ -1666,14 +1720,18 @@ function Invoke-MsiToMsix {
             Add-Step 'Waiting for the older MSIX PowerShell processes to exit'
             if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "an older MSIX pwsh was still running after $($script:WaitSeconds) seconds, and the MSI was left untouched$(Get-BlockerNote)"; return }
         }
+        # The MSI is recorded before the install, so a run cut short at any point after this shows which one it was replacing.
+        # An install that fails began no move, so the record goes back to what it was.
+        $recorded = $script:State.moving
+        $script:State.moving = $script:ProductCode
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
         # --force makes winget search its source only, so the installed MSI is not seen and the install is not turned into an upgrade.
         $installArguments = @('install', '--id', $script:Id, '--exact', '--source', 'winget')
-        # The offered version is pinned, so a version pin that limited the offer is not stepped over by an unversioned install.
+        # The offered version is named, so the install brings the version the run announced and not a later one.
         if ($script:TargetVersion) { $installArguments += '--version', $script:TargetVersion }
         $installArguments += '--force', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements', '--silent'
-        $code = Invoke-Winget -Arguments $installArguments
-        if ($code -ne 0) { Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
+        try { $code = Invoke-Winget -Arguments $installArguments } catch { $script:State.moving = $recorded; throw }
+        if ($code -ne 0) { $script:State.moving = $recorded; Set-Outcome 'failed' "winget install exited $(Format-Code -Code $code), and the MSI was left untouched"; return }
         $package = Wait-MsixRegistered
         if ($script:TargetVersion -and -not (Test-MsixCurrent -Package $package)) { Set-Outcome 'failed' "winget reported success but $(Format-MsixShortfall -Package $package -Waited), so the MSI was left in place"; return }
     }
@@ -1703,6 +1761,7 @@ function Invoke-MsiToMsix {
     $aliasDirectory = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps' } else { '' }
     $onPath = (-not $aliasDirectory) -or (@(($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }) -contains $aliasDirectory)
     $note = if ($onPath) { '' } else { ". The MSIX pwsh is reached through $aliasDirectory, which is not on Path, so a pwsh command typed in a console will not find it until it is added" }
+    $script:State.moving = ''
     Set-Outcome 'moved' "PowerShell moved from the MSI to the MSIX build $version$restart$note"
     Write-StaleSetting
 }
@@ -1854,6 +1913,14 @@ function Get-HandoffRefusal {
         if ([version]$offered -lt [version]'7.7.0') {
             return "$($Row.Id) is left alone, because the version winget offers, $($Row.Available), is below 7.7.0, which is the first build winget ships as an MSIX. This MSI install is not moved to an MSIX it would not match."
         }
+        # A pin that allows the version still lets winget offer it, and the helper's forced install ignores every pin.
+        if ((Get-HelperMode -Row $Row) -eq 'MsiToMsix' -and (Test-PackagePinned -Id $Row.Id)) {
+            return "$($Row.Id) is not moved from its MSI, because winget holds a pin on it or its pins could not be read. See them with winget pin list. To let the next run move it, remove the pin: winget pin remove --id $($Row.Id) --exact"
+        }
+    }
+    if (-not (Get-HelperMode -Row $Row)) {
+        $byHand = if ($finish) { '' } else { " To upgrade the MSIX to $($Row.Available), close its windows and run: winget install --id $($Row.Id) --exact --source winget --version $($Row.Available) --force" }
+        return "$($Row.Id) is not upgraded. $(Get-KeptMsiText)$byHand"
     }
     $last = Read-HelperOutcome
     if ($last -and $last.outcome -eq 'running' -and -not $last.finished -and (Test-HelperAlive -ProcessId $(if ($last.PSObject.Properties['pid']) { $last.pid }) -Started ([datetime]$last.started))) {
@@ -1873,25 +1940,34 @@ function Start-PowerShellHelper {
     }
     $kind = Get-PowerShellInstallKind
     $finish = $Row.ContainsKey('Finish') -and $Row.Finish
-    $mode = if ($finish) { 'FinishMsiMove' } elseif ($kind -eq 'msi') { 'MsiToMsix' } else { 'MsixToMsix' }
-    $productCode = if ($kind -eq 'msi') { Get-MsiProductCode } else { $null }
+    $mode = Get-HelperMode -Row $Row
+    $productCode = if ($mode -ne 'MsixToMsix') { Get-MsiProductCode } else { $null }
     $waitSeconds = $script:HELPER_WAIT_SECONDS
     step 'Handing PowerShell to a helper'
     info "$($Row.Id)  $($Row.Version) -> $($Row.Available)"
     if ($finish) {
         info "The MSI build runs and the MSIX build $($Row.Registered) is already registered. The helper skips the install, checks that the MSIX starts, waits for the MSI's pwsh processes to exit, checks it again, and only then removes the MSI."
         if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
-    } elseif ($kind -eq 'msi') {
+    } elseif ($mode -eq 'MsiToMsix') {
         info 'This PowerShell is the MSI build, and winget now carries an MSIX build. The helper installs the MSIX, checks that it starts, and only then removes the MSI.'
         if (-not $productCode) { info 'The MSI product code was not found, so the MSI would be kept.' }
     } else {
         info 'The helper waits for the PowerShell 7 processes to exit, then upgrades it.'
+        if ($kind -eq 'msi') { info "Only the MSIX is upgraded. $(Get-KeptMsiText)" }
     }
     info "The helper waits up to $([int]($waitSeconds / 60)) minutes at a time for the PowerShell 7 processes to exit, and its window names each one it waits on."
     $log = Get-HelperLogPath
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '<helper>', '-Mode', $mode, '-LogPath', "`"$log`"", '-WaitSeconds', "$waitSeconds", '-Winget', "`"$script:WINGET`"")
     if ($Row.Available -match '^\d+(\.\d+){1,3}$') { $arguments += '-TargetVersion', $Row.Available }
     if ($productCode) { $arguments += '-ProductCode', "`"$productCode`"" }
+    # Passed on whatever the mode, since the helper writes its log afresh and an MSIX upgrade in between must not lose the record.
+    $moving = Get-MoveRecord
+    if ($moving) { $arguments += '-Moving', "`"$moving`"" }
+    $arguments += '-Owner', "`"$(Get-MoveOwner)`""
+    if (-not (Test-CanPrompt)) {
+        info 'No one can answer a prompt here, so the helper ends without waiting for a key.'
+        $arguments += '-NoPause'
+    }
     if ($script:DRY_RUN) {
         Write-Host "  [dry run] powershell.exe $($arguments -join ' ')"
         return 'planned'
