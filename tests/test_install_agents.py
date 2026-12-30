@@ -101,7 +101,28 @@ RELOCATING_FAILING_STUB = RELOCATING_STUB.replace(
 
 
 # A real file a package manager would own, for a copy that links to it.
+# The script takes a file for apt's only under /usr and outside /usr/local, and some distributions link env elsewhere.
 SYSTEM_ENV = "/usr/bin/env"
+needs_a_packaged_file = unittest.skipUnless(
+    str(Path(SYSTEM_ENV).resolve()).startswith("/usr/")
+    and not str(Path(SYSTEM_ENV).resolve()).startswith("/usr/local/"),
+    "env resolves to a file apt could not own",
+)
+
+# Links to the host's own commands, without the tools and managers a test stands in for, so none installed there is found.
+SYSTEM_BIN = ""
+STOOD_IN = {"claude", "codex", "opencode", "herdr", "cswap", "npm", "bun", "brew", "mise", "gh"}
+
+
+def setUpModule() -> None:
+    global SYSTEM_BIN
+    SYSTEM_BIN = unittest.enterModuleContext(tempfile.TemporaryDirectory())
+    if sys.platform == "win32":
+        return
+    for command in [c for folder in ("/usr/bin", "/bin") for c in Path(folder).iterdir()]:
+        link = Path(SYSTEM_BIN) / command.name
+        if command.name not in STOOD_IN and not link.is_symlink():
+            link.symlink_to(command)
 
 
 @unittest.skipUnless(sys.platform == "linux", "runs the Linux updater")
@@ -117,7 +138,14 @@ class TestInstallAgents(unittest.TestCase):
         self.bin.mkdir()
         self.calls = self.dir / "calls.log"
         self.calls.touch()
-        self.script = SCRIPT
+        # A copy that reads this file for the kernel's, so a WSL host runs the plain Linux cases as any other does.
+        self.script = self.dir / "install-agents.sh"
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(" /proc/version ", text)
+        self.script.write_text(
+            text.replace("/proc/version", f"{self.dir}/proc_version"), encoding="utf-8"
+        )
+        shutil.copymode(SCRIPT, self.script)
         (self.dir / "status.json").write_text(
             '{"server":{"restart_needed":false},"update":{"restart_needed":false,"server_binary_stale":false}}',
             encoding="utf-8",
@@ -138,7 +166,7 @@ class TestInstallAgents(unittest.TestCase):
         self, *arguments: str, pane: bool = False, extra_env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         env = {
-            "PATH": f"{self.dir / 'front'}:{self.bin}:{no_live_gh.STUB_DIR}:/usr/bin:/bin",
+            "PATH": f"{self.dir / 'front'}:{self.bin}:{no_live_gh.STUB_DIR}:{SYSTEM_BIN}",
             "HOME": str(self.home),
             "CALLS": str(self.calls),
             "STUB_DIR": str(self.dir),
@@ -275,6 +303,60 @@ class TestInstallAgents(unittest.TestCase):
             "did not report where it installs, so run: npm uninstall -g opencode-ai", result.stdout
         )
         self.assertNotIn("npm uninstall -g @opencode/cli", result.stdout)
+
+    def npm_copy(self, package: str) -> Path:
+        """A claude for a PATH directory behind the native one, in the package directory given."""
+        directory = self.dir / package / "bin"
+        self.second_claude(directory)
+        return directory
+
+    def assert_no_package_command(self, note: str, copy: Path) -> None:
+        self.assertIn(str(copy), note)
+        self.assertIn("remove it where it was installed", note)
+        for command in ("npm uninstall", "bun remove"):
+            self.assertNotIn(command, note)
+
+    def test_a_copy_npm_cannot_confirm_gets_a_command_only_for_the_package_its_path_shows(
+        self,
+    ) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        own = self.npm_copy("own/lib/node_modules/@anthropic-ai/claude-code")
+        others = (
+            self.npm_copy("fork/lib/node_modules/claude-fork"),
+            self.npm_copy(
+                "nested/lib/node_modules/claude-fork/node_modules/@anthropic-ai/claude-code"
+            ),
+            # A project's own node_modules is no global root, so npm uninstall -g would not reach it.
+            self.npm_copy("project/node_modules/@anthropic-ai/claude-code"),
+        )
+        for state in ("npm is not on PATH", "npm on PATH did not report where it installs"):
+            with self.subTest(state=state):
+                notes = self.behind_notes(own, *others)
+                self.assertEqual(len(notes), 4, notes)
+                self.assertIn(
+                    f"{state}, so run: npm uninstall -g @anthropic-ai/claude-code", notes[0]
+                )
+                for note, directory in zip(notes[1:], others, strict=True):
+                    self.assert_no_package_command(note, directory / "claude")
+            # An npm stub with no root file answers nothing.
+            self.stub("npm", "npm 10.0.0")
+
+    def test_a_bun_copy_gets_a_command_only_for_a_package_in_buns_global_directory(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        modules = ".bun/install/global/node_modules"
+        own = self.npm_copy(f"home/{modules}/@anthropic-ai/claude-code")
+        others = (
+            self.npm_copy(f"home/{modules}/claude-fork"),
+            self.npm_copy(f"other/{modules}/@anthropic-ai/claude-code"),
+        )
+        # With no bun on PATH the command is one to run by hand, and it is still named only for the first.
+        notes = self.behind_notes(own, *others)
+        self.assertEqual(len(notes), 3, notes)
+        self.assertIn(
+            "bun is not on PATH, so run: bun remove -g @anthropic-ai/claude-code", notes[0]
+        )
+        self.assert_no_package_command(notes[1], Path(f"~/{modules}/claude-fork/bin/claude"))
+        self.assert_no_package_command(notes[2], others[1] / "claude")
 
     def test_a_managed_opencode_alone_is_upgraded_by_its_installer(self) -> None:
         self.stub("opencode", "2.0.0", where=self.home / ".opencode" / "bin")
@@ -485,7 +567,7 @@ class TestInstallAgents(unittest.TestCase):
         return path
 
     def run_behind(self, *directories: Path | str, arguments: tuple[str, ...]) -> str:
-        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, SYSTEM_BIN]
         result = self.run_script(*arguments, extra_env={"PATH": ":".join(map(str, parts))})
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout + result.stderr
@@ -507,6 +589,7 @@ class TestInstallAgents(unittest.TestCase):
         self.assertIn("remove it by hand: brew uninstall --cask claude-code", notes[0])
         self.assertEqual(self.called(), [])
 
+    @needs_a_packaged_file
     def test_an_apt_claude_behind_the_native_one_is_reported_with_its_removal(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
         dpkg = self.bin / "dpkg"
@@ -520,6 +603,7 @@ class TestInstallAgents(unittest.TestCase):
         self.assertIn("the apt copy", notes[0])
         self.assertIn("as root, apt remove claude-code", notes[0])
 
+    @needs_a_packaged_file
     def test_a_copy_in_a_package_that_is_not_the_tools_gets_no_removal_command(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
         dpkg = self.bin / "dpkg"
@@ -585,6 +669,7 @@ class TestInstallAgents(unittest.TestCase):
         self.brew_stray("opencode", "Cellar", "opencode-v2")
         self.assert_stray("opencode", "brew uninstall opencode-v2,")
 
+    @needs_a_packaged_file
     def test_an_apt_package_named_with_its_architecture_is_still_the_tools_own(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
         dpkg = self.bin / "dpkg"
@@ -625,13 +710,11 @@ class TestInstallAgents(unittest.TestCase):
 
     def wsl_mount(self) -> Path:
         """A claude on a Windows drive, read by a copy of the script whose drive mounts sit in the test's own directory."""
-        text = SCRIPT.read_text(encoding="utf-8")
+        text = self.script.read_text(encoding="utf-8")
         self.assertIn("/mnt/[a-z]", text)
-        self.script = self.dir / "install-agents.sh"
         self.script.write_text(
             text.replace("/mnt/[a-z]", f"{self.dir}/mnt/[a-z]"), encoding="utf-8"
         )
-        self.script.chmod(0o755)
         windows = self.dir / "mnt" / "c" / "npm"
         windows.mkdir(parents=True)
         (windows / "claude").write_text(
@@ -645,7 +728,7 @@ class TestInstallAgents(unittest.TestCase):
         self, windows: Path, *arguments: str, linux_first: bool = False
     ) -> subprocess.CompletedProcess[str]:
         order = [self.bin, windows] if linux_first else [windows, self.bin]
-        parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]))
+        parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, SYSTEM_BIN]))
         return self.run_script(*arguments, extra_env={"PATH": parts, "WSL_DISTRO_NAME": "Test"})
 
     def test_a_wsl_host_with_only_a_windows_claude_is_a_host_with_none(self) -> None:
@@ -669,8 +752,8 @@ class TestInstallAgents(unittest.TestCase):
             self.assertNotIn("remove", result.stdout + result.stderr)
         # With no Linux copy no PATH order helps, so the note waits for the install to put one there.
         self.assertEqual(row["notes"], [])
-        self.assertNotIn("comes first on this run's PATH", upgrade.stdout + upgrade.stderr)
-        self.assertIn("comes first on this run's PATH", install.stderr)
+        self.assertNotIn("comes first on", upgrade.stdout + upgrade.stderr)
+        self.assertIn("comes first on the PATH this run was started with", install.stderr)
         self.assertIn("ahead of the Windows ones", install.stderr)
         self.assertTrue((self.home / ".local" / "bin" / "claude").exists())
         self.assertNotIn("windows update", self.called())
@@ -686,7 +769,7 @@ class TestInstallAgents(unittest.TestCase):
             result = self.run_wsl(windows, action, "--yes", "claude")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(carried_on, result.stdout)
-            self.assertIn("comes first on this run's PATH", result.stderr)
+            self.assertIn("comes first on the PATH this run was started with", result.stderr)
             self.assertNotIn("remove", result.stdout + result.stderr)
         self.assertEqual(self.called(), ["claude update"])
 
@@ -700,10 +783,99 @@ class TestInstallAgents(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("Windows", result.stdout + result.stderr)
 
+    def test_a_wsl_host_names_the_path_each_note_reads_its_order_from(self) -> None:
+        # A Windows copy, a Linux copy that is no managed one, and the native copy, in that order.
+        self.native("claude", "2.1.300 (Claude Code)")
+        windows = self.wsl_mount()
+        second = self.dir / "second"
+        self.second_claude(second)
+        trimmed = "this run's PATH without its Windows folders"
+        for order, second_note in (
+            ([windows, second, self.bin], f"{second / 'claude'}, first on {trimmed}, is the self"),
+            (
+                [windows, self.bin, second],
+                f"{trimmed} reaches claude at {self.bin / 'claude'}, and",
+            ),
+        ):
+            with self.subTest(order=order):
+                parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, SYSTEM_BIN]))
+                env = {"PATH": parts, "WSL_DISTRO_NAME": "Test"}
+                result = self.run_script("--report", "--json", "claude", extra_env=env)
+                notes = json.loads(result.stdout)["tools"][0]["notes"]
+                self.assertIn("comes first on the PATH this run was started with", notes[0])
+                self.assertIn(second_note, notes[1])
+                self.assertNotRegex(" ".join(notes), "this run's PATH(?! without its Windows)")
+
+    def wsl_removal(self, manager: str, copy: Path, linux: Path | None) -> str:
+        """The note for a copy behind the native one, where a Windows manager comes first in the person's shell."""
+        windows = self.dir / "mnt" / "c" / "npm"
+        shutil.copy(windows / "claude", windows / manager)
+        folders = [windows, self.bin, copy, *([linux] if linux else [])]
+        parts = ":".join(map(str, [*folders, no_live_gh.STUB_DIR, SYSTEM_BIN]))
+        env = {"PATH": parts, "WSL_DISTRO_NAME": "Test"}
+        result = self.run_script("--report", "--json", "claude", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return next(note for note in notes if "second copy" in note)
+
+    def linux_manager(self, name: str) -> Path:
+        """A manager in a folder of its own, whose name a shell needs quoted."""
+        directory = self.dir / "linux tools"
+        self.stub(name, "1.0.0", where=directory)
+        (self.bin / name).unlink()
+        return directory
+
+    def test_a_wsl_command_never_reaches_a_windows_manager(self) -> None:
+        # The run drops the Windows folders, and the shell the command is pasted into does not.
+        self.native("claude", "2.1.300 (Claude Code)")
+        self.wsl_mount()
+        npm = "npm uninstall -g @anthropic-ai/claude-code"
+        bun = "bun remove -g @anthropic-ai/claude-code"
+        brew = "brew uninstall --cask claude-code"
+        root = self.dir / "lib" / "node_modules"
+        for manager, command, package in (
+            ("npm", npm, "lib/node_modules/@anthropic-ai/claude-code"),
+            ("bun", bun, "home/.bun/install/global/node_modules/@anthropic-ai/claude-code"),
+            ("brew", brew, "opt/Caskroom/claude-code"),
+        ):
+            with self.subTest(manager=manager):
+                copy = self.npm_copy(package)
+                note = self.wsl_removal(manager, copy, None)
+                self.assertIn(f"the only {manager} on PATH is a Windows one", note)
+                shown = str(copy / "claude").replace(str(self.home), "~")
+                self.assertIn(f"does not own {shown}, so remove it where it was", note)
+                self.assertNotIn(command, note)
+                linux = self.linux_manager(manager)
+                if manager == "npm":
+                    note = self.wsl_removal(manager, copy, linux)
+                    self.assertIn(f"so run: {self.dir}/linux\\ tools/{command}", note)
+                    (self.dir / "npm_root").write_text(str(root), encoding="utf-8")
+                note = self.wsl_removal(manager, copy, linux)
+                self.assertIn(f"by hand: {self.dir}/linux\\ tools/{command}", note)
+
+    def test_a_wsl_mise_command_names_the_linux_mise(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        self.wsl_mount()
+        install = self.dir / "mise" / "installs" / "claude" / "2.0.0"
+        self.second_claude(install / "bin")
+        (self.dir / "mise_ls.json").write_text(
+            json.dumps({"claude": [{"install_path": str(install)}]}), encoding="utf-8"
+        )
+        note = self.wsl_removal("mise", install / "bin", self.linux_manager("mise"))
+        self.assertIn(f"by hand: {self.dir}/linux\\ tools/mise unuse -g claude", note)
+
+    def test_a_kernel_that_names_microsoft_is_a_wsl_host(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        windows = self.wsl_mount()
+        (self.dir / "proc_version").write_text("Linux 6.0-microsoft-standard", encoding="utf-8")
+        parts = ":".join(map(str, [windows, self.bin, no_live_gh.STUB_DIR, SYSTEM_BIN]))
+        result = self.run_script("--report", "claude", extra_env={"PATH": parts})
+        self.assertIn("the Windows copy at", result.stdout)
+
     def test_a_plain_linux_host_keeps_the_rm_command_for_its_own_copy_under_mnt(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
         mounted = self.wsl_mount()
-        parts = f"{self.bin}:{mounted}:{no_live_gh.STUB_DIR}:/usr/bin:/bin"
+        parts = f"{self.bin}:{mounted}:{no_live_gh.STUB_DIR}:{SYSTEM_BIN}"
         result = self.run_script("--report", "claude", extra_env={"PATH": parts})
         self.assertIn(f"remove it by hand: rm {mounted / 'claude'}", result.stdout)
         self.assertNotIn("Windows", result.stdout)
@@ -1054,7 +1226,7 @@ class TestInstallAgents(unittest.TestCase):
             encoding="utf-8",
             check=False,
             timeout=30,
-            env={"PATH": f"{no_live_gh.STUB_DIR}:/usr/bin:/bin", "HOME": str(self.home)},
+            env={"PATH": f"{no_live_gh.STUB_DIR}:{SYSTEM_BIN}", "HOME": str(self.home)},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -1079,7 +1251,7 @@ class TestInstallAgents(unittest.TestCase):
             ["bash", str(harness)],
             capture_output=True, text=True, encoding="utf-8", check=False, timeout=30,
             env={
-                "PATH": f"{no_live_gh.STUB_DIR}:/usr/bin:/bin",
+                "PATH": f"{no_live_gh.STUB_DIR}:{SYSTEM_BIN}",
                 "HOME": str(self.home),
                 **(env or {}),
             },
@@ -1423,7 +1595,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         extra_path: Path | None = None,
         extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        directories = [str(self.bin), no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        directories = [str(self.bin), no_live_gh.STUB_DIR, SYSTEM_BIN]
         if extra_path is not None:
             directories.insert(0, str(extra_path))
         env = {
@@ -1550,9 +1722,6 @@ class TestInstallAgentsWindows(unittest.TestCase):
         writes = [c for c in self.recorded() if not c.endswith("--version") and c not in READS]
         self.assertEqual(writes, [])
 
-    @unittest.skipIf(
-        shutil.which("npm", path="/usr/bin:/bin"), "a host npm in /usr/bin or /bin is reachable"
-    )
     def test_an_opencode_1_shim_is_a_stray_where_npm_cannot_say(self) -> None:
         # No npm on the test PATH, so only the shim's own text names its package.
         shims = self.dir / "npm"
@@ -1768,9 +1937,19 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.assertNotIn("npm install", " ".join(self.recorded()))
 
     def bun_package(self, name: str) -> None:
-        package = self.home / ".bun" / "install" / "global" / "node_modules" / name
-        package.mkdir(parents=True)
-        (package / "package.json").write_text('{"name": "' + name + '"}', encoding="utf-8")
+        self.bun_manifests(self.home / ".bun" / "install" / "global", name)
+
+    def bun_manifests(self, bun_global: Path, *names: str, command: str = "codex") -> None:
+        """Bun's global manifest listing each package, and each package's own naming the command."""
+        for name in names:
+            package = bun_global / "node_modules" / name
+            package.mkdir(parents=True, exist_ok=True)
+            (package / "package.json").write_text(
+                json.dumps({"name": name, "bin": {command: "cli.js"}}), encoding="utf-8"
+            )
+        (bun_global / "package.json").write_text(
+            json.dumps({"dependencies": dict.fromkeys(names, "1.0.0")}), encoding="utf-8"
+        )
 
     def test_a_bun_codex_is_a_stray_and_is_never_upgraded_through_bun(self) -> None:
         # The real Windows layout of bun: a copied shim in .bun\bin and the package under install\global.
@@ -1831,7 +2010,95 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("codex", "1.0.0", fork)
         self.bun_package("codex-fork")
         self.stub("bun", "1.1.0")
-        self.assert_stray("codex", "not under bun's global package @openai/codex", extra_path=fork)
+        self.assert_stray(
+            "codex",
+            "could not be read as bun's global package @openai/codex, so remove it where",
+            extra_path=fork,
+        )
+
+    def test_a_bun_shim_two_packages_could_own_gets_no_command(self) -> None:
+        # A shim bun copied names no package, so its owner is read only where one package provides the command.
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        bun_bin = self.home / ".bun" / "bin"
+        self.stub("claude", "2.0.0", bun_bin)
+        bun_global = self.home / ".bun" / "install" / "global"
+        own, fork = "@anthropic-ai/claude-code", "claude-fork"
+        self.bun_manifests(bun_global, own, command="claude")
+        self.assertIn(
+            f"bun is not on PATH, so run: bun remove -g {own}",
+            self.behind_notes(native.parent, bun_bin)[0],
+        )
+        self.stub("bun", "1.1.0")
+        self.assertIn(f"by hand: bun remove -g {own}", self.behind_notes(native.parent, bun_bin)[0])
+        self.bun_manifests(bun_global, own, fork, command="claude")
+        self.assert_unread(self.behind_notes(native.parent, bun_bin)[0])
+        manifest = bun_global / "node_modules" / fork / "package.json"
+        # A bin given as one path is a command named after its package, which here is not claude.
+        manifest.write_text('{"bin": "cli.js"}', encoding="utf-8")
+        self.assertIn(f"bun remove -g {own}", self.behind_notes(native.parent, bun_bin)[0])
+        manifest.write_text("not json", encoding="utf-8")
+        self.assert_unread(self.behind_notes(native.parent, bun_bin)[0])
+        self.bun_manifests(bun_global, own, "@example/claude", command="claude")
+        scoped = bun_global / "node_modules" / "@example" / "claude" / "package.json"
+        scoped.write_text('{"bin": "cli.js"}', encoding="utf-8")
+        self.assert_unread(self.behind_notes(native.parent, bun_bin)[0])
+
+    def assert_unread(self, note: str) -> None:
+        """The note names the copy and gives no command that removes a package."""
+        self.assertIn("claude", note)
+        self.assertIn("where it was installed", note)
+        for command in ("npm uninstall", "bun remove", "choco uninstall", "winget uninstall"):
+            self.assertNotIn(command, note)
+
+    def test_an_npm_copy_gets_a_command_only_for_the_package_its_shim_names(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        own = "@anthropic-ai/claude-code"
+        copies = {}
+        for name, package in (
+            ("own", own),
+            ("fork", "claude-fork"),
+            ("nested", f"claude-fork/node_modules/{own}"),
+        ):
+            shims = self.dir / name / "npm"
+            copies[name] = self.own_npm(self.stub("claude", "2.0.0", shims), shims, package)
+        folders = [copy.parent for copy in copies.values()]
+        for state in ("npm is not on PATH", "the npm on PATH did not report its prefix"):
+            with self.subTest(state=state):
+                notes = self.behind_notes(native.parent, *folders)
+                self.assertEqual(len(notes), 3, notes)
+                self.assertIn(f"{state}, so run: npm uninstall -g {own}", notes[0])
+                for note, name in zip(notes[1:], ("fork", "nested"), strict=True):
+                    self.assertIn(str(copies[name]), note)
+                    self.assert_unread(note)
+            # An npm stub with no prefix file answers nothing.
+            self.stub("npm", "npm 10.0.0")
+        # An npm that owns the shim, with the tool's own package installed beside the fork.
+        (self.dir / "npm_prefix").write_text(str(folders[2]), encoding="utf-8")
+        (folders[2] / "node_modules" / own).mkdir(parents=True)
+        (folders[2] / "node_modules" / own / "package.json").write_text("{}", encoding="utf-8")
+        self.assert_unread(self.behind_notes(native.parent, folders[2])[0])
+
+    def test_a_projects_own_npm_copy_gets_no_global_command(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        package = "node_modules/@anthropic-ai/claude-code"
+        inside = self.dir / "inside" / package / "bin"
+        self.stub("claude", "2.0.0", inside)
+        # The same layout is read as the tool's own until a package.json makes the folder a project.
+        self.assertIn("npm uninstall -g", self.behind_notes(native.parent, inside)[0])
+        (self.dir / "inside" / "package.json").write_text("{}", encoding="utf-8")
+        linked = self.dir / "linked" / "node_modules" / ".bin"
+        shim = self.stub("claude", "2.0.0", linked)
+        with shim.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n# {self.dir}/linked/{package}/cli.js\n")
+        for state in ("absent", "silent"):
+            with self.subTest(npm=state):
+                notes = self.behind_notes(native.parent, inside, linked)
+                self.assertEqual(len(notes), 2, notes)
+                for note, folder in zip(notes, (inside, linked), strict=True):
+                    self.assertIn(f"its files at {folder / 'claude'} could not be read", note)
+                    self.assert_unread(note)
+            # An npm stub with no prefix file answers nothing.
+            self.stub("npm", "npm 10.0.0")
 
     def test_bun_honors_its_global_dir_variable_and_not_bunfig(self) -> None:
         custom = self.dir / "custom-global"
@@ -1853,9 +2120,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         bun_install = self.dir / "tools" / "bunhome"
         global_dir = self.dir / "tools" / "bunglobal"
         self.stub("codex", "1.0.0", bun_install / "bin")
-        package = global_dir / "node_modules" / "@openai/codex"
-        package.mkdir(parents=True)
-        (package / "package.json").write_text('{"name": "@openai/codex"}', encoding="utf-8")
+        self.bun_manifests(global_dir, "@openai/codex")
         self.stub("bun", "1.1.0")
         self.assert_stray(
             "codex",
@@ -2020,7 +2285,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         return links, package
 
     def behind_notes(self, *directories: Path | str, needle: str = "second copy") -> list[str]:
-        parts = [self.bin, *directories, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [self.bin, *directories, no_live_gh.STUB_DIR, SYSTEM_BIN]
         result = self.run_script(
             "-Report", "-Json", "claude", extra_env={"PATH": os.pathsep.join(map(str, parts))}
         )
@@ -2039,6 +2304,19 @@ class TestInstallAgentsWindows(unittest.TestCase):
             "remove it by hand: winget uninstall --id Anthropic.ClaudeCode --exact", notes[0]
         )
 
+    def test_a_winget_copy_gets_a_command_only_for_the_package_that_holds_it(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        winget = self.dir / "Microsoft" / "WinGet"
+        fork = winget / "Packages" / "Example.ClaudeFork_test"
+        self.stub("claude", "2.0.0", fork)
+        self.stub("claude", "2.0.0", winget / "Links")
+        notes = self.behind_notes(native.parent, fork, winget / "Links")
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn("belongs to winget's package Example.ClaudeFork, which is not", notes[0])
+        self.assertIn("the winget package holding", notes[1])
+        for note in notes:
+            self.assert_unread(note)
+
     def test_only_claude_draws_a_note_for_a_copy_behind_the_managed_one(self) -> None:
         managed = self.home / ".local" / "bin"
         self.stub("codex", "1.0.0", managed)
@@ -2046,9 +2324,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("codex", "0.9.0", second)
         env = {
             "CODEX_INSTALL_DIR": str(managed),
-            "PATH": os.pathsep.join(
-                map(str, [managed, second, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
-            ),
+            "PATH": os.pathsep.join(map(str, [managed, second, no_live_gh.STUB_DIR, SYSTEM_BIN])),
         }
         result = self.run_script("-Report", "codex", extra_env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2068,7 +2344,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
             extra_env={
                 "SCOOP": str(self.dir / "scoop"),
                 "PATH": os.pathsep.join(
-                    map(str, [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"])
+                    map(str, [native.parent, shims, no_live_gh.STUB_DIR, SYSTEM_BIN])
                 ),
             },
         )
@@ -2086,7 +2362,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         native = self.native("claude", "2.1.300 (Claude Code)")
         shims = self.dir / "chocolatey" / "bin"
         self.stub("claude", "2.0.0", shims)
-        parts = [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [native.parent, shims, no_live_gh.STUB_DIR, SYSTEM_BIN]
         env = {**env, "PATH": os.pathsep.join(map(str, parts))}
         result = self.run_script("-Report", "-Json", "claude", extra_env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2100,6 +2376,35 @@ class TestInstallAgentsWindows(unittest.TestCase):
         notes = self.choco_behind(self.choco_lib("volta", "claude.exe"))
         self.assertIn("choco's package volta holds a claude.exe", notes)
         self.assertNotIn("choco uninstall", notes)
+
+    def test_a_choco_shim_two_packages_could_own_gets_no_command(self) -> None:
+        env = self.choco_lib("claude-code", "claude.exe")
+        self.choco_lib("claude-fork", "claude.exe")
+        note = self.choco_behind(env)
+        self.assertIn("the choco package holding", note)
+        self.assert_unread(note)
+
+    def test_a_choco_copy_in_a_packages_own_folder_is_that_packages(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        env = self.choco_lib("claude-code", "claude.exe")
+        self.choco_lib("claude-fork", "claude.exe")
+        lib = self.dir / "chocolatey" / "lib"
+        for package in ("claude-code", "claude-fork"):
+            self.stub("claude", "2.0.0", lib / package / "tools")
+        parts = [native.parent, *(lib / p / "tools" for p in ("claude-code", "claude-fork"))]
+        env["PATH"] = os.pathsep.join(map(str, [*parts, no_live_gh.STUB_DIR, SYSTEM_BIN]))
+        result = self.run_script("-Report", "-Json", "claude", extra_env=env)
+        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn("choco uninstall claude-code -y", notes[0])
+        self.assertIn("choco's package claude-fork", notes[1])
+        self.assert_unread(notes[1])
+
+    def test_a_shim_outside_chocos_own_bin_gets_no_command(self) -> None:
+        env = self.choco_lib("claude-code", "claude.exe")
+        moved = self.dir / "moved"
+        (self.dir / "chocolatey").rename(moved)
+        self.assert_unread(self.choco_behind({**env, "ChocolateyInstall": str(moved)}))
 
     def test_an_unread_choco_package_gets_no_command(self) -> None:
         notes = self.choco_behind({})
@@ -2122,10 +2427,17 @@ class TestInstallAgentsWindows(unittest.TestCase):
         native = self.native("claude", "2.1.300 (Claude Code)")
         shims = self.dir / "scoop" / "shims"
         self.stub("claude", "2.0.0", shims)
-        parts = [native.parent, shims, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [native.parent, shims, no_live_gh.STUB_DIR, SYSTEM_BIN]
         env = {"SCOOP": str(self.dir / "scoop"), "PATH": os.pathsep.join(map(str, parts))}
         result = self.run_script("-Report", "-Json", "claude", extra_env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
+        notes = " ".join(json.loads(result.stdout)["tools"][0]["notes"])
+        self.assertIn("the scoop app holding", notes)
+        self.assertNotIn("scoop uninstall", notes)
+        # What scoop which names is the first copy, and this one is behind it.
+        self.scoop_which(f"{self.dir}/scoop/apps/claude-code/current/claude.exe")
+        env["PATH"] = f"{self.bin}{os.pathsep}{env['PATH']}"
+        result = self.run_script("-Report", "-Json", "claude", extra_env=env)
         notes = " ".join(json.loads(result.stdout)["tools"][0]["notes"])
         self.assertIn("the scoop app holding", notes)
         self.assertNotIn("scoop uninstall", notes)
@@ -2134,7 +2446,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         native = self.native("claude", "2.1.300 (Claude Code)")
         directory = self.dir / "scoop" / "apps" / app / "current" / "bin"
         self.stub("claude", "2.0.0", directory)
-        parts = [native.parent, directory, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [native.parent, directory, no_live_gh.STUB_DIR, SYSTEM_BIN]
         env = {"SCOOP": str(self.dir / "scoop"), "PATH": os.pathsep.join(map(str, parts))}
         result = self.run_script("-Report", "-Json", "claude", extra_env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2199,7 +2511,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
     ) -> None:
         native = self.native("claude", "2.1.300 (Claude Code)")
         links, _ = self.winget_claude()
-        parts = [native.parent, links, no_live_gh.STUB_DIR, "/usr/bin", "/bin"]
+        parts = [native.parent, links, no_live_gh.STUB_DIR, SYSTEM_BIN]
         env = {"PATH": os.pathsep.join(map(str, parts))}
         for action, carried_on in (("-Upgrade", "running its updater"), ("-Install", "already")):
             result = self.run_script(action, "-Yes", "claude", extra_env=env)
@@ -2542,6 +2854,8 @@ class TestInstallAgentsWindowsHelpers(unittest.TestCase):
         )
         body = (
             f"function Get-Command {{ {found} }}\n"
+            # The host's temp folder can sit under its profile, which the real one would shorten.
+            "function Hide-Home { param($Path) $Path }\n"
             "function Get-Tool { @{ ReportsCopiesBehind = $true } }\n"
             "function Get-ToolManager { 'npm' }\n"
             "function Get-StrayRemoval { 'removal' }\n"

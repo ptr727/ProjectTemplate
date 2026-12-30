@@ -532,46 +532,38 @@ PKG_CMD=()
 PKG_WHY=""
 
 package_step() {
-    local tool="$1" real="$2" manager="$3" recorded pkg="" named candidate dir
+    local tool="$1" real="$2" manager="$3" recorded pkg="" candidate dir modules
     local -a command=()
     PKG_CMD=()
     PKG_WHY=""
     recorded=$(npm_package "$tool")
     # The path shape only suggests npm, so the npm on PATH is asked where it installs and must own the files.
     if [[ $manager == "bun" ]]; then dir="$(bun_global_dir)/node_modules"; else dir=$(npm_root); fi
+    # Where npm cannot say, the path itself must show a global root, which npm keeps at lib/node_modules under its prefix.
+    # Its first package is the one npm installed, so the tool's package nested inside a fork does not count.
+    modules="$dir"
+    if [[ -z $modules && ${real%%/node_modules/*} == */lib ]]; then modules="${real%%/node_modules/*}/node_modules"; fi
     while IFS= read -r candidate; do
-        if [[ -n $candidate && -n $dir && $real == "$dir/$candidate"/* ]]; then
+        if [[ -n $candidate && -n $modules && $real == "$modules/$candidate"/* ]]; then
             pkg="$candidate"
             break
         fi
     done < <(npm_packages "$tool")
-    # Where npm or bun cannot say which package owns the files, a removal names the one the path itself shows.
-    named="$pkg"
-    if [[ -z $named ]]; then
-        while IFS= read -r candidate; do
-            if [[ -n $candidate && $real == */node_modules/"$candidate"/* ]]; then
-                named="$candidate"
-                break
-            fi
-        done < <(npm_packages "$tool")
-    fi
-    if [[ $manager == "bun" ]]; then
-        command=(bun remove -g "${named:-$recorded}")
-    else
-        command=(npm uninstall -g "${named:-$recorded}")
-    fi
-    if ! command -v "$manager" >/dev/null; then
-        PKG_WHY="$manager is not on PATH, so run: ${command[*]}"
-    elif [[ $manager == "bun" && -z $pkg ]]; then
+    if [[ $manager == "bun" ]]; then command=(bun remove -g "$pkg"); else command=(npm uninstall -g "$pkg"); fi
+    if [[ $manager == "bun" && -z $pkg ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under bun's global package $recorded, so that package does not own it, remove it where it was installed"
-    elif [[ -z $dir ]]; then
-        PKG_WHY="the $manager on PATH did not report where it installs, so run: ${command[*]}"
-    elif [[ $real != "$dir"/* ]]; then
+    elif [[ -n $dir && $real != "$dir"/* ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under the global root of the npm on PATH, so that npm does not own it, remove it where it was installed"
-    elif [[ -z $pkg ]]; then
+    elif [[ -n $dir && -z $pkg ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under the npm package $recorded, so that package does not own it, remove it where it was installed"
+    elif [[ -z $pkg ]]; then
+        PKG_WHY="its files at $(hide_home "$real") could not be read as a global npm package of $tool, so remove it where it was installed"
+    elif ! command -v "$manager" >/dev/null; then
+        PKG_WHY=$(shown_command "$real" "$manager is not on PATH, so run: " "${command[@]}")
+    elif [[ -z $dir ]]; then
+        PKG_WHY=$(shown_command "$real" "the $manager on PATH did not report where it installs, so run: " "${command[@]}")
     elif [[ $manager == "npm" && ! -w $dir ]]; then
-        PKG_WHY="the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: ${command[*]}"
+        PKG_WHY=$(shown_command "$real" "the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: " "${command[@]}")
     else
         PKG_CMD=("${command[@]}")
     fi
@@ -630,7 +622,7 @@ brew_step() {
         return 0
     fi
     command -v brew >/dev/null || {
-        BREW_WHY="brew is not on PATH, so run: ${BREW_CMD[*]}"
+        BREW_WHY=$(shown_command "$real" "brew is not on PATH, so run: " "${BREW_CMD[@]}")
         BREW_CMD=()
     }
 }
@@ -731,6 +723,8 @@ own_mise_key() {
 # This run drops those directories, so it resolves, installs, and upgrades as a plain Linux host does.
 # The PATH it was started with is kept, to say where a Windows copy still runs ahead of the Linux one.
 ORIGINAL_PATH=""
+# How a note names the PATH its order is read from, since the one this run was started with can put another copy first.
+PATH_NAME="this run's PATH"
 
 in_wsl() {
     grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
@@ -747,7 +741,7 @@ drop_windows_path() {
     local -a parts=() kept=()
     IFS=: read -r -a parts <<<"$PATH"
     for dir in "${parts[@]}"; do
-        is_windows_path "$dir" || kept+=("$dir")
+        if is_windows_path "$dir"; then PATH_NAME="this run's PATH without its Windows folders"; else kept+=("$dir"); fi
     done
     PATH=$(
         IFS=:
@@ -764,7 +758,7 @@ windows_copy_note() {
     [[ -n $(tool_path "$tool") ]] || return 0
     first=$(PATH="$ORIGINAL_PATH" type -P "$tool") || return 0
     is_windows_path "$first" || return 0
-    printf "the Windows copy at %s comes first on this run's PATH, so %s runs that copy, and putting the Linux folder ahead of the Windows ones on PATH fixes it" \
+    printf "the Windows copy at %s comes first on the PATH this run was started with, so %s runs that copy, and putting the Linux folder ahead of the Windows ones on PATH fixes it" \
         "$first" "$tool"
 }
 
@@ -780,6 +774,24 @@ quoted_path() {
     shown=$(hide_home "$1")
     # shellcheck disable=SC2088  # The tilde is printed for the reader's shell to expand.
     if [[ $shown == "~/"* ]]; then printf '~/%q' "${shown:2}"; else printf '%q' "$shown"; fi
+}
+
+# A manager's command for the person to run, after a lead, or the reason to give none where it would reach a Windows manager.
+# Under WSL their shell still has the Windows folders this run dropped, so a Linux manager behind one is named by its full path.
+shown_command() {
+    local file="$1" lead="$2" manager="$3" action="remove" first
+    shift 3
+    [[ $1 != "upgrade" ]] || action="upgrade"
+    first=$(PATH="$ORIGINAL_PATH" type -P "$manager") || first=""
+    if in_wsl && is_windows_path "$first"; then
+        first=$(type -P "$manager") || {
+            printf 'the only %s on PATH is a Windows one, which does not own %s, so %s it where it was installed' \
+                "$manager" "$(hide_home "$file")" "$action"
+            return 0
+        }
+        manager=$(quoted_path "$first")
+    fi
+    printf '%s%s %s' "$lead" "$manager" "$*"
 }
 
 # Why a file in another package gets no removal command, naming the file and the package.
@@ -798,7 +810,7 @@ stray_removal() {
     case "$manager" in
     npm | bun)
         package_step "$tool" "$real" "$manager"
-        if ((${#PKG_CMD[@]} > 0)); then printf '%s' "${PKG_CMD[*]}"; else printf '%s' "$PKG_WHY"; fi
+        if ((${#PKG_CMD[@]} > 0)); then shown_command "$real" "" "${PKG_CMD[@]}"; else printf '%s' "$PKG_WHY"; fi
         ;;
     brew)
         name=""
@@ -813,13 +825,13 @@ stray_removal() {
             return 0
         fi
         brew_step uninstall "$tool" "$real"
-        if ((${#BREW_CMD[@]} > 0)); then printf '%s' "${BREW_CMD[*]}"; else printf '%s' "$BREW_WHY"; fi
+        if ((${#BREW_CMD[@]} > 0)); then shown_command "$real" "" "${BREW_CMD[@]}"; else printf '%s' "$BREW_WHY"; fi
         ;;
     apt)
         name=$(dpkg -S "$real" 2>/dev/null) || name=""
         name="${name%%:*}"
         if own_package "$tool" "$name"; then
-            printf 'as root, apt remove %s' "$name"
+            shown_command "$real" "as root, " apt remove "$name"
         else
             foreign_package "$real" "$name" "$tool"
         fi
@@ -828,7 +840,7 @@ stray_removal() {
         name=$(snap_name "$path")
         # A parallel install carries an instance suffix after the snap's name.
         if own_package "$tool" "${name%%_*}"; then
-            printf 'as root, snap remove %s' "$name"
+            shown_command "$path" "as root, " snap remove "$name"
         else
             foreign_package "$path" "$name" "$tool"
         fi
@@ -841,7 +853,7 @@ stray_removal() {
             return 0
         fi
         mise_step remove "$real"
-        if ((${#MISE_CMD[@]} > 0)); then printf '%s' "${MISE_CMD[*]}"; else printf '%s' "$MISE_WHY"; fi
+        if ((${#MISE_CMD[@]} > 0)); then shown_command "$real" "" "${MISE_CMD[@]}"; else printf '%s' "$MISE_WHY"; fi
         ;;
     nix)
         printf 'remove it where Nix declares it, for example with nix profile remove'
@@ -856,8 +868,8 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
-    printf "%s, first on this run's PATH, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
-        "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+    printf "%s, first on %s, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
+        "$(hide_home "$path")" "$PATH_NAME" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
 }
 
 # One line for each other claude on PATH behind the managed copy.
@@ -882,8 +894,8 @@ copies_behind_notes() {
             seen+=("$real")
         fi
         manager=$(tool_manager "$path")
-        printf "this run's PATH reaches %s at %s, and a second copy sits behind it at %s, the %s copy, so remove it by hand: %s\n" \
-            "$tool" "$(hide_home "$first")" "$(hide_home "$path")" "$manager" "$(stray_removal "$tool" "$path" "$manager")"
+        printf "%s reaches %s at %s, and a second copy sits behind it at %s, the %s copy, so remove it by hand: %s\n" \
+            "$PATH_NAME" "$tool" "$(hide_home "$first")" "$(hide_home "$path")" "$manager" "$(stray_removal "$tool" "$path" "$manager")"
     done
 }
 
