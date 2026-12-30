@@ -396,13 +396,14 @@ def host_scripts() -> list[Path]:
     return [root / path for path in entry_points(root) if path.startswith("host-setup/linux/")]
 
 
-def tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
-    """Every path under `root`, and `root` itself, with its mode, size, and time.
+def tree_state(root: Path) -> dict[str, tuple[int, ...]]:
+    """Every path under `root`, and `root` itself, with its mode, size, and times.
 
     A directory's time moves when an entry in it is created or removed. That catches an entry that
-    is gone again by the time the run ends.
+    is gone again by the time the run ends. Off Windows, a file's change time moves on a rewrite
+    even where the script then restores its size and modification time.
     """
-    state = {}
+    state: dict[str, tuple[int, ...]] = {}
     prefix = len(os.path.join(root, ""))
     # `os.lstat` rather than a `scandir` entry's stat, which on Windows can report a stale time.
     for directory, subdirectories, files in os.walk(root):
@@ -410,13 +411,14 @@ def tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
             status = os.lstat(path)
             name = path[prefix:].replace(os.sep, "/")
             if not stat.S_ISDIR(status.st_mode):
-                state[name] = (status.st_mode, status.st_size, status.st_mtime_ns)
+                times = (status.st_mtime_ns, status.st_ctime_ns)
+                state[name] = (status.st_mode, status.st_size, *times)
             elif path == directory:
                 state[name + "/"] = (status.st_mode, 0, status.st_mtime_ns)
     return state
 
 
-def tree_changes(root: Path, before: dict[str, tuple[int, int, int]]) -> str:
+def tree_changes(root: Path, before: dict[str, tuple[int, ...]]) -> str:
     after = tree_state(root)
     changed = sorted(
         path for path in before.keys() | after.keys() if before.get(path) != after.get(path)
@@ -830,6 +832,11 @@ class ControlCase(unittest.TestCase):
             "    os.mkdir(target)\n"
             "elif sys.argv[1] == 'append':\n"
             "    open(os.path.join(target, 'file'), 'a').write('after')\n"
+            "elif sys.argv[1] == 'restore':\n"
+            "    name = os.path.join(target, 'file')\n"
+            "    was = os.stat(name)\n"
+            "    open(name, 'r+').write('B')\n"
+            "    os.utime(name, ns=(was.st_atime_ns, was.st_mtime_ns))\n"
             "else:\n"
             "    open(os.path.join(target, 'gone'), 'w').close()\n"
             "    os.remove(os.path.join(target, 'gone'))\n",
@@ -846,6 +853,9 @@ class ControlCase(unittest.TestCase):
         os.utime(own / "example", ns=(0, 0))
         _, effects = run_sandboxed([sys.executable, str(script), "gone"])
         self.assertEqual(effects, f"changed {made}/\n")
+        if os.name != "nt":  # There `st_ctime` is the time of creation.
+            _, effects = run_sandboxed([sys.executable, str(script), "restore"])
+            self.assertEqual(effects, f"changed {made}/file\n")
 
     def test_a_run_works_outside_the_worktree(self) -> None:
         result, effects = run_sandboxed([sys.executable, "-c", "import os; print(os.getcwd())"])
