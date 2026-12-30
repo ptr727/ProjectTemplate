@@ -824,7 +824,11 @@ class ControlCase(unittest.TestCase):
             for args, expected in ((("remote",), ""), (("rev-list", "--count", "HEAD"), "1\n")):
                 with self.subTest(args=args):
                     ran = subprocess.run(
-                        ["git", "-C", str(copy), *args], capture_output=True, text=True, check=True
+                        ["git", "-C", str(copy), *args],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        check=True,
                     )
                     self.assertEqual(ran.stdout, expected)
 
