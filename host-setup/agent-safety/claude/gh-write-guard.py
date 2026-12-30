@@ -2134,7 +2134,7 @@ def _host_pin_selftest() -> bool:
         mock.patch.object(subprocess, "run") as run,
     ):
         _live_branch_rules("example", "repo", "develop")
-    return run.call_args.kwargs["env"]["GH_HOST"] == "github.com"
+    return bool(run.call_args.kwargs["env"]["GH_HOST"] == "github.com")
 
 
 def _blanket_live_selftest() -> bool | str:
@@ -2466,7 +2466,7 @@ def _selftest_cases() -> int:
 
 def _main() -> None:
     try:
-        data = json.load(sys.stdin)
+        data: object = json.load(sys.stdin)
     # The hook never crashes on input it does not recognize.
     except Exception:  # noqa: BLE001
         sys.exit(0)
