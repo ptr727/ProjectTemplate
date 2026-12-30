@@ -114,20 +114,23 @@ GATE_SOURCES = (
     "pr_review_references.py",
     "pr_review_notes.py",
     "pr_review_tables.py",
+    "pr_review_excerpt.py",
 )
 WRITE_SCANNED = (*GATE_SOURCES, "pr_review_side.py", "pr_review_policy.py")
-# What a reader may import: the stdlib it parses with, the reviewer adapter, and the other readers.
+# What a reader may import: the stdlib and Markdown parser it reads with, the reviewer adapter, and the other readers.
 READER_IMPORTS = frozenset(
     {
         "__future__",
         "collections",
         "datetime",
         "hashlib",
+        "markdown_it",
         "re",
         "typing",
         "pr_review_answers",
         "pr_review_bot",
         "pr_review_copilot",
+        "pr_review_excerpt",
         "pr_review_checks",
         "pr_review_check_lines",
         "pr_review_closing",
@@ -167,6 +170,7 @@ READER_FLOORS = {
     "pr_review_references": "typing",
     "pr_review_notes": "typing",
     "pr_review_tables": "pr_review_copilot",
+    "pr_review_excerpt": "markdown_it",
 }
 # What a reader must never load, directly or through the adapter.
 REACHING_OUT = ("pr_review", "gh_graphql", "subprocess")
