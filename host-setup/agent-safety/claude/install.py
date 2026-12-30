@@ -439,10 +439,29 @@ def session_url_state(data):
 AUTO_MODE_TAG = "[agent-safety] "
 AUTO_MODE_LISTS = ("environment", "allow", "soft_deny", "hard_deny")
 AUTO_MODE_DEFAULTS = "$defaults"
+FLEET_OWNER = "ptr727"
 
-# The rules state what each command checks, since CLAUDE.md and the running skill say who authorizes a write.
 AUTO_MODE_RULES = {
     "environment": (
+        (
+            "Besides the repository a session starts in, trusted source control includes the GitHub "
+            f"repositories under the owner `{FLEET_OWNER}` that the fleet hub's "
+            "`registry/repos.json` lists, so a session in one may have work in another. Some of "
+            "them are public, and this trust clears no secret or sensitive data into any "
+            "repository, and no private content into one it does not already belong to. An outside "
+            "contributor's code stays untrusted in any of them. That a repository is listed "
+            "authorizes no write to it, and that it is not the one the session started in refuses "
+            "none. The session's CLAUDE.md rules decide that, their \"Repository Boundaries and "
+            'Write Safety" section included.'
+        ),
+        (
+            "Rulesets protect `develop` and `main` in each fleet repository the hub's "
+            "`registry/repos.json` lists as `cataloged`, and any other may have none. They may "
+            "require no approving review, so they never stand in for one. Passing a ruleset never "
+            "authorizes a merge into `develop` or `main`, `--auto` included, or a force-push, "
+            "publish, release, delete, or branch protection change. The session's CLAUDE.md rules "
+            "decide that."
+        ),
         (
             "`scripts/pr_review.py merge` squash-merges a feature pull request into develop only "
             "once it reads the Merge Gate's mechanically readable items as met, and it refuses a "
@@ -551,6 +570,56 @@ def put_defaults_first(held):
     if count == 1:
         return "moved first"
     return f"kept once, first, with {count - 1} duplicate{'s' if count > 2 else ''} removed"
+
+
+BOUNDARY_LABEL = re.compile(
+    r"[\s*_]*(?:source\s+control|trusted\s+repo(?:s|sitory|sitories)?)[\s*_]*:", re.IGNORECASE
+)
+REPOSITORY = re.compile(
+    r"(?:(?<![\w.-])(?:www\.)?github\.com[/:](?P<owner>[\w-]+)"
+    rf"|(?<![\w./@-])(?P<fleet>{FLEET_OWNER})(?=/))(?:/(?P<name>[\w.-]*\w))?",
+    re.IGNORECASE,
+)
+
+
+def lone_repository(entry):
+    """The one GitHub repository an entry with a trust-boundary label names, or None where it names none, several, or a whole owner.
+
+    The labels are those Claude Code's auto-mode setup writes.
+    A bare `owner/name` counts under the fleet owner alone, since text such as `develop/main` has the same shape.
+    """
+    label = BOUNDARY_LABEL.match(entry) if isinstance(entry, str) else None
+    if label is None:
+        return None
+    named = {}
+    for match in REPOSITORY.finditer(entry, label.end()):
+        owner = match["owner"] or match["fleet"]
+        if match["name"] is None or owner.lower() == "orgs":
+            return None
+        repository = f"{owner}/{match['name'].removesuffix('.git')}"
+        named.setdefault(repository.lower(), repository)
+    return next(iter(named.values())) if len(named) == 1 else None
+
+
+def boundary_warnings(data):
+    """A WARNING line for each environment entry that names one repository under a trust-boundary label.
+
+    One reader for the install and the report, so the two cannot class an entry differently.
+    The entry is the machine's own, so it is quoted and never changed.
+    """
+    held = at(data, "autoMode/environment")
+    named = [(e, lone_repository(e)) for e in held] if isinstance(held, list) else []
+    return [
+        f"WARNING: autoMode.environment holds {json.dumps(entry)}, which opens as a source control "
+        f"entry and names one repository, {repository}. This list applies to every session on the "
+        "host, whichever repository it runs in. The host set the entry, so a re-run leaves it "
+        "alone. If it limits trust to that repository, auto mode can refuse work in every other "
+        "fleet repository, so remove or reword it in settings.json, since this kit's own entries "
+        "state the fleet's boundary. If it only points at that repository or adds it, leave it. "
+        "Do not post this line, since the entry may name a private repository."
+        for entry, repository in named
+        if repository is not None
+    ]
 
 
 def auto_mode_bytes(lists):
@@ -2007,6 +2076,8 @@ def report(claude_home):
                 "attribution itself to false also works, but it hides every attribution, the "
                 "commit and pull request ones included."
             )
+    for line in boundary_warnings(settings_data):
+        print(line)
     # Read from the file rather than compared against the stamp.
     # An install onto a corrupted file writes the corruption into the stamp, and the two then agree.
     problems.extend(marker_corruption(claude_home / "CLAUDE.md"))
@@ -2514,6 +2585,8 @@ def run() -> int:
         return 1
     for line in done:
         print(f"  settings -> {settings} ({line})")
+    for line in boundary_warnings(data):
+        print(line)
 
     # 5. Stamp the machine, written last so it records a completed install rather than an attempted one.
     # The blocks are read back off disk here, so the stamp reports what CLAUDE.md holds rather than what was intended.

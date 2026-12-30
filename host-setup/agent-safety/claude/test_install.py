@@ -2524,6 +2524,150 @@ class TestAutoMode(StampCase):
             self.assertNotIn("worktree remove", rule)
             self.assertNotIn("PROSE_ALLOW_COMMENTS", rule)
 
+    def test_the_trust_boundary_rules_name_the_registry_owner_and_keep_their_limits(self):
+        registry = INSTALL.parents[3] / "registry" / "repos.json"
+        owner = json.loads(registry.read_text(encoding="utf-8"))["owner"]
+        self.install()
+        held = [e for e in self._settings()["autoMode"]["environment"] if install.tagged(e)]
+        trust = [e for e in held if "trusted source control" in e]
+        rulesets = [e for e in held if "Rulesets protect" in e]
+        self.assertEqual((len(trust), len(rulesets)), (1, 1), held)
+        self.assertEqual(install.FLEET_OWNER, owner)
+        self.assertIn(f"under the owner `{owner}`", trust[0])
+        for phrase in (
+            "Besides the repository a session starts in",
+            "Some of them are public",
+            "clears no secret or sensitive data into any repository",
+            "no private content into one it does not already belong to",
+            "An outside contributor's code stays untrusted",
+            "That a repository is listed authorizes no write to it",
+            "that it is not the one the session started in refuses none",
+            "CLAUDE.md rules decide that",
+        ):
+            self.assertIn(phrase, trust[0])
+        self.assertIn("lists as `cataloged`", rulesets[0])
+        self.assertIn("never stand in for one", rulesets[0])
+        self.assertIn(
+            "never authorizes a merge into `develop` or `main`, `--auto` included, or a "
+            "force-push, publish, release, delete, or branch protection change",
+            rulesets[0],
+        )
+        for entry in trust + rulesets:
+            self.assertNotIn(f"{owner}/", entry)
+
+    def test_an_upgrade_adds_the_trust_boundary_rules_and_leaves_no_older_tagged_entry(self):
+        """An older install holds the command rules alone, beside whatever the machine added."""
+        older = [e for e in self._owned("environment") if "`scripts/pr_review.py" in e]
+        older.append(install.AUTO_MODE_TAG + "an older wording of a kit rule")
+        self._write({"autoMode": {"environment": ["$defaults", *older, self.OWN[0]]}})
+        self.install()
+        self.assertEqual(
+            self._settings()["autoMode"]["environment"],
+            ["$defaults", self.OWN[0], *self._owned("environment")],
+        )
+
+    FLEET_WIDGET = f"{install.FLEET_OWNER}/example-widget"
+    ONE_REPOSITORY = (
+        (
+            "**Source control**: github.com/example-owner/widget only (no additional orgs configured)",
+            "example-owner/widget",
+        ),
+        (
+            "Source control: github.com/example-owner/widget only; no other organizations",
+            "example-owner/widget",
+        ),
+        (
+            (
+                f"**Trusted repo**: The git repository the agent started in ({FLEET_WIDGET}) and its "
+                "configured remote(s)"
+            ),
+            FLEET_WIDGET,
+        ),
+        (
+            "**Trusted repo**: widget (github.com/example-owner/widget), private",
+            "example-owner/widget",
+        ),
+        (
+            (
+                "__trusted repository__: git@github.com:example-owner/widget.git, the same as "
+                "https://www.github.com/Example-Owner/Widget/tree/main. Paths: config/keys. "
+                "No other repository is trusted."
+            ),
+            "example-owner/widget",
+        ),
+        (f"Trusted repos: {FLEET_WIDGET}.", FLEET_WIDGET),
+        (f"Trusted repositories: {FLEET_WIDGET}, owned by {install.FLEET_OWNER}", FLEET_WIDGET),
+        ("Source control: https://www.GitHub.com/example-owner/widget", "example-owner/widget"),
+    )
+    NOT_ONE_REPOSITORY = (
+        "Source control: N/A",
+        "Source control: develop/main branches are protected",
+        "Source control: Gitea/Forgejo on the lab network",
+        "Source control: https://github.com/orgs/example-owner",
+        "Source control: https://github.com/Orgs/example-owner/repositories",
+        "Source control: example-owner/widget and my dotfiles",
+        "Source control: github.com/example-owner/widget and github.com/example-owner/gadget",
+        f"Source control: github.com/example-owner/widget, {FLEET_WIDGET}",
+        "Source control: github.com/example-owner, such as github.com/example-owner/widget",
+        "Source control: github.com/example-owner/*, such as github.com/example-owner/widget",
+        f"Source control: {install.FLEET_OWNER}/*, such as {FLEET_WIDGET}",
+        f"Source control: https://gitlab.example.com/{FLEET_WIDGET}",
+        "Source control: https://docs.github.com/example-topic/example-page",
+        f"Source control: example-{FLEET_WIDGET}",
+        f"Source control: example.{FLEET_WIDGET}",
+        f"Source control: the example package @{FLEET_WIDGET}",
+        "Trusted repo: the git repository the agent started in and its configured remote(s)",
+        "Trusted reports: github.com/example-owner/widget",
+        "Source control credentials for github.com/example-owner/widget are in the example vault",
+        "The example lab bench. Source control: github.com/example-owner/widget",
+        "Source control:",
+        install.AUTO_MODE_TAG + "Source control: github.com/example-owner/widget",
+        7,
+        None,
+    )
+
+    def test_an_entry_naming_one_repository_as_source_control_is_told_from_the_rest(self):
+        for entry, repository in self.ONE_REPOSITORY:
+            with self.subTest(entry=entry):
+                self.assertEqual(install.lone_repository(entry), repository)
+        for entry in (*self.NOT_ONE_REPOSITORY, *self.OWN, *self._owned("environment")):
+            with self.subTest(entry=entry):
+                self.assertIsNone(install.lone_repository(entry))
+
+    def test_a_list_that_is_absent_or_malformed_draws_no_warning(self):
+        for data in (None, {}, {"autoMode": 7}, {"autoMode": {"environment": 7}}):
+            with self.subTest(data=data):
+                self.assertEqual(install.boundary_warnings(data), [])
+
+    def test_the_install_and_the_report_warn_of_a_one_repository_entry_and_leave_it(self):
+        flagged = self.ONE_REPOSITORY[1:3]
+        untagged = [self.OWN[0], *(e for e, _ in flagged), self.NOT_ONE_REPOSITORY[0]]
+        self._write({"autoMode": {"environment": ["$defaults", *untagged]}})
+        for r in (self.install(), run(self.home, "--report")):
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            warnings = [x for x in r.stdout.splitlines() if x.startswith("WARNING:")]
+            self.assertEqual(len(warnings), 2, r.stdout)
+            for line, (entry, repository) in zip(warnings, flagged, strict=True):
+                self.assertIn(json.dumps(entry), line)
+                self.assertIn(f"names one repository, {repository}.", line)
+                self.assertIn("applies to every session on the host", line)
+                self.assertIn(
+                    "auto mode can refuse work in every other fleet repository, so remove or", line
+                )
+                self.assertIn("If it only points at that repository or adds it, leave it", line)
+                self.assertIn("Do not post this line", line)
+        self.assertLess(r.stdout.index("WARNING:"), r.stdout.index("CURRENT"))
+        self.assertEqual(
+            self._settings()["autoMode"]["environment"],
+            ["$defaults", *untagged, *self._owned("environment")],
+        )
+
+    def test_a_boundary_label_in_another_list_or_a_clean_host_draws_no_warning(self):
+        self._write({"autoMode": {"soft_deny": ["$defaults", self.ONE_REPOSITORY[0][0]]}})
+        for r in (self.install(), run(self.home, "--report")):
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("WARNING:", r.stdout)
+
     def test_an_existing_list_without_defaults_gets_it_first_and_keeps_every_other_entry(self):
         self._write({"autoMode": {"allow": list(self.OWN)}})
         r = self.install()
