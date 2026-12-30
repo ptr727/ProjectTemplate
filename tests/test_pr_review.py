@@ -675,13 +675,22 @@ class GqlCase(unittest.TestCase):
 
         `page_files` is patched to leave each response as it stands, since a response here is
         the whole read, a list marked cut short included. A case about paging patches
-        `gh_graphql` itself rather than calling this.
+        `gh_graphql` itself rather than calling this. `every_thread` answers with the last
+        response's own threads for the same reason, and a case about its walk patches it again.
         """
         queue = list(responses)
+        read: list[Node] = []
         self.enterContext(mock.patch.object(pr_review, "page_files"))
+
+        def walk(_owner: str, _repo: str, _num: int) -> list[Node]:
+            nodes: list[Node] = read[-1]["reviewThreads"]["nodes"]
+            return nodes
+
+        self.enterContext(mock.patch.object(pr_review, "every_thread", side_effect=walk))
 
         def fake(_query: str, _owner: str, _repo: str, _num: int) -> Node:
             pr = queue.pop(0) if len(queue) > 1 else queue[0]
+            read.append(pr)
             if isinstance(pr, dict) and pr.get("baseRefName"):
                 pr.setdefault(pr_review_payload.POLICY_KEY, DEFAULT_POLICY)
             return pr
@@ -5054,7 +5063,7 @@ class TestCli(GqlCase):
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         with (
-            mock.patch.object(pr_review, "unresolved_threads", return_value=[]) as walk,
+            mock.patch.object(pr_review, "every_thread", return_value=[]) as walk,
             mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(0, self.cli(["wait", "7"]))
@@ -5096,7 +5105,7 @@ class TestCli(GqlCase):
                 self.out.seek(0)
                 self.out.truncate()
                 with (
-                    mock.patch.object(pr_review, "unresolved_threads", return_value=walked) as walk,
+                    mock.patch.object(pr_review, "every_thread", return_value=walked) as walk,
                     mock.patch.object(time, "sleep"),
                 ):
                     self.assertEqual(code, self.cli(["wait", "7"]))
@@ -7291,6 +7300,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         self.wire(page([rthread("t1", resolved=True)]))
         self.assertEqual(60, self.run_reply("--resolve"))
         self.assertFalse(self.wrote())
+        self.assertIn("--late-reply selects one", self.out.getvalue())
 
     def test_the_match_follows_the_cursor_to_the_last_page(self) -> None:
         """A first page read as the whole set reports no match on a thread further along."""
@@ -7477,7 +7487,13 @@ class TestReplyArguments(unittest.TestCase):
                 self.assertIn("--body", self.err(["comment", "7", "--repo", "o/r", "--body", body]))
 
     def test_reply_only_options_are_rejected_on_comment(self) -> None:
-        for flag in (["--match", "x"], ["--resolve"], ["--path", "a.py"], ["--all-identical"]):
+        for flag in (
+            ["--match", "x"],
+            ["--resolve"],
+            ["--path", "a.py"],
+            ["--all-identical"],
+            ["--late-reply"],
+        ):
             with self.subTest(flag=flag[0]):
                 self.assertIn(
                     flag[0],
@@ -7492,6 +7508,7 @@ class TestReplyArguments(unittest.TestCase):
             ["--resolve"],
             ["--path", "a.py"],
             ["--all-identical"],
+            ["--late-reply"],
         ):
             with self.subTest(flag=flag[0]):
                 self.assertIn(flag[0], self.err(["status", "7", "--repo", "o/r", *flag]))
