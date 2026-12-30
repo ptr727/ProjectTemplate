@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
 
+import git_fixtures
 import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -864,13 +865,9 @@ class LocalCleanupCase(CleanupCase):
     def add_submodule(self, path: str, populated: bool) -> str:
         """Commit a submodule named `deps/lib` in the worktree at `path`, returning the new tip."""
         library = os.path.join(self.root, "library")
-        subprocess.run(["git", "init", "-b", "develop", library], check=True, capture_output=True)
-        self.configure(library)
-        pin = self.commit(library, "library seed")
+        pin = git_fixtures.library_repository(library)
         if populated:
-            run_git(
-                path, "-c", "protocol.file.allow=always", "submodule", "add", library, "deps/lib"
-            )
+            git_fixtures.add_submodule(path, library, "deps/lib")
         else:
             Path(path, ".gitmodules").write_text(
                 f'[submodule "deps/lib"]\n\tpath = deps/lib\n\turl = {Path(library).as_posix()}\n',

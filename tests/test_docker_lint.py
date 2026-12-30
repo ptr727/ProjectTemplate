@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import git_fixtures
 import no_live_gh  # noqa: F401
 from host_capability import requires_python_3_12, requires_symlink
 from test_hub_fetch_run import InterruptExitCases
@@ -713,20 +714,9 @@ class DockerLintCase(unittest.TestCase):
     def add_submodule(self, path: str) -> None:
         """Add a populated submodule at `path`, holding Markdown and an extensionless script."""
         library = self.outside / "library"
-        library.mkdir()
-        git = ("git", "-C", str(library))
-        subprocess.run([*git, "init", "-q"], check=True)
-        (library / "README.md").write_text("# Library\n", encoding="utf-8")
-        (library / "run-me").write_text("#!/bin/sh\necho library\n", encoding="utf-8")
-        subprocess.run([*git, "add", "--", "README.md", "run-me"], check=True)
-        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
-        unsigned = ("-c", "commit.gpgsign=false")
-        subprocess.run([*git, *identity, *unsigned, "commit", "-q", "-m", "library"], check=True)
-        subprocess.run(
-            ["git", "-C", str(self.root), "-c", "protocol.file.allow=always"]
-            + ["submodule", "add", "-q", str(library), path],
-            check=True,
-        )
+        files = {"README.md": "# Library\n", "run-me": "#!/bin/sh\necho library\n"}
+        git_fixtures.library_repository(library, files)
+        git_fixtures.add_submodule(self.root, library, path)
         (self.root / path / "untracked.md").write_text("# Untracked\n", encoding="utf-8")
 
     def test_a_submodule_s_files_are_never_lint_targets(self) -> None:

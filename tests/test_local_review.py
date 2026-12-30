@@ -28,6 +28,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import git_fixtures
 import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip, requires_symlink
 
@@ -428,24 +429,11 @@ class ContentKeyCase(RepoCase):
     def test_a_submodule_bump_is_a_state_not_a_crash(self) -> None:
         """A gitlink is a directory on disk, so reading it as a file would raise."""
         sub = self.outside / "sub"
-        sub.mkdir()
-        run(sub, "init", "--initial-branch=main", ".")
-        run(sub, "config", "user.email", "test@example.invalid")
-        run(sub, "config", "user.name", "Test")
-        run(sub, "config", "commit.gpgsign", "false")
-        (sub / "f.txt").write_text("x\n", encoding="utf-8")
-        run(sub, "add", "f.txt")
-        run(sub, "commit", "-m", "sub")
-        added = subprocess.run(
-            ["git", "-c", "protocol.file.allow=always", "submodule", "add", str(sub), "sub"],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        if added.returncode != 0:
-            self.skipTest(f"submodules unavailable here: {added.stderr.strip()}")
+        git_fixtures.library_repository(sub, {"f.txt": "x\n"}, branch="main")
+        try:
+            git_fixtures.add_submodule(self.tmp, sub, "sub")
+        except subprocess.CalledProcessError as failed:
+            self.skipTest(f"submodules unavailable here: {failed.stderr.strip()}")
         before = self.digest()
         self.assertIn("160000:", self.marks()["sub"])
         # Adding a submodule is not bumping one, and only the bump exercises the gitlink state.
@@ -453,15 +441,7 @@ class ContentKeyCase(RepoCase):
         run(sub, "commit", "-am", "advance")
         # The same file-protocol allowance the add above needed.
         # Without it this call fails outright on a git that disables the protocol by default.
-        run(
-            self.tmp / "sub",
-            "-c",
-            "protocol.file.allow=always",
-            "pull",
-            "--ff-only",
-            str(sub),
-            "main",
-        )
+        run(self.tmp / "sub", *git_fixtures.ALLOW_FILE, "pull", "--ff-only", str(sub), "main")
         self.assertNotEqual(self.digest(), before, "a submodule bump did not move the key")
 
     def test_staging_the_worktree_writes_nothing_into_the_object_database(self) -> None:
