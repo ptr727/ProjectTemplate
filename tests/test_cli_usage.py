@@ -41,6 +41,7 @@ finds only an `.exe`.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -57,13 +58,13 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-import no_live_gh  # noqa: F401
+import no_live_gh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import interrupt
@@ -408,8 +409,9 @@ def tree_state(root: Path) -> dict[str, tuple[int, ...]]:
     """Every path under `root`, and `root` itself, with its mode, size, and times.
 
     A directory's time moves when an entry in it is created or removed. That catches an entry that
-    is gone again by the time the run ends. Off Windows, a file's change time moves on a rewrite
-    even where the script then restores its size and modification time.
+    is gone again by the time the run ends. A script can rewrite a file and then restore its size and
+    modification time. Off Windows, the file's change time still moves. Windows reports the creation
+    time there instead, so each regular file's content is compared too.
     """
     state: dict[str, tuple[int, ...]] = {}
     prefix = len(os.path.join(root, ""))
@@ -420,7 +422,12 @@ def tree_state(root: Path) -> dict[str, tuple[int, ...]]:
             name = path[prefix:].replace(os.sep, "/")
             if not stat.S_ISDIR(status.st_mode):
                 times = (status.st_mtime_ns, status.st_ctime_ns)
-                state[name] = (status.st_mode, status.st_size, *times)
+                content: tuple[int, ...] = ()
+                if os.name == "nt" and stat.S_ISREG(status.st_mode):
+                    with open(path, "rb") as handle:
+                        digest = hashlib.file_digest(handle, "sha256").digest()
+                    content = (int.from_bytes(digest),)
+                state[name] = (status.st_mode, status.st_size, *times, *content)
             elif path == directory:
                 state[name + "/"] = (status.st_mode, 0, status.st_mtime_ns)
     return state
@@ -509,12 +516,23 @@ def recording_proxy() -> Iterator[tuple[str, list[int]]]:
                 peer.close()
 
         worker = threading.Thread(target=accept, daemon=True)
-        worker.start()
+
+        def finish() -> None:
+            stop.set()
+            # A thread a cut-short start left not yet alive finds `stop` set and never accepts.
+            if worker.is_alive():
+                worker.join()
+
         try:
+            worker.start()
             yield f"http://127.0.0.1:{server.getsockname()[1]}", connections
         finally:
-            stop.set()
-            worker.join()
+            # The socket closes only once the thread has ended, or its `accept` fails on it.
+            # The first signal can land in the first call, which leaves the rest to the second.
+            try:
+                finish()
+            finally:
+                finish()
 
 
 def home_writes(homes: dict[str, Path], pwsh: bool) -> str:
@@ -861,9 +879,42 @@ class ControlCase(unittest.TestCase):
         os.utime(own / "example", ns=(0, 0))
         _, effects = run_sandboxed([sys.executable, str(script), "gone"])
         self.assertEqual(effects, f"changed {made}/\n")
-        if os.name != "nt":  # There `st_ctime` is the time of creation.
-            _, effects = run_sandboxed([sys.executable, str(script), "restore"])
-            self.assertEqual(effects, f"changed {made}/file\n")
+        _, effects = run_sandboxed([sys.executable, str(script), "restore"])
+        self.assertEqual(effects, f"changed {made}/file\n")
+
+    def test_an_interrupt_in_the_proxy_start_or_stop_ends_its_thread_cleanly(self) -> None:
+        join = threading.Thread.join
+        for method in ("start", "join"):
+            with self.subTest(method=method):
+                real = getattr(threading.Thread, method)
+                threads: list[threading.Thread] = []
+
+                def interrupted(
+                    thread: threading.Thread,
+                    method: str = method,
+                    real: Callable[[threading.Thread], None] = real,
+                    threads: list[threading.Thread] = threads,
+                ) -> None:
+                    first = not threads
+                    threads.append(thread)
+                    # The interrupted start has started its thread, and the interrupted join has not joined.
+                    if method == "start" or not first:
+                        real(thread)
+                    if first:
+                        raise KeyboardInterrupt
+
+                with mock.patch.object(threading, "excepthook") as failed:
+                    with (
+                        mock.patch.object(
+                            threading.Thread, method, autospec=True, side_effect=interrupted
+                        ),
+                        self.assertRaises(KeyboardInterrupt),
+                        recording_proxy(),
+                    ):
+                        pass
+                    join(threads[0], 5)
+                    self.assertFalse(threads[0].is_alive())
+                    failed.assert_not_called()
 
     def test_a_run_works_outside_the_worktree(self) -> None:
         result, effects = run_sandboxed([sys.executable, "-c", "import os; print(os.getcwd())"])
@@ -905,6 +956,107 @@ class ControlCase(unittest.TestCase):
                         check=True,
                     )
                     self.assertEqual(ran.stdout, expected)
+
+
+class GateControlCase(unittest.TestCase):
+    """Each assertion of the entry point checks fails on the one outcome it exists to refuse.
+
+    The case runs against one constructed entry point and outcome, so no script is started.
+    """
+
+    SCRIPT = "host-setup/linux/example.sh"
+    USAGE = "usage: example.sh\nNo other failure exits 64.\n"
+    REFUSAL = "unknown option --bogus-flag\n"
+
+    def failures(
+        self,
+        test: str,
+        found: list[str],
+        outcomes: dict[str, tuple[int, str, str, str]],
+    ) -> int:
+        """How many assertions of `test` fail, given each flag's status, output, errors, and effects."""
+
+        def run_entry(
+            case: EntryPointCase, path: str, *args: str
+        ) -> tuple[subprocess.CompletedProcess[str], str]:
+            status, out, err, effects = outcomes[args[-1] if args else ""]
+            return subprocess.CompletedProcess([path, *args], status, out, err), effects
+
+        result = unittest.TestResult()
+        here = sys.modules[__name__]
+        with (
+            mock.patch.object(here, "sandboxed_entry_points", return_value=found),
+            mock.patch.object(EntryPointCase, "run_entry", run_entry),
+        ):
+            EntryPointCase(test).run(result)
+        self.assertEqual(result.errors, [])
+        return len(result.failures)
+
+    def assert_each_fails(
+        self,
+        test: str,
+        good: dict[str, tuple[int, str, str, str]],
+        bad: dict[str, dict[str, tuple[int, str, str, str]]],
+    ) -> None:
+        self.assertEqual(self.failures(test, [self.SCRIPT], good), 0, "the good outcome")
+        for name, changed in bad.items():
+            with self.subTest(name):
+                self.assertGreater(self.failures(test, [self.SCRIPT], {**good, **changed}), 0)
+
+    def test_the_help_check(self) -> None:
+        good = (0, self.USAGE, "", "")
+        both = ("--help", "-h")
+        self.assert_each_fails(
+            "test_help_prints_usage_and_exits_zero",
+            dict.fromkeys(both, good),
+            {
+                "status": dict.fromkeys(both, (1, self.USAGE, "", "")),
+                "usage line": dict.fromkeys(both, (0, "No other failure exits 64.\n", "", "")),
+                "effects": {"-h": (0, self.USAGE, "", "git probe\n")},
+                "status sentence": dict.fromkeys(both, (0, "usage: example.sh\n", "", "")),
+                "spellings differ": {"-h": (0, self.USAGE + "more\n", "", "")},
+            },
+        )
+
+    def test_the_unknown_flag_check(self) -> None:
+        def outcome(
+            status: int = 64, err: str = self.REFUSAL, effects: str = ""
+        ) -> dict[str, tuple[int, str, str, str]]:
+            return {"--bogus-flag": (status, "", err, effects)}
+
+        self.assert_each_fails(
+            "test_an_unknown_flag_is_refused",
+            outcome(),
+            {
+                "traceback": outcome(err=self.REFUSAL + "Traceback\n"),
+                "effects": outcome(effects="git probe\n"),
+                "refusal": outcome(err="cannot read --bogus-flag\n"),
+                "reserved status": outcome(status=2),
+            },
+        )
+        # Off the reserved-status tree, an exit of 0 is the status assertion's alone.
+        with mock.patch.object(self, "SCRIPT", "bin/example.py"):
+            self.assert_each_fails(
+                "test_an_unknown_flag_is_refused",
+                outcome(status=2),
+                {"status": outcome(status=0)},
+            )
+
+    def test_the_before_flag_check(self) -> None:
+        test = "test_before_flag_alone_would_expose_a_script_that_carries_on"
+        with mock.patch.dict(BEFORE_FLAG, {self.SCRIPT: ("check",)}, clear=True):
+            self.assert_each_fails(
+                test, {"check": (0, "", "", "")}, {"silent refusal": {"check": (1, "", "", "")}}
+            )
+
+    def test_the_declaration_check(self) -> None:
+        test = "test_each_entry_point_declares_how_the_flag_alone_is_refused"
+        declared = sorted({*BEFORE_FLAG, *NO_REQUIRED_ARGUMENT, *REFUSES_A_LEADING_FLAG})
+        self.assertEqual(self.failures(test, declared, {}), 0)
+        self.assertEqual(self.failures(test, [*declared, "bin/example"], {}), 1, "undeclared")
+        self.assertEqual(self.failures(test, declared[1:], {}), 1, "stale")
+        with mock.patch.dict(REFUSES_A_LEADING_FLAG, {next(iter(BEFORE_FLAG)): "example"}):
+            self.assertEqual(self.failures(test, declared, {}), 1, "declared twice")
 
 
 class SandboxCase(unittest.TestCase):
@@ -1003,7 +1155,48 @@ class SandboxCase(unittest.TestCase):
 
 
 class SignalCase(unittest.TestCase):
-    """A second signal cannot cut short what an interrupted run removes as Python exits."""
+    """What an interrupted run removes on its way out."""
+
+    def test_an_interrupted_run_removes_the_gh_stub_folder_it_built(self) -> None:
+        """On Windows the import builds it. Elsewhere the driver runs that builder with no compiler."""
+        driver = (
+            "import os, sys, unittest\n"
+            "from unittest import mock\n"
+            "import no_live_gh\n"
+            "if os.name != 'nt':\n"
+            "    with mock.patch.object(no_live_gh.subprocess, 'run'):\n"
+            "        no_live_gh._build_windows_stub()\n"
+            "import test_cli_usage\n"
+            "def interrupted():\n"
+            "    print(*os.listdir(os.environ['TMPDIR']), flush=True)\n"
+            "    raise KeyboardInterrupt\n"
+            "unittest.main = interrupted\n"
+            "interrupt = test_cli_usage.interrupt\n"
+            "interrupt.exit_with(interrupt.run('driver', test_cli_usage.main))\n"
+        )
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        temporary = directory / "temporary"
+        temporary.mkdir()
+        env = {key: value for key, value in os.environ.items() if key != no_live_gh.MARKER}
+        env.update(TMPDIR=str(temporary), PYTHONIOENCODING="utf-8")
+        if os.name != "nt":
+            compiler = directory / "Microsoft.NET" / "Framework" / "v4.0" / "csc.exe"
+            compiler.parent.mkdir(parents=True)
+            compiler.touch()
+            env["SystemRoot"] = str(directory)
+        ran = subprocess.run(
+            [sys.executable, "-c", driver],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=300,
+        )
+        self.assertEqual(ran.returncode, 130 if os.name == "nt" else -signal.SIGINT, ran.stderr)
+        self.assertIn("no-live-gh-", ran.stdout, ran.stderr)
+        self.assertEqual(list(temporary.iterdir()), [])
 
     @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGINT or SIGTERM to a script")
     def test_a_second_signal_leaves_the_exit_cleanup_running(self) -> None:
@@ -1021,7 +1214,10 @@ class SignalCase(unittest.TestCase):
             "atexit.register(cleanup)\n"
             "test_cli_usage.setUpModule()\n"
             "print('ready', flush=True)\n"
-            "time.sleep(60)\n"
+            # A signal landing just before a sleep does not end it, so no one sleep is long.
+            "deadline = time.monotonic() + 60\n"
+            "while time.monotonic() < deadline:\n"
+            "    time.sleep(0.01)\n"
         )
         signals = (signal.SIGINT, signal.SIGTERM)
         previous = signal.signal(signal.SIGINT, interrupt.on_signal)
@@ -1243,9 +1439,20 @@ def main() -> int:
     """Run the tests with every temporary directory they make inside one removed on the way out.
 
     The re-raised signal ends the process before Python's finalizers, which would remove the rest.
+    It skips `atexit` too, which would remove the `gh` stub folder the import builds on Windows.
     """
-    with tempfile.TemporaryDirectory() as holder, mock.patch.object(tempfile, "tempdir", holder):
-        unittest.main()
+    try:
+        with (
+            tempfile.TemporaryDirectory() as holder,
+            mock.patch.object(tempfile, "tempdir", holder),
+        ):
+            unittest.main()
+    finally:
+        # The first signal can land in the first call, which leaves the rest to the second.
+        try:
+            no_live_gh.remove_stub()
+        finally:
+            no_live_gh.remove_stub()
     return 0
 
 
