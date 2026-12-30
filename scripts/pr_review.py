@@ -59,7 +59,8 @@ Subcommands
            per `pr-review-conduct`'s Merge Gate.
            A run that may merge ends on one `next=` line naming the route its status lines
            decide. With `--open-promotions` it only reads, and prints none.
-  status   One digest line, any unresolved threads, and any finding no thread carries. Read-only.
+  status   One digest line, any unresolved threads, any late reply in a resolved thread, and any
+           finding no thread carries. Read-only.
            Exit 0 = no Copilot review covers the head yet. 0 is also the exit where the review
            covering the head states no partial coverage and its verdict counts what it flags. 42 = the
            round covering the head states it read fewer files than the pull request changed. 42 is
@@ -138,6 +139,9 @@ Subcommands
            gets, and none decides an exit code. `merge` refuses until a `comment --ack` answers
            each, and each noted part, by the `key=` printed beside it. On a pull request no longer open, `pr=` is
            followed by `state=` with `merged_at=` and `merge_commit=`, or with `closed_at=`. Its `merge=UNKNOWN` never clears.
+           A resolved thread whose newest comment is another author's, who did not resolve it,
+           prints under `LATE REPLIES` with that comment's link. `pr_review_resolved.py` states the
+           reading. `wait` and `merge` print it too, and it decides no exit code.
            An open pull request whose target moved after its head's checks ran prints `note: BASE_MOVED`, as `pr_review_base.py` states. It decides no exit code.
   reply    Answer one thread selected by its text, and resolve it on request. Exists
            because the hand-run form keeps failing the same way. The failure is a node id typed
@@ -145,9 +149,11 @@ Subcommands
            rather than failing. This takes a pull request number and words from the
            finding, queries the id itself, and offers no argument an id fits in. A finding
            posted twice on one file, threads whose opening comments read the same, is
-           answered as one under --all-identical. Exit 0 = done. 60 = no thread matched.
+           answered as one under --all-identical. --late-reply matches the words against the
+           threads `status` names under `LATE REPLIES` in place of the unresolved ones, and takes
+           no --resolve. Exit 0 = done. 60 = no thread matched.
            61 = more than one did and the flag did not apply. 62 = the reply returned
-           no comment url so nothing was resolved. 63 = the resolve did not report the
+           no comment url so its thread was not resolved. 63 = the resolve did not report the
            thread resolved. 64 = the write scope could not be established or excludes the target.
   wait     Request a review where none is outstanding, then poll until Copilot's review lands on the
            current head, then print the digest. The auto-request is skipped:
@@ -267,6 +273,7 @@ import gh_graphql as shared
 import interrupt
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
+import pr_review_resolved as resolved
 import pr_review_side as side
 from pr_review_answers import ack_lines, one_line, report_verdict
 from pr_review_base import report_moved
@@ -438,11 +445,12 @@ query($o:String!,$r:String!,$n:Int!){
 Q_FULL = """
 query($o:String!,$r:String!,$n:Int!){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ __HELD_FIELDS__ baseRefOid baseRef{ target{ oid } }
-    body number reviewThreads(first:100){ nodes{ id isResolved isOutdated
+    body number reviewThreads(first:100){ nodes{ id isResolved isOutdated __LATE_FIELDS__
       comments(first:1){ nodes{ author{login} path line startLine body fullDatabaseId pullRequestReview{ id } } } } pageInfo{ hasNextPage } }
     files(first:__FILES_WINDOW__){ pageInfo{ hasNextPage endCursor } nodes{ path additions deletions changeType } }
   }}}
 """.replace("__HELD_FIELDS__", HELD_FIELDS).replace("__FILES_WINDOW__", str(FILES_WINDOW))
+Q_FULL = Q_FULL.replace("__LATE_FIELDS__", resolved.FIELDS)
 Q_FILES = """
 query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid
@@ -477,10 +485,10 @@ Q_THREADS = """
 query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){
     reviewThreads(first:100, after:$after){
-      nodes{ id isResolved path line comments(first:1){ nodes{ author{login} body } } }
+      nodes{ id isResolved __LATE_FIELDS__ comments(first:1){ nodes{ author{login} body } } }
       pageInfo{ hasNextPage endCursor } }
   }}}
-"""
+""".replace("__LATE_FIELDS__", resolved.FIELDS)
 
 # The PR id for a conversation comment is read in the same run that writes it.
 Q_COMMENT_TARGET = """
@@ -923,22 +931,10 @@ def digest(
             "  RUN LOG READING: possible quota. The run log was unread or names neither a rate "
             "limit nor a transient fetch failure"
         )
-    return render(
-        owner,
-        repo,
-        num,
-        pr,
-        checks,
-        now,
-        grace,
-        stall,
-        quota,
-        reading,
-        seen,
-        HUB,
-        WINDOW,
-        fields_out,
-    )
+    rest = (quota, reading, seen, HUB, WINDOW, fields_out)
+    text, unresolved = render(owner, repo, num, pr, checks, now, grace, stall, *rest)
+    replies = resolved.late_lines(whole_threads(owner, repo, num, pr), owner, repo, num)
+    return "\n".join([text, *map(one_line, replies)]), unresolved
 
 
 def origin_owner() -> str | None:
@@ -1007,25 +1003,29 @@ def scope_refusal(owner: str) -> int:
     return 0 if ok else not_written("OUT_OF_SCOPE", why, 64)
 
 
-def unresolved_threads(owner: str, repo: str, num: int) -> list[Node]:
-    """Every unresolved review thread, following the cursor to the end."""
+def every_thread(owner: str, repo: str, num: int) -> list[Node]:
+    """Every review thread, resolved or not, following the cursor to the end."""
     out: list[Node] = []
     for pr in follow(Q_THREADS, owner, repo, num, "reviewThreads"):
-        out += open_threads(pr["reviewThreads"]["nodes"])
+        out += pr["reviewThreads"]["nodes"]
     return out
 
 
-def open_on_head(owner: str, repo: str, num: int, pr: Node) -> list[Node]:
-    """Every unresolved thread in `pr`, walking every page where its thread read was cut.
+def whole_threads(owner: str, repo: str, num: int, pr: Node) -> list[Node]:
+    """Every thread in `pr`, walking every page where its thread read was cut.
 
-    The answer is kept on `pr` as `_open`, since the poll judges one read more than once.
+    The answer is kept on `pr` as `_threads`, since the poll judges one read more than once.
     """
-    if "_open" not in pr:
+    if "_threads" not in pr:
         cut = threads_truncated(pr)
-        nodes = pr["reviewThreads"]["nodes"]
-        pr["_open"] = unresolved_threads(owner, repo, num) if cut else open_threads(nodes)
-    opened: list[Node] = pr["_open"]
-    return opened
+        pr["_threads"] = every_thread(owner, repo, num) if cut else pr["reviewThreads"]["nodes"]
+    threads: list[Node] = pr["_threads"]
+    return threads
+
+
+def open_on_head(owner: str, repo: str, num: int, pr: Node) -> list[Node]:
+    """Every unresolved thread in `pr`, off the whole thread list."""
+    return open_threads(whole_threads(owner, repo, num, pr))
 
 
 def comment_on_pr(owner: str, repo: str, num: int, body: str) -> int:
@@ -1277,11 +1277,13 @@ def reply_to_thread(
     path: str | None,
     resolve: bool,
     all_identical: bool = False,
+    late_reply: bool = False,
 ) -> int:
     """Answer the one thread `match` selects, and resolve it where asked. Returns an exit code.
 
     Every refusal is a stop rather than a fallback: no guessed id, no second-best thread, and no
-    resolve on a reply that did not land. A no-match names the unresolved count.
+    resolve on a reply that did not land. A no-match names the count it selected among. That is the
+    unresolved threads, or under `late_reply` the resolved ones holding a late reply.
 
     `all_identical` covers a reviewer posting the same finding as two threads. It answers every
     candidate with the one body, only when they all sit on one file and fold identically.
@@ -1289,18 +1291,22 @@ def reply_to_thread(
     if refused := scope_refusal(owner):
         return refused
 
-    threads = unresolved_threads(owner, repo, num)
+    every = every_thread(owner, repo, num)
+    threads = resolved.late(every) if late_reply else open_threads(every)
+    kind = "late-replied" if late_reply else "unresolved"
     hits = matching_threads(threads, match, path)
     if not hits:
         return not_written(
             "NO_MATCH",
-            f"no unresolved thread on {owner}/{repo} #{num} carries {match!r}"
+            f"no {kind} thread on {owner}/{repo} #{num} carries {match!r}"
             + (f" at {path}" if path else "")
-            + f", of {len(threads)} unresolved thread(s) total"
+            + f", of {len(threads)} {kind} thread(s) total"
             + ". Widen the words or drop --path rather than reaching for an id, since the "
-            "thread may also be resolved already, which reads the same from here.",
+            f"thread may also be {'answered' if late_reply else 'resolved'} already, which reads "
+            "the same from here."
+            + ("" if late_reply else " --late-reply selects one `status` names as a late reply."),
             60,
-            *(f"  unresolved: {describe(t)}" for t in threads),
+            *(f"  {kind}: {describe(t)}" for t in threads),
         )
     paths = {t.get("path") for t in hits}
     identical = len(paths) == 1 and len({finding_text(t) for t in hits}) == 1
@@ -1321,7 +1327,7 @@ def reply_to_thread(
             hint = "Quote more of the finding, or add --path."
         return not_written(
             "AMBIGUOUS",
-            f"{len(hits)} unresolved threads carry {match!r}, and picking one of them is the "
+            f"{len(hits)} {kind} threads carry {match!r}, and picking one of them is the "
             f"failure this avoids rather than a default it can take. {hint}",
             61,
             *(f"  candidate: {describe(t)}" for t in hits),
@@ -1339,6 +1345,9 @@ def reply_to_thread(
             return code
 
     count = f" ({len(hits)} identical threads)" if len(hits) > 1 else ""
+    if late_reply:
+        print(f"status=REPLIED{count} answered in a thread that was resolved already")
+        return 0
     if not resolve:
         print(
             f"status=REPLIED{count} answered and left open, since --resolve was not given. "
@@ -1360,7 +1369,7 @@ def answer_thread(target: Node, body: str, resolve: bool) -> int:
     if not comment.get("url") or not (comment.get("body") or "").strip():
         return unconfirmed(
             "REPLY_NOT_CONFIRMED",
-            "the reply returned no url or an empty body, so the thread is NOT resolved and the "
+            "the reply returned no url or an empty body, so this run did not resolve this thread and the "
             "answer is not recorded. Read the response below before retrying, since a write "
             "that appears to fail may have taken on the server.",
             reply,
@@ -1955,6 +1964,7 @@ FLAG_OWNERS = (
     ("--path", ("reply",), False),
     ("--resolve", ("reply",), False),
     ("--all-identical", ("reply",), False),
+    ("--late-reply", ("reply",), False),
     ("--request", ("wait",), False),
     ("--checkout", ("attest", "cleanup", "merge"), False),
     ("--cleanup", ("merge",), False),
@@ -2048,7 +2058,7 @@ def main(argv: list[str] | None = None) -> int:
         "--match",
         metavar="TEXT",
         help="reply: words from the finding, matched against the thread's opening "
-        "comment, and required to select exactly one unresolved thread",
+        "comment, and required to select exactly one thread, unresolved but for --late-reply",
     )
     ap.add_argument(
         "--path",
@@ -2060,6 +2070,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="reply: where --match selects several threads whose opening comments read the "
         "same, a finding posted twice, answer each of them with --body rather than refusing",
+    )
+    ap.add_argument(
+        "--late-reply",
+        action="store_true",
+        help="reply: match among the resolved threads `status` names under LATE REPLIES",
     )
     ap.add_argument(
         "--body",
@@ -2116,6 +2131,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.number is None:
         ap.error("the following arguments are required: number")
     refuse_foreign(late=True)
+    if a.late_reply and a.resolve:
+        ap.error("--late-reply selects a thread already resolved, so it takes no --resolve")
     a.timeout = 2700 if a.timeout is None else a.timeout
     a.min_rounds = 0 if a.min_rounds is None else a.min_rounds
     a.check_grace = CHECK_GRACE if a.check_grace is None else a.check_grace
@@ -2167,9 +2184,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(owner, repo, a)
 
     if a.cmd == "reply":
-        return reply_to_thread(
-            owner, repo, a.number, a.match, a.body, a.path, a.resolve, a.all_identical
-        )
+        only = (a.path, a.resolve, a.all_identical, a.late_reply)
+        return reply_to_thread(owner, repo, a.number, a.match, a.body, *only)
 
     return run_wait(owner, repo, a)
 
