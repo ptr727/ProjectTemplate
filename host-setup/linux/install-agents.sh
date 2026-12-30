@@ -559,11 +559,11 @@ package_step() {
     elif [[ -z $pkg ]]; then
         PKG_WHY="its files at $(hide_home "$real") could not be read as a global npm package of $tool, so remove it where it was installed"
     elif ! command -v "$manager" >/dev/null; then
-        PKG_WHY="$manager is not on PATH, so run: ${command[*]}"
+        PKG_WHY=$(shown_command "$real" "$manager is not on PATH, so run: " "${command[@]}")
     elif [[ -z $dir ]]; then
-        PKG_WHY="the $manager on PATH did not report where it installs, so run: ${command[*]}"
+        PKG_WHY=$(shown_command "$real" "the $manager on PATH did not report where it installs, so run: " "${command[@]}")
     elif [[ $manager == "npm" && ! -w $dir ]]; then
-        PKG_WHY="the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: ${command[*]}"
+        PKG_WHY=$(shown_command "$real" "the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: " "${command[@]}")
     else
         PKG_CMD=("${command[@]}")
     fi
@@ -622,7 +622,7 @@ brew_step() {
         return 0
     fi
     command -v brew >/dev/null || {
-        BREW_WHY="brew is not on PATH, so run: ${BREW_CMD[*]}"
+        BREW_WHY=$(shown_command "$real" "brew is not on PATH, so run: " "${BREW_CMD[@]}")
         BREW_CMD=()
     }
 }
@@ -776,6 +776,24 @@ quoted_path() {
     if [[ $shown == "~/"* ]]; then printf '~/%q' "${shown:2}"; else printf '%q' "$shown"; fi
 }
 
+# A manager's command for the person to run, after a lead, or the reason to give none where it would reach a Windows manager.
+# Under WSL their shell still has the Windows folders this run dropped, so a Linux manager behind one is named by its full path.
+shown_command() {
+    local file="$1" lead="$2" manager="$3" action="remove" first
+    shift 3
+    [[ $1 != "upgrade" ]] || action="upgrade"
+    first=$(PATH="$ORIGINAL_PATH" type -P "$manager") || first=""
+    if in_wsl && is_windows_path "$first"; then
+        first=$(type -P "$manager") || {
+            printf 'the only %s on PATH is a Windows one, which does not own %s, so %s it where it was installed' \
+                "$manager" "$(hide_home "$file")" "$action"
+            return 0
+        }
+        manager=$(quoted_path "$first")
+    fi
+    printf '%s%s %s' "$lead" "$manager" "$*"
+}
+
 # Why a file in another package gets no removal command, naming the file and the package.
 foreign_package() {
     printf 'its file %s belongs to the package %s, which is not the package of %s, so remove it where it was installed' \
@@ -792,7 +810,7 @@ stray_removal() {
     case "$manager" in
     npm | bun)
         package_step "$tool" "$real" "$manager"
-        if ((${#PKG_CMD[@]} > 0)); then printf '%s' "${PKG_CMD[*]}"; else printf '%s' "$PKG_WHY"; fi
+        if ((${#PKG_CMD[@]} > 0)); then shown_command "$real" "" "${PKG_CMD[@]}"; else printf '%s' "$PKG_WHY"; fi
         ;;
     brew)
         name=""
@@ -807,13 +825,13 @@ stray_removal() {
             return 0
         fi
         brew_step uninstall "$tool" "$real"
-        if ((${#BREW_CMD[@]} > 0)); then printf '%s' "${BREW_CMD[*]}"; else printf '%s' "$BREW_WHY"; fi
+        if ((${#BREW_CMD[@]} > 0)); then shown_command "$real" "" "${BREW_CMD[@]}"; else printf '%s' "$BREW_WHY"; fi
         ;;
     apt)
         name=$(dpkg -S "$real" 2>/dev/null) || name=""
         name="${name%%:*}"
         if own_package "$tool" "$name"; then
-            printf 'as root, apt remove %s' "$name"
+            shown_command "$real" "as root, " apt remove "$name"
         else
             foreign_package "$real" "$name" "$tool"
         fi
@@ -822,7 +840,7 @@ stray_removal() {
         name=$(snap_name "$path")
         # A parallel install carries an instance suffix after the snap's name.
         if own_package "$tool" "${name%%_*}"; then
-            printf 'as root, snap remove %s' "$name"
+            shown_command "$path" "as root, " snap remove "$name"
         else
             foreign_package "$path" "$name" "$tool"
         fi
@@ -835,7 +853,7 @@ stray_removal() {
             return 0
         fi
         mise_step remove "$real"
-        if ((${#MISE_CMD[@]} > 0)); then printf '%s' "${MISE_CMD[*]}"; else printf '%s' "$MISE_WHY"; fi
+        if ((${#MISE_CMD[@]} > 0)); then shown_command "$real" "" "${MISE_CMD[@]}"; else printf '%s' "$MISE_WHY"; fi
         ;;
     nix)
         printf 'remove it where Nix declares it, for example with nix profile remove'

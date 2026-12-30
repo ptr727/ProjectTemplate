@@ -806,6 +806,64 @@ class TestInstallAgents(unittest.TestCase):
                 self.assertIn(second_note, notes[1])
                 self.assertNotRegex(" ".join(notes), "this run's PATH(?! without its Windows)")
 
+    def wsl_removal(self, manager: str, copy: Path, linux: Path | None) -> str:
+        """The note for a copy behind the native one, where a Windows manager comes first in the person's shell."""
+        windows = self.dir / "mnt" / "c" / "npm"
+        shutil.copy(windows / "claude", windows / manager)
+        folders = [windows, self.bin, copy, *([linux] if linux else [])]
+        parts = ":".join(map(str, [*folders, no_live_gh.STUB_DIR, SYSTEM_BIN]))
+        env = {"PATH": parts, "WSL_DISTRO_NAME": "Test"}
+        result = self.run_script("--report", "--json", "claude", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return next(note for note in notes if "second copy" in note)
+
+    def linux_manager(self, name: str) -> Path:
+        """A manager in a folder of its own, whose name a shell needs quoted."""
+        directory = self.dir / "linux tools"
+        self.stub(name, "1.0.0", where=directory)
+        (self.bin / name).unlink()
+        return directory
+
+    def test_a_wsl_command_never_reaches_a_windows_manager(self) -> None:
+        # The run drops the Windows folders, and the shell the command is pasted into does not.
+        self.native("claude", "2.1.300 (Claude Code)")
+        self.wsl_mount()
+        npm = "npm uninstall -g @anthropic-ai/claude-code"
+        bun = "bun remove -g @anthropic-ai/claude-code"
+        brew = "brew uninstall --cask claude-code"
+        root = self.dir / "lib" / "node_modules"
+        for manager, command, package in (
+            ("npm", npm, "lib/node_modules/@anthropic-ai/claude-code"),
+            ("bun", bun, "home/.bun/install/global/node_modules/@anthropic-ai/claude-code"),
+            ("brew", brew, "opt/Caskroom/claude-code"),
+        ):
+            with self.subTest(manager=manager):
+                copy = self.npm_copy(package)
+                note = self.wsl_removal(manager, copy, None)
+                self.assertIn(f"the only {manager} on PATH is a Windows one", note)
+                shown = str(copy / "claude").replace(str(self.home), "~")
+                self.assertIn(f"does not own {shown}, so remove it where it was", note)
+                self.assertNotIn(command, note)
+                linux = self.linux_manager(manager)
+                if manager == "npm":
+                    note = self.wsl_removal(manager, copy, linux)
+                    self.assertIn(f"so run: {self.dir}/linux\\ tools/{command}", note)
+                    (self.dir / "npm_root").write_text(str(root), encoding="utf-8")
+                note = self.wsl_removal(manager, copy, linux)
+                self.assertIn(f"by hand: {self.dir}/linux\\ tools/{command}", note)
+
+    def test_a_wsl_mise_command_names_the_linux_mise(self) -> None:
+        self.native("claude", "2.1.300 (Claude Code)")
+        self.wsl_mount()
+        install = self.dir / "mise" / "installs" / "claude" / "2.0.0"
+        self.second_claude(install / "bin")
+        (self.dir / "mise_ls.json").write_text(
+            json.dumps({"claude": [{"install_path": str(install)}]}), encoding="utf-8"
+        )
+        note = self.wsl_removal("mise", install / "bin", self.linux_manager("mise"))
+        self.assertIn(f"by hand: {self.dir}/linux\\ tools/mise unuse -g claude", note)
+
     def test_a_kernel_that_names_microsoft_is_a_wsl_host(self) -> None:
         self.native("claude", "2.1.300 (Claude Code)")
         windows = self.wsl_mount()
@@ -2019,6 +2077,28 @@ class TestInstallAgentsWindows(unittest.TestCase):
         (folders[2] / "node_modules" / own).mkdir(parents=True)
         (folders[2] / "node_modules" / own / "package.json").write_text("{}", encoding="utf-8")
         self.assert_unread(self.behind_notes(native.parent, folders[2])[0])
+
+    def test_a_projects_own_npm_copy_gets_no_global_command(self) -> None:
+        native = self.native("claude", "2.1.300 (Claude Code)")
+        package = "node_modules/@anthropic-ai/claude-code"
+        inside = self.dir / "inside" / package / "bin"
+        self.stub("claude", "2.0.0", inside)
+        # The same layout is read as the tool's own until a package.json makes the folder a project.
+        self.assertIn("npm uninstall -g", self.behind_notes(native.parent, inside)[0])
+        (self.dir / "inside" / "package.json").write_text("{}", encoding="utf-8")
+        linked = self.dir / "linked" / "node_modules" / ".bin"
+        shim = self.stub("claude", "2.0.0", linked)
+        with shim.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n# {self.dir}/linked/{package}/cli.js\n")
+        for state in ("absent", "silent"):
+            with self.subTest(npm=state):
+                notes = self.behind_notes(native.parent, inside, linked)
+                self.assertEqual(len(notes), 2, notes)
+                for note, folder in zip(notes, (inside, linked), strict=True):
+                    self.assertIn(f"its files at {folder / 'claude'} could not be read", note)
+                    self.assert_unread(note)
+            # An npm stub with no prefix file answers nothing.
+            self.stub("npm", "npm 10.0.0")
 
     def test_bun_honors_its_global_dir_variable_and_not_bunfig(self) -> None:
         custom = self.dir / "custom-global"

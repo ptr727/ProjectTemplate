@@ -689,6 +689,18 @@ function Get-ShownNpmPackage {
     return $null
 }
 
+# Whether a copy sits in a project's own node_modules, which npm uninstall -g does not reach.
+# Npm links a project's commands in .bin and a global one's beside node_modules, and only a project keeps a package.json there.
+function Test-ProjectCopy {
+    param([string]$Path)
+    foreach ($candidate in $Path, (Resolve-FinalPath -Path $Path)) {
+        $where = $candidate -replace '/', '\'
+        if ($where -like '*\node_modules\.bin\*') { return $true }
+        if ($where -match '^(.*?)\\node_modules\\' -and (Test-Path -LiteralPath (Join-Path $Matches[1] 'package.json') -PathType Leaf)) { return $true }
+    }
+    return $false
+}
+
 # What an npm step or a bun removal runs for the package owning a tool's files, as Command and Arguments, or Why none runs.
 # An upgrade and a stray's removal share it.
 # An npm upgrade matches only the recorded package, while a removal also matches a name the tool shipped under earlier.
@@ -710,6 +722,7 @@ function Get-PackageStep {
         # A removal names only the package the copy itself shows, whether or not npm can say where it installs.
         $shownPackage = Get-ShownNpmPackage -Path $Path
         $name = $names | Where-Object { $_ -ieq $shownPackage } | Select-Object -First 1
+        if (-not (Get-NpmPrefix) -and (Test-ProjectCopy -Path $Path)) { $name = $null }
         if ($pkg -ne $name) { $pkg = $null }
     } elseif ($Step -eq 'remove') {
         $name = $pkg
