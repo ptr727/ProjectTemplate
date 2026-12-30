@@ -35,14 +35,30 @@ class GhStub
 """
 
 
+# The stub directories this process built, which is none off Windows.
+_built: list[str] = []
+
+
+def remove_stub() -> None:
+    """Remove each stub directory this process built.
+
+    It runs at exit. A caller whose exit skips `atexit`, as a re-raised interrupt does, calls it first.
+    """
+    for directory in _built:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+atexit.register(remove_stub)
+
+
 def _build_windows_stub() -> str:
-    """A new directory holding a compiled `gh.exe`, removed when this process exits."""
+    """A new directory holding a compiled `gh.exe`, which `remove_stub` removes."""
     root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET"
     compilers = sorted(root.glob("Framework*/v4*/csc.exe"))
     if not compilers:
         raise RuntimeError(f"no C# compiler under {root} to build the gh stub, so no test runs")
     directory = tempfile.mkdtemp(prefix="no-live-gh-")
-    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    _built.append(directory)
     source = Path(directory) / "gh.cs"
     source.write_text(WINDOWS_SOURCE, encoding="utf-8")
     subprocess.run(
