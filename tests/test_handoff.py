@@ -30,7 +30,9 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 
@@ -71,7 +73,7 @@ def subcommands() -> dict[str, argparse.ArgumentParser]:
     raise AssertionError("handoff.build_parser declares no subcommands")
 
 
-def projected(row: dict, argv: list[str]) -> dict:
+def projected(row: dict[str, Any], argv: list[str]) -> dict[str, Any]:
     """`row` cut down to the fields `--json` asked for, the way real `gh` answers.
 
     A fake returning every field regardless is a fake that models a superset of the tool.
@@ -96,7 +98,7 @@ def fields(argv: list[str]) -> dict[str, list[str]]:
 
 
 def connection(
-    rows: list, more: bool = False, cursor: str | None = None, *, enabled: bool = True
+    rows: list[Any], more: bool = False, cursor: str | None = None, *, enabled: bool = True
 ) -> str:
     """`rows` as one page of the issue connection `handoff.LIST_QUERY` reads."""
     page = {"hasNextPage": more, "endCursor": cursor}
@@ -121,7 +123,7 @@ class FakeGh:
 
     def __init__(
         self,
-        issues: dict[int, dict] | None = None,
+        issues: dict[int, dict[str, Any]] | None = None,
         *,
         label: bool = True,
         issues_on: bool = True,
@@ -181,7 +183,7 @@ class FakeGh:
             return self._edit(argv)
         raise AssertionError(f"the fake was given an unmodeled call: {argv}")
 
-    def _list(self, argv: list[str]) -> list[dict]:
+    def _list(self, argv: list[str]) -> list[dict[str, Any]]:
         state = argv[argv.index("--state") + 1].upper()
         rows = [
             row
@@ -239,7 +241,7 @@ class FakeGh:
         return connection(nodes, end < len(rows), str(end), enabled=self.issues_on)
 
     @staticmethod
-    def _labeled(row: dict, name: str) -> bool:
+    def _labeled(row: dict[str, Any], name: str) -> bool:
         return any(label["name"] == name for label in row.get("labels") or [])
 
     def _create(self, argv: list[str]) -> str:
@@ -284,7 +286,7 @@ class FakeGh:
         return f"https://github.com/o/r/issues/{argv[2]}\n"
 
 
-def note(body: str, url: str = "u", association: str = "OWNER", **over) -> dict:
+def note(body: str, url: str = "u", association: str = "OWNER", **over: object) -> dict[str, Any]:
     """One issue comment as `gh issue view --json comments` renders it."""
     return {
         "body": body,
@@ -300,7 +302,9 @@ def doubled(track: str) -> str:
     return f"{handoff.render_marker(track, 1, None)}\n{handoff.render_marker(track, 2, None)}\n"
 
 
-def link(number: int, track: str, round_: int, previous: int | None, **over) -> dict:
+def link(
+    number: int, track: str, round_: int, previous: int | None, **over: object
+) -> dict[str, Any]:
     """One handoff issue as `gh` renders it, marked unless a case overrides the body."""
     row = {
         "number": number,
@@ -332,7 +336,7 @@ def run(fake: FakeGh, *argv: str) -> tuple[int, str, str]:
     return run_with(fake, *argv)
 
 
-def run_with(transport, *argv: str) -> tuple[int, str, str]:
+def run_with(transport: Callable[[list[str]], str], *argv: str) -> tuple[int, str, str]:
     """One `main` call against any `run_gh` stand-in, so a case can wrap the fake."""
     out, err = io.StringIO(), io.StringIO()
     with (
@@ -436,7 +440,7 @@ class LabelCase(unittest.TestCase):
     def test_a_full_label_window_refuses_rather_than_reporting_the_label_absent(self) -> None:
         """Otherwise the caller is sent to re-apply a set that may already be applied."""
 
-        def crowded(argv):
+        def crowded(argv: list[str]) -> str:
             if argv[:2] == ["label", "list"]:
                 return json.dumps([{"name": f"l{n}"} for n in range(handoff.WINDOW)])
             raise AssertionError("should not get past the label read")
@@ -825,7 +829,7 @@ class ExitCodeCase(unittest.TestCase):
     """A finding and the check not having run never share a code."""
 
     def test_an_execution_failure_is_two(self) -> None:
-        def boom(argv):
+        def boom(argv: list[str]) -> str:
             raise handoff.Execution("gh issue list failed rc=1")
 
         out, err = io.StringIO(), io.StringIO()
@@ -920,7 +924,7 @@ class ExitCodeCase(unittest.TestCase):
     def test_an_unmodeled_exception_is_two_rather_than_cpython_s_one(self) -> None:
         """CPython exits 1 on an uncaught exception, which would read as a refusal."""
 
-        def wrong_shape(argv):
+        def wrong_shape(argv: list[str]) -> str:
             if argv[:2] == ["label", "list"]:
                 return json.dumps([{"name": handoff.LABEL}])
             # A row of the right shape carrying a timestamp `gh` would never emit.
@@ -1472,7 +1476,9 @@ class NewCase(unittest.TestCase):
 class CloseCase(unittest.TestCase):
     """A track ends by its outcome commented on its issue, then the issue closed."""
 
-    def close(self, fake, text: str = "merged the fix", *extra: str) -> tuple[int, str, str]:
+    def close(
+        self, fake: FakeGh, text: str = "merged the fix", *extra: str
+    ) -> tuple[int, str, str]:
         return run(fake, "close", "--repo", "o/r", "--body-file", body_file(self, text), *extra)
 
     def test_the_outcome_is_commented_then_the_issue_closed(self) -> None:
@@ -2178,7 +2184,9 @@ class GhBoundaryCase(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
 
-                def shaped(argv, head=argv_head, rows=payload):
+                def shaped(
+                    argv: list[str], head: list[str] = argv_head, rows: Any = payload
+                ) -> str:
                     if argv[:2] == ["label", "list"] and head != ["label", "list"]:
                         return json.dumps([{"name": handoff.LABEL}])
                     return connection(rows) if head == ["api", "graphql"] else json.dumps(rows)
@@ -2479,11 +2487,11 @@ class StaleSearch(FakeGh):
     `new` has just closed as still open.
     """
 
-    def __init__(self, issues: dict[int, dict]) -> None:
+    def __init__(self, issues: dict[int, dict[str, Any]]) -> None:
         super().__init__(issues)
         self.snapshot = copy.deepcopy(self.issues)
 
-    def _list(self, argv: list[str]) -> list[dict]:
+    def _list(self, argv: list[str]) -> list[dict[str, Any]]:
         live, self.issues = self.issues, self.snapshot
         try:
             return super()._list(argv)
@@ -2554,7 +2562,9 @@ class ConsistentReadCase(unittest.TestCase):
             with self.subTest(cursor=cursor):
                 calls: list[list[str]] = []
 
-                def stuck(argv, cursor=cursor, calls=calls):
+                def stuck(
+                    argv: list[str], cursor: Any = cursor, calls: list[list[str]] = calls
+                ) -> str:
                     if argv[:2] == ["label", "list"]:
                         return json.dumps([{"name": handoff.LABEL}])
                     calls.append(argv)
@@ -2576,7 +2586,7 @@ class ConsistentReadCase(unittest.TestCase):
                 self.assertLessEqual(len(calls), 2)
 
     def test_a_response_that_is_no_issue_connection_is_an_execution_failure(self) -> None:
-        def broken(argv):
+        def broken(argv: list[str]) -> str:
             if argv[:2] == ["label", "list"]:
                 return json.dumps([{"name": handoff.LABEL}])
             return json.dumps({"data": {"repository": None}})
@@ -2612,7 +2622,7 @@ class ConsistentReadCase(unittest.TestCase):
         ):
             with self.subTest(label=label):
 
-                def failing(argv, payload=payload):
+                def failing(argv: list[str], payload: Any = payload) -> str:
                     if argv[:2] == ["label", "list"]:
                         return json.dumps([{"name": handoff.LABEL}])
                     return json.dumps(payload)

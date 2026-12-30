@@ -14,6 +14,7 @@ import contextlib
 import io
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -309,7 +310,7 @@ class InterruptTests(unittest.TestCase):
 
         with (
             mock.patch.object(pcn, "main", interrupt),
-            mock.patch.object(pcn.signal, "signal"),
+            mock.patch.object(signal, "signal"),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(pcn.entry([]), 15)

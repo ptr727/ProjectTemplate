@@ -507,7 +507,8 @@ class TestHubFetchRun(ServerCase):
             self.addCleanup(patched.stop)
 
     def fetch(self, *paths: str) -> dict[str, bytes]:
-        return hub.fetch_all("main", paths, hub.Budget())
+        fetched: dict[str, bytes] = hub.fetch_all("main", paths, hub.Budget())
+        return fetched
 
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
         self.assertEqual(self.fetch("a/burst", "b/burst"), {"a/burst": BODY, "b/burst": BODY})

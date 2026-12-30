@@ -247,7 +247,9 @@ class PinAgeReadsCase(unittest.TestCase):
         published = at(days).strftime("%Y-%m-%dT%H:%M:%SZ")
         return {"tag_name": tag, "published_at": published, **extra}
 
-    def run_check(self, read: Any, tree: set[str] | None, text: str, notes: tuple[str, ...] = ()):
+    def run_check(
+        self, read: Any, tree: set[str] | None, text: str, notes: tuple[str, ...] = ()
+    ) -> list[tuple[str, str]]:
         entry = {"name": "Widget", "driftNotes": list(notes)}
         return audit_pins.pin_age_findings(entry, HUB, tree, lambda _: text, read, {}, NOW)
 

@@ -344,7 +344,7 @@ class TestGitHubRead(unittest.TestCase):
 
     def run_with(self, rc: int, stderr: str) -> bool | None:
         proc = subprocess.CompletedProcess([], rc, "", stderr)
-        with mock.patch.object(repo_gate.subprocess, "run", return_value=proc):
+        with mock.patch.object(subprocess, "run", return_value=proc):
             return repo_gate.gh_exists("repos/o/r/commits/deadbeef")
 
     def test_a_successful_read_is_present(self) -> None:
@@ -366,13 +366,11 @@ class TestGitHubRead(unittest.TestCase):
 
     def test_gh_being_absent_is_not_absence_and_does_not_raise(self) -> None:
         """The gate stays usable on a machine with no `gh`, reporting shape only."""
-        with mock.patch.object(repo_gate.subprocess, "run", side_effect=FileNotFoundError):
+        with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError):
             self.assertIsNone(repo_gate.gh_exists("repos/o/r"))
 
     def test_a_hung_read_times_out_rather_than_holding_the_gate(self) -> None:
-        with mock.patch.object(
-            repo_gate.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 1)
-        ):
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 1)):
             self.assertIsNone(repo_gate.gh_exists("repos/o/r"))
 
     def test_the_child_reads_github_com_whatever_gh_host_names(self) -> None:
@@ -380,7 +378,7 @@ class TestGitHubRead(unittest.TestCase):
         proc = subprocess.CompletedProcess([], 0, "", "")
         with (
             mock.patch.dict(os.environ, {"GH_HOST": "other.example", "GATE_PROBE": "kept"}),
-            mock.patch.object(repo_gate.subprocess, "run", return_value=proc) as run,
+            mock.patch.object(subprocess, "run", return_value=proc) as run,
         ):
             self.assertIs(True, repo_gate.gh_exists("repos/o/r/commits/deadbeef"))
             env = run.call_args.kwargs["env"]
@@ -1415,12 +1413,12 @@ class TestCompositeActions(TreeCase):
     def test_an_inspect_timeout_and_oserror_name_the_inspect_step(self) -> None:
         ok = subprocess.CompletedProcess([], 0, b"", b"")
         timeout = subprocess.TimeoutExpired("docker", 1)
-        with mock.patch.object(repo_gate.subprocess, "run", side_effect=[ok, timeout]):
+        with mock.patch.object(subprocess, "run", side_effect=[ok, timeout]):
             self.assertIn(
                 "image inspect did not finish within 30s",
                 repo_gate.docker_unreachable(*hub_pin()) or "",
             )
-        with mock.patch.object(repo_gate.subprocess, "run", side_effect=[ok, OSError("gone")]):
+        with mock.patch.object(subprocess, "run", side_effect=[ok, OSError("gone")]):
             self.assertIn(
                 "image inspect could not start: gone",
                 repo_gate.docker_unreachable(*hub_pin()) or "",
@@ -1451,7 +1449,7 @@ class TestCompositeActions(TreeCase):
 
     def test_the_body_goes_to_shellcheck_as_utf8_bytes_at_warning_severity(self) -> None:
         proc = subprocess.CompletedProcess([], 0, b"", b"")
-        with mock.patch.object(repo_gate.subprocess, "run", return_value=proc) as run:
+        with mock.patch.object(subprocess, "run", return_value=proc) as run:
             repo_gate.shellcheck_body("a.yml step 1", "bash", "echo \u00e9\n", IMAGE)
         self.assertEqual("echo \u00e9\n".encode(), run.call_args.kwargs["input"])
         self.assertNotIn("text", run.call_args.kwargs)
@@ -1471,7 +1469,7 @@ class TestCompositeActions(TreeCase):
 
     def test_exit_one_reports_each_gcc_line(self) -> None:
         proc = self.completed_bytes(1, b"-:2:5: note: Double quote [SC2086]\n")
-        with mock.patch.object(repo_gate.subprocess, "run", return_value=proc):
+        with mock.patch.object(subprocess, "run", return_value=proc):
             hits = repo_gate.shellcheck_body("a.yml step 1", "bash", "x", IMAGE)
         self.assertEqual(["a.yml step 1: run line 2:5: note: Double quote [SC2086]"], hits)
 
@@ -1479,13 +1477,13 @@ class TestCompositeActions(TreeCase):
         for code, out in ((2, ""), (4, "stray"), (125, ""), (1, "")):
             with self.subTest(code=code):
                 proc = self.completed_bytes(code, out.encode(), b"boom")
-                with mock.patch.object(repo_gate.subprocess, "run", return_value=proc):
+                with mock.patch.object(subprocess, "run", return_value=proc):
                     hits = repo_gate.shellcheck_body("a.yml step 1", "bash", "x", IMAGE)
                 self.assertEqual([f"a.yml step 1: shellcheck exited {code}: boom"], hits)
 
     def test_a_shellcheck_timeout_is_a_finding(self) -> None:
         with mock.patch.object(
-            repo_gate.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 1)
+            subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 1)
         ):
             hits = repo_gate.shellcheck_body("a.yml step 1", "bash", "x", IMAGE)
         self.assertIn("timed out", hits[0])
@@ -1494,8 +1492,8 @@ class TestCompositeActions(TreeCase):
         files = self.action("    - shell: bash\n      run: echo ok\n")
         which = {"uvx": "/bin/uvx"}
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect=which.get),
-            mock.patch.object(repo_gate.subprocess, "run", return_value=self.completed(0)) as run,
+            mock.patch.object(shutil, "which", side_effect=which.get),
+            mock.patch.object(subprocess, "run", return_value=self.completed(0)) as run,
         ):
             hits = repo_gate.check_composite_actions(self.tmp, files)
         self.assertEqual(["docker is not installed, so no run body was shellchecked"], hits)
@@ -1506,7 +1504,7 @@ class TestCompositeActions(TreeCase):
             "    - shell: bash\n      run: echo a\n    - shell: bash\n      run: echo b\n"
         )
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"docker": "/d"}.get),
+            mock.patch.object(shutil, "which", side_effect={"docker": "/d"}.get),
             mock.patch.object(repo_gate, "docker_unreachable", return_value="docker info exited 1"),
             mock.patch.object(repo_gate, "shellcheck_body") as body,
         ):
@@ -1517,25 +1515,23 @@ class TestCompositeActions(TreeCase):
 
     def test_the_daemon_probe_reports_a_failure_and_a_timeout(self) -> None:
         proc = subprocess.CompletedProcess([], 1, b"", b"")
-        with mock.patch.object(repo_gate.subprocess, "run", return_value=proc):
+        with mock.patch.object(subprocess, "run", return_value=proc):
             self.assertEqual("docker info exited 1", repo_gate.docker_unreachable(*hub_pin()))
         ok = subprocess.CompletedProcess([], 0, b"", b"")
         bad = subprocess.CompletedProcess([], 1, "", "no route")
         with (
-            mock.patch.object(repo_gate.subprocess, "run", side_effect=[ok, bad, bad, bad, bad]),
+            mock.patch.object(subprocess, "run", side_effect=[ok, bad, bad, bad, bad]),
             mock.patch.object(hub_pin()[0], "_sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertIn("(exit 1): no route", repo_gate.docker_unreachable(*hub_pin()) or "")
-        with mock.patch.object(repo_gate.subprocess, "run", side_effect=[ok, ok]) as run:
+        with mock.patch.object(subprocess, "run", side_effect=[ok, ok]) as run:
             self.assertIsNone(repo_gate.docker_unreachable(*hub_pin()))
         self.assertEqual(2, run.call_count)
-        with mock.patch.object(
-            repo_gate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
-        ):
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
             self.assertIsNone(repo_gate.docker_unreachable(*hub_pin()))
         timeout = subprocess.TimeoutExpired("docker", 1)
-        with mock.patch.object(repo_gate.subprocess, "run", side_effect=timeout):
+        with mock.patch.object(subprocess, "run", side_effect=timeout):
             self.assertIn("did not answer", repo_gate.docker_unreachable(*hub_pin()) or "")
 
     def test_a_failed_pull_is_retried_on_docker_lint_s_one_schedule(self) -> None:
@@ -1546,9 +1542,7 @@ class TestCompositeActions(TreeCase):
         bad = subprocess.CompletedProcess([], 1, "", "connection reset by peer\n")
         sleeps: list[float] = []
         with (
-            mock.patch.object(
-                repo_gate.subprocess, "run", side_effect=[ok, missing, bad, ok]
-            ) as run,
+            mock.patch.object(subprocess, "run", side_effect=[ok, missing, bad, ok]) as run,
             mock.patch.object(hub_pin()[0], "_sleep", sleeps.append),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1559,7 +1553,7 @@ class TestCompositeActions(TreeCase):
         self.assertEqual([docker_lint.PULL_BACKOFF], sleeps)
         bad_every_time = [ok, missing] + [bad] * docker_lint.PULL_ATTEMPTS
         with (
-            mock.patch.object(repo_gate.subprocess, "run", side_effect=bad_every_time) as run,
+            mock.patch.object(subprocess, "run", side_effect=bad_every_time) as run,
             mock.patch.object(hub_pin()[0], "_sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1571,9 +1565,7 @@ class TestCompositeActions(TreeCase):
         self.assertEqual(2 + docker_lint.PULL_ATTEMPTS, run.call_count)
         timeout = subprocess.TimeoutExpired("docker", 1)
         with (
-            mock.patch.object(
-                repo_gate.subprocess, "run", side_effect=[ok, missing, timeout]
-            ) as run,
+            mock.patch.object(subprocess, "run", side_effect=[ok, missing, timeout]) as run,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             reason = repo_gate.docker_unreachable(*hub_pin()) or ""
@@ -1584,7 +1576,7 @@ class TestCompositeActions(TreeCase):
         """The shell half's hits for one action, with docker present and the schema half stubbed."""
         files = self.action("    - shell: bash\n      run: echo a\n")
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"docker": "/d"}.get),
+            mock.patch.object(shutil, "which", side_effect={"docker": "/d"}.get),
             mock.patch.object(repo_gate, "docker_unreachable") as unreachable,
             mock.patch.object(repo_gate, "check_composite_schema", return_value=[]),
             mock.patch.object(repo_gate, "shellcheck_body") as body,
@@ -1653,7 +1645,7 @@ class TestCompositeActions(TreeCase):
     def test_neither_uvx_nor_pipx_is_a_finding_and_the_shell_half_still_runs(self) -> None:
         files = self.action("    - shell: pwsh\n      run: echo ok\n")
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"docker": "/d"}.get),
+            mock.patch.object(shutil, "which", side_effect={"docker": "/d"}.get),
             mock.patch.object(repo_gate, "docker_unreachable", return_value=None),
             mock.patch.object(repo_gate, "load_action", return_value={}),
         ):
@@ -1668,7 +1660,7 @@ class TestCompositeActions(TreeCase):
         steps = [{"shell": "bash", "run": "echo a"}, {"shell": "bash", "run": "echo b"}]
         loads = mock.Mock(wraps=repo_gate.hub_script)
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"docker": "/d"}.get),
+            mock.patch.object(shutil, "which", side_effect={"docker": "/d"}.get),
             mock.patch.object(repo_gate, "load_action", return_value={"runs": {"steps": steps}}),
             mock.patch.object(repo_gate, "docker_unreachable", return_value=None) as unreachable,
             mock.patch.object(repo_gate, "hub_script", loads),
@@ -1683,26 +1675,24 @@ class TestCompositeActions(TreeCase):
 
     def test_uvx_runs_the_latest_schema_checker(self) -> None:
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"uvx": "/u"}.get),
-            mock.patch.object(repo_gate.subprocess, "run", return_value=self.completed(0)) as run,
+            mock.patch.object(shutil, "which", side_effect={"uvx": "/u"}.get),
+            mock.patch.object(subprocess, "run", return_value=self.completed(0)) as run,
         ):
             self.assertEqual([], repo_gate.check_composite_schema(self.tmp, ["a/action.yml"]))
         self.assertEqual(["uvx", "check-jsonschema@latest"], run.call_args.args[0][:2])
 
     def test_pipx_is_the_fallback_when_uvx_is_absent(self) -> None:
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"pipx": "/p"}.get),
-            mock.patch.object(repo_gate.subprocess, "run", return_value=self.completed(0)) as run,
+            mock.patch.object(shutil, "which", side_effect={"pipx": "/p"}.get),
+            mock.patch.object(subprocess, "run", return_value=self.completed(0)) as run,
         ):
             repo_gate.check_composite_schema(self.tmp, ["a/action.yml"])
         self.assertEqual(["pipx", "run", "check-jsonschema"], run.call_args.args[0][:3])
 
     def test_a_schema_timeout_is_a_finding(self) -> None:
         with (
-            mock.patch.object(repo_gate.shutil, "which", side_effect={"uvx": "/u"}.get),
-            mock.patch.object(
-                repo_gate.subprocess, "run", side_effect=subprocess.TimeoutExpired("uvx", 1)
-            ),
+            mock.patch.object(shutil, "which", side_effect={"uvx": "/u"}.get),
+            mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("uvx", 1)),
         ):
             hits = repo_gate.check_composite_schema(self.tmp, ["a/action.yml"])
         self.assertIn("timed out", hits[0])
@@ -1737,7 +1727,7 @@ class TestCompositeActions(TreeCase):
 
     def reader_run(self, stdout: str, code: int = 0) -> mock._patch:  # type: ignore[type-arg]
         proc = self.completed(code, stdout, "bad")
-        return mock.patch.object(repo_gate.subprocess, "run", return_value=proc)
+        return mock.patch.object(subprocess, "run", return_value=proc)
 
     def test_the_resolved_interpreter_reads_the_action_where_pyyaml_is_absent(self) -> None:
         payload = '[{"runs": {"steps": [{"shell": "bash", "run": "echo $x"}]}}]'
@@ -1765,10 +1755,10 @@ class TestCompositeActions(TreeCase):
         files = [f for name in "abc" for f in self.action("    - run: echo ok\n", name)]
         with (
             mock.patch.dict(sys.modules, {"yaml": None}),
-            mock.patch.object(repo_gate.shutil, "which", side_effect=which.get),
+            mock.patch.object(shutil, "which", side_effect=which.get),
             mock.patch.object(repo_gate, "docker_unreachable", return_value=None),
             mock.patch.object(repo_gate, "check_composite_schema", return_value=["schema ran"]),
-            mock.patch.object(repo_gate.subprocess, "run", run),
+            mock.patch.object(subprocess, "run", run),
         ):
             return repo_gate.check_composite_actions(self.tmp, files)
 
@@ -2344,7 +2334,7 @@ class TestExcludeGlobs(unittest.TestCase):
         """A command failure and a valid empty result both return `[]`; only this prints why."""
         proc = subprocess.CompletedProcess([], 128, "", "fatal: Invalid pathspec magic 'bogus'\n")
         with (
-            mock.patch.object(repo_gate.subprocess, "run", return_value=proc),
+            mock.patch.object(subprocess, "run", return_value=proc),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             files = repo_gate.tracked(self.tmp, ["bogus/**"])
@@ -2356,7 +2346,7 @@ class TestExcludeGlobs(unittest.TestCase):
         """A partial listing read as a complete one is a scan that missed files silently."""
         proc = subprocess.CompletedProcess([], 128, "kept.py\n", "fatal: something went wrong\n")
         with (
-            mock.patch.object(repo_gate.subprocess, "run", return_value=proc),
+            mock.patch.object(subprocess, "run", return_value=proc),
             contextlib.redirect_stderr(io.StringIO()),
         ):
             files = repo_gate.tracked(self.tmp, ["vendor/**"])
@@ -2366,7 +2356,7 @@ class TestExcludeGlobs(unittest.TestCase):
         """Empty stderr on a nonzero exit must not read as a silent, unexplained empty scan."""
         proc = subprocess.CompletedProcess([], 1, "", "")
         with (
-            mock.patch.object(repo_gate.subprocess, "run", return_value=proc),
+            mock.patch.object(subprocess, "run", return_value=proc),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             files = repo_gate.tracked(self.tmp, ["vendor/**"])

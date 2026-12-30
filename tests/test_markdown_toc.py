@@ -552,7 +552,10 @@ class TestWorkspaceFragments(unittest.TestCase):
 
     def findings(self, doc: object, *selectors: str, raw: str | None = None) -> list[str]:
         text = raw if raw is not None else json.dumps(doc)
-        return self.md.workspace_fragment_findings(text, set(selectors), self.audit.applies)
+        found: list[str] = self.md.workspace_fragment_findings(
+            text, set(selectors), self.audit.applies
+        )
+        return found
 
     def leaf_count(self) -> int:
         def leaves(value: object) -> int:
@@ -560,7 +563,7 @@ class TestWorkspaceFragments(unittest.TestCase):
 
         return leaves(self.base["settings"]) + len(self.base["extensions"]["recommendations"])
 
-    def base_doc(self) -> dict[str, Any]:
+    def base_doc(self) -> Any:
         return json.loads(json.dumps(self.base))
 
     def test_a_base_only_workspace_conforms(self) -> None:
@@ -693,7 +696,10 @@ class TestWorkspaceFragments(unittest.TestCase):
         run = unittest.mock.Mock(sel=sel, workspace_names=sorted(texts))
         run.read_text.side_effect = texts.get
         run.unread.return_value = ("DRIFT", "unread")
-        return self.md.workspace_fragment_run_findings(run, None, self.audit.applies, reader)
+        found: list[Any] = self.md.workspace_fragment_run_findings(
+            run, None, self.audit.applies, reader
+        )
+        return found
 
     def test_the_run_path_labels_findings_and_uses_its_reader_and_selectors(self) -> None:
         seen: list[str] = []

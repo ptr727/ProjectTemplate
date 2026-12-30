@@ -3046,7 +3046,7 @@ BUSY_LOG = [
 class TestWindowsInstallFailureReason(unittest.TestCase):
     """The installer log's reason and a tool's install root."""
 
-    def run_cases(self) -> dict[str, Any]:
+    def run_cases(self) -> Any:
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory, "Example.Tool.1.2.3-26-01-02-03-04-05.log")
             log.write_text("\r\n".join([*INNO_LOG, ""]), encoding="utf-8", newline="")

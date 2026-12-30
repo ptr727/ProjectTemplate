@@ -83,7 +83,7 @@ def merge_steps() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
 
-    def step(job: str, name: str) -> dict[str, Any]:
+    def step(job: str, name: str) -> Any:
         (found,) = [s for s in jobs[job]["steps"] if s.get("name") == name]
         return found
 

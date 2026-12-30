@@ -42,7 +42,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 from unittest import mock
 
 import no_live_gh
@@ -233,7 +233,7 @@ class TestSpecCoverage(unittest.TestCase):
             )
         return names
 
-    def spec_tools(self) -> list[dict]:
+    def spec_tools(self) -> Any:
         """The tools the spec declares."""
         # A malformed or unreadable spec is a finding this reports beside the others, rather than a traceback that ends the run.
         # Such a traceback would also take the checks after it with it.

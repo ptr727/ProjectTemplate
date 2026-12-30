@@ -28,10 +28,14 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "spec"))
 import audit
 import audit_dependabot
+import audit_develop
+import audit_hooks
 import audit_markdown
 import fidelity_text
+import secret_names
 import validate
 import workflow_reuse
+import yaml
 from git_env import git_location_cleared
 
 _LOCATION = contextlib.ExitStack()
@@ -991,7 +995,7 @@ def manifest_unit(path: str) -> dict[str, Any]:
     )
 
 
-def carried_contract(path: str) -> dict[str, Any]:
+def carried_contract(path: str) -> Any:
     """The contract spec/files.json gives the carried interface unit at `path`."""
     return manifest_unit(path)["contract"]
 
@@ -1414,7 +1418,7 @@ class VerbatimCase(unittest.TestCase):
         )
         self.assertIn(
             "runs-on: x",
-            audit.normalize(needs_block),
+            fidelity_text.normalize(needs_block),
             "needs-mask: masking a block needs list must not consume the next key",
         )
 
@@ -1488,11 +1492,12 @@ class GitRepoCase(unittest.TestCase):
         ):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_bytes((audit.ROOT / rel).read_bytes())
-        return next(
+        name: str = next(
             r["name"]
             for r in audit.load("registry/repos.json")["repos"]
             if r.get("status") == "cataloged"
         )
+        return name
 
 
 class GitRevisionsCase(GitRepoCase):
@@ -1726,12 +1731,12 @@ class SectionCase(unittest.TestCase):
     def test_extract_section_region_and_hash(self) -> None:
         md = "# Title\n\n## Alpha\n\nbody a\n\n```\n## not a heading\n```\n\n### nested\nstill alpha\n\n## Beta\n\nbody b\n"
         a, b, gone = (
-            audit.extract_section(md, "Alpha"),
-            audit.extract_section(md, "Beta"),
-            audit.extract_section(md, "Gamma"),
+            fidelity_text.extract_section(md, "Alpha"),
+            fidelity_text.extract_section(md, "Beta"),
+            fidelity_text.extract_section(md, "Gamma"),
         )
-        lowered = audit.extract_section(md.replace("## Alpha", "## alpha"), "Alpha")
-        spaced = audit.extract_section("##   Alpha\n\nbody a\n", "Alpha")
+        lowered = fidelity_text.extract_section(md.replace("## Alpha", "## alpha"), "Alpha")
+        spaced = fidelity_text.extract_section("##   Alpha\n\nbody a\n", "Alpha")
         msg = "section: extract_section region/hash behavior"
         self.assertIsNotNone(a, msg)
         assert a is not None
@@ -1754,8 +1759,8 @@ class SectionCase(unittest.TestCase):
 
     def test_mismatched_marker_in_fence_is_not_a_boundary(self) -> None:
         nested = "## Alpha\n```md\n~~~\n## Fake\n```\nreal content\n"
-        nested_extract = audit.extract_section(nested, "Alpha")
-        nested_strip = audit.strip_sections(
+        nested_extract = fidelity_text.extract_section(nested, "Alpha")
+        nested_strip = fidelity_text.strip_sections(
             "## Keep\ntext\n```md\n~~~\n## Fake Drop\n```\nmore text\n## Drop\nreal drop content\n",
             ["Drop"],
         )
@@ -2154,7 +2159,7 @@ class BranchCase(unittest.TestCase):
         ]
         for entry, branch, defaults, want in cases:
             with self.subTest(f"{entry} + {branch} + {defaults}"):
-                self.assertEqual(audit.ground_branch_of(entry, branch, defaults), want)
+                self.assertEqual(secret_names.ground_branch_of(entry, branch, defaults), want)
 
 
 class ShallowCloneCase(GitRepoCase):
@@ -2225,7 +2230,9 @@ class ShallowCloneCase(GitRepoCase):
             capture_output=True,
         )
 
-        def history_read_only(entry, spec, branch=None):
+        def history_read_only(
+            entry: dict[str, Any], spec: dict[str, Any], branch: str | None = None
+        ) -> tuple[list[tuple[str, str]], str]:
             audit._git_revisions("absent.txt", rev="HEAD")
             return [], ""
 
@@ -3655,7 +3662,9 @@ class GroundTruthCase(unittest.TestCase):
         self.assertEqual(audit.repo_kept_paths(led, "B"), set())
 
     def test_history_keys_skip_an_absent_revision_and_honor_the_key(self) -> None:
-        self.assertEqual(audit.history_keys(["a\r\n", None], audit.normalize_line_endings), {"a\n"})
+        self.assertEqual(
+            audit.history_keys(["a\r\n", None], fidelity_text.normalize_line_endings), {"a\n"}
+        )
         self.assertEqual(audit.history_keys([None]), set())
 
     def test_deletion_candidates_add_retired_paths_the_hub_no_longer_tracks(self) -> None:
@@ -4151,7 +4160,7 @@ class AnchoredLastChangeCase(unittest.TestCase):
                 continue
             with self.subTest(path=item["path"], intentRef=item["intentRef"]):
                 text = (audit.ROOT / rel).read_text(encoding="utf-8")
-                self.assertIsNotNone(audit.extract_anchored(text, anchor))
+                self.assertIsNotNone(fidelity_text.extract_anchored(text, anchor))
 
 
 LIBRARY = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>'
@@ -4180,7 +4189,7 @@ class CoverageTypesCase(unittest.TestCase):
         ]
         for types_in, profiles_in, expected, label in candidate_cases:
             with self.subTest(label):
-                got = audit.coverage_candidate_types(types_in, profiles_in)
+                got = secret_names.coverage_candidate_types(types_in, profiles_in)
                 self.assertEqual(got, expected)
 
     def test_coverage_claiming_types(self) -> None:
@@ -4351,7 +4360,7 @@ class CoverageTypesCase(unittest.TestCase):
             with self.subTest(label):
                 read = tree_in.get if isinstance(tree_in, dict) else None
                 paths = None if tree_in is None else set(tree_in)
-                got = audit.coverage_claiming_types(types_in, type_mechs, paths, read)
+                got = secret_names.coverage_claiming_types(types_in, type_mechs, paths, read)
                 self.assertEqual(got, expected)
 
     def test_projects_are_read_in_path_order_until_one_is_a_test_project(self) -> None:
@@ -4367,11 +4376,13 @@ class CoverageTypesCase(unittest.TestCase):
             reads.append(path)
             return texts[path]
 
-        got = audit.coverage_claiming_types(["csharp"], {"csharp": "codecov"}, set(texts), read)
+        got = secret_names.coverage_claiming_types(
+            ["csharp"], {"csharp": "codecov"}, set(texts), read
+        )
         self.assertEqual(got, ["csharp"])
         self.assertEqual(reads, ["a/A.csproj", "b/B.csproj"])
         reads.clear()
-        audit.coverage_claiming_types(["python"], {"python": "codecov"}, set(texts), read)
+        secret_names.coverage_claiming_types(["python"], {"python": "codecov"}, set(texts), read)
         self.assertEqual(reads, [], "a type that reads no project reads none")
 
     def test_the_audit_reads_each_project_once_at_its_listed_blob(self) -> None:
@@ -4609,7 +4620,9 @@ class FileNamingCase(unittest.TestCase):
             with self.subTest(label):
                 reads: list[str] = []
 
-                def read_text(path, texts_in=texts_in, reads=reads):
+                def read_text(
+                    path: str, texts_in: dict[str, Any] = texts_in, reads: list[str] = reads
+                ) -> Any:
                     reads.append(path)
                     return texts_in.get(path)
 
@@ -5500,7 +5513,7 @@ class DeclaredTypesCase(unittest.TestCase):
         ]
         for entry_in, expected, label in declared_types_cases:
             with self.subTest(label):
-                got = audit.declared_types(entry_in)
+                got = secret_names.declared_types(entry_in)
                 self.assertEqual(got, expected)
 
 
@@ -5974,7 +5987,9 @@ class WorkflowModelCallerFindingsCase(unittest.TestCase):
         "  check-workflow-status:\n    runs-on: ubuntu-latest\n"
     )
 
-    def findings(self, with_block, model, path=None):
+    def findings(
+        self, with_block: str, model: str, path: str | None = None
+    ) -> list[tuple[str, str]]:
         text = self.caller.format(with_block)
         return audit.workflow_model_caller_findings(path or self.path, text, model, "o/h", False)
 
@@ -6572,7 +6587,7 @@ class GhAbsenceCase(unittest.TestCase):
     def call(self, stderr: str, ok404: bool = True) -> Any:
         failed = subprocess.CompletedProcess(["gh"], 1, "", stderr)
         with mock.patch.object(
-            audit.validate.scripts_module("gh_graphql"), "run_with_deadline", return_value=failed
+            validate.scripts_module("gh_graphql"), "run_with_deadline", return_value=failed
         ):
             return audit.gh("repos/example/widget/contents/README.md", ok404=ok404)
 
@@ -6582,7 +6597,7 @@ class GhAbsenceCase(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.invalid"}),
             mock.patch.object(
-                audit.validate.scripts_module("gh_graphql"),
+                validate.scripts_module("gh_graphql"),
                 "run_with_deadline",
                 return_value=answered,
             ) as run,
@@ -6925,7 +6940,8 @@ class RegistryCase(unittest.TestCase):
         self.assertGreater(len(hub_headings), 1)
         dropped = hub_headings[1]
         trimmed = (
-            audit.strip_sections(hub_text, {dropped}) + "\n## Widget Firmware\n\nlocal rules\n"
+            fidelity_text.strip_sections(hub_text, {dropped})
+            + "\n## Widget Firmware\n\nlocal rules\n"
         )
         cases = {
             "the hub's own copy": (hub_text, []),
@@ -6999,7 +7015,7 @@ class RegistryCase(unittest.TestCase):
             ("on: [schedule, push]\n", False),
         ):
             with self.subTest(on):
-                doc = audit.yaml.safe_load(on + job)
+                doc = yaml.safe_load(on + job)
                 self.assertEqual(audit._schedule_never_publishes(doc), want)
 
     def test_the_driftnote_check_runs_last(self) -> None:
@@ -7019,9 +7035,9 @@ class RegistryCase(unittest.TestCase):
         self.assertIn("this audit evaluates (spec/checks.json)", registry_only[0][1])
 
     def test_a_dependabot_file_declares_its_ecosystems(self) -> None:
-        self.assertEqual(audit_dependabot.ecosystems(audit.yaml.safe_load("updates: []\n")), set())
+        self.assertEqual(audit_dependabot.ecosystems(yaml.safe_load("updates: []\n")), set())
         declared = "updates:\n  - package-ecosystem: github-actions\n  - package-ecosystem: 'uv'\n"
-        doc = audit.yaml.safe_load(declared)
+        doc = yaml.safe_load(declared)
         self.assertEqual(audit_dependabot.ecosystems(doc), {"github-actions", "uv"})
 
     def test_a_registry_id_is_a_known_check_id(self) -> None:
@@ -7039,7 +7055,7 @@ class DependabotPythonCase(unittest.TestCase):
     @staticmethod
     def declared(*entries: tuple[str, str]) -> Any:
         updates = "".join(f"  - package-ecosystem: {e}\n    directory: '{d}'\n" for e, d in entries)
-        return audit.yaml.safe_load(f"updates:\n{updates}")
+        return yaml.safe_load(f"updates:\n{updates}")
 
     @staticmethod
     def findings(doc: Any, files: dict[str, str], *exempt: list[str]) -> list[str]:
@@ -7105,7 +7121,7 @@ class DependabotPythonCase(unittest.TestCase):
         self.assertIn("directory /apps/python", got[0])
 
     def test_a_directories_glob_covers_a_matching_directory(self) -> None:
-        doc = audit.yaml.safe_load(
+        doc = yaml.safe_load(
             "updates:\n  - package-ecosystem: pip\n    directories: ['/', '/actions/*']\n"
         )
         files = {
@@ -7177,12 +7193,12 @@ class DependabotPythonCase(unittest.TestCase):
             'directories: ["/", 3]',
         ):
             with self.subTest(body=body):
-                doc = audit.yaml.safe_load(f"updates:\n  - package-ecosystem: pip\n    {body}\n")
+                doc = yaml.safe_load(f"updates:\n  - package-ecosystem: pip\n    {body}\n")
                 self.assertEqual(audit_dependabot.declared_directories(doc), {"pip": []})
                 self.assertTrue(self.findings(doc, files))
 
     def test_a_string_directories_value_does_not_declare_by_character(self) -> None:
-        doc = audit.yaml.safe_load("updates:\n  - package-ecosystem: pip\n    directories: /lib\n")
+        doc = yaml.safe_load("updates:\n  - package-ecosystem: pip\n    directories: /lib\n")
         self.assertTrue(self.findings(doc, {"requirements.txt": ""}))
 
     def test_a_valid_workspace_still_covers_its_member(self) -> None:
@@ -7432,8 +7448,8 @@ class CarriedHookCase(unittest.TestCase):
     def setUp(self) -> None:
         dated = [("2026-02-01T00:00:00+00:00", "b" * 40), ("2026-01-01T00:00:00+00:00", "a" * 40)]
         self.history = {
-            audit.audit_hooks.SNIPPET: [(*dated[0], HELPER_NOW), (*dated[1], HELPER_PAST)],
-            audit.audit_hooks.FORMER_SNIPPET: [(*dated[0], None), (*dated[1], HELPER_FORMER_PAST)],
+            audit_hooks.SNIPPET: [(*dated[0], HELPER_NOW), (*dated[1], HELPER_PAST)],
+            audit_hooks.FORMER_SNIPPET: [(*dated[0], None), (*dated[1], HELPER_FORMER_PAST)],
         }
         revisions = mock.patch.object(
             audit, "_git_revisions", lambda rel, rev=None: self.history[rel]
@@ -7441,9 +7457,7 @@ class CarriedHookCase(unittest.TestCase):
         revisions.start()
         self.addCleanup(revisions.stop)
         self.develop: str | None = None
-        tip = mock.patch.object(
-            audit.audit_develop, "text", side_effect=lambda root, rel: self.develop
-        )
+        tip = mock.patch.object(audit_develop, "text", side_effect=lambda root, rel: self.develop)
         tip.start()
         self.addCleanup(tip.stop)
 
@@ -7516,7 +7530,7 @@ class CarriedHookCase(unittest.TestCase):
         self.assertTrue(naming[0][1].endswith(": hub-fetch-run.py"), naming)
 
     def test_an_unreadable_snippet_is_a_spec_error_whatever_the_copy_matches(self) -> None:
-        self.history[audit.audit_hooks.SNIPPET] = []
+        self.history[audit_hooks.SNIPPET] = []
         for label, text in [
             ("edited", "print('edited here')\n"),
             ("pre-rename", HELPER_FORMER_PAST),
@@ -7527,9 +7541,7 @@ class CarriedHookCase(unittest.TestCase):
                 )
                 self.assertEqual(len(findings), 1, findings)
                 self.assertEqual(findings[0][0], "DRIFT")
-                self.assertIn(
-                    f"canonical {audit.audit_hooks.SNIPPET} is unreadable", findings[0][1]
-                )
+                self.assertIn(f"canonical {audit_hooks.SNIPPET} is unreadable", findings[0][1])
 
     def test_a_hook_helper_equal_to_the_develop_tip_is_an_advisory(self) -> None:
         self.develop = HELPER_DEVELOP

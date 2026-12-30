@@ -34,8 +34,9 @@ from test_pre_commit_hook import assert_group_ended, end_group, wait_until_start
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parent / "spec"))
-import audit
 import canonical_review as cr
+import fidelity_text
+import local_review
 
 
 def run(cwd: Path, *args: str) -> str:
@@ -71,7 +72,7 @@ class UnitModelCase(unittest.TestCase):
         for heading in ("Alpha", "Beta"):
             self.assertEqual(
                 units[f"D.md > {heading}"],
-                audit.extract_section(text, heading),
+                fidelity_text.extract_section(text, heading),
                 f"the two readers disagree about where '{heading}' stops",
             )
 
@@ -244,7 +245,7 @@ class RepoCase(unittest.TestCase):
         current, _ = cr.units(self.tmp)
         return current
 
-    def manifest(self) -> dict:
+    def manifest(self) -> Any:
         return json.loads((self.tmp / "spec/files.json").read_bytes().decode("utf-8"))
 
     def write_report(self, unit: str, findings: int = 0, digest: str | None = None) -> Path:
@@ -254,7 +255,7 @@ class RepoCase(unittest.TestCase):
         """
         value = self.units()[unit]
         path = cr.unit_report_path(self.tmp, unit, value)
-        lines = [f"{cr.local_review.REPORT_HEADER}{digest or value}"]
+        lines = [f"{local_review.REPORT_HEADER}{digest or value}"]
         lines.extend(f"{unit}: finding {n}" for n in range(findings))
         path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
         return path
@@ -801,7 +802,7 @@ class LedgerCase(RepoCase):
         """`local_review.py record` prunes every report under its own prefix but the one it records."""
         unit = "DOC.md > Alpha"
         name = cr.unit_report_path(self.tmp, unit, self.units()[unit]).name
-        self.assertFalse(name.startswith(cr.local_review.REPORT_PREFIX))
+        self.assertFalse(name.startswith(local_review.REPORT_PREFIX))
 
     def test_a_record_prunes_only_the_reports_for_text_no_unit_holds(self) -> None:
         """A report over a unit's current text may still be recorded, so it is kept."""
@@ -830,7 +831,7 @@ class LedgerCase(RepoCase):
         branches would be two different files."""
         alpha, beta = "DOC.md > Alpha", "DOC.md > Beta"
 
-        def payload() -> dict[str, Any]:
+        def payload() -> Any:
             data = json.loads((self.tmp / cr.LEDGER).read_bytes().decode("utf-8"))
             for entry in data["passes"]:
                 entry.pop("stamp")

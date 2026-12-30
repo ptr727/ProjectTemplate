@@ -54,7 +54,7 @@ class SourceRefCase(unittest.TestCase):
     def test_git_status_is_scoped_to_both_watched_paths(self) -> None:
         calls = []
 
-        def fake_run(args, **kwargs):
+        def fake_run(args: list[str], **kwargs: object) -> mock.Mock:
             calls.append(args)
             result = mock.Mock()
             result.returncode = 0
@@ -79,7 +79,7 @@ class SourceRefCase(unittest.TestCase):
         """A bootstrap runs the installer from a tarball tree with no .git, and hands in the commit
         it resolved before downloading. So the stamp stays checkable rather than permanently stale."""
 
-        def no_git(args, **kwargs):
+        def no_git(args: list[str], **kwargs: object) -> mock.Mock:
             result = mock.Mock()
             result.returncode = 128
             result.stdout = ""
@@ -141,7 +141,7 @@ class SourceRefCase(unittest.TestCase):
     def test_a_git_answer_outranks_a_handed_in_commit(self) -> None:
         """In a real checkout the environment variable is stray state, and the checkout is the truth."""
 
-        def fake_run(args, **kwargs):
+        def fake_run(args: list[str], **kwargs: object) -> mock.Mock:
             result = mock.Mock()
             result.returncode = 0
             result.stdout = "deadbeef\n" if "rev-parse" in args else ""
@@ -161,7 +161,7 @@ class MaterializeCase(unittest.TestCase):
         self.addCleanup(self._restore, skills_install.SKILLS_SRC)
         skills_install.SKILLS_SRC = self.src
 
-    def _restore(self, src) -> None:
+    def _restore(self, src: Path) -> None:
         skills_install.SKILLS_SRC = src
 
     def test_materializing_with_no_source_creates_an_empty_target(self) -> None:
@@ -307,13 +307,17 @@ class ReportCase(unittest.TestCase):
             return_value={"registered": True, "branch": "develop", "commit": "dev", "dirty": True},
         ).start()
 
-    def write_stamp(self, source) -> None:
+    def write_stamp(self, source: object) -> None:
         self.stamp.write_text(
             json.dumps({"stampVersion": skills_install.STAMP_VERSION, "source": source}),
             encoding="utf-8",
         )
 
-    def run_report(self, intended=("abc", "refs/remotes/origin/main"), intended_rev=None):
+    def run_report(
+        self,
+        intended: tuple[str | None, str | None] = ("abc", "refs/remotes/origin/main"),
+        intended_rev: str | None = None,
+    ) -> tuple[int, str]:
         self.resolver = mock.patch("skills_install.intended_commit", return_value=intended).start()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -409,7 +413,7 @@ class ReportCase(unittest.TestCase):
         self.write_stamp({"commit": "abc"})
         judged = json.loads(self.run_report()[1])["snapshot"]
         self.assertTrue(keys >= set(judged))
-        cases = {
+        cases: dict[str, Callable[[], object]] = {
             "missing": lambda: self.stamp.unlink(missing_ok=True),
             "unreadable": lambda: self.stamp.write_text("{{{", encoding="utf-8"),
             "unrecognized": lambda: self.stamp.write_text(
@@ -937,7 +941,7 @@ class IntendedCommitCase(unittest.TestCase):
     def test_a_named_revision_replaces_the_defaults_and_is_not_read_as_an_option(self) -> None:
         calls = []
 
-        def fake(_root, *args):
+        def fake(_root: Path, *args: str) -> None:
             calls.append(args)
 
         with mock.patch("skills_install.git_in", side_effect=fake):
@@ -1065,7 +1069,7 @@ class LiveChannelCase(unittest.TestCase):
         answers = {"symbolic-ref": "develop", "rev-parse": "dev", "status": ""}
         roots = []
 
-        def fake(root, *args):
+        def fake(root: Path, *args: str) -> str | None:
             roots.append(root)
             return answers[args[0]]
 
@@ -1098,7 +1102,7 @@ class LiveChannelCase(unittest.TestCase):
         )
         calls = []
 
-        def fake(_root, *args):
+        def fake(_root: Path, *args: str) -> str:
             calls.append(args)
             return ""
 

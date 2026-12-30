@@ -101,7 +101,8 @@ def entry_as_run(module: ModuleType) -> ModuleType:
 
     def run(argv: Sequence[str]) -> int:
         with mock.patch.object(module, "main", shim.main):
-            return module.entry(argv)
+            code: int = module.entry(argv)
+            return code
 
     vars(shim).update(main=module.main, run=run, reraise=module.reraise)
     return shim

@@ -33,6 +33,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator
 from email.message import Message
 from pathlib import Path
@@ -3176,7 +3177,7 @@ class TestHubMainIdenticalCopy(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.dict(os.environ, {prose_lint.COMMENT_ENV_NAME: ""}),
-            mock.patch.object(prose_lint.urllib.request, "urlopen", read),
+            mock.patch.object(urllib.request, "urlopen", read),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
@@ -6689,7 +6690,7 @@ class TestCarriedContent(unittest.TestCase):
     def verbatim_paths(self) -> list[Path]:
         """Every `verbatim` entry in the carry manifest, read live rather than restated here."""
 
-        def entries(node: object):
+        def entries(node: object) -> Iterator[Any]:
             if isinstance(node, dict):
                 if "path" in node:
                     yield node
@@ -6769,7 +6770,7 @@ class TestChangedLines(unittest.TestCase):
         "-gone\n-also gone\n"
     )
 
-    def run_diff(self, stdout: str = ""):
+    def run_diff(self, stdout: str = "") -> Any:
         # Untracked files are a second source for the same map and are asserted separately.
         # The parse is read here alone rather than through whatever the tree happens to hold.
         # Bytes, matching the real call's capture: a str here would hide a decode-site regression.
@@ -7636,7 +7637,7 @@ class TestScanRootDecidesTheRuleSet(unittest.TestCase):
         target.write_text("{}\n", encoding="utf-8")
         return root
 
-    def _roots(self, cwd: Path, scanned: Path):
+    def _roots(self, cwd: Path, scanned: Path) -> Callable[[object], str]:
         """Resolve `.` to one repository and every other path to another."""
         return lambda p: str(cwd) if str(p) == "." else str(scanned)
 
@@ -8759,7 +8760,7 @@ class TestTheActionPassesItsOwnPin(unittest.TestCase):
     So the block is executed and the argument vector it builds is what the cases read.
     """
 
-    def run_block(self, extra: dict[str, str]) -> list[str]:
+    def run_block(self, extra: dict[str, str]) -> Any:
         """The action's own shell, against a stub that reports the argument vector it received."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -9885,7 +9886,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
         self.addCleanup(prose_lint.received.clear)
 
     def run_child(self, child: FakeChild) -> None:
-        with mock.patch.object(prose_lint.subprocess, "Popen", return_value=child):
+        with mock.patch.object(subprocess, "Popen", return_value=child):
             prose_lint.run_child(["git", "status"], None)
 
     def interrupted(self, call: Callable[[], object]) -> FakeChild:
@@ -9898,7 +9899,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
             return child
 
         with (
-            mock.patch.object(prose_lint.subprocess, "Popen", side_effect=start),
+            mock.patch.object(subprocess, "Popen", side_effect=start),
             self.assertRaises(KeyboardInterrupt),
         ):
             call()
@@ -9924,7 +9925,7 @@ class TestASignalAsGitStartsStillStopsIt(unittest.TestCase):
             raise FileNotFoundError("git")
 
         with (
-            mock.patch.object(prose_lint.subprocess, "Popen", side_effect=start),
+            mock.patch.object(subprocess, "Popen", side_effect=start),
             self.assertRaises(KeyboardInterrupt),
         ):
             prose_lint.git_text("status")

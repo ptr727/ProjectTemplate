@@ -14,6 +14,7 @@ import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
+import audit_develop
 
 FILES: dict[str, Any] = {
     "baseline": [
@@ -54,7 +55,7 @@ class UnselectedCarryCase(unittest.TestCase):
         check = next(c for c in audit.registered_checks() if c["id"] == "hubonly.unselected")
         with (
             mock.patch.object(audit, "git_file_history", lambda path: HUB.get(path, [])),
-            mock.patch.object(audit.audit_develop, "text", lambda root, path: develop),
+            mock.patch.object(audit_develop, "text", lambda root, path: develop),
         ):
             found = audit.check_function(check)(run)
         self.assertEqual({"DRIFT"} if found else set(), {kind for kind, _ in found})
