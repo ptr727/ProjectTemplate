@@ -24,10 +24,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import Self
+from typing import Any, Self
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -63,7 +63,7 @@ def git(cwd: Path, *args: str) -> None:
 
 
 @contextlib.contextmanager
-def in_dir(path: Path):
+def in_dir(path: Path) -> Iterator[None]:
     old = Path.cwd()
     os.chdir(path)
     try:
@@ -136,8 +136,10 @@ class ProvenanceTests(unittest.TestCase):
             if isinstance(r, urllib.request.Request) and r.full_url == hub.HUB_MAIN_SHA_URL
         ]
 
-    def opener(self, lookup: bytes | Exception, script: bytes):
-        def urlopen(target, timeout=None):
+    def opener(self, lookup: bytes | Exception, script: bytes) -> Callable[..., FakeResponse]:
+        def urlopen(
+            target: str | urllib.request.Request, timeout: float | None = None
+        ) -> FakeResponse:
             self.requests.append(target)
             self.timeouts.append(timeout)
             url = target if isinstance(target, str) else target.full_url
@@ -150,7 +152,7 @@ class ProvenanceTests(unittest.TestCase):
         return urlopen
 
     @contextlib.contextmanager
-    def environment(self, env: dict[str, str] | None = None):
+    def environment(self, env: dict[str, str] | None = None) -> Iterator[None]:
         """Patch a clean environment so an exported variable in the shell cannot leak in."""
         scrubbed = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         scrubbed.update(env or {})
@@ -237,7 +239,9 @@ class ProvenanceTests(unittest.TestCase):
         """Without a commit, a push landing mid-fetch changes a file between the two reads."""
         counts: dict[str, int] = {}
 
-        def urlopen(target, timeout=None):
+        def urlopen(
+            target: str | urllib.request.Request, timeout: float | None = None
+        ) -> FakeResponse:
             url = target if isinstance(target, str) else target.full_url
             if url == hub.HUB_MAIN_SHA_URL:
                 raise RATE_LIMITED
@@ -678,7 +682,8 @@ class GitLookupTests(unittest.TestCase):
 
     def lookup(self, run: mock.Mock) -> tuple[str | None, str]:
         with mock.patch.object(hub.subprocess, "run", run):
-            return hub.lookup_via_git()
+            found: tuple[str | None, str] = hub.lookup_via_git()
+            return found
 
     def test_one_main_line_is_its_commit(self) -> None:
         done = subprocess.CompletedProcess([], 0, f"{GIT_SHA}\trefs/heads/main\n", "")
@@ -728,7 +733,7 @@ PYPI_BUILD_ACTION = ROOT / ".github" / "actions" / "pypi-build-default" / "actio
 RUFF_EXCLUDE = ("--extend-exclude", "./hub_fetch_run.py", "--force-exclude")
 
 
-def snippet_tasks(name: str) -> dict[str, dict]:
+def snippet_tasks(name: str) -> dict[str, dict[str, Any]]:
     """The named snippet's tasks by label. Its only JSONC is a comment on a line of its own."""
     text = (ROOT / "catalog" / "snippets" / "configs" / name).read_text(encoding="utf-8")
     plain = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
@@ -736,7 +741,7 @@ def snippet_tasks(name: str) -> dict[str, dict]:
 
 
 class LintTaskTests(unittest.TestCase):
-    def forms(self, task: dict) -> list[list[str]]:
+    def forms(self, task: dict[str, Any]) -> list[list[str]]:
         """Each command line a task can run, its Windows override included where it has one."""
         forms = [[task["command"], *task["args"]]]
         if "windows" in task:
@@ -908,7 +913,8 @@ class FetchedWrapperTests(unittest.TestCase):
             mock.patch.object(hub, "resolve_main_commit", return_value=self.commit),
             contextlib.redirect_stderr(self.stderr),
         ):
-            return hub.main([DOCKER_LINT, *(args or ("--help",))])
+            status: int = hub.main([DOCKER_LINT, *(args or ("--help",))])
+            return status
 
     def test_the_wrapper_runs_with_only_its_pin_manifest_beside_it(self) -> None:
         self.assertEqual(self.run_wrapper(), 0, self.stdout)
