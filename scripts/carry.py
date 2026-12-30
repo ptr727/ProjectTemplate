@@ -260,14 +260,12 @@ def git_is_ancestor(root: pathlib.Path, ancestor: str, descendant: str) -> bool:
     return result.returncode == 0
 
 
-def git_status_records(root: pathlib.Path, *, ignored: bool = False) -> list[tuple[str, str]]:
-    """Each changed or untracked path, and each ignored one when asked, with its status code.
+def git_status_records(root: pathlib.Path) -> list[tuple[str, str]]:
+    """Each changed or untracked path, with its status code.
 
     A rename or copy yields its destination and then its source, each with the record's status.
     """
     command = ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
-    if ignored:
-        command.append("--ignored")
     result = subprocess.run(command, cwd=root, capture_output=True, check=False)
     if result.returncode != 0:
         raise CarryError(os.fsdecode(result.stderr).strip() or "git status failed")
