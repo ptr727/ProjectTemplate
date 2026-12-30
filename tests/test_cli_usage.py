@@ -363,7 +363,15 @@ def copy_tree(source: Path, into: Path) -> Path:
 def sandbox_root() -> Path:
     """The copy of ROOT that every sandboxed run works in, built on first use."""
     holder = tempfile.TemporaryDirectory()
-    unittest.addModuleCleanup(holder.cleanup)
+
+    def remove() -> None:
+        # The first signal can land in the first call, which leaves the rest to the second.
+        try:
+            holder.cleanup()
+        finally:
+            holder.cleanup()
+
+    unittest.addModuleCleanup(remove)
     unittest.addModuleCleanup(sandbox_root.cache_clear)
     return copy_tree(ROOT, Path(holder.name).resolve() / "tree")
 
@@ -372,8 +380,8 @@ def setUpModule() -> None:
     """Give SIGINT and SIGTERM one handler while this module's tests run.
 
     The first signal raises KeyboardInterrupt and a later one is passed over, so it cannot cut short
-    the removal of temporary directories as Python exits. The exit status after a SIGTERM is then
-    the interrupt's rather than SIGTERM's own.
+    the removal of temporary directories as Python exits. Under `python -m unittest`, the exit
+    status after a SIGTERM is then the interrupt's rather than SIGTERM's own.
     """
     interrupt.received.clear()
     for signum, default in (
@@ -957,7 +965,7 @@ class SandboxCase(unittest.TestCase):
             ("unittest", ["-m", "unittest", f"test_cli_usage.{selected}"]),
         )
         # A background run ignores SIGINT, which a child would inherit; a handler is reset in one.
-        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        previous = signal.signal(signal.SIGINT, interrupt.on_signal)
         self.addCleanup(signal.signal, signal.SIGINT, previous)
         for (form, command), signum in itertools.product(forms, (signal.SIGINT, signal.SIGTERM)):
             with self.subTest(run=form, signal=signum.name):
@@ -980,7 +988,7 @@ class SandboxCase(unittest.TestCase):
                     try:
                         # A run's own scratch holds the stubs, so the copy is built by then.
                         deadline = time.monotonic() + 60
-                        while not any(temporary.glob("*/bin")):
+                        while not any(temporary.rglob("bin/gh")):
                             self.assertIsNone(proc.poll(), log.read_text(encoding="utf-8"))
                             self.assertLess(time.monotonic(), deadline, "no run started")
                             time.sleep(0.01)
@@ -988,7 +996,9 @@ class SandboxCase(unittest.TestCase):
                         proc.wait(timeout=60)
                     finally:
                         end_group(proc)
-                self.assertEqual(proc.returncode, -signal.SIGINT, log.read_text(encoding="utf-8"))
+                # Only the file's own entry point re-raises the signal it received.
+                status = -signum if form == "file" else -signal.SIGINT
+                self.assertEqual(proc.returncode, status, log.read_text(encoding="utf-8"))
                 self.assertEqual(list(temporary.iterdir()), [])
 
 
@@ -997,14 +1007,16 @@ class SignalCase(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGINT or SIGTERM to a script")
     def test_a_second_signal_leaves_the_exit_cleanup_running(self) -> None:
-        # The exit step stands in for the finalizers, and holds them open for the second signal.
+        # The exit step stands in for the finalizers, and holds them open until the second signal.
         driver = (
-            "import atexit, signal, time, test_cli_usage\n"
+            "import atexit, os, signal, sys, time, test_cli_usage\n"
             "assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL\n"
             "assert signal.getsignal(signal.SIGINT) is signal.default_int_handler\n"
             "def cleanup():\n"
             "    print('cleaning', flush=True)\n"
-            "    time.sleep(1)\n"
+            "    deadline = time.monotonic() + 60\n"
+            "    while not os.path.exists(sys.argv[1]) and time.monotonic() < deadline:\n"
+            "        time.sleep(0.01)\n"
             "    print('cleaned', flush=True)\n"
             "atexit.register(cleanup)\n"
             "test_cli_usage.setUpModule()\n"
@@ -1012,16 +1024,17 @@ class SignalCase(unittest.TestCase):
             "time.sleep(60)\n"
         )
         signals = (signal.SIGINT, signal.SIGTERM)
-        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        previous = signal.signal(signal.SIGINT, interrupt.on_signal)
         self.addCleanup(signal.signal, signal.SIGINT, previous)
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for first, second in itertools.product(signals, signals):
             with self.subTest(first=first.name, second=second.name):
                 log = directory / f"{first.name}-{second.name}.log"
+                sent = log.with_suffix(".sent")
                 with (
                     log.open("wb") as output,
                     subprocess.Popen(
-                        [sys.executable, "-c", driver],
+                        [sys.executable, "-c", driver, str(sent)],
                         cwd=Path(__file__).resolve().parent,
                         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                         stdout=output,
@@ -1039,6 +1052,7 @@ class SignalCase(unittest.TestCase):
                                 self.assertLess(time.monotonic(), deadline, f"never {line}")
                                 time.sleep(0.01)
                             proc.send_signal(signum)
+                        sent.touch()
                         proc.wait(timeout=60)
                     finally:
                         end_group(proc)
@@ -1225,5 +1239,15 @@ class HostSetupInterruptCase(unittest.TestCase):
                     assert_group_ended(group)
 
 
+def main() -> int:
+    """Run the tests with every temporary directory they make inside one removed on the way out.
+
+    The re-raised signal ends the process before Python's finalizers, which would remove the rest.
+    """
+    with tempfile.TemporaryDirectory() as holder, mock.patch.object(tempfile, "tempdir", holder):
+        unittest.main()
+    return 0
+
+
 if __name__ == "__main__":
-    unittest.main()
+    interrupt.exit_with(interrupt.run("test_cli_usage.py", main))
