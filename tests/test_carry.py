@@ -1530,7 +1530,7 @@ class CarryWorkspaceTests(unittest.TestCase):
 
 
 class CarryStatusTests(unittest.TestCase):
-    """The porcelain parser carry.py and the CLI usage gate share."""
+    """The porcelain parser carry.py reads git status through."""
 
     def repository(self) -> pathlib.Path:
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
