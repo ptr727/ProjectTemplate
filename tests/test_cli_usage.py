@@ -26,7 +26,7 @@ tracked and untracked files, ignored ones aside, in a git repository with one co
 
 No run reaches a stub or the listener, leaves a process running, or changes that copy. The check
 covers every path in it, ignored ones and `.git` included, and a directory created or emptied
-anywhere in it.
+anywhere in it. A script writing into the worktree itself by its absolute path is not seen.
 
 The set is discovered from the tree rather than listed, so a new script is held to the rule the
 moment it is tracked. An extensionless file opening on a shebang counts. A hook its own host runs,
@@ -60,8 +60,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 import no_live_gh  # noqa: F401
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import interrupt
+from docker_lint import git_environment, ls_files
 from host_capability import bash_or_skip
 from test_configure_archived import lift, run_bash
 from test_pre_commit_hook import assert_group_ended, end_group, wait_until_started
@@ -226,7 +231,7 @@ def has_shebang(path: Path) -> bool:
         return handle.read(2) == b"#!"
 
 
-def entry_points(root: Path = ROOT) -> list[str]:
+def entry_points(root: Path) -> list[str]:
     """Every tracked script run by name, tests and hooks aside.
 
     A script is a `.sh` or `.ps1` file, or a `.py` file that is executable or guards a main. A file
@@ -236,6 +241,7 @@ def entry_points(root: Path = ROOT) -> list[str]:
         ["git", "-C", str(root), "ls-files", "-s", "-z"],
         capture_output=True,
         check=True,
+        env=git_environment(),
     ).stdout.decode("utf-8")
     found = []
     for record in filter(None, listed.split("\0")):
@@ -296,23 +302,26 @@ def opens_on_usage(stdout: str, path: str) -> bool:
 def copy_tree(source: Path, into: Path) -> Path:
     """A git repository at `into` holding `source`'s tracked and untracked files as they are now.
 
-    It has one commit and no remote. Ignored files are left out.
+    It has one commit, of the tracked files with their index modes, and no remote. Ignored files are
+    left out. `docker_lint.stage_snapshot` is not used, since it fails on a file that vanishes while
+    it copies, which another process can cause at any time.
     """
-    # A git hook exports GIT_DIR and its kin, which would aim these commands at another repository.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-
-    def git(where: Path, *args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", str(where), "-c", "core.longpaths=true", *args],
-            capture_output=True,
-            check=True,
-            env=env,
-        ).stdout.decode("utf-8")
-
-    listed = git(source, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    # The source is read under the host's git configuration, for its ignores and `safe.directory`.
+    listed = ls_files(source)
+    records = subprocess.run(
+        ["git", "-C", str(source), "ls-files", "-s", "-z"],
+        capture_output=True,
+        check=True,
+        env=git_environment(),
+    ).stdout.decode("utf-8")
+    modes = {
+        record.split("\t", 1)[1]: record.split(" ", 1)[0]
+        for record in records.split("\0")
+        if record
+    }
     into.mkdir()
-    for name in dict.fromkeys(filter(None, listed.split("\0"))):
+    copied = []
+    for name in dict.fromkeys(listed):
         origin, target = source / name, into / name
         # A directory here is a nested repository or a submodule.
         if origin.is_dir() and not origin.is_symlink():
@@ -321,24 +330,59 @@ def copy_tree(source: Path, into: Path) -> Path:
         try:
             shutil.copy2(origin, target, follow_symlinks=False)
         except FileNotFoundError:
-            continue  # Deleted and not yet staged, or removed by another process since the listing.
-    git(into, "init", "--quiet", "--template=")
-    git(into, "add", "--all", "--force")
+            continue  # Removed by another process since the listing.
+        copied.append(name)
+    # The copy is written under no host configuration, so no hook or filter of the host's runs.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def git(*args: str, paths: list[str] | None = None) -> None:
+        subprocess.run(
+            ["git", "-C", str(into), "-c", "core.longpaths=true", *args],
+            input=None if paths is None else "".join(f"{p}\0" for p in paths).encode("utf-8"),
+            capture_output=True,
+            check=True,
+            env=env,
+        )
+
+    git("init", "--quiet", "--template=")
+    tracked = [name for name in copied if name in modes]
+    git("update-index", "--add", "-z", "--stdin", paths=tracked)
+    executable = [name for name in tracked if modes[name] == "100755"]
+    git("update-index", "--chmod=+x", "-z", "--stdin", paths=executable)
     identity = ("-c", "user.name=Example", "-c", "user.email=example@example.invalid")
     # Automatic maintenance would go on writing under `.git` while a run is being checked.
     quiet = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
-    git(into, *identity, *quiet, "commit", "--quiet", "--allow-empty", "--message", "Copy")
-    git(into, "repack", "-a", "-d", "--quiet")  # Every run walks `.git`, so keep it small.
+    git(*identity, *quiet, "commit", "--quiet", "--allow-empty", "--message", "Copy")
+    git("repack", "-a", "-d", "--quiet")  # Every run walks `.git`, so keep it small.
     return into
 
 
 @cache
 def sandbox_root() -> Path:
-    """The copy of ROOT that every sandboxed run works in, built on first use."""
+    """The copy of ROOT that every sandboxed run works in, built on first use.
+
+    From then until the module ends, a SIGTERM unwinds the run as a SIGINT does, so the copy is
+    removed rather than left behind.
+    """
+    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+        signal.signal(signal.SIGTERM, interrupt.on_signal)
+        unittest.addModuleCleanup(signal.signal, signal.SIGTERM, signal.SIG_DFL)
     holder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(holder.cleanup)
     unittest.addModuleCleanup(sandbox_root.cache_clear)
     return copy_tree(ROOT, Path(holder.name).resolve() / "tree")
+
+
+def sandboxed_entry_points() -> list[str]:
+    """The entry points of the copy, so the list and the files run come from one snapshot."""
+    return entry_points(sandbox_root())
+
+
+def host_scripts() -> list[Path]:
+    """The copy's `host-setup/linux` entry points."""
+    root = sandbox_root()
+    return [root / path for path in entry_points(root) if path.startswith("host-setup/linux/")]
 
 
 def tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
@@ -563,7 +607,7 @@ class EntryPointCase(unittest.TestCase):
         return run_sandboxed([*self.command(path), *args])
 
     def test_help_prints_usage_and_exits_zero(self) -> None:
-        for path in entry_points():
+        for path in sandboxed_entry_points():
             outputs = {}
             for flag in ("--help", "-h"):
                 with self.subTest(path=path, flag=flag):
@@ -580,7 +624,7 @@ class EntryPointCase(unittest.TestCase):
                     self.assertEqual(outputs["-h"], outputs["--help"])
 
     def test_an_unknown_flag_is_refused(self) -> None:
-        for path in entry_points():
+        for path in sandboxed_entry_points():
             before_flag = BEFORE_FLAG.get(path, ())
             for before in dict.fromkeys(((), before_flag)):
                 with self.subTest(path=path, before=" ".join(before)):
@@ -607,7 +651,7 @@ class EntryPointCase(unittest.TestCase):
 
     def test_discovery_finds_each_kind(self) -> None:
         """The control: a discovery that matched nothing would pass both cases above vacuously."""
-        found = entry_points()
+        found = sandboxed_entry_points()
         for expected in (
             "repo-config/configure.sh",
             "scripts/handoff.py",
@@ -621,11 +665,12 @@ class EntryPointCase(unittest.TestCase):
         for excluded in NOT_COMMAND_LINE:
             with self.subTest(excluded=excluded):
                 self.assertTrue(
-                    (ROOT / excluded).is_file(), "an exclusion names a file the tree no longer has"
+                    (sandbox_root() / excluded).is_file(),
+                    "an exclusion names a file the tree no longer has",
                 )
 
     def test_each_entry_point_declares_how_the_flag_alone_is_refused(self) -> None:
-        found = entry_points()
+        found = sandboxed_entry_points()
         self.assertEqual(
             undeclared(found),
             [],
@@ -833,6 +878,90 @@ class ControlCase(unittest.TestCase):
                     self.assertEqual(ran.stdout, expected)
 
 
+class SandboxCase(unittest.TestCase):
+    """The controls for the private copy the runs work in."""
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.dir / "source"
+        self.source.mkdir()
+        self.git("init", "-q")
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", "-C", str(self.source), *args], check=True, env=git_environment())
+
+    def test_the_source_is_listed_under_the_host_configuration(self) -> None:
+        excludes = self.dir / "excludes"
+        excludes.write_text("globally-ignored\n", encoding="utf-8")
+        config = self.dir / "gitconfig"
+        config.write_text(f"[core]\n\texcludesFile = {excludes.as_posix()}\n", encoding="utf-8")
+        (self.source / "globally-ignored").write_text("ignored\n", encoding="utf-8")
+        (self.source / "untracked").write_text("untracked\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}):
+            copy = copy_tree(self.source, self.dir / "copy")
+        self.assertEqual(sorted(path.name for path in copy.iterdir()), [".git", "untracked"])
+
+    def test_the_list_and_the_files_run_come_from_one_snapshot(self) -> None:
+        """A script staged or removed after the copy changes neither."""
+        (self.source / "bin").mkdir()
+        (self.source / "bin" / "example").write_text("#!/bin/sh\n", encoding="utf-8")
+        # Executable in the index alone, as every script is where `core.filemode` is off.
+        (self.source / "bin" / "example.py").write_text("print()\n", encoding="utf-8")
+        self.git("add", "--", "bin")
+        self.git("update-index", "--chmod=+x", "--", "bin/example.py")
+        (self.source / "bin" / "untracked").write_text("#!/bin/sh\n", encoding="utf-8")
+        copy = copy_tree(self.source, self.dir / "copy")
+        (self.source / "bin" / "later").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.git("add", "--", "bin/later")
+        (self.source / "bin" / "example").unlink()
+        here = sys.modules[__name__]
+        with (
+            mock.patch.object(here, "ROOT", self.source),
+            mock.patch.object(here, "sandbox_root", return_value=copy),
+        ):
+            self.assertEqual(sandboxed_entry_points(), ["bin/example", "bin/example.py"])
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot deliver SIGTERM to a script")
+    def test_a_run_ended_by_sigterm_leaves_no_copy(self) -> None:
+        selected = "EntryPointCase.test_help_prints_usage_and_exits_zero"
+        tests = Path(__file__).resolve().parent
+        for name, command in (
+            ("the file", [str(tests / "test_cli_usage.py"), selected]),
+            ("unittest", ["-m", "unittest", f"test_cli_usage.{selected}"]),
+        ):
+            with self.subTest(run=name):
+                temporary = self.dir / name.replace(" ", "-")
+                temporary.mkdir()
+                log = temporary.with_suffix(".log")
+                with (
+                    log.open("wb") as output,
+                    subprocess.Popen(
+                        [sys.executable, *command],
+                        cwd=tests,
+                        env={**os.environ, "TMPDIR": str(temporary)},
+                        stdout=output,
+                        stderr=output,
+                        text=True,
+                        encoding="utf-8",
+                        start_new_session=True,
+                    ) as proc,
+                ):
+                    try:
+                        # A second directory is a run's own scratch, so the copy is built.
+                        deadline = time.monotonic() + 60
+                        while len(list(temporary.iterdir())) < 2:
+                            self.assertIsNone(proc.poll(), log.read_text(encoding="utf-8"))
+                            self.assertLess(time.monotonic(), deadline, "no run started")
+                            time.sleep(0.01)
+                        proc.send_signal(signal.SIGTERM)
+                        proc.wait(timeout=60)
+                    finally:
+                        end_group(proc)
+                self.assertEqual(list(temporary.glob("*/tree")), [])
+                if name == "the file":
+                    self.assertEqual(proc.returncode, -signal.SIGTERM)
+
+
 class DashLeadingNameCase(unittest.TestCase):
     """configure.sh passes `--` to resolve_description.py, so a leading dash stays a name."""
 
@@ -858,8 +987,6 @@ class DashLeadingNameCase(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "A short tagline.")
 
-
-HOST_SCRIPTS = [ROOT / path for path in entry_points() if path.startswith("host-setup/linux/")]
 
 # Marks itself started by moving a file into place where its first argument says, then sleeps until signaled.
 SLEEPING_CHILD = '#!/bin/sh\n: > "$1.part"\nmv "$1.part" "$1"\nexec sleep 60\n'
@@ -898,7 +1025,7 @@ class HostSetupExitStatusCase(unittest.TestCase):
         )
 
     def test_the_set_is_found(self) -> None:
-        self.assertGreaterEqual(len(HOST_SCRIPTS), 8)
+        self.assertGreaterEqual(len(host_scripts()), 8)
 
     def test_each_refusal_exits_the_reserved_status(self) -> None:
         empty = str(self.dir)
@@ -930,21 +1057,21 @@ class HostSetupExitStatusCase(unittest.TestCase):
 
     def test_a_refusal_through_die_usage_exits_the_reserved_status(self) -> None:
         # The control for the case below: the sourced copy keeps a real refusal's status.
-        for script in HOST_SCRIPTS:
+        for script in host_scripts():
             with self.subTest(script=script.name):
                 result = self.run_body(script, 'die_usage "A constructed refusal"\necho CARRIED ON')
                 self.assertEqual(result.returncode, 64, result.stderr)
                 self.assertNotIn("CARRIED ON", result.stdout)
 
     def test_another_failure_carrying_the_reserved_status_exits_1(self) -> None:
-        for script in HOST_SCRIPTS:
+        for script in host_scripts():
             with self.subTest(script=script.name):
                 result = self.run_body(script, "sh -c 'exit 64'\necho CARRIED ON")
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertNotIn("CARRIED ON", result.stdout)
 
     def test_another_failure_keeps_its_own_status(self) -> None:
-        for script in HOST_SCRIPTS:
+        for script in host_scripts():
             with self.subTest(script=script.name):
                 result = self.run_body(script, "sh -c 'exit 3'")
                 self.assertEqual(result.returncode, 3, result.stderr)
@@ -967,14 +1094,14 @@ class HostSetupInterruptCase(unittest.TestCase):
     def test_the_holders_are_the_scripts_with_a_temporary_directory(self) -> None:
         holding = {
             script.name
-            for script in HOST_SCRIPTS
+            for script in host_scripts()
             if "TMP_DIR=$(mktemp -d)" in script.read_text(encoding="utf-8")
         }
         self.assertEqual(holding, set(self.HOLDERS))
 
     def interrupt(self, name: str, signum: signal.Signals) -> tuple[int, str, Path, int]:
         """Signal the sourced script's group mid-run, returning its status, stderr, TMP_DIR, and group."""
-        copy = sourced_copy(ROOT / "host-setup" / "linux" / name, self.dir)
+        copy = sourced_copy(sandbox_root() / "host-setup" / "linux" / name, self.dir)
         child = self.dir / "child.sh"
         child.write_text(SLEEPING_CHILD, encoding="utf-8")
         child.chmod(0o755)
@@ -1015,5 +1142,12 @@ class HostSetupInterruptCase(unittest.TestCase):
                     assert_group_ended(group)
 
 
+def main() -> int:
+    try:
+        return 0 if unittest.main(exit=False).result.wasSuccessful() else 1
+    finally:
+        unittest.doModuleCleanups()  # An interrupted run reaches no cleanup of unittest's own.
+
+
 if __name__ == "__main__":
-    unittest.main()
+    interrupt.exit_with(interrupt.run("test_cli_usage.py", main))

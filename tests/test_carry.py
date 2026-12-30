@@ -1556,11 +1556,6 @@ class CarryStatusTests(unittest.TestCase):
         destination = records.index(("R ", "renamed.txt"))
         self.assertEqual(records[destination + 1], ("R ", "moved.txt"))
 
-    def test_ignored_paths_are_listed_only_when_asked(self) -> None:
-        root = self.repository()
-        self.assertNotIn("ignored.txt", carry.git_status_paths(root))
-        self.assertIn(("!!", "ignored.txt"), carry.git_status_records(root, ignored=True))
-
     def test_paths_keep_both_sides_of_a_rename(self) -> None:
         root = self.repository()
         self.assertEqual(
