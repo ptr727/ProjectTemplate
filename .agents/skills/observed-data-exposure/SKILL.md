@@ -25,9 +25,10 @@ These steps are owed rarely, and a mistake in them cannot be undone. A repositor
 ## Stop First
 
 - **Before a visibility change, change nothing yet.** Read the bullet below that opens "A repository becoming public first answers for its history". Work through its steps in order. The toggle comes after them, and it stays the maintainer's.
-- **On finding observed data, edit and post nothing yet.** Read the first bullet of the rule to confirm that the data is identifying. Then read the bullet that opens "Observed data a review finds in committed text is routed". The first case there that fits decides.
-- **Say little while the case is open.** Until that bullet gives the case's own route, name only the repository and the kind of data.
-- **A session that cannot reach the maintainer hands the escalation to whoever dispatched it.** Where nobody did, its final report carries the escalation. It names only the repository and the kind of data there too.
+- **On finding observed data, edit and post nothing yet.** Read the first bullet of the rule to confirm that the data is identifying. Where the data sits then decides which bullet below applies.
+- **In committed text**, read the bullet that opens "Observed data a review finds in committed text is routed". The first case there that fits decides. Until it gives the case's own route, name only the repository and the kind of data.
+- **In an issue's or a pull request's own text**, its comments and reviews included, leave the text as it is. Tell the maintainer directly, in the session and never in a post, which issue or pull request holds the data. Name the kind of data and never the value. What happens to the text, deletion included, is the maintainer's decision. The maintainer labels that item, and the list read before a visibility change finds it by the label. Where the repository lacks the label, the bullet on becoming public says how the exposure is recorded instead.
+- **A session that cannot reach the maintainer hands the report to whoever dispatched it.** Where nobody did, its final report carries it. Either one holds what the maintainer would have been told, and nothing finer.
 
 ## The Rule
 
