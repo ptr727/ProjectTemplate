@@ -21,6 +21,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -28,6 +29,8 @@ from host_capability import requires_symlink, requires_unprivileged_root
 from test_tooling_encoding import spawning_calls
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host-setup" / "agent-safety"))
+import global_rules
 import run_deadline
 import skills_install
 
@@ -825,15 +828,15 @@ NEVER_WINDOWS = ["", "/mnt", "/mnt/data/bin", "/mnt/wsl", "/mnt/C", "/usr/mnt/c"
 
 
 class WindowsPathCase(unittest.TestCase):
-    """The two Linux scripts and this one call the same paths Windows ones."""
+    """The two Linux scripts and the two Python copies call the same paths Windows ones."""
 
     def setUp(self) -> None:
         self.table = Path(self.enterContext(tempfile.TemporaryDirectory())) / "mountinfo"
 
-    def python_says(self, paths: list[str]) -> list[bool]:
-        with mock.patch.object(skills_install, "MOUNT_TABLE", self.table):
-            drives = skills_install.windows_drives()
-        return [skills_install.is_windows_path(path, drives) for path in paths]
+    def python_says(self, module: ModuleType, paths: list[str]) -> list[bool]:
+        with mock.patch.object(module, "MOUNT_TABLE", self.table):
+            drives = module.windows_drives()
+        return [module.is_windows_path(path, drives) for path in paths]
 
     def script_says(self, name: str, paths: list[str]) -> list[bool]:
         """What a copy of the script answers, with its run replaced by the question and its mount table by the test's."""
@@ -858,8 +861,10 @@ class WindowsPathCase(unittest.TestCase):
         windows, linux = ALWAYS_WINDOWS + windows, NEVER_WINDOWS + linux
         expected = {**dict.fromkeys(windows, True), **dict.fromkeys(linux, False)}
         paths = list(expected)
-        with self.subTest(script="skills_install.py"):
-            self.assertEqual(dict(zip(paths, self.python_says(paths), strict=True)), expected)
+        for module in (skills_install, global_rules):
+            with self.subTest(script=f"{module.__name__}.py"):
+                answers = self.python_says(module, paths)
+                self.assertEqual(dict(zip(paths, answers, strict=True)), expected)
         if sys.platform != "linux":
             return
         for name in ("install-agents.sh", "install-safety-kit.sh"):

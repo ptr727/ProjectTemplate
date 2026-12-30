@@ -3,12 +3,14 @@
 
 Every case points CODEX_HOME, XDG_CONFIG_HOME, and the host-local file at a throwaway directory.
 It also withholds the real CLIs from PATH.
+The WSL cases also stand in for the two /proc files the writer reads.
 No case therefore reads or writes the invoking user's own files.
 """
 
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import shutil
 import signal
@@ -33,6 +35,9 @@ sys.path.insert(0, str(AGENT_SAFETY))
 import global_rules
 from test_hub_fetch_run import InterruptExitCases
 
+# Either wording, since a subprocess case on a WSL host reads that host's own /proc/version.
+CODEX_DIR_ONLY = r"\(config directory present, no (codex CLI on PATH\)|Linux `codex` found on PATH, and a Windows)"
+
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
@@ -55,6 +60,7 @@ class Case(unittest.TestCase):
             # Path.home() reads USERPROFILE on Windows rather than HOME.
             "USERPROFILE": str(self.root / "home"),
         }
+        self.env.pop("WSL_DISTRO_NAME", None)
 
     def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -149,15 +155,15 @@ class TestPresenceReason(Case):
     def test_a_config_directory_alone_says_so_in_the_report_and_the_setup(self) -> None:
         self.codex.mkdir()
         setup = self.run_script("--agent", "codex")
-        self.assertIn("(config directory present, no codex CLI on PATH)", setup.stdout)
+        self.assertRegex(setup.stdout, CODEX_DIR_ONLY)
         report = self.run_script("--report", "--agent", "codex")
         self.assertIn("CURRENT", report.stdout)
-        self.assertIn("(config directory present, no codex CLI on PATH)", report.stdout)
+        self.assertRegex(report.stdout, CODEX_DIR_ONLY)
 
     def test_a_dry_run_says_it_too(self) -> None:
         self.codex.mkdir()
         result = self.run_script("--dry-run", "--agent", "codex")
-        self.assertIn("(config directory present, no codex CLI on PATH)", result.stdout)
+        self.assertRegex(result.stdout, CODEX_DIR_ONLY)
 
     @unittest.skipUnless(
         shutil.which("pwsh") and os.name != "nt", "drives the PowerShell wrapper on Linux"
@@ -172,7 +178,7 @@ class TestPresenceReason(Case):
             [pwsh, "-NoProfile", "-File", str(script), "-Report"],
             capture_output=True, text=True, encoding="utf-8", check=False, env=self.env, timeout=120,
         )  # fmt: skip
-        self.assertIn("(config directory present, no codex CLI on PATH)", result.stdout)
+        self.assertRegex(result.stdout, CODEX_DIR_ONLY)
 
     def test_a_cli_on_path_prints_no_suffix(self) -> None:
         # Windows finds a command on PATH only through a PATHEXT extension.
@@ -183,6 +189,96 @@ class TestPresenceReason(Case):
         for args in ((), ("--report",)):
             result = self.run_script("--agent", "codex", *args)
             self.assertNotIn("config directory present", result.stdout)
+
+
+@unittest.skipIf(os.name == "nt", "WSL is Linux, and the mount table names POSIX paths")
+class TestWindowsCopyUnderWsl(Case):
+    """Under WSL a CLI on a Windows drive is not the Linux one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.drive = self.root / "windows-c"
+        self.linux_bin = self.root / "linux-bin"
+        for folder in (self.drive, self.linux_bin):
+            folder.mkdir()
+        self.proc_version = self.root / "version"
+        self.mounts = self.root / "mountinfo"
+        self.mounts.write_text(
+            f"148 68 0:78 / {self.drive} rw - 9p C:\\134 rw,aname=drvfs;path=C:\\;uid=1000\n",
+            encoding="utf-8",
+        )
+        self.kernel("Linux version 6.6.0-microsoft-standard-WSL2")
+        for command in ("codex", "opencode"):
+            self.stub(self.drive, command)
+
+    def kernel(self, version: str) -> None:
+        self.proc_version.write_text(version + "\n", encoding="utf-8")
+
+    def stub(self, folder: Path, command: str) -> None:
+        cli = folder / command
+        cli.write_text("#!/bin/sh\n", encoding="utf-8")
+        cli.chmod(0o755)
+
+    def dry_run(self, *folders: Path, distro: str = "") -> str:
+        env = {**self.env, "PATH": os.pathsep.join(str(f) for f in folders)}
+        if distro:
+            env["WSL_DISTRO_NAME"] = distro
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(global_rules, "PROC_VERSION", self.proc_version),
+            mock.patch.object(global_rules, "MOUNT_TABLE", self.mounts),
+            contextlib.redirect_stdout(out),
+        ):
+            args = global_rules.build_parser().parse_args(["--dry-run"])
+            self.assertEqual(global_rules.run(args), 0)
+        return out.getvalue()
+
+    def test_a_windows_only_copy_is_skipped_and_the_reason_is_said(self) -> None:
+        out = self.dry_run(self.drive)
+        for command in ("codex", "opencode"):
+            self.assertIn(
+                f"{command}: not installed, skipped (no Linux `{command}` found on PATH, "
+                "and a Windows copy is not counted)",
+                out,
+            )
+
+    def test_the_distro_name_alone_marks_wsl(self) -> None:
+        self.kernel("Linux version 6.6.0-generic")
+        out = self.dry_run(self.drive, distro="Debian")
+        self.assertEqual(out.count("not installed, skipped"), 2)
+
+    def test_a_linux_copy_later_on_path_is_found(self) -> None:
+        for command in ("codex", "opencode"):
+            self.stub(self.linux_bin, command)
+        out = self.dry_run(self.drive, self.linux_bin)
+        self.assertEqual(out.count("would be written"), 2)
+        self.assertNotIn("config directory present", out)
+
+    def test_a_linux_config_directory_still_counts(self) -> None:
+        self.codex.mkdir()
+        out = self.dry_run(self.drive)
+        self.assertIn(
+            "AGENTS.md would be written (config directory present, no Linux `codex` found on PATH, "
+            "and a Windows copy is not counted)",
+            out,
+        )
+
+    def test_outside_wsl_the_same_folder_counts_and_the_note_is_unchanged(self) -> None:
+        self.kernel("Linux version 6.6.0-generic")
+        self.assertEqual(self.dry_run(self.drive).count("would be written"), 2)
+        self.codex.mkdir()
+        out = self.dry_run(self.linux_bin)
+        self.assertIn("(config directory present, no codex CLI on PATH)", out)
+        self.assertIn("opencode: not installed, skipped\n", out)
+
+    def test_native_windows_is_never_wsl(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Debian"}),
+            mock.patch.object(global_rules.os, "name", "nt"),
+        ):
+            answer = global_rules.in_wsl()
+        self.assertFalse(answer)
 
 
 class TestNote(Case):

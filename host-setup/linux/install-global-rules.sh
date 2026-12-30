@@ -48,7 +48,8 @@ Usage: install-global-rules.sh [options]
 Writes the fleet's host-wide agent rules to the global instruction file of each of Codex and
 opencode that is installed for this user, by running host-setup/agent-safety/global_rules.py from
 this tree. An agent counts as installed when its CLI is on PATH or its configuration
-directory exists. It writes rules and registers no hook.
+directory exists. Under WSL, a CLI on a Windows drive does not count.
+It writes rules and registers no hook.
 
 Run it as yourself, never under sudo: it writes only under your own home.
 
