@@ -335,7 +335,8 @@ if [ -z "$model" ]; then
         # Fail fast on a jq or parse error (a malformed registry) rather than silently applying the release default.
         # Silently defaulting would hide a lookup that actually broke.
         # A repo simply absent from the registry is not an error.
-        if ! model="$(jq -r --arg n "$name" '(.repos[] | select(.name==$n) | .workflowModel) // "release"' "$registry" | sed $'s/\r$//')"; then
+        # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
+        if ! model="$(jqr --arg n "$name" '(.repos[] | select(.name==$n) | .workflowModel) // "release"' "$registry")"; then
             echo "Failed to read workflowModel from $registry (invalid JSON?). Pass the model explicitly (release|operational)." >&2
             exit 1
         fi
@@ -435,7 +436,7 @@ if [ -e "$interaction_record" ]; then
         '.[0] | type == "object"@@is not a JSON object' \
         '.[0] | keys == ["bots", "date", "pilot"]@@does not hold exactly the keys pilot, date, and bots' \
         '.[0] | (.pilot | type == "string" and length > 0) and (.date | type == "string" and length > 0)@@does not name the pilot repository and the date as non-empty strings' \
-        '.[0] | (.bots | type == "array") and (.bots | sort) == ["CodeRabbit", "Copilot", "Dependabot", "Qodo"]@@does not name exactly the four bots Copilot, CodeRabbit, Qodo, and Dependabot')"; then
+        '.[0] | (.bots | type == "array") and (.bots | sort) == ["CodeRabbit", "Copilot", "Dependabot"]@@does not name exactly the bots Copilot, CodeRabbit, and Dependabot')"; then
         echo "The interaction verification record $interaction_record $record_problem, per repo-config/README.md \"Public Interaction\". Fix or remove it. Stopping before any write." >&2
         exit 1
     fi

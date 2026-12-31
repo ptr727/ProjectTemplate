@@ -113,7 +113,7 @@ section 3 describes.
    `RESYNC.md` section 3 step 3 keeps the full rule.
 4. **Interface workflows.** Honor the named contract rather than copying bytes. `AUDIT.md`
    section 0 lists the checks that contract covers.
-5. **Settings, rulesets, and secrets.** Set the first public-interaction limit by hand on one `collaborators` pilot repository, since `apply` sets none until a committed record says a pilot verified one. Verify there that Copilot, CodeRabbit, Qodo, and Dependabot still work under it. Then commit that record, `repo-config/interaction-verification.json`, through a hub pull request carrying the evidence.
+5. **Settings, rulesets, and secrets.** `apply` sets a public repository's interaction limit because the hub commits `repo-config/interaction-verification.json`, which records a pilot where Copilot, CodeRabbit, and Dependabot still worked under one.
    This is `RESYNC.md` step 5. Run
    `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an
    operational repo), then `apply` for what it reports, never from a carried copy. Both run from
