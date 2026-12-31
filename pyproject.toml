@@ -8,6 +8,7 @@ line-length = 100
 extend-select = ["I"]  # isort import ordering, on top of the default rules
 
 [tool.mypy]
+strict = true
 python_version = "3.13"
 # CI always runs this on ubuntu-latest.
 # Pinning the platform therefore keeps a host running mypy natively on Windows or macOS in step with it.
