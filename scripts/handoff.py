@@ -5,9 +5,9 @@ Why this exists: a handoff written to a file fails in ways that an issue does no
 not found where the next session looks. More than one candidate is found and nothing says which is
 current. And there is no history, so a later round re-runs a path an earlier round already tried
 and already wrote down. The value of a handoff is the record of what has been attempted.
-One overwritten file on one machine is the shape that cannot hold it. See the `session-handoff` Skill
-for what belongs in a handoff, and GOVERNANCE.md "Hub-Hosted Tooling" for why this is reached from
-a hub checkout rather than carried.
+One overwritten file on one machine is the shape that cannot hold it. See the `session-handoff`
+Skill for what belongs in a handoff, and GOVERNANCE.md "Hub-Hosted Tooling" for why this is reached
+from a hub checkout rather than carried.
 
 A track holds one issue, created when the track starts and closed when its work is complete. Each
 session close replaces the body in place and bumps the round, after first appending the outgoing
@@ -22,7 +22,8 @@ hand-edited issue still reads:
 
 `previous=` names the closed issue the track continues from, and `none` otherwise.
 That issue is either an issue filed per session before the track's issue became a standing one,
-or a closed-out lane the track reopens. `previous=` stays fixed while the round moves. Each archived round carries its own line:
+or a closed-out lane the track reopens. `previous=` stays fixed while the round moves. Each
+archived round carries its own line:
 
   <!-- handoff-round: v1 track=<slug> round=<n> closed=<YYYY-MM-DD> -->
 
@@ -31,9 +32,9 @@ heading naming the same round and date. A comment of any other shape, one quotin
 included, is an ordinary comment rather than a round.
 
 The title is for humans and nothing parses it. The invariant a reader checks is that exactly one
-open issue carries the `handoff` label for a given track in a given repository. The track is read from
-the metadata block rather than from the label. That is because an issue carrying the label and no
-block belongs to no readable track. Zero open is two states rather than one:
+open issue carries the `handoff` label for a given track in a given repository. The track is read
+from the metadata block rather than from the label. That is because an issue carrying the label and
+no block belongs to no readable track. Zero open is two states rather than one:
 
   - a track that has never had a handoff
   - a lane closed out whose newest issue is closed
@@ -106,9 +107,9 @@ every subcommand refuses there. A fork under the registry's owner that the regis
 does not list can still use a chain to hold state. One example is a fork kept for an upstream
 contribution. The fleet label set does not belong on such a fork. On such a fork the reads warn
 and answer as an empty chain does.
-On such a fork `new --create-label` creates the one `handoff` label and nothing else. Every other repository
-missing the label refuses. That includes a repository under another owner and an unregistered
-repository of the owner's that is not a fork.
+On such a fork `new --create-label` creates the one `handoff` label and nothing else. Every other
+repository missing the label refuses. That includes a repository under another owner and an
+unregistered repository of the owner's that is not a fork.
 
 The two writing subcommands, `new` and `close`, are bounded whatever the label state. The bound is
 an in-process refusal of the kind `pr_review.py` makes, with the owner read from the registry. They
@@ -132,6 +133,7 @@ from typing import Any, NamedTuple, NoReturn
 
 import gh_graphql as graphql
 from carry import normalize_eol
+from pr_review_payload import trusted_comment_nodes
 
 # The label is the chain's index.
 # Finding a link by label rather than by title search is what frees the title.
@@ -173,8 +175,6 @@ ROUND_HEADING = re.compile(
 )
 
 TITLE = "Session Handoff [{track}]: {subject}"
-
-WRITERS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 # GitHub's own issue body limit is 65536 characters.
 # The hard cap sits under it, so a refusal names the handoff rather than the API.
@@ -246,7 +246,7 @@ READ_SUBCOMMANDS = frozenset({"view", "list", "status"})
 
 
 def is_read(argv: list[str]) -> bool:
-    """Whether `argv` is a read, the only kind `run_gh` runs again after a failure `transport_failed` names.
+    """Whether `argv` is a read, the one kind `run_gh` repeats after a `transport_failed` failure.
 
     A read is a `view`, `list`, or `status` subcommand, or a GraphQL query sent through `gh api`.
     Anything else is a write or unknown, so it runs once. A write whose connection reset may
@@ -261,7 +261,8 @@ def is_read(argv: list[str]) -> bool:
 def run_gh(argv: list[str]) -> str:
     """Run one `gh` command and return its stdout, raising rather than reporting a blank.
 
-    A read, per `is_read`, goes through `graphql.run_read` and is read again after a failure `transport_failed` names.
+    A read, per `is_read`, goes through `graphql.run_read` and is read again after a failure
+    `transport_failed` names.
 
     The run is `graphql.run_subprocess`, which decodes UTF-8 whatever the platform's locale is and
     pins the host to github.com, where every repository a handoff names lives.
@@ -288,7 +289,8 @@ def gh(argv: list[str], *, dry_run: bool = False) -> str:
     """`run_gh`, or, under a dry run, the call printed and nothing sent.
 
     The dry run is the first thing anyone wants before trusting this to close an issue.
-    So it sits on the one path every read and every write goes through rather than on each write separately.
+    So it sits on the one path every read and every write goes through rather than on each write
+    separately.
     """
     if dry_run:
         print(f"  would run: gh {' '.join(argv)}")
@@ -486,7 +488,8 @@ def without_label(a: argparse.Namespace) -> int | None:
     if not flags["isFork"]:
         raise Refusal(
             f"{missing} It is neither in registry/repos.json nor a fork, so it is registry drift "
-            f"rather than a fork keeping state. Register it, then apply the fleet label set: {APPLY}"
+            "rather than a fork keeping state. Register it, then apply the fleet label set: "
+            f"{APPLY}"
         )
     fix = f"gh label create {LABEL} --repo {repo}"
     if not flags["hasIssuesEnabled"]:
@@ -601,9 +604,7 @@ def rounds_of(comments: list[dict[str, Any]], track: str) -> list[dict[str, Any]
     conflicting one.
     """
     found = []
-    for row in comments:
-        if row.get("authorAssociation") not in WRITERS or row.get("isMinimized"):
-            continue
+    for row in trusted_comment_nodes({"comments": {"nodes": comments}}):
         found_round = round_mark(row.get("body") or "")
         if found_round is not None and found_round["track"] == track:
             title = found_round.pop("title")
@@ -617,8 +618,8 @@ def with_marker(body: str, track: str, round_: int, previous: int | None) -> str
 
     Only newlines are stripped from the end. `MARKER`'s tail is an ordered suffix rather than a
     set of characters. So removing any character that suffix may itself hold can turn a line the
-    grammar rejects into one it accepts. Here `-->\\r ` is not a block and `-->\\r` is, so taking off
-    one space revives it. The revived line then sits beside the one this appends and leaves a
+    grammar rejects into one it accepts. Here `-->\\r ` is not a block and `-->\\r` is, so taking
+    off one space revives it. The revived line then sits beside the one this appends and leaves a
     body no command can read. A newline is the one thing the tail can never hold, since `$` sits
     before it, so stripping newlines alone can revive nothing.
     """
@@ -965,7 +966,8 @@ def create(repo: str, title: str, body: str, dry_run: bool) -> int | None:
     m = re.search(r"/issues/(\d+)\s*$", out.strip())
     if not m:
         raise Execution(
-            f"issue create returned no issue URL, so nothing confirms what it filed: {out.strip()!r}"
+            "issue create returned no issue URL, so nothing confirms what it filed: "
+            f"{out.strip()!r}"
         )
     return int(m.group(1))
 
@@ -1135,11 +1137,11 @@ def newest_closed(
 
     The head is the highest round rather than the highest issue number. That is because a chain is
     ordered by round everywhere else. It is also because an issue number only agrees with that
-    where the links were filed in order. They disagree wherever a lower-numbered issue joined the lane later.
-    Picking by number there hands `new` a predecessor that is not the head. So it files a second
-    link at a round already taken, and the real chain goes unreachable while every step exits 0. The number
-    breaks a tie between two links claiming one round, which is itself a defect the reader should
-    not have to resolve.
+    where the links were filed in order. They disagree wherever a lower-numbered issue joined the
+    lane later. Picking by number there hands `new` a predecessor that is not the head. So it files
+    a second link at a round already taken, and the real chain goes unreachable while every step
+    exits 0. The number breaks a tie between two links claiming one round, which is itself a defect
+    the reader should not have to resolve.
 
     A caller that already read the closed list passes it as `closed`, and it is used as given
     rather than read again.
@@ -1375,9 +1377,8 @@ def cmd_close(a: argparse.Namespace) -> int:
         )
     number = int(found["number"])
     comments: list[dict[str, Any]] = issue(a.repo, number, comments=True)["comments"]
-    newest = comments[-1] if comments else {}
-    trusted = newest.get("authorAssociation") in WRITERS and not newest.get("isMinimized")
-    if trusted and same_text(newest.get("body") or "", text):
+    trusted = trusted_comment_nodes({"comments": {"nodes": comments[-1:]}})
+    if trusted and same_text(trusted[0].get("body") or "", text):
         print(f"1. #{number}'s newest comment is this outcome already, so not again")
     else:
         print(f"1. comment the outcome on #{number}")
@@ -1404,7 +1405,8 @@ def track_links(
     A row whose block is absent or cannot be read could be on this track, so it is named in
     `unreadable` rather than skipped. A closed read that fills its window sets `full`, since a
     link past it is unseen. Each caller decides whether those refuse or are reported. A caller
-    that already read the closed list passes it as `closed`, and one that passes none has it read here.
+    that already read the closed list passes it as `closed`, and one that passes none has it read
+    here.
     """
     if closed is None:
         closed = read_closed(repo)

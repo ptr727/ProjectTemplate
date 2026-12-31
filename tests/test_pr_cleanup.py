@@ -787,9 +787,7 @@ class LocalCleanupCase(CleanupCase):
         subprocess.run(
             ["git", "init", "--bare", "-b", "develop", self.bare], check=True, capture_output=True
         )
-        subprocess.run(["git", "init", "-b", "develop", self.seed], check=True, capture_output=True)
-        self.configure(self.seed)
-        self.commit(self.seed, "seed")
+        git_fixtures.library_repository(self.seed)
         run_git(self.seed, "push", self.bare, "develop:develop", "develop:main")
         subprocess.run(["git", "clone", self.bare, self.primary], check=True, capture_output=True)
         self.configure(self.primary)
