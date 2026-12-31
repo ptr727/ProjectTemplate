@@ -16,6 +16,7 @@ import pr_review_copilot as adapter
 import pr_review_tables as tables
 from pr_review_bot import bot_entry
 from pr_review_copilot import first_comment
+from pr_review_excerpt import thread_words
 from pr_review_payload import FILES_UNREAD, Node, default_branch, trusted_comment_nodes
 
 # Read from the vocabulary, so a login rename is one edit that the reader and the queries share.
@@ -534,12 +535,9 @@ def collected(
 
 def describe(thread: Node) -> str:
     """One line naming a thread by what a reader recognizes it as, never by its id."""
-    c = first_comment(thread)
-    body = " ".join((c.get("body") or "").split())
-    return (
-        f"{thread.get('path')}:{thread.get('line')} "
-        f"by {(c.get('author') or {}).get('login')}: {body[:120]}"
-    )
+    login = (first_comment(thread).get("author") or {}).get("login")
+    words = thread_words(thread)[:120]
+    return f"{thread.get('path')}:{thread.get('line')} by {login}: {words}"
 
 
 _TYPOGRAPHIC_FOLD = str.maketrans(
@@ -560,12 +558,14 @@ def matching_threads(threads: list[Node], match: str, path: str | None) -> list[
 
     Matched on the finding's words rather than a line number, which a fix push moves.
     Case-insensitive. Both sides fold typographic characters through `_TYPOGRAPHIC_FOLD` and
-    whitespace to a single space, as `describe()` does. A pattern copied from a printed line
-    therefore matches the raw body.
+    whitespace to a single space. The raw comment and the words `describe()` prints are each
+    compared, so a pattern copied from either selects its thread. Every thread either form selects
+    is returned, since preferring one form could answer the wrong thread.
     """
     needle = fold_finding(match)
+    at_path = [t for t in threads if path is None or t.get("path") == path]
     return [
-        t for t in threads if needle in finding_text(t) and (path is None or t.get("path") == path)
+        t for t in at_path if needle in finding_text(t) or needle in fold_finding(thread_words(t))
     ]
 
 
