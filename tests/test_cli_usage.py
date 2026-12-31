@@ -7,8 +7,9 @@ Each entry point runs with `--help`, with `-h`, and with an unknown `--bogus-fla
 the real commands on PATH record a call to gh, git, or another command in RECORDED. The variables
 in WITHHELD, which hand a script the GitHub tokens, step files, or checkout, are removed. Each
 home, config-home, and temporary directory variable in HOMES points into an empty scratch directory.
-An entry a run leaves in one is an effect, aside from a pwsh run's startup cache. The proxy is a
-local listener that records every connection made to it.
+`TEMP` and `TMP` name the same directory as `TMPDIR`. An entry a run leaves in a scratch directory
+is an effect, aside from a pwsh run's startup cache. The proxy is a local listener that records
+every connection made to it.
 
 Help exits 0 and prints the same text for both spellings. That text opens on a usage line naming
 the script, so a default mode whose report merely mentions usage fails. The unknown flag exits
@@ -228,6 +229,8 @@ WITHHELD = (
 )
 
 RUN_TOKEN = "CLI_USAGE_RUN"
+
+PROXY_JOIN_SECONDS = 30.0
 
 
 def has_shebang(path: Path) -> bool:
@@ -538,7 +541,10 @@ def recording_proxy() -> Iterator[tuple[str, list[int]]]:
             stopped.append(True)
             # A thread a cut-short start left not yet alive finds `stopped` set and never accepts.
             if worker.is_alive():
-                worker.join()
+                # Signals can be held around this, so an unbounded wait would leave only SIGKILL.
+                worker.join(PROXY_JOIN_SECONDS)
+                if worker.is_alive():
+                    raise AssertionError("the proxy thread did not end")
 
         try:
             # A signal inside `start`'s own wait can surface as a RuntimeError from its lock.
@@ -598,6 +604,11 @@ def run_sandboxed(command: list[str]) -> tuple[subprocess.CompletedProcess[str],
             GIT_CONFIG_GLOBAL=str(homes["HOME"] / ".gitconfig"),
             PYTHONDONTWRITEBYTECODE="1",
             PWD=str(root),
+            # PowerShell on Windows reads these rather than TMPDIR for its temporary directory.
+            TEMP=str(homes["TMPDIR"]),
+            TMP=str(homes["TMPDIR"]),
+            # A pwsh run past 30 seconds would send its telemetry through the recording proxy.
+            POWERSHELL_TELEMETRY_OPTOUT="1",
             NO_PROXY="",
             no_proxy="",
         )
@@ -853,6 +864,84 @@ class ControlCase(unittest.TestCase):
         _, effects = run_sandboxed([sys.executable, "-c", leave])
         self.assertIn("wrote $TMPDIR/left-", effects)
 
+    def test_a_run_gets_one_temporary_directory_and_no_powershell_telemetry(self) -> None:
+        read = (
+            "import os; print(*(os.environ.get(name) for name in"
+            " ('TMPDIR', 'TEMP', 'TMP', 'POWERSHELL_TELEMETRY_OPTOUT')), sep='\\n')"
+        )
+        # A host that sets these itself, as a CI runner can, would pass without the override.
+        host = {"TEMP": "host", "TMP": "host", "POWERSHELL_TELEMETRY_OPTOUT": "0"}
+        with mock.patch.dict(os.environ, host):
+            result, effects = run_sandboxed([sys.executable, "-c", read])
+        self.assertEqual(effects, "")
+        temporary, temp, tmp, optout = result.stdout.splitlines()
+        self.assertEqual(Path(temporary).name, "TMPDIR")
+        self.assertEqual((temp, tmp, optout), (temporary, temporary, "1"))
+
+    def test_a_file_powershell_leaves_in_its_temporary_directory_is_seen(self) -> None:
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            self.skipTest("no pwsh on PATH")
+        leave = "$null = New-Item (Join-Path ([IO.Path]::GetTempPath()) 'left-example')"
+        _, effects = run_sandboxed([pwsh, "-NoProfile", "-NonInteractive", "-Command", leave])
+        self.assertIn("wrote $TMPDIR/left-example\n", effects)
+
+    @unittest.skipIf(os.name == "nt", "signals are not held on Windows")
+    def test_a_held_signal_waits_for_the_block_to_end(self) -> None:
+        # The child signals itself, so no signal reaches the test run.
+        driver = (
+            "import os, signal, sys, test_cli_usage\n"
+            "signum = int(sys.argv[1])\n"
+            "signal.signal(signum, signal.SIG_DFL)\n"
+            "signal.pthread_sigmask(signal.SIG_UNBLOCK, (signum,))\n"
+            "with test_cli_usage.signals_held():\n"
+            "    os.kill(os.getpid(), signum)\n"
+            "    print('held', flush=True)\n"
+            "print('passed', flush=True)\n"
+        )
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                ran = subprocess.run(
+                    [sys.executable, "-c", driver, str(int(signum))],
+                    cwd=Path(__file__).resolve().parent,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=60,
+                )
+                self.assertEqual((ran.returncode, ran.stdout), (-signum, "held\n"), ran.stderr)
+
+    def test_a_proxy_thread_that_does_not_end_fails_loudly(self) -> None:
+        release = threading.Event()
+        threads: list[threading.Thread] = []
+
+        def stuck(server: socket.socket) -> None:
+            threads.append(threading.current_thread())
+            # Bounded, so an unbounded join fails this test rather than hanging it.
+            release.wait(10)
+            raise TimeoutError
+
+        # A real signal waits, or the expected failure would replace its KeyboardInterrupt.
+        with (
+            signals_held(),
+            mock.patch.object(sys.modules[__name__], "PROXY_JOIN_SECONDS", 0.1),
+            mock.patch.object(socket.socket, "accept", stuck),
+        ):
+            try:
+                with (
+                    self.assertRaisesRegex(AssertionError, "proxy thread did not end"),
+                    recording_proxy(),
+                ):
+                    deadline = time.monotonic() + 10
+                    while not threads and time.monotonic() < deadline:
+                        time.sleep(0.01)
+            finally:
+                release.set()
+                for thread in threads:
+                    thread.join(10)
+
     def test_powershell_finds_the_stub_ahead_of_the_real_command(self) -> None:
         """On Windows this is the `.cmd` stub the PowerShell entry points rely on."""
         pwsh = shutil.which("pwsh")
@@ -921,16 +1010,17 @@ class ControlCase(unittest.TestCase):
 
                 def interrupted(
                     thread: threading.Thread,
+                    *limit: float,
                     method: str = method,
                     started: bool = started,
-                    real: Callable[[threading.Thread], None] = real,
+                    real: Callable[..., None] = real,
                     threads: list[threading.Thread] = threads,
                 ) -> None:
                     first = not threads
                     threads.append(thread)
                     # The interrupted start may have started its thread, and the interrupted join has not joined.
                     if (method == "start" and started) or not first:
-                        real(thread)
+                        real(thread, *limit)
                     if first:
                         raise Cut
 
