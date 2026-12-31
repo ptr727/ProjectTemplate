@@ -56,7 +56,7 @@ RECORD = lift(r"^(# ----- Resolve the bot verification record .*?\n^fi\n)")
 PAYLOAD_PROBLEM = function("payload_problem")
 REPO = "ptr727/Fixture"
 RECORD_PATH = "/fixture/repo-config/interaction-verification.json"
-BOTS = ["Copilot", "CodeRabbit", "Qodo", "Dependabot"]
+BOTS = ["Copilot", "CodeRabbit", "Dependabot"]
 
 
 def expiry(days: float) -> str:
@@ -104,7 +104,7 @@ class Harness(unittest.TestCase):
 
     def resolved(self, interaction: str, verified: bool = True) -> str:
         """The variables the resolution blocks derive, set as they would set them."""
-        limit = "existing_users" if interaction == "community" else "collaborators_only"
+        limit = "collaborators_only" if interaction == "collaborators" else "existing_users"
         discussions = "true" if interaction == "community" else "false"
         return (
             f"interaction={interaction}\ninteraction_limit={limit}\n"
@@ -229,10 +229,26 @@ class RecordCase(Harness):
             with self.subTest(field=field, value=value):
                 self.refused(self.entry(**{field: value}), "as non-empty strings")
 
-    def test_anything_but_the_four_bots_stops_the_run(self) -> None:
-        for bots in (BOTS[:3], [*BOTS, "Renovate"], [*BOTS[:3], BOTS[0]], "Copilot", None):
+    def test_anything_but_the_required_bots_stops_the_run(self) -> None:
+        for bots in (
+            BOTS[:2],
+            [*BOTS, "Qodo"],
+            [*BOTS[:2], "Qodo"],
+            [*BOTS[:2], "Renovate"],
+            [*BOTS, BOTS[0]],
+            "Copilot",
+            None,
+        ):
             with self.subTest(bots=bots):
-                self.refused(self.entry(bots=bots), "exactly the four bots")
+                self.refused(
+                    self.entry(bots=bots), "exactly the bots Copilot, CodeRabbit, and Dependabot"
+                )
+
+    def test_the_committed_record_is_accepted(self) -> None:
+        committed = ROOT / "repo-config" / "interaction-verification.json"
+        result = self.record(committed.read_text(encoding="utf-8"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verified=true", result.stdout)
 
 
 class ApplyCase(Harness):
@@ -263,13 +279,16 @@ class ApplyCase(Harness):
         )
         self.assertIn("Set the interaction limit to collaborators_only", result.stdout)
 
-    def test_a_public_community_repo_gets_existing_users(self) -> None:
-        result = self.apply("false", "community")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            json.loads(self.capture.read_text(encoding="utf-8")),
-            {"limit": "existing_users", "expiry": "six_months"},
-        )
+    def test_a_public_issues_or_community_repo_gets_existing_users(self) -> None:
+        for interaction in ("issues", "community"):
+            with self.subTest(interaction=interaction):
+                self.capture.unlink(missing_ok=True)
+                result = self.apply("false", interaction)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    json.loads(self.capture.read_text(encoding="utf-8")),
+                    {"limit": "existing_users", "expiry": "six_months"},
+                )
 
     def test_a_private_repo_is_skipped_with_no_write(self) -> None:
         result = self.apply("true")
@@ -392,10 +411,15 @@ class CheckCase(Harness):
         self.assertIn("FAIL interaction limit = collaborators_only", result.stdout)
         self.assertIn("FAILED=1", result.stdout)
 
-    def test_a_community_repo_wants_existing_users(self) -> None:
-        result = self.check("false", self.live(limit="existing_users"), "community")
-        self.assertIn("ok   interaction limit = existing_users", result.stdout)
-        self.assertIn("FAILED=0", result.stdout)
+    def test_an_issues_or_community_repo_wants_existing_users(self) -> None:
+        for interaction in ("issues", "community"):
+            with self.subTest(interaction=interaction):
+                result = self.check("false", self.live(limit="existing_users"), interaction)
+                self.assertIn("ok   interaction limit = existing_users", result.stdout)
+                self.assertIn("FAILED=0", result.stdout)
+                result = self.check("false", self.live(), interaction)
+                self.assertIn("FAIL interaction limit = existing_users", result.stdout)
+                self.assertIn("FAILED=1", result.stdout)
 
     def test_an_account_wide_limit_fails_and_names_where_to_remove_it(self) -> None:
         result = self.check("false", self.live(origin="user"))

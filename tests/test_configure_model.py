@@ -18,6 +18,7 @@ from pathlib import Path
 
 import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
+from test_configure_interaction import JQR
 
 MODEL_RESOLUTION = lift(r'(if \[ -z "\$model" \]; then\n.*?\nesac\n)(?=settings_file=)')
 
@@ -46,7 +47,7 @@ class WorkflowModelCase(unittest.TestCase):
             path_line = f'PATH={shlex.quote(str(bin_dir))}:"$PATH"'
         script = (
             f"{path_line}\nregistry={shlex.quote(str(registry))}\nname=Fixture\n"
-            f"model=''\nscript_dir=/x\n{MODEL_RESOLUTION}echo \"$model\"\n"
+            f"model=''\nscript_dir=/x\n{JQR}{MODEL_RESOLUTION}echo \"$model\"\n"
         )
         result = run_bash(script, "jq", "sed", "awk")
         return result.returncode, result.stdout, result.stderr

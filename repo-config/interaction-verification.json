@@ -1,0 +1,5 @@
+{
+  "pilot": "ptr727/ProjectTemplate",
+  "date": "2026-12-30",
+  "bots": ["Copilot", "CodeRabbit", "Dependabot"]
+}
