@@ -46,7 +46,7 @@ Judged at `main@cc56d59`.
 | file-naming | pass | pass | conformant | Docker/*.sh and Make/*.sh are lowercase-hyphenated |
 | verbatim-tree | pass | pass | conformant | the mechanical run reports no tree finding |
 | linter-parity | pass | pass | conformant | .husky/pre-commit:70,95-101. .husky/task-runner.json:4-31. .vscode/tasks.json Lint group |
-| recurring-violations | pass | pass | conformant | A grep over every tracked file outside the skills finds one kind of dash or smart quote character, an em dash in three script messages (`Docker/entrypoint.sh:21`, `Docker/s6-overlay/s6-rc.d/init-nx-relocate/run:93,96`). Known backlog, not graded |
+| recurring-violations | pass | pass | conformant | A grep over every tracked file outside the skills finds no smart quote. It finds an em dash in three script messages (`Docker/entrypoint.sh:21`, `Docker/s6-overlay/s6-rc.d/init-nx-relocate/run:93,96`). Known backlog, not graded |
 | readme-structure | miss | pass | conformant | README.md:19-22: `Releases` has no sentence saying when a release ships |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | conformant | See 5A and 5B. The letter misses are D1.1's negated path, D1.2's extra smoke dependency and the concurrency comments, under Drift Findings |
 | upstream-wrapper | miss | pass | conformant | the upstream pins arrive by codegen (ARCHITECTURE.md:67), so there is no tracker or state-file caller. docker-prepare/action.yml:41-51 builds tags and args from Make/Matrix.json |
