@@ -2918,6 +2918,7 @@ if ($case.appxSequence) {
     }
 } else {
 function Get-MsixPackage {
+    if ($script:case.packageThrows -and $script:CALLS.Count -gt 0) { throw 'the package list could not be read' }
     if ($script:case.noPackage) { return $null }
     if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
     return $null
@@ -3003,6 +3004,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "owner": MOVE_OWNER,
         "wingetThrows": options.get("winget_throws", False),
         "noPackage": options.get("no_package", False),
+        "packageThrows": options.get("package_throws", False),
         "msixVersion": options.get("msix_version", "7.7.1"),
         "msixVersionLater": options.get("msix_version_later"),
         "stuck": options.get("stuck", []),
@@ -3174,6 +3176,10 @@ class TestPowerShellHelper(unittest.TestCase):
             "winget failed after the MSIX registered": ({"codes": {"install": 1}}, MSI_CODE),
             "winget failed and another version is registered": (
                 {"codes": {"install": 1}, "package_version": "7.7.0.0"},
+                "",
+            ),
+            "winget failed and the package list cannot be read": (
+                {"codes": {"install": 1}, "package_throws": True},
                 "",
             ),
             "winget did not start": ({"winget_throws": True}, ""),

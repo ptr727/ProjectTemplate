@@ -1739,7 +1739,7 @@ function Invoke-MsiToMsix {
             if (-not (Wait-PwshExit -Scope 'msix' -Seconds $script:WaitSeconds)) { Set-Outcome 'failed' "an older MSIX pwsh was still running after $($script:WaitSeconds) seconds, and the MSI was left untouched$(Get-BlockerNote)"; return }
         }
         # The MSI is recorded before the install, so a run cut short at any point after this shows which one it was replacing.
-        # An install that fails and registers no MSIX of the offered version began no move, so the record goes back to what it was.
+        # An install that fails with no MSIX of the offered version registered after it began no move, so the record goes back to what it was.
         $recorded = $script:State.moving
         $script:State.moving = $script:ProductCode
         Add-Step 'Installing the MSIX build of PowerShell beside the MSI'
