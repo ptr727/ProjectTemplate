@@ -2400,6 +2400,7 @@ class TestPowerShellHandoff(unittest.TestCase):
             "the MSI stayed in use": {"stuck": ["msi"]},
             "the administrator prompt was declined": {"codes": {"uninstall": 1602}},
             "the registration came too late": {"no_package": True},
+            "winget failed after the MSIX registered": {"codes": {"install": 1}},
         }
         for label, options in cases.items():
             with self.subTest(label=label):
@@ -2437,12 +2438,17 @@ class TestPowerShellHandoff(unittest.TestCase):
                 self.assertEqual(result["outcome"], "ok")
                 text = "\n".join(result["lines"])
                 self.assertIn("because winget holds a pin on it", text)
-                self.assertIn("winget pin remove --id Microsoft.PowerShell --exact", text)
+                self.assertIn(
+                    "winget pin remove --id Microsoft.PowerShell --exact, with --installed added for a pin that was made with it",
+                    text,
+                )
 
     def test_a_pin_is_read_from_the_whole_id_in_the_list_winget_prints(self) -> None:
-        def pins(*ids: str, name: str = "PowerShell", name_header: str = "Name") -> str:
+        def pins(
+            *ids: str, name: str = "PowerShell", name_header: str = "Name", source: str = "winget"
+        ) -> str:
             head = f"{name_header:<22}{'Id':<44}Version  Source  Pin type  Pinned version"
-            rows = [f"{name:<22}{i:<44}7.6.1.0  winget  Gating    7.*" for i in ids]
+            rows = [f"{name:<22}{i:<44}7.6.1.0  {source:<6}  Gating    7.*" for i in ids]
             return "\r\n".join([head, "-" * 100, *rows])
 
         # A name winget cut inside a word that begins as the stable id does.
@@ -2465,6 +2471,11 @@ class TestPowerShellHandoff(unittest.TestCase):
             "another id shortened": (pins("Microsoft.Visual\u2026"), 0, False),
             "another package with its name cut": (pins("Contoso.Suite", name=cut), 0, False),
             "pinned beside a name that was cut": (pins("Microsoft.Pow\u2026", name=cut), 0, True),
+            "another package with its source cut": (
+                pins("Contoso.Suite", source="Micro\u2026"),
+                0,
+                False,
+            ),
             "a name cut in a table with no known header": (
                 pins("Contoso.Suite", name=cut, name_header="Navn"),
                 0,
@@ -2550,29 +2561,32 @@ class TestPowerShellHandoff(unittest.TestCase):
         self.assertIn("-Mode FinishMsiMove", text)
 
     def test_status_reports_a_half_done_move(self) -> None:
-        for msix, record, reported in (
-            ("7.7.1.0", self.move_log(), True),
-            ("7.7.1.0", None, False),
-            (None, self.move_log(), False),
-        ):
-            with self.subTest(msix=msix, recorded=bool(record)):
+        log = self.move_log()
+        kept = "PowerShell: Microsoft.PowerShell is not upgraded. The MSI 7.6.1 and the MSIX build 7.7.1.0 are both installed"
+        finishes = "MSI and MSIX both installed; the next run finishes the move"
+        cases: dict[str, tuple[str, dict[str, Any], str]] = {
+            "a recorded move": ("", {"helper_outcome": log}, finishes),
+            "no record": ("", {}, kept),
+            "no MSIX": ("", {"helper_outcome": log, "msix_registered": None}, ""),
+            "a recorded move that meets the offer": ("7.7.1", {"helper_outcome": log}, finishes),
+            "no record, the MSIX meets the offer": ("7.7.1", {}, kept),
+            "no record, pinned": ("7.7.1", {"pinned": True}, ""),
+            "a recorded move behind the offer": ("7.8.0", {"helper_outcome": log}, ""),
+            "no record, the MSIX behind the offer": ("7.8.0", {}, ""),
+        }
+        for label, (offered, options, expected) in cases.items():
+            with self.subTest(label=label):
+                rows = [row("Microsoft.PowerShell", "7.6.1", offered)] if offered else []
                 result = drive(
                     "Show-Status",
+                    upgradable=upgradable(rows),
                     ps_kind="msi",
-                    msix_registered=msix,
                     product_code=self.CODE,
-                    helper_outcome=record,
-                    upgradable=upgradable([]),
+                    **{"msix_registered": "7.7.1.0", **options},
                 )
                 text = "\n".join(result["lines"])
                 self.assertEqual(
-                    "PowerShell: Microsoft.PowerShell is not upgraded. The MSI 7.6.1 and the MSIX build 7.7.1.0 are both installed"
-                    in text,
-                    bool(msix) and not record,
-                )
-                self.assertEqual(
-                    "MSI and MSIX both installed; the next run finishes the move" in text,
-                    reported,
+                    [s for s in (kept, finishes) if s in text], [expected] * bool(expected)
                 )
 
     def test_the_install_kind_follows_where_pwsh_runs_from(self) -> None:
@@ -2904,6 +2918,7 @@ if ($case.appxSequence) {
     }
 } else {
 function Get-MsixPackage {
+    if ($script:case.packageThrows -and $script:CALLS.Count -gt 0) { throw 'the package list could not be read' }
     if ($script:case.noPackage) { return $null }
     if ($script:case.preinstalled -or @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { return [pscustomobject]@{ Version = [string]$(if ($script:case.packageVersionAfter -and @($script:CALLS | Where-Object { $_ -like 'install *' }).Count -gt 0) { $script:case.packageVersionAfter } else { $script:case.packageVersion }) } }
     return $null
@@ -2989,6 +3004,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
         "owner": MOVE_OWNER,
         "wingetThrows": options.get("winget_throws", False),
         "noPackage": options.get("no_package", False),
+        "packageThrows": options.get("package_throws", False),
         "msixVersion": options.get("msix_version", "7.7.1"),
         "msixVersionLater": options.get("msix_version_later"),
         "stuck": options.get("stuck", []),
@@ -3152,10 +3168,19 @@ class TestPowerShellHelper(unittest.TestCase):
             "moved": ({}, ""),
             "the MSI stayed in use": ({"stuck": ["msi"]}, MSI_CODE),
             "msiexec failed": ({"codes": {"uninstall": 1603}}, MSI_CODE),
-            "winget failed": ({"codes": {"install": 1}}, ""),
+            "winget failed": ({"codes": {"install": 1}, "no_package": True}, ""),
             "winget failed over an earlier record": (
-                {"codes": {"install": 1}, "moving": OTHER_CODE},
+                {"codes": {"install": 1}, "no_package": True, "moving": OTHER_CODE},
                 OTHER_CODE,
+            ),
+            "winget failed after the MSIX registered": ({"codes": {"install": 1}}, MSI_CODE),
+            "winget failed and another version is registered": (
+                {"codes": {"install": 1}, "package_version": "7.7.0.0"},
+                "",
+            ),
+            "winget failed and the package list cannot be read": (
+                {"codes": {"install": 1}, "package_throws": True},
+                "",
             ),
             "winget did not start": ({"winget_throws": True}, ""),
         }
@@ -3510,7 +3535,12 @@ class TestPowerShellHelper(unittest.TestCase):
 
     def test_an_msix_host_waits_for_its_processes_then_upgrades(self) -> None:
         result = run_helper("pwsh", "MsixToMsix", preinstalled=True)
-        self.assertEqual(self.verbs(result), ["upgrade"])
+        self.assertEqual(
+            result["calls"],
+            [
+                "upgrade --id Microsoft.PowerShell --exact --source winget --disable-interactivity --accept-source-agreements --accept-package-agreements --silent"
+            ],
+        )
         self.assertEqual(result["probes"], ["msix"])
         self.assertEqual(result["state"]["outcome"], "upgraded")
 
