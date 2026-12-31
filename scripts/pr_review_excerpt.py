@@ -40,9 +40,10 @@ PARSER.inline.ruler.at("image", adapter.spanned(image))
 
 
 def is_severity_line(block: str, login: str) -> bool:
-    """Whether a block is two or more of this reviewer's severity labels and nothing else.
+    """Whether a block is two or more of this reviewer's severity labels and no other ASCII word.
 
-    `label` drops any tag, so a block still holding one, such as a `<path>` placeholder, is not.
+    `label` drops non-ASCII text, so words in another script do not count. It drops any tag too, so
+    a block still holding one, such as a `<path>` placeholder, is not a severity line.
     """
     if login not in adapter.LOGINS or "<" in block:
         return False
@@ -58,12 +59,13 @@ def has_words(text: str) -> bool:
 
 def as_written(token: Token, lines: list[str]) -> str:
     """The source of a list marker or a code block, and nothing for a token holding no text."""
+    text: str = token.content
     if token.type == "list_item_open":
-        return token.info + token.markup
-    if token.type == "fence" and token.map:
+        text = token.info + token.markup
+    elif token.type == "fence" and token.map:
         raw = "\n".join(lines[slice(*token.map)])
-        return raw[raw.index(token.markup) :]
-    return token.content
+        text = raw[raw.index(token.markup) :]
+    return text
 
 
 def split_block(inline: Token, depth: int) -> tuple[str, str, int]:
