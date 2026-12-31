@@ -4,9 +4,9 @@ This is a library module and has no command line. `gql` attaches the parsed poli
 it reads, under `POLICY_KEY`. The writer and the readers name this one constant, so they cannot
 disagree on it. Each pager takes the walk as a callable, so nothing here makes a call.
 
-The one test for a conversation comment the gate trusts lives here too, as a read off the payload
-that needs nothing else. `pr_review_rounds` and `pr_review_hold` both build their comment readers
-on it, so the two cannot disagree on whose comment counts.
+The one test for a trusted conversation comment lives here too, as a read off the payload
+that needs nothing else. `pr_review_rounds`, `pr_review_hold`, and `handoff` build their comment
+readers on it, so they cannot disagree on whose comment counts.
 
 `Node` types one object of a payload, or a record a reader builds from one, read by key.
 """
