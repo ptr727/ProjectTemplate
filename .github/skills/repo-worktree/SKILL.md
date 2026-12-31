@@ -137,7 +137,7 @@ A temporary standalone clone is a degraded handoff, not an equivalent location. 
 does not register it, `git worktree list` does not show it, and an IDE opened on the base clone
 does not discover its changes. The maintainer must navigate to it manually, and the operating
 system may reap it as temporary data. State the absolute path as soon as the fallback is chosen
-and again in the handoff. Do not present work there as ordinarily reviewable from the primary
+and again in the closing message or report. A handoff issue names the clone by its directory name, per "Listing and Cleanup". Do not present work there as ordinarily reviewable from the primary
 workspace.
 
 The `~/repos/"<Repo>"` path is the convention layout, and a machine not yet migrated passes its actual primary clone instead.
@@ -301,12 +301,12 @@ since git then runs whatever that directory holds, and nothing where it holds no
 
   A dispatcher reports a tree a
   worker handed it unless it removes the tree itself. A tree
-  handed off is named as left for the maintainer, in the handoff or else in the session's closing
-  message. That naming carries every step the removal leaves, at each relay. Those are the exact
+  handed off is named as left for the maintainer, in the session's closing
+  message and in any handoff it writes. That naming carries every step the removal leaves, at each relay. Those are the exact
   path, the command that removes it, and the base clone's return to `develop` for a
   `develop`-headed tree. For a tree added over a standalone clone, they are also that clone's exact
   path, since the clone stays until the tree is gone. The clone's deletion is a step only where the
-  clone itself is finished. The terminal step and its proof allow it to remain.
+  clone itself is finished. The terminal step and its proof allow it to remain. A handoff is an issue, and a path can name the local account. So it carries no path and no command that holds one. It names a worktree by its branch and its repository-relative role, and a standalone clone by its directory name.
 - **A pull request merged into `develop` is cleaned up by one command.** Run
   `uv run --no-project --script scripts/pr_review.py cleanup "<number>" --repo "<owner>/<repo>" --checkout ~/repos/"<Repo>"`
   from a hub checkout outside the worktree it removes, after the
