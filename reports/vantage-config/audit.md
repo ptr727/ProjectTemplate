@@ -48,7 +48,7 @@ Judged at `main@1b75d69`.
 | verbatim-tree | pass | pass | conformant | carried-trees gate 0 issues |
 | linter-parity | pass | pass | conformant | .pre-commit-config.yaml:34-43 prose and eol gates match the catalog call. :14-33 ruff and mypy on both platforms. One root .markdownlint-cli2.jsonc |
 | recurring-violations | pass | pass | conformant | eol and eol-coverage gates 0 issues. US spelling is set in cspell.json:3, and the pull request run on `e3c7f78` succeeded. .editorconfig:19-21 and .gitattributes:5 pair LF. Whole-tree prose violations are the known backlog, not graded. `.editorconfig:48-49` and `.gitattributes:12` carry the registry-recorded CRLF pin |
-| readme-structure | miss | pass | conformant | README.md:158 coverage shield reads the develop branch and README.md:184 links develop. spec/readme-structure.md:39 asks for the default branch. README.md:16 states the release trigger |
+| readme-structure | miss | pass | conformant | README.md:158 coverage shield reads the develop branch and README.md:184 links develop. spec/readme-structure.md:39 asks for the default branch. README.md:12,18 put a group's badges on one line. README.md:16 states the release trigger |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | .github/workflows/test-pull-request.yml:22-50. .github/workflows/publish-release.yml:21-62. .github/workflows/merge-bot-pull-request.yml:5-24 |
 | source-only | pass | pass | conformant | .github/workflows/publish-release.yml:49-62 tag-only release shape. version.json retained |
 
@@ -63,6 +63,7 @@ None.
 ## Drift Findings
 
 - readme.shields: the README.md:158 coverage shield, and its README.md:184 link, name develop rather than the default branch. Possibly deliberate. Codecov was not checked.
+- readme.shields: README.md:12 and README.md:18 each hold a group's badges on one line. `spec/readme-structure.md:29` asks for one badge a line, each but the last ending in a backslash.
 
 ## Pending Adoption
 

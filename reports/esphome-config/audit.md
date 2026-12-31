@@ -48,7 +48,7 @@ Judged at `main@5904074`.
 | verbatim-tree | pass | pass | conformant | carried-trees gate 0 issues |
 | linter-parity | miss | pass | conformant | .pre-commit-config.yaml:47-56 prose and eol gates match the catalog call. :22-46 ruff and pyright via uv run, matching CI for the workspace. One root .markdownlint-cli2.jsonc. The letter miss is the codegen check, which no hook or editor task runs, under Drift Findings |
 | recurring-violations | pass | pass | conformant | eol and eol-coverage gates 0 issues. US spelling is set in cspell.json:3, and the validation run on the promoted `develop` head `a05b793` passed. .editorconfig:19-21 and .gitattributes:5 pair LF. The carried AUDIT.md names the hub by its hosted paths alone, as the rule allows. CODESTYLE.md and WORKFLOW.md name no hub or sibling repo. |
-| readme-structure | miss | pass | conformant | README.md:16-19: Releases has shields only, without the sentence saying when a release happens (spec/readme-structure.md). The 3rd Party Tools list omits two tools (README.md:305-332). Shields, sections and order mechanical clean |
+| readme-structure | miss | pass | conformant | README.md:16-19: Releases has shields only, without the sentence saying when a release happens (spec/readme-structure.md). The 3rd Party Tools list omits two tools (README.md:305-332). README.md:285 references a sibling repository. Shields, sections and order mechanical clean |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | conformant | D1.2: the publisher runs the compile matrix beside `validate`, and publishes only where both succeed (.github/workflows/publish-release.yml:39-67). Every applicable D item passes, as traced below. The letter miss is the merge-bot trigger list and two concurrency comments, under Drift Findings |
 | source-only | pass | pass | conformant | .github/workflows/publish-release.yml:61-82 tag-only release shape. version.json retained |
 | cpp | pass | pass | conformant | .clang-format drives .github/actions/validate/action.yml:16-27 (clang-format --Werror over tracked C/C++). The editor extension is recommended in ESPHome-Config.code-workspace:54 |
@@ -115,6 +115,7 @@ None.
 6. `.github/workflows/merge-bot-pull-request.yml:7` lacks the `closed` type the catalog caller lists. Inert, since no `delete-branch` input is set.
 7. `.github/workflows/merge-bot-pull-request.yml:9-10`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (1) by number.
 8. `.github/workflows/publish-release.yml:8-9`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
+9. README.md:285 (link at :460) points readers to another repository, against spec/readme-structure.md:58 (no cross-repo references).
 
 ## Pending Adoption
 

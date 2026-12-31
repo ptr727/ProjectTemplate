@@ -51,7 +51,7 @@ Judged at `main@aa65c7d`.
 | verbatim-tree | pass | pass | conformant | the mechanical run reports no tree difference |
 | linter-parity | pass | pass | conformant | single root .markdownlint-cli2.jsonc, cspell.json, .editorconfig. CI reaches them through validate-task.yml (test-pull-request.yml:60-67). .husky/pre-commit equals the catalog hook without its Python block, which a non-Python repository drops (:70,98-101) |
 | recurring-violations | pass | pass | conformant | .editorconfig:19-21 and .gitattributes:5 agree on LF. cspell.json:3 en-US. The prose gate finds no charset or dash violation |
-| readme-structure | pass | pass | conformant | README.md:20 says when a release ships. README.md:1374,1385 list Microsoft.Testing.Platform and uv. The mechanical run reports no section, shield or contents finding |
+| readme-structure | miss | pass | conformant | Letter miss: one inline link, under Drift Findings. README.md:20 says when a release ships. README.md:1374,1385 list Microsoft.Testing.Platform and uv. The mechanical run reports no section, shield or contents finding |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | every applicable guarantee and scenario passes, traced below |
 | codegen | N/A | N/A | N/A | not a declared type |
 
@@ -110,7 +110,7 @@ None.
 
 ## Drift Findings
 
-None.
+- readme-structure: `README.md:505` holds an inline link to `report.schema.json`. `spec/readme-structure.md:59` asks for reference-style links only.
 
 ## Pending Adoption
 

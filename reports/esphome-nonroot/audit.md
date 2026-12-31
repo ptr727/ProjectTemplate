@@ -39,7 +39,7 @@ Judged at `main@6ba8634`.
 | python | N/A | N/A | N/A | only the carried `hub_fetch_run.py`. The dashboard.sh heredoc is not a tracked .py file |
 | dotnet-publish | N/A | N/A | N/A | publish-release.yml:76 |
 | hugo | N/A | N/A | N/A | no site config |
-| docker | pass | pass | conformant | cache: hub@7454f11d:build-docker-task.yml:297-300 with `cache-repo` from docker-prepare/action.yml:62. Docker/README.md pushed by publish-release.yml:85-98. re-push at publish-release.yml:74. Drift: .devcontainer/devcontainer.json:21 |
+| docker | miss | pass | conformant | cache: hub@7454f11d:build-docker-task.yml:297-300 with `cache-repo` from docker-prepare/action.yml:62. Docker/README.md pushed by publish-release.yml:85-98. re-push at publish-release.yml:74. Drift: .devcontainer/devcontainer.json:21 |
 | branch-model | pass | pass | conformant | config check of 2026-12-31: rulesets match. test-pull-request.yml:81 |
 | carried-scope | pass | pass | conformant | the mechanical run reports no hub-only path |
 | repo-setup | pass | pass | conformant | the config check of 2026-12-31 matches. The mechanical run, which reads both secret stores, is clean |
@@ -85,6 +85,7 @@ Judged at `main@6ba8634`.
 - S11 (scheduled upstream bump): the tracker opens a bump per branch, and the merge-bot merges each. The push of the main pin is the publish.
 - S14: handled inside the pinned hub release task.
 - S12, S13, S15 and S16 are N/A: no deploy workflow, and no NuGet or PyPI job.
+- S17: N/A, no main-only validator job.
 
 ## Defects (most severe first)
 
