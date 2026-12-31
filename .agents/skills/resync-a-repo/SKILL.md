@@ -117,8 +117,8 @@ section 3 describes.
    This is `RESYNC.md` step 5. Run
    `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an
    operational repo), then `apply` for what it reports, never from a carried copy.
-   Where a public repository has no interaction limit yet, its first `apply` waits for the maintainer's go-ahead for that repository. A renewal needs none.
-   The rest of this step goes on meanwhile. Both run from
+   Where `check` reports a public repository's interaction limit as `live none`, `apply` waits for the maintainer's go-ahead for that repository. A limit still in force needs none.
+   Everything in the resync that does not need that `apply` goes on meanwhile. Both run from
    the hub checkout this run fetched, at `main` or at `develop` for a registry entry not yet
    promoted. Run `uv run --no-project --script spec/audit.py "<RepoName>"` from the same checkout for secrets.
 6. **Intent files last, and by hand,** since nothing mechanical judges these.

@@ -183,7 +183,7 @@ The record names the pilot repository, the date of the verification, and those b
 }
 ```
 
-A record of any other shape stops `apply` and `check` before any write. Each command reads the record from the hub checkout it runs from, so a checkout at `main` honors it once it is promoted. With it, `apply` sets the limit on every public repository, which renews the pilot's hand-set one. Also check that the README of each `collaborators` or `issues` repository links to no Discussions page, since `apply` turns Discussions off there.
+A record of any other shape stops `apply` and `check` before any write. Each command reads the record from the hub checkout it runs from, so a checkout at `main` honors it once it is promoted. With it, `apply` sets the limit on every public repository, which renews the pilot's hand-set one. On an existing public repository where `check` reports `live none`, the maintainer runs or approves that `apply`. A new repository's standup is exempt. Also check that the README of each `collaborators` or `issues` repository links to no Discussions page, since `apply` turns Discussions off there.
 
 ## Agent Policy
 
