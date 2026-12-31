@@ -11,15 +11,17 @@ from typing import Any
 from fidelity_text import strip_sections
 
 DOCUMENT = "AGENTS.md"
+GAP = r"[*_`]*\s+[*_`]*"
 DECLARATION = re.compile(
-    r"(?<![^\W_])operational[*_`]*\s+(?:repository|repo)(?![^\W_])", re.IGNORECASE
+    rf"(?<![^\W_])is{GAP}an{GAP}operational{GAP}repo(?:sitory)?(?![^\W_])", re.IGNORECASE
 )
 
 
 def declares(own: str, consumer: str) -> bool:
-    """Whether one paragraph of `own` calls the repository operational and names `consumer`."""
+    """Whether one paragraph of `own` says it is an operational repository and names `consumer`, at a word's start."""
     paragraphs = (" ".join(p.split()) for p in re.split(r"\n\s*\n", own))
-    return any(DECLARATION.search(p) and consumer.casefold() in p.casefold() for p in paragraphs)
+    name = re.compile(r"(?<![^\W_])" + re.escape(consumer.casefold()))
+    return any(DECLARATION.search(p) and name.search(p.casefold()) for p in paragraphs)
 
 
 def findings(run: Any, path: str) -> list[tuple[str, str]]:
