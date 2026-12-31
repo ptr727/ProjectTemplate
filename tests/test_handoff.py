@@ -1505,6 +1505,15 @@ class CloseCase(unittest.TestCase):
         self.assertEqual(writes_of(fake), [["issue", "close"]])
         self.assertEqual(len(fake.issues[30]["comments"]), 1)
 
+    def test_a_rerun_reads_the_newest_comment_rather_than_an_earlier_one(self) -> None:
+        row = link(
+            30, "default", 2, None, comments=[note("a parking note"), note("merged the fix")]
+        )
+        fake = FakeGh({30: row})
+        code, _, _ = self.close(fake)
+        self.assertEqual(code, 0)
+        self.assertEqual(writes_of(fake), [["issue", "close"]])
+
     def test_an_outsider_s_copy_of_the_outcome_does_not_stand_in_for_it(self) -> None:
         row = link(30, "default", 2, None, comments=[note("merged the fix", association="NONE")])
         fake = FakeGh({30: row})
