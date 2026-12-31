@@ -44,7 +44,7 @@ prints, per "Dispatching a Worker".
    refuses to attach a branch another worktree holds, per `repo-worktree`. Remove a tree clean by
    `repo-worktree` "Listing and Cleanup"'s hand-removal read with `git worktree remove "<exact-path>"`, leaving its branch standing. That command errors on a
    standalone clone, which takes the retire-alone checks of "A Standalone Clone" in
-   `references/unmerged-work.md` instead. Leave a dirty tree, or a clone failing those checks, exactly as it stands. Keep its
+   `references/unmerged-work.md` instead. Spell `<exact-path>` out from the filesystem root, as `git worktree list` prints it. Leave a dirty tree, or a clone failing those checks, exactly as it stands. Keep its
    group parked, and name it in the report. Only the
    maintainer disposes of another task's uncommitted work.
 3. **Dispatch the group workers** per "Dispatching a Worker", each brief built

@@ -223,7 +223,8 @@ skill covers all of it, scoped down by what the maintainer actually asks for.
    with its output, never retried. Then, whatever any report said, leave the worktree and remove
    it, per the leave-first bullet in `repo-worktree` "Listing and Cleanup". A shell that moved in
    with `cd` changes to the hub checkout this skill runs from, in a call of its own. Then run
-   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout. A
+   `git -C "<checkout>" worktree remove "<worktree>"`, `<checkout>` being that hub checkout.
+   Spell `<worktree>` out from the filesystem root, as `git worktree list` prints it. A
    seat that cannot leave hands the removal off as that bullet says. Removing it leaves the skills
    snapshot, the installed kit, and their stamps unchanged. A result that does not read current
    is reported to the maintainer. The skills `--report` exits on the snapshot alone. This step runs whether step 5
