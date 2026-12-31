@@ -52,6 +52,32 @@ class DeclarationCase(unittest.TestCase):
                 "italic phrase",
                 DECLARED.replace("**operational** repository", "_operational repository_"),
             ),
+            (
+                "bold phrase",
+                DECLARED.replace("an **operational** repository", "**an operational repository**"),
+            ),
+            (
+                "linked words",
+                "This is an [operational repository](./GOVERNANCE.md), since Acme Dashboard loads it.",
+            ),
+            (
+                "linked phrase",
+                "This is [an operational repository](./GOVERNANCE.md), since Acme Dashboard loads it.",
+            ),
+            (
+                "linked opening",
+                "This [is an](./GOVERNANCE.md) operational repository, since Acme Dashboard loads it.",
+            ),
+            (
+                "linked word",
+                "This is an [operational](./GOVERNANCE.md) repository, since Acme Dashboard loads it.",
+            ),
+            ("code span", DECLARED.replace("**operational**", "`operational`")),
+            ("hard break", DECLARED.replace("**operational** ", "**operational**\\\n")),
+            ("CRLF wrap", DECLARED.replace("**operational** ", "**operational**\r\n")),
+            ("wrapped phrase", DECLARED.replace("is an ", "is\nan ")),
+            ("short form", DECLARED.replace("repository", "repo")),
+            ("emphasized name", DECLARED.replace("Acme Dashboard", "_Acme Dashboard_")),
             ("wrapped name", DECLARED.replace("Acme Dashboard", "Acme\nDashboard")),
             ("CRLF", f"Widget.\r\n\r\n{DECLARED}"),
         ):
@@ -63,7 +89,15 @@ class DeclarationCase(unittest.TestCase):
             ("none", "**Widget** is a config Acme Dashboard loads."),
             ("no consumer", "This is an **operational** repository."),
             ("two paragraphs", "This is an operational repository.\n\nAcme Dashboard loads it."),
-            ("longer word", "An inoperational repository, since Acme Dashboard is retired."),
+            (
+                "longer word",
+                "This is an inoperational repository, since Acme Dashboard is retired.",
+            ),
+            ("denied", "This is not an operational repository. Acme Dashboard reads it."),
+            ("no longer", "This is no longer an operational repository for Acme Dashboard."),
+            ("denied by prefix", "This is a non-operational repository for Acme Dashboard."),
+            ("name in a longer word", DECLARED.replace("Acme", "Pacme")),
+            ("code fence", f"```text\n{DECLARED}\n```"),
             ("other sense", "The operational runbook for Acme Dashboard is in OPERATIONS.md."),
         ):
             with self.subTest(label):
@@ -74,12 +108,24 @@ class DeclarationCase(unittest.TestCase):
     def test_a_carried_section_declares_nothing(self) -> None:
         self.assertEqual(1, len(self.findings("**Widget** is a config.", carried=DECLARED)))
 
+    def test_a_link_defined_in_a_carried_section_resolves(self) -> None:
+        intro = "This is an [operational repository][model], since Acme Dashboard loads it."
+        self.assertEqual([], self.findings(intro, carried="[model]: ./GOVERNANCE.md"))
+
     def test_the_maintainer_kind_is_named_by_its_role(self) -> None:
         maintainer = {"kind": "maintainer"}
         intro = "This is an operational repository, since the maintainer works in its documents."
         self.assertEqual([], self.findings(intro, consumer=maintainer))
+        self.assertEqual(
+            [], self.findings(intro.replace("r works", "rs work"), consumer=maintainer)
+        )
         [text] = self.findings(DECLARED, consumer=maintainer)
         self.assertIn("'maintainer'", text)
+
+    def test_a_name_holding_pattern_characters_is_read_literally(self) -> None:
+        consumer = {"kind": "tool", "name": "Acme C++ (Beta"}
+        intro = DECLARED.replace("Acme Dashboard", consumer["name"])
+        self.assertEqual([], self.findings(intro, consumer=consumer))
 
     def test_only_an_operational_agents_file_is_read(self) -> None:
         self.assertEqual([], self.findings("**Widget** is a tool.", model="release"))

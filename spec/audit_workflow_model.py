@@ -8,18 +8,29 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import markdown_it
+from audit_markdown import references
 from fidelity_text import strip_sections
+from markdown_it.renderer import RendererHTML
 
 DOCUMENT = "AGENTS.md"
-DECLARATION = re.compile(
-    r"(?<![^\W_])operational[*_`]*\s+(?:repository|repo)(?![^\W_])", re.IGNORECASE
-)
+DECLARATION = re.compile(r"\bis an operational repo(?:sitory)?\b", re.IGNORECASE)
+_MARKDOWN = markdown_it.MarkdownIt("commonmark").enable("table")
 
 
-def declares(own: str, consumer: str) -> bool:
-    """Whether one paragraph of `own` calls the repository operational and names `consumer`."""
-    paragraphs = (" ".join(p.split()) for p in re.split(r"\n\s*\n", own))
-    return any(DECLARATION.search(p) and consumer.casefold() in p.casefold() for p in paragraphs)
+def paragraphs(own: str, refs: dict[str, Any]) -> list[str]:
+    """The plain text of each paragraph, heading, and table cell in `own`, with `refs` resolving its links."""
+    env: dict[str, Any] = {"references": dict(refs)}
+    tokens = _MARKDOWN.parse(own, env)
+    render = RendererHTML().renderInlineAsText
+    texts = (render(t.children, _MARKDOWN.options, env) for t in tokens if t.type == "inline")
+    return [" ".join(text.split()) for text in texts]
+
+
+def declares(own: str, consumer: str, refs: dict[str, Any]) -> bool:
+    """Whether one paragraph of `own` says it is an operational repository and names `consumer`, at a word's start."""
+    name = re.compile(r"(?<!\w)" + re.escape(consumer.casefold()))
+    return any(DECLARATION.search(p) and name.search(p.casefold()) for p in paragraphs(own, refs))
 
 
 def findings(run: Any, path: str) -> list[tuple[str, str]]:
@@ -33,7 +44,7 @@ def findings(run: Any, path: str) -> list[tuple[str, str]]:
     if text is None:
         return [run.unread("workflow-model", path, "find its workflow model declaration")]
     consumer = (run.entry.get("inPlaceConsumer") or {}).get("name", "maintainer")
-    if declares(strip_sections(text, run.baseline[path][2]), consumer):
+    if declares(strip_sections(text, run.baseline[path][2]), consumer, references(text)):
         return []
     return [
         (
