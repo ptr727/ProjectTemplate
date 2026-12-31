@@ -381,8 +381,9 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     """
     from io import StringIO
 
-    from ruamel.yaml import YAML, YAMLError
+    from ruamel.yaml import YAML
     from ruamel.yaml.comments import CommentedMap
+    from ruamel.yaml.error import YAMLError
 
     yaml = YAML()
     yaml.preserve_quotes = True
@@ -625,7 +626,8 @@ def judge_policy(rendered: dict[str, Any]) -> Callable[[str], list[tuple[bool, s
 
 def judge_yaml(want: dict[str, Any]) -> Callable[[str], list[tuple[bool, str]]]:
     def judge(text: str) -> list[tuple[bool, str]]:
-        from ruamel.yaml import YAML, YAMLError
+        from ruamel.yaml import YAML
+        from ruamel.yaml.error import YAMLError
 
         try:
             doc: Any = YAML(typ="safe").load(text)

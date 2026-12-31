@@ -130,7 +130,8 @@ def key_problem(settings: Settings, text: str) -> str | None:
     """Why `text` does not set the key to a bool, or None where it does."""
     try:
         if settings.config == YAML_PATH:
-            from ruamel.yaml import YAML, YAMLError
+            from ruamel.yaml import YAML
+            from ruamel.yaml.error import YAMLError
 
             try:
                 doc = YAML(typ="safe").load(text)
