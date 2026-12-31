@@ -56,6 +56,14 @@ class DeclarationCase(unittest.TestCase):
                 "bold phrase",
                 DECLARED.replace("an **operational** repository", "**an operational repository**"),
             ),
+            (
+                "linked words",
+                "This is an [operational repository](./GOVERNANCE.md), since Acme Dashboard loads it.",
+            ),
+            (
+                "linked phrase",
+                "This is [an operational repository](./GOVERNANCE.md), since Acme Dashboard loads it.",
+            ),
             ("wrapped phrase", DECLARED.replace("is an ", "is\nan ")),
             ("short form", DECLARED.replace("repository", "repo")),
             ("emphasized name", DECLARED.replace("Acme Dashboard", "_Acme Dashboard_")),

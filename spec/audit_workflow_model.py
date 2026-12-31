@@ -11,7 +11,7 @@ from typing import Any
 from fidelity_text import strip_sections
 
 DOCUMENT = "AGENTS.md"
-GAP = r"[*_`]*\s+[*_`]*"
+GAP = r"[*_`]*\s+[*_`\[]*"
 DECLARATION = re.compile(
     rf"(?<![^\W_])is{GAP}an{GAP}operational{GAP}repo(?:sitory)?(?![^\W_])", re.IGNORECASE
 )
