@@ -317,7 +317,7 @@
             "workflowModel": "release",
             "hasDevelop": true,
             "pullRequestCheck": false,
-            "publish": [],
+            "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["KICADLIBRARY_READ_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
@@ -329,7 +329,7 @@
                     }
                 }
             },
-            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
+            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: the python type, once the schematic scripts have tests. CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
         },
         {
             "name": "ESPHome-Config",
@@ -425,12 +425,13 @@
             "name": "AudioCleaner",
             "shortName": "audiocleaner",
             "url": "https://github.com/ptr727/AudioCleaner",
+            "description": "Groups voice recorder files into conversations, and transcribes them to subtitles.",
             "status": "cataloged",
-            "types": ["csharp", "dotnet-publish"],
+            "types": ["csharp", "source-only"],
             "groundTruthBranch": "main",
             "workflowModel": "release",
             "hasDevelop": true,
-            "publish": [],
+            "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
@@ -442,7 +443,9 @@
                     }
                 }
             },
-            "driftNotes": ["Work-in-progress: no version.json and no repo-config. main+develop both exist.", "It carries no publish-release.yml yet, owed per ptr727/AudioCleaner#27."]
+            "driftNotes": [
+                "Private command-line tool. A release is a tag plus a source zip on manual dispatch, with no built program, by the maintainer's decision of 2026-12-31. A later release target for a built program would add the dotnet-publish type back."
+            ]
         },
         {
             "name": "Vantage-Config",
