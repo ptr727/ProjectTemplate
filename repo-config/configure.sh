@@ -53,7 +53,7 @@
 # A cataloged repo whose ground branch does not exist yet is skipped with a note, and the other groups still apply.
 # The run then ends non-zero, so it never reads as fully provisioned.
 # The --dry-run option runs the whole pre-flight and prints what the secrets group would set, writing nothing, and the other groups have no dry run.
-# Every group except secrets is idempotent, so applying the same configuration twice changes nothing there.
+# Every group except secrets is idempotent, so applying the same configuration twice changes nothing there but the interaction limit's expiry.
 # The secrets group rewrites every owed secret on every run, since a stored value cannot be read back to compare.
 #
 # The check mode is the read-only inverse, and it verifies the same groups apply writes.

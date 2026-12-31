@@ -115,8 +115,8 @@ maintainer can supply what section 0A lists.
    before a ruleset binds it. The `<feature-checkout>` is the top level of the target repository's
    checkout holding the standup's feature branch. There `apply` also writes the agent policy
    files, `.github/agent-policy.json`, `.coderabbit.yaml`, and `.pr_agent.toml`. It never commits
-   them, so commit them to the standup pull request by explicit path and push. Where the repo is public, the first public-interaction limit follows
-   `STANDUP.md` section 4's pilot-first rule. Then run the same command's `check` subcommand. A
+   them, so commit them to the standup pull request by explicit path and push. On a public
+   repository, `apply` also sets the interaction limit. Then run the same command's `check` subcommand. A
    non-zero exit there is reported drift or an incomplete check, and the second does not
    establish drift for what it left unchecked. Its causes include `uv` missing on the host, a
    transport error, and a file reported unreadable rather than missing. Resolve the cause and

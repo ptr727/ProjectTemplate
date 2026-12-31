@@ -116,7 +116,9 @@ section 3 describes.
 5. **Settings, rulesets, and secrets.** `apply` sets a public repository's interaction limit because the hub commits `repo-config/interaction-verification.json`, which records a pilot where Copilot, CodeRabbit, and Dependabot still worked under one.
    This is `RESYNC.md` step 5. Run
    `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an
-   operational repo), then `apply` for what it reports, never from a carried copy. Both run from
+   operational repo), then `apply` for what it reports, never from a carried copy.
+   Where a public repository has no interaction limit yet, its first `apply` waits for the maintainer's go-ahead for that repository. A renewal needs none.
+   The rest of this step goes on meanwhile. Both run from
    the hub checkout this run fetched, at `main` or at `develop` for a registry entry not yet
    promoted. Run `uv run --no-project --script spec/audit.py "<RepoName>"` from the same checkout for secrets.
 6. **Intent files last, and by hand,** since nothing mechanical judges these.
