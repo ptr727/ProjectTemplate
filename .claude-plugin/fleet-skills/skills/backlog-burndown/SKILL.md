@@ -475,7 +475,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   copied data, build roots, and any comparison or baseline tree it added. Where one old file is
   enough, the worker reads it into that directory with no baseline tree, using
   `git show "$(git merge-base HEAD refs/remotes/origin/develop):<path>"`. Where it has to run the
-  old tree, it adds a baseline worktree. Before removing it, the worker deletes each `??` path that
+  old tree, it adds a baseline worktree. Spell `<baseline>` out from the filesystem root, as `git worktree list` prints it. Before removing it, the worker deletes each `??` path that
   tree's NUL-delimited status lists, as `<baseline>/<path>`, since it created every one:
 
   ```sh
@@ -484,7 +484,7 @@ Brief on `AGENTS.md` "Context and Delegation Discipline"'s subagent shape.
   ```
 
   Git refuses a non-force removal while an
-  untracked file remains. The baseline then goes through a non-force `git worktree remove` run from the checkout it was
+  untracked file remains. The baseline then goes through a non-force `git worktree remove "<baseline>"` run from the checkout it was
   added over, per `repo-worktree` "Listing and Cleanup". An extra comparison clone is deleted.
   A baseline git refuses to remove is left and reported with its path. The worker never deletes its
   own working worktree or fallback clone, which "Cleanup Is the Orchestrator's" verifies and
