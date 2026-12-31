@@ -48,7 +48,7 @@ Judged at `main@bf751b6`.
 | verbatim-tree | pass | pass | conformant | Audit against hub main clean, carried-trees gate 0 issues |
 | linter-parity | pass | pass | conformant | .pre-commit-config.yaml:8-49 runs ruff, mypy, pyright, prose and eol gates matching the catalog calls |
 | recurring-violations | pass | pass | conformant | Known prose backlog, not graded (535 violations in 32 files), for example pyproject.toml:27,29 and custom_components/ptr727_purpleair/sensor.py:91,93 |
-| readme-structure | pass | pass | conformant | The release sentence matches dispatch-only (README.md:49). The mechanical run reports no section, shield or contents finding |
+| readme-structure | miss | pass | conformant | Letter miss: one inline in-page link, under Drift Findings. The release sentence matches dispatch-only (README.md:49). The mechanical run reports no section, shield or contents finding |
 | workflow (WORKFLOW.md 5A/5B) | miss | pass | conformant | The applicable D-guarantees and the S traces hold, see below. Letter misses are the concurrency-comment drift findings |
 | homeassistant | pass | pass | conformant | Release-only distribution: .github/workflows/publish-release.yml:78-100. Pip plus requirements*.txt and standalone configs. Mypy strict runs from the venv (pyproject.toml:15). hacs.json:3 matches .github/ha-test-versions.json:3 |
 
@@ -67,6 +67,7 @@ None.
 - `.github/workflows/publish-release.yml:16-21`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 - `.github/workflows/check-ha-version.yml:10` has no comment on its `concurrency:` key, so nothing cites exception (5).
 - `.github/workflows/merge-bot-pull-request.yml:9-11`: the concurrency comment does not cite exception (1) by number.
+- readme-structure: `README.md:58` holds an inline in-page link. `spec/readme-structure.md:59` allows those in the Table of Contents only.
 
 ## Pending Adoption
 

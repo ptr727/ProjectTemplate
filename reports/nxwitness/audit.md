@@ -73,6 +73,7 @@ None.
 - upstream-wrapper: no tracker or state-file caller, since the upstream pins arrive by codegen (ARCHITECTURE.md:67).
 - `.github/workflows/publish-release.yml:34`: the concurrency comment does not cite GOVERNANCE.md "Workflow YAML Conventions" exception (2) by number.
 - `.github/workflows/run-periodic-codegen-pull-request.yml:10`: the concurrency comment does not cite exception (5) by number.
+- readme.shields: the Docker badge groups at `README.md:26-84` end no badge line with a backslash. `spec/readme-structure.md:29` asks for one on each line but a group's last.
 
 ## Pending Adoption
 
