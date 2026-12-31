@@ -923,7 +923,9 @@ class ControlCase(unittest.TestCase):
             release.wait(10)
             raise TimeoutError
 
+        # A real signal waits, or the expected failure would replace its KeyboardInterrupt.
         with (
+            signals_held(),
             mock.patch.object(sys.modules[__name__], "PROXY_JOIN_SECONDS", 0.1),
             mock.patch.object(socket.socket, "accept", stuck),
         ):
