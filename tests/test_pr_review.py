@@ -7412,6 +7412,9 @@ QODO_FINDING = (
 class TestThreadWords(ReplyCase):
     """A printed thread line opens on the finding, and its text still selects the thread."""
 
+    def words(self, body: str, login: str = pr_review_rounds.CODERABBIT_LOGIN) -> str:
+        return pr_review_excerpt.finding_words(body, login)
+
     def test_each_shape_opens_on_the_findings_own_words(self) -> None:
         body = "The loop reads `items[n]`."
         cases = (
@@ -7426,24 +7429,30 @@ class TestThreadWords(ReplyCase):
                 f"_\u26a0\ufe0f Potential issue_ | _\U0001f7e0 Major_\n\n{RABBIT_TITLE}",
                 RABBIT_TITLE,
             ),
-            ("qodo", QODO_FINDING, "1\\. Semicolon in comment Rule A new comment."),
+            ("qodo", QODO_FINDING, "<s>1\\. Semicolon in comment</s> Rule <s> A new comment. </s>"),
             (
                 "coderabbit, a severity line alone",
                 RABBIT_OPENING,
                 "** Minor** \u00b7 **Functional Correctness** \u00b7 **Quick win**",
             ),
             ("a tag that breaks a line", "First.<br>Second <b>one</b>.", "First. Second one."),
+            ("a summary in no section", "<summary>One.</summary>\n\nTwo.", "One. Two."),
             ("a badge image", "**![P1](https://icons.example/p1)  Quote it.**", "** Quote it.**"),
         )
         for name, raw, want in cases:
             with self.subTest(name=name):
-                self.assertEqual(want, pr_review_excerpt.finding_words(raw))
+                self.assertEqual(want, self.words(raw))
 
     def test_text_that_is_not_markup_prints_as_it_was_written(self) -> None:
         """Copilot posts plain Markdown, and each of these prints exactly as its raw text does."""
         for raw in (
             "Return `List<int>` here,\n  not `<b>x</b>`.",
             "Quote <path> and List<int>.",
+            "It is 2<sup>32</sup>, or H<sub>2</sub>O.",
+            "<del>Keep the lock.</del> <s>Or not.</s> <strike>No.</strike> <ins>Drop it.</ins>",
+            "- Add the marker line:\n    ```html\n    <!-- ok -->\n\n    text\n    ```",
+            "3) Outer\n   * ```\n     <b>x</b>\n\n     y\n     ```\n   + -     <b>code</b>",
+            f"Read the list.\n\n{'- ' * 20}deep",
             "1. First\n\n> - `a` | b\n\n# Head\n---",
             "```html\n<b>x</b> <!-- kept -->\n\n<i>y</i>\n```",
             "See [it](<a>).",
@@ -7455,7 +7464,7 @@ class TestThreadWords(ReplyCase):
             "",
         ):
             with self.subTest(raw=raw):
-                self.assertEqual(" ".join(raw.split()), pr_review_excerpt.finding_words(raw))
+                self.assertEqual(" ".join(raw.split()), self.words(raw))
 
     def test_a_leading_line_is_dropped_only_where_it_is_a_severity_line(self) -> None:
         for raw in (
@@ -7464,34 +7473,44 @@ class TestThreadWords(ReplyCase):
             "**Minor** \u00b7 **Quick win**\n**The title sits on the next line.**",
             "**Minor** \u00b7 **Quick win**",
             "**Minor** \u00b7 **Quick win**\n\n---",
+            "**Minor** \u00b7 **Quick win** <path>\n\nIt has no exit.",
         ):
             with self.subTest(raw=raw):
-                self.assertEqual(" ".join(raw.split()), pr_review_excerpt.finding_words(raw))
+                self.assertEqual(" ".join(raw.split()), self.words(raw))
+
+    def test_only_the_reviewer_that_writes_severity_lines_has_one_dropped(self) -> None:
+        raw = "**Minor** \u00b7 **Quick win**\n\nIt has <b>no</b> exit."
+        self.assertEqual("It has no exit.", self.words(raw))
+        kept = "**Minor** \u00b7 **Quick win** It has no exit."
+        for login in (pr_review_rounds.REVIEWER, "someone", ""):
+            with self.subTest(login=login):
+                self.assertEqual(kept, self.words(raw, login))
 
     def test_a_finding_inside_a_collapsed_section_still_prints(self) -> None:
         for name, tail in (("closed", "\n\n</details>"), ("never closed", "")):
             with self.subTest(name=name):
                 raw = f"{RABBIT_OPENING}\n\n<details>\n\n{RABBIT_TITLE}{tail}"
-                self.assertEqual(RABBIT_TITLE, pr_review_excerpt.finding_words(raw))
+                self.assertEqual(RABBIT_TITLE, self.words(raw))
 
     def test_a_comment_of_markup_alone_prints_its_raw_text(self) -> None:
         for raw in ("<!-- marker:v1 -->", ICON, "![P1](https://icons.example/p1)", f"**{ICON}**"):
             with self.subTest(raw=raw):
-                self.assertEqual(raw, pr_review_excerpt.finding_words(raw))
+                self.assertEqual(raw, self.words(raw))
 
     def test_a_body_the_parser_trips_on_prints_raw_and_stays_selectable(self) -> None:
         with mock.patch.object(pr_review_excerpt, "PARSER") as parser:
             parser.parse.side_effect = IndexError
             raw = " ".join(RABBIT_FINDING.split())
-            self.assertEqual(raw, pr_review_excerpt.finding_words(RABBIT_FINDING))
+            self.assertEqual(raw, self.words(RABBIT_FINDING))
             self.wire(page([rthread("t1", body=RABBIT_FINDING)]))
             self.assertEqual(0, self.run_reply("--resolve", "--match", "off by one"))
 
     def test_both_printed_lines_open_on_the_finding(self) -> None:
-        self.assertIn(
-            f": {RABBIT_TITLE}", pr_review_rounds.describe(rthread("t1", body=RABBIT_FINDING))
-        )
-        pr = payload([review()], [thread("T1", body=RABBIT_FINDING), thread("T2", body=ICON)])
+        rabbit = pr_review_rounds.CODERABBIT_LOGIN
+        named = pr_review_rounds.describe(rthread("t1", body=RABBIT_FINDING, login=rabbit))
+        self.assertIn(f": {RABBIT_TITLE}", named)
+        opened = [thread("T1", login=rabbit, body=RABBIT_FINDING), thread("T2", body=ICON)]
+        pr = payload([review()], opened)
         with mock.patch.object(pr_review, "gql", return_value=pr):
             out, unresolved = pr_review.digest("o", "r", 7)
         self.assertEqual(2, unresolved)
@@ -7522,7 +7541,7 @@ class TestThreadWords(ReplyCase):
     def test_all_identical_still_compares_the_raw_comments(self) -> None:
         """Two comments that print alike and differ in their markup are not one finding."""
         other = RABBIT_FINDING.replace("amber-16", "major-16")
-        self.assertEqual(*map(pr_review_excerpt.finding_words, (RABBIT_FINDING, other)))
+        self.assertEqual(*map(self.words, (RABBIT_FINDING, other)))
         for body, code in ((RABBIT_FINDING, 0), (other, 61)):
             with self.subTest(code=code):
                 self.wire(page([rthread("t1", body=RABBIT_FINDING), rthread("t2", body=body)]))

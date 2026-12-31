@@ -5,85 +5,65 @@ line and `pr_review_rounds.describe` both cut `thread_words` to their own width.
 `pr_review_rounds.matching_threads` compares `--match` against it beside the raw comment.
 
 A reviewer opens a comment on a marker, an icon, a severity line, or a collapsed log, none of which
-says what it found. A comment with none of those reads as its own text on one line.
+says what it found. The severity line's labels are `severity_line` in `reviewers/<name>.json`. A
+comment with none of those reads as its own text on one line.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 
+import pr_review_copilot as adapter
 from markdown_it import MarkdownIt
-from markdown_it.rules_inline import StateInline
 from markdown_it.rules_inline.html_inline import html_inline
 from markdown_it.rules_inline.image import image
 from markdown_it.token import Token
-from pr_review_copilot import first_comment
 from pr_review_payload import Node
 
-# The tags GitHub renders.
-# Any other, such as a `<path>` placeholder, is the writer's own word.
-JOINED = "a|b|code|del|em|i|img|ins|kbd|picture|s|small|source|span|strong|sub|sup|u"
+# The tags left out, which only style a word, lay text out, or show an icon.
+# Any other stays, being a placeholder such as `<path>` or one whose loss changes what the words say.
+# So `sup`, `sub`, `del`, `s`, `strike`, and `ins` stay.
+JOINED = "a|b|code|em|i|img|kbd|picture|small|source|span|strong|u"
 SPACED = (
     "blockquote|br|dd|details|div|dl|dt|h[1-6]|hr|li|ol|p|pre|summary|table|tbody|td|th|thead|tr|ul"
 )
 MARKUP = re.compile(rf"<!--|</?(?:{JOINED}|(?P<spaced>{SPACED}))(?![\w-])", re.IGNORECASE)
-FOLD = re.compile(r"<(?P<end>/?)details(?![\w-])", re.IGNORECASE)
 
-# The labels CodeRabbit writes on its severity line.
-# A line holding any other word is kept.
-LABELS = frozenset(
-    (
-        *("critical", "major", "minor", "trivial", "info"),
-        *("potential issue", "nitpick", "refactor suggestion"),
-        *("functional correctness", "data integrity & integration", "stability & availability"),
-        *("security & privacy", "maintainability & code quality", "performance & scalability"),
-        *("quick win", "heavy lift", "low value"),
-    )
-)
-LABEL_EDGE = re.compile(r"^[\W_]+|[\W_]+$")
+# The nesting past which a body reads raw, under the depth at which the parser drops text.
+DEEPEST = 15
+# Only what tells markup from code, so a heading or a quote mark stays in the text as written.
+BLOCKS = ["code", "fence", "html_block", "list"]
+SPANS = ["autolink", "backticks", "escape", "html_inline", "image", "link"]
+PARSER = MarkdownIt("zero", {"html": True}).enable([*BLOCKS, *SPANS])
+PARSER.inline.ruler.at("html_inline", adapter.spanned(html_inline))
+PARSER.inline.ruler.at("image", adapter.spanned(image))
 
 
-def spanned(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
-    """`rule`, recording on the token it adds where that token's source starts and ends."""
+def is_severity_line(block: str, login: str) -> bool:
+    """Whether a block is two or more of this reviewer's severity labels and nothing else.
 
-    def run(state: StateInline, silent: bool) -> bool:
-        at = state.pos
-        found = rule(state, silent)
-        if found and not silent:
-            state.tokens[-1].meta.update(at=at, end=state.pos)
-        return found
-
-    return run
-
-
-# Only what tells markup from code, so a list marker or a heading stays in the text as written.
-PARSER = MarkdownIt("zero", {"html": True}).enable(
-    [
-        "code",
-        "fence",
-        "html_block",
-        "autolink",
-        "backticks",
-        "escape",
-        "html_inline",
-        "image",
-        "link",
-    ]
-)
-PARSER.inline.ruler.at("html_inline", spanned(html_inline))
-PARSER.inline.ruler.at("image", spanned(image))
-
-
-def is_labels(block: str) -> bool:
-    """Whether a block is a severity line, meaning two or more known labels and nothing else."""
+    `label` drops any tag, so a block still holding one, such as a `<path>` placeholder, is not.
+    """
+    if login not in adapter.LOGINS or "<" in block:
+        return False
+    known = adapter.VOCABULARIES[adapter.LOGINS[login]]["severity_line"]
     parts = re.split(r"[|\u00b7]", block)
-    return len(parts) > 1 and all(LABEL_EDGE.sub("", p).lower() in LABELS for p in parts)
+    return len(parts) > 1 and all(adapter.matched(known, adapter.label(p)) for p in parts)
 
 
 def has_words(text: str) -> bool:
     """Whether the text holds a letter or a digit."""
     return any(map(str.isalnum, text))
+
+
+def as_written(token: Token, lines: list[str]) -> str:
+    """The source of a list marker or a code block, and nothing for a token holding no text."""
+    if token.type == "list_item_open":
+        return token.info + token.markup
+    if token.type == "fence" and token.map:
+        raw = "\n".join(lines[slice(*token.map)])
+        return raw[raw.index(token.markup) :]
+    return token.content
 
 
 def split_block(inline: Token, depth: int) -> tuple[str, str, int]:
@@ -96,45 +76,44 @@ def split_block(inline: Token, depth: int) -> tuple[str, str, int]:
         gap = " " if tag and tag["spaced"] else ""
         parts[depth > 0] += inline.content[at : child.meta["at"]] + gap
         at = child.meta["end"]
-        if tag and (fold := FOLD.match(child.content)):
-            depth = max(0, depth - 1) if fold["end"] else depth + 1
+        fold = adapter.TAG.match(child.content) if tag else None
+        if fold and fold[2].lower() == "details":
+            depth = max(0, depth - 1) if fold[1] else depth + 1
     parts[depth > 0] += inline.content[at:]
     return parts[0], parts[1], depth
 
 
-def read_words(body: str) -> str:
+def read_words(body: str, login: str) -> str:
     """`finding_words` before its fallback, so a body the parser trips on raises here."""
     source = body.replace("\r\n", "\n").replace("\r", "\n")
     lines = source.split("\n")
     shown, folded, depth = [], [], 0
     for token in PARSER.parse(source):
-        if token.type in ("fence", "code_block") and token.map:
-            outside, inside = "\n".join(lines[slice(*token.map)]), ""
-            if depth:
-                outside, inside = inside, outside
-        elif token.type in ("inline", "html_block"):
+        if token.level > DEEPEST:
+            raise ValueError("nested deeper than the parser reads whole")
+        if token.type in ("inline", "html_block"):
             inline = token if token.type == "inline" else PARSER.parseInline(token.content)[0]
             outside, inside, depth = split_block(inline, depth)
+            shown.append(outside)
+            folded.append(inside)
         else:
-            continue
-        shown.append(outside)
-        folded.append(inside)
+            (folded if depth else shown).append(as_written(token, lines))
     first = next((n for n, block in enumerate(shown) if has_words(block)), None)
-    if first is not None and is_labels(shown[first]):
+    if first is not None and is_severity_line(shown[first], login):
         rest = [*shown[:first], *shown[first + 1 :]]
         shown = rest if has_words("".join([*rest, *folded])) else shown
     return " ".join("\n".join([*shown, *folded]).split())
 
 
-def finding_words(body: str) -> str:
-    """A comment's words on one line, opening on the finding rather than on its markup.
+def finding_words(body: str, login: str) -> str:
+    """The words of a comment `login` wrote, on one line, opening on the finding.
 
-    HTML comments, the tags GitHub renders, and images are left out, except in code. So is a
-    leading severity line where other words follow. A collapsed section's text moves behind the
-    rest. A comment of markup alone, or one this trips on, reads as its raw text.
+    HTML comments, images, and the tags `MARKUP` names are left out, except in code. So is a leading
+    severity line where other words follow. A collapsed section's text moves behind the rest. A
+    comment of markup alone, or one this trips on, reads as its raw text.
     """
     try:
-        words = read_words(body)
+        words = read_words(body, login)
     except Exception:  # noqa: BLE001 - A gate prints this line, so no body may stop it.
         words = ""
     return words if has_words(words) else " ".join(body.split())
@@ -142,4 +121,5 @@ def finding_words(body: str) -> str:
 
 def thread_words(thread: Node) -> str:
     """`finding_words` of a thread's opening comment."""
-    return finding_words(first_comment(thread).get("body") or "")
+    body = adapter.first_comment(thread).get("body") or ""
+    return finding_words(body, adapter.thread_author(thread))

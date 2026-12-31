@@ -27,7 +27,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -63,6 +63,7 @@ KEYS = {
     "skipped_entry": str,
     "labels": list,
     "finding_lists": list,
+    "severity_line": list,
     "effort": str,
     "table_header": str,
     "table_findings": str,
@@ -102,20 +103,23 @@ BREAK = re.compile(r"\r\n?|\n")
 CUT_SHORT = "a skipped-files list naming "
 
 
-def html_at(state: StateInline, silent: bool) -> bool:
-    """markdown-it's inline HTML rule, recording where each tag opens in its inline source.
+def spanned(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
+    """An inline rule, recording on the token it adds where its inline source starts and ends.
 
     A wrapped code span or tag leaves no break token, so only that offset places a later tag.
     """
-    at, pushed = state.pos, len(state.tokens)
-    found: bool = html_inline(state, silent)
-    for token in state.tokens[pushed:] if found and not silent else []:
-        if token.type == "html_inline":
-            token.meta["at"] = at
-    return found
+
+    def run(state: StateInline, silent: bool) -> bool:
+        at = state.pos
+        found = rule(state, silent)
+        if found and not silent:
+            state.tokens[-1].meta.update(at=at, end=state.pos)
+        return found
+
+    return run
 
 
-PARSER.inline.ruler.at("html_inline", html_at)
+PARSER.inline.ruler.at("html_inline", spanned(html_inline))
 
 
 class Section(NamedTuple):
@@ -234,6 +238,7 @@ def compiled(vocabulary: dict[str, Any]) -> dict[str, Any]:
         "skipped_entry": re.compile(vocabulary["skipped_entry"] or r"(?!)", re.IGNORECASE),
         "labels": each([re.escape(x) for x in vocabulary["labels"]]),
         "finding_lists": each([re.escape(x) for x in vocabulary["finding_lists"]]),
+        "severity_line": each([re.escape(x) for x in vocabulary["severity_line"]]),
         "comment_heading": re.compile(vocabulary["comment_heading"] or r"(?!)", re.IGNORECASE),
         "effort": re.compile(vocabulary["effort"] or r"(?!)", re.IGNORECASE),
         "discussion_link": re.compile(vocabulary["discussion_link"] or r"(?!)"),
