@@ -24,30 +24,30 @@ request number, never a branch name. It refuses unless all of these hold:
 - No ruleset or protection covers the branch.
 - No open pull request has it as head or base.
 
-The tip is checked against the pull
-request's `headRefOid` before the delete and the delete is confirmed by reading the ref back.
+The tip is checked against the pull request's `headRefOid` before the delete and the delete is
+confirmed by reading the ref back.
 
 With `--checkout <primary clone>`, a local half follows a remote half that exited 0. Every refusal
 is decided before anything is deleted. A locked, dirty, or mid-operation worktree refuses. So does
 one a live process stands in, and a branch tip neither at the merged head nor behind it. A process
 stands in a worktree where its working directory is the worktree or below it. Other processes are
-seen on Linux alone, through `/proc`, and only where this user may read their directory. Git keeps a worktree holding a
-submodule's repository. That is a `modules` directory in its git directory, or a gitlink whose
-path holds a `.git` entry, a broken symlink being none. Such a worktree refuses unless
-`pr_cleanup_modules.py` proves nothing in it would be lost. An uninitialized submodule alone
-does not refuse. The
-local half removes the worktrees holding the branch, deletes the local branch, and fast-forwards the clone to `develop`, never a
-reset, stash, or force. Each removal first names the git-ignored entries it deletes, and a
-clone left behind is reported and does not fail the run.
+seen on Linux alone, through `/proc`, and only where this user may read their directory. Git keeps
+a worktree holding a submodule's repository. That is a `modules` directory in its git directory, or
+a gitlink whose path holds a `.git` entry, a broken symlink being none. Such a worktree refuses
+unless `pr_cleanup_modules.py` proves nothing in it would be lost. An uninitialized submodule alone
+does not refuse. The local half removes the worktrees holding the branch, deletes the local branch,
+and fast-forwards the clone to `develop`, never a reset, stash, or force. Each removal first names
+the git-ignored entries it deletes, and a clone left behind is reported and does not fail the run.
 
 `cleanup --sweep --checkout <primary clone>` takes no pull request. It reports what is provably
 finished, one `would-remove` or `keep <reason>` line per worktree or branch, and removes it only
-with `--apply`. An item must sit untouched for `--min-age-hours` (default 24) and be clean. A
-branch is finished when a pull request from `--repo` merged it at its exact tip or past it. It is
-also finished when `origin/develop` or `origin/main` contains it. For a merged develop pull request the sweep also
-deletes the remote head branch through the same checks as `cleanup <n>`. Permanent branches,
-locked worktrees, worktrees mid-operation, and worktrees a live process stands in are never
-touched.
+with `--apply`. With or without it, the sweep first runs `git fetch --prune origin` in the primary.
+An item must sit untouched for `--min-age-hours` (default 24) and be clean. A branch is finished
+when a pull request from `--repo` merged it at its exact tip or past it. It is also finished when
+`origin/develop` or `origin/main` contains it. A detached worktree is finished when any `origin`
+ref contains its head. For a merged develop pull request the sweep also deletes the remote head
+branch through the same checks as `cleanup <n>`. Permanent branches, locked worktrees, worktrees
+mid-operation, and worktrees a live process stands in are never touched.
 
 Exit 0 = deleted and confirmed gone, or already gone, or a sweep that completed. Exit 1 = refused,
 a moved tip naming both commits among them. Exit 2 = a read did not answer, a partial one included.
@@ -81,6 +81,7 @@ from pr_cleanup_tree import (
     cleanup_in_progress,
     cleanup_operation_names,
 )
+from pr_review_payload import Node
 from run_deadline import run_with_deadline
 
 Q_CLEANUP_TARGET = """
@@ -123,7 +124,7 @@ DELETE_SETTLE_DELAYS = (1, 2, 4)
 PERMANENT = ("develop", "main")
 
 
-def cleanup_read(query: str, **variables: object) -> dict:
+def cleanup_read(query: str, **variables: object) -> Node:
     """One GraphQL read for `cleanup`, raising rather than ending the run at exit 1.
 
     Exit 1 is `cleanup`'s refusal code, so a read that could not answer must not end on it.
@@ -135,7 +136,7 @@ def cleanup_read(query: str, **variables: object) -> dict:
         raise CleanupUnread(str(exc)) from exc
 
 
-def cleanup_ref(owner: str, repo: str, branch: str) -> dict | None:
+def cleanup_ref(owner: str, repo: str, branch: str) -> Node | None:
     """The branch's ref node, or None where the branch does not exist."""
     data = cleanup_read(Q_CLEANUP_REF, o=owner, r=repo, q=f"refs/heads/{branch}")
     repository = data.get("repository")
@@ -175,8 +176,8 @@ def permanent_branch(branch: str, default: str) -> bool:
     return branch in (*PERMANENT, default)
 
 
-def in_repository(node: dict, owner: str, repo: str) -> bool:
-    """Whether a pull request's head lives in `owner/repo`, a fork's same-named branch being none."""
+def in_repository(node: Node, owner: str, repo: str) -> bool:
+    """Whether a pull request's head lives in `owner/repo`, a fork's same-named branch not one."""
     name = (node.get("headRepository") or {}).get("nameWithOwner") or ""
     return name.lower() == f"{owner}/{repo}".lower()
 
@@ -184,7 +185,7 @@ def in_repository(node: dict, owner: str, repo: str) -> bool:
 def local_heads(owner: str, repo: str, branch: str) -> list[object]:
     """The number of each open pull request whose head is the branch in `owner/repo`."""
 
-    def fetch(cursor: str | None) -> dict:
+    def fetch(cursor: str | None) -> Node:
         extra = {"after": cursor} if cursor else {}
         return cleanup_read(Q_CLEANUP_HEADS, o=owner, r=repo, b=branch, **extra)
 
@@ -220,7 +221,7 @@ def branch_users(owner: str, repo: str, branch: str) -> list[str]:
     return users
 
 
-def pr_target(owner: str, repo: str, num: int) -> dict:
+def pr_target(owner: str, repo: str, num: int) -> Node:
     """The pull request's live fields beside its repository's default branch, for both writes.
 
     `merge` reads it before and after its merge, and `cleanup` before its delete. One read keeps
@@ -241,7 +242,7 @@ def pr_target(owner: str, repo: str, num: int) -> dict:
 class CleanupPlan(NamedTuple):
     branch: str
     head: str
-    ref: dict | None
+    ref: Node | None
 
 
 def cleanup_check(owner: str, repo: str, num: int) -> CleanupPlan:
@@ -262,7 +263,8 @@ def cleanup_check(owner: str, repo: str, num: int) -> CleanupPlan:
         refusals.append("the pull request is not merged")
     if base != "develop" and not promotion:
         refusals.append(
-            f"its base is {base!r}, neither 'develop' nor the default branch {pr['defaultBranch']!r}"
+            f"its base is {base!r}, neither 'develop' nor the default branch "
+            f"{pr['defaultBranch']!r}"
         )
     if not in_repository(pr, owner, repo):
         refusals.append(f"its head lives in {head_repo or 'no repository'}, not {target}")
@@ -1180,11 +1182,12 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--apply and --min-age-hours belong to `cleanup --sweep`")
     if a.min_age_hours is not None and a.min_age_hours < 0:
         ap.error("--min-age-hours cannot be negative")
-    owner, _, repo = a.repo.partition("/")
+    target: str = a.repo
+    owner, _, repo = target.partition("/")
     if not owner or not repo or "/" in repo:
-        ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
+        ap.error(f"--repo takes OWNER/NAME, not {target!r}")
     if a.sweep:
-        hours = 24.0 if a.min_age_hours is None else a.min_age_hours
+        hours: float = 24.0 if a.min_age_hours is None else a.min_age_hours
         return cleanup_sweep(owner, repo, a.checkout, a.apply, hours)
     return cleanup(owner, repo, a.number, a.checkout)
 

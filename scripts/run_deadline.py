@@ -25,12 +25,16 @@ import subprocess
 import threading
 from collections.abc import Callable, Iterator
 from types import FrameType
+from typing import TYPE_CHECKING, Any, overload
+
+if TYPE_CHECKING:
+    from typing import Literal
 
 KILL_GRACE_SECONDS = 5
 HELD_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
-def kill_process_tree(process: subprocess.Popen) -> None:
+def kill_process_tree(process: subprocess.Popen[bytes]) -> None:
     """Kill `process` and, on Windows, what it started, since a launcher's child outlives it alone."""
     if os.name == "nt":
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
@@ -108,7 +112,7 @@ def hold_signals() -> Iterator[None]:
             put_back()
 
 
-def stop(child: subprocess.Popen, timeout: float) -> None:
+def stop(child: subprocess.Popen[str] | subprocess.Popen[bytes], timeout: float) -> None:
     """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
 
     The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor
@@ -131,7 +135,7 @@ def stop(child: subprocess.Popen, timeout: float) -> None:
                 child.wait()
 
 
-def kill_and_reap(process: subprocess.Popen, error: BaseException) -> None:
+def kill_and_reap(process: subprocess.Popen[bytes], error: BaseException) -> None:
     """Kill `process` and what it started, then reap it, inside `hold_signals`.
 
     After a timeout the pipes are first collected for a bounded grace, as `subprocess.run` does.
@@ -146,6 +150,46 @@ def kill_and_reap(process: subprocess.Popen, error: BaseException) -> None:
             process.wait()
 
 
+@overload
+def run_with_deadline(
+    argv: list[str],
+    timeout: float | None,
+    *,
+    text: bool = False,
+    encoding: str,
+    errors: str | None = None,
+    **popen: Any,
+) -> subprocess.CompletedProcess[str]: ...
+@overload
+def run_with_deadline(
+    argv: list[str],
+    timeout: float | None,
+    *,
+    text: bool = False,
+    encoding: str | None = None,
+    errors: str,
+    **popen: Any,
+) -> subprocess.CompletedProcess[str]: ...
+@overload
+def run_with_deadline(
+    argv: list[str],
+    timeout: float | None,
+    *,
+    text: Literal[True],
+    encoding: str | None = None,
+    errors: str | None = None,
+    **popen: Any,
+) -> subprocess.CompletedProcess[str]: ...
+@overload
+def run_with_deadline(
+    argv: list[str],
+    timeout: float | None,
+    *,
+    text: Literal[False] = False,
+    encoding: None = None,
+    errors: None = None,
+    **popen: Any,
+) -> subprocess.CompletedProcess[bytes]: ...
 def run_with_deadline(
     argv: list[str],
     timeout: float | None,
@@ -153,8 +197,8 @@ def run_with_deadline(
     text: bool = False,
     encoding: str | None = None,
     errors: str | None = None,
-    **popen,
-) -> subprocess.CompletedProcess:
+    **popen: Any,
+) -> subprocess.CompletedProcess[Any]:
     """Run `argv` captured, raising `TimeoutExpired` close to `timeout` seconds, or never for None.
 
     `text`, `encoding`, and `errors` mean what they mean to `subprocess.run`, newline translation
@@ -165,7 +209,9 @@ def run_with_deadline(
     the child is killed is held until it is reaped, and then replaces the timeout.
     """
     popen.setdefault("stderr", subprocess.PIPE)
-    process: subprocess.Popen | None = None
+    process: subprocess.Popen[bytes] | None = None
+    stdout: bytes | None
+    stderr: bytes | None
     try:
         with hold_signals():
             process = subprocess.Popen(argv, stdout=subprocess.PIPE, **popen)
@@ -178,7 +224,8 @@ def run_with_deadline(
                 kill_and_reap(process, error)
         raise
     if text or encoding is not None or errors is not None:
-        stdout, stderr = (_decoded(s, encoding, errors) for s in (stdout, stderr))
+        out, err = (_decoded(s, encoding, errors) for s in (stdout, stderr))
+        return subprocess.CompletedProcess(argv, process.returncode, out, err)
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 

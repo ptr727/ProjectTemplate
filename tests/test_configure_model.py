@@ -18,6 +18,7 @@ from pathlib import Path
 
 import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
+from test_configure_interaction import JQR
 
 MODEL_RESOLUTION = lift(r'(if \[ -z "\$model" \]; then\n.*?\nesac\n)(?=settings_file=)')
 
@@ -46,7 +47,7 @@ class WorkflowModelCase(unittest.TestCase):
             path_line = f'PATH={shlex.quote(str(bin_dir))}:"$PATH"'
         script = (
             f"{path_line}\nregistry={shlex.quote(str(registry))}\nname=Fixture\n"
-            f"model=''\nscript_dir=/x\n{MODEL_RESOLUTION}echo \"$model\"\n"
+            f"model=''\nscript_dir=/x\n{JQR}{MODEL_RESOLUTION}echo \"$model\"\n"
         )
         result = run_bash(script, "jq", "sed", "awk")
         return result.returncode, result.stdout, result.stderr
@@ -66,6 +67,12 @@ class WorkflowModelCase(unittest.TestCase):
             code, out, err = self.run_region(tmp, self.entry(), False)
             self.assertEqual(code, 0, err)
             self.assertEqual(out, "operational\n")
+
+    def test_a_repo_the_registry_does_not_list_resolves_to_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = self.run_region(tmp, json.dumps({"repos": [{"name": "Other"}]}), False)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out, "release\n")
 
     def test_a_registry_that_will_not_parse_fails_with_the_guards_own_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

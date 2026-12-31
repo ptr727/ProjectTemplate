@@ -96,6 +96,10 @@ EXIT_NOT_COVERED = local_review.EXIT_NOT_COVERED
 EXIT_CANNOT_RUN = local_review.EXIT_CANNOT_RUN
 emit = local_review.emit
 git = local_review.git
+sections_of: Callable[[str], list[tuple[fidelity_text.Heading, int | None]]] = (
+    fidelity_text.sections
+)
+section_key: Callable[[str], str] = fidelity_text.section_key
 
 MANIFEST = "spec/files.json"
 LEDGER = "reports/canonical-review.json"
@@ -191,7 +195,7 @@ def split_markdown(text: str) -> list[tuple[str | None, str]]:
     """
     base = normalize(text)
     lines = base.split("\n")
-    found = fidelity_text.sections(base)
+    found = sections_of(base)
     preamble = lines[: found[0][0].line] if found else lines
     regions: list[tuple[str | None, list[str]]] = [
         (None, preamble),
@@ -226,14 +230,14 @@ def file_units(rel: str, text: str) -> dict[str, str]:
         # Keeping the last would record a read of one of them as covering both.
         # Case-folded, because the declared-name lookup folds and spec/audit.py's heading match folds.
         # So a pair differing only in case is one name to every reader but this one.
-        earlier = seen.get(fidelity_text.section_key(key))
+        earlier = seen.get(section_key(key))
         if earlier is not None:
             shown = f"'{earlier}'" if earlier == name else f"'{earlier}' and '{name}'"
             raise CannotRun(
                 f"{rel} carries two level-two sections named {shown},"
                 " so a review of one cannot be told from a review of the other"
             )
-        seen[fidelity_text.section_key(key)] = name
+        seen[section_key(key)] = name
         out[key] = region
     return out
 
@@ -256,17 +260,15 @@ def declared_sections(entry: dict[str, Any]) -> list[str] | None:
     """
     if entry.get("whole"):
         return None
-    names = [
-        elt if isinstance(elt, str) else str(elt.get("name", ""))
-        for elt in entry.get("sections", [])
-    ]
+    declared: list[str | dict[str, Any]] = entry.get("sections", [])
+    names = [elt if isinstance(elt, str) else str(elt.get("name", "")) for elt in declared]
     return [name for name in names if name] or None
 
 
 def parse_manifest(rel: str, data: bytes) -> dict[str, Any]:
     """The manifest, refused rather than guessed at when it cannot be read."""
     try:
-        payload = json.loads(data.decode("utf-8"))
+        payload: object = json.loads(data.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise CannotRun(f"cannot read {rel}: {exc}") from exc
     if not isinstance(payload, dict):
@@ -334,7 +336,7 @@ def select_carried(
         # It exists only on the authored side, and `build_dist.py` copies nothing of it into the distribution.
         declared = str(entry.get("source", ""))
         authored = authored_source(entry)
-        patterns = list(entry.get("include", ["**/*"]))
+        patterns: list[str] = list(entry.get("include", ["**/*"]))
         prefix = f"{declared}/"
         found = sorted(
             path[len(prefix) :]
@@ -386,12 +388,12 @@ def build_units(
         # So one re-cased declaration cannot make a section silently stop being a unit while the fidelity check still hashes it.
         # The key is the document's heading rather than the manifest's spelling, so what `sweep` prints is what the file holds.
         by_heading = {
-            fidelity_text.section_key(key.split(SECTION_DELIM, 1)[1]): key
+            section_key(key.split(SECTION_DELIM, 1)[1]): key
             for key in found
             if SECTION_DELIM in key
         }
         for name in sections:
-            key = by_heading.get(fidelity_text.section_key(name))
+            key = by_heading.get(section_key(name))
             if key is None:
                 missing.append(f"{rel}{SECTION_DELIM}{name}")
             else:
@@ -441,7 +443,7 @@ def read_ledger(root: Path) -> dict[str, dict[str, Any]]:
     if not path.is_file():
         return {}
     try:
-        payload = json.loads(path.read_bytes().decode("utf-8"))
+        payload: object = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise CannotRun(f"cannot read {LEDGER}: {exc}") from exc
     passes = payload.get("passes") if isinstance(payload, dict) else None
@@ -618,7 +620,8 @@ def code_span(text: str) -> str:
     also reads backticks alone, so text bounded by spaces would lose one at each end. A unit key is
     a heading or a tracked path, both single-line and stripped, so neither shape reaches here.
     """
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    runs: list[str] = re.findall(r"`+", text)
+    longest = max((len(run) for run in runs), default=0)
     fence = "`" * (longest + 1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{pad}{text}{pad}{fence}"
@@ -828,15 +831,16 @@ def prune_unit_reports(root: Path, current: dict[str, str]) -> None:
 
 
 def cmd_record(args: argparse.Namespace) -> int:
-    if args.reviewer not in REVIEWERS:
+    reviewer: str = args.reviewer
+    if reviewer not in REVIEWERS:
         known = ", ".join(sorted(REVIEWERS))
-        emit(f"unknown reviewer '{args.reviewer}'. Known reviewers: {known}", sys.stderr)
+        emit(f"unknown reviewer '{reviewer}'. Known reviewers: {known}", sys.stderr)
         return EXIT_CANNOT_RUN
     # A headless backend earns a pass by being run, since its completion event is what says it read anything.
     # This engine runs none, so recording one by hand would attest to a review that produced no evidence at all.
-    if REVIEWERS[args.reviewer]["headless"]:
+    if REVIEWERS[reviewer]["headless"]:
         emit(
-            f"'{args.reviewer}' is headless, and this engine has no runner for one,"
+            f"'{reviewer}' is headless, and this engine has no runner for one,"
             " so a pass over a canonical unit is recorded by the agent session that read it.",
             sys.stderr,
         )
@@ -872,7 +876,7 @@ def cmd_record(args: argparse.Namespace) -> int:
             ledger[unit] = {
                 "unit": unit,
                 "digest": value,
-                "reviewer": args.reviewer,
+                "reviewer": reviewer,
                 "findings": findings,
                 "reportSha256": sha256,
                 "hubCommit": base,
@@ -882,7 +886,7 @@ def cmd_record(args: argparse.Namespace) -> int:
     prune_unit_reports(root, current)
     total = sum(findings for _, findings in reports.values())
     emit(
-        f"recorded {args.reviewer} over {len(wanted)} unit(s) in {LEDGER},"
+        f"recorded {reviewer} over {len(wanted)} unit(s) in {LEDGER},"
         f" {total} finding(s) from their reports."
     )
     return EXIT_COVERED

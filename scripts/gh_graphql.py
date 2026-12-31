@@ -22,7 +22,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterator, Sequence
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from run_deadline import run_with_deadline
 
@@ -57,8 +57,8 @@ class NullNodeError(GraphQLError):
 class Response(NamedTuple):
     """The `data` of one response, and the errors it carried that the caller chose to tolerate."""
 
-    data: dict
-    tolerated: list
+    data: dict[str, Any]
+    tolerated: list[object]
 
 
 Runner = Callable[[list[str]], "tuple[int, str, str]"]
@@ -226,7 +226,7 @@ def request(
         run = run_read if is_read(query) else run_subprocess
     code, stdout, stderr = run(build_argv(query, variables))
     try:
-        payload = json.loads(stdout)
+        payload: object = json.loads(stdout)
     except ValueError:
         payload = None
     if not isinstance(payload, dict) or (code != 0 and not payload.get("errors")):
@@ -243,7 +243,7 @@ def request(
     return Response(payload["data"], list(errors or []))
 
 
-def mutated(data: dict, *path: str) -> dict:
+def mutated(data: dict[str, Any], *path: str) -> dict[str, Any]:
     """The object a mutation returned at `path` under `data`, empty wherever a step is absent."""
     for key in path:
         data = data.get(key) or {}
@@ -272,12 +272,12 @@ def _descend(node: object, path: Sequence[str]) -> object:
 
 
 def walk(
-    fetch: Callable[[str | None], dict],
+    fetch: Callable[[str | None], dict[str, Any]],
     path: Sequence[str],
     after: str | None = None,
     *,
     strict_page: bool = False,
-) -> Iterator[dict]:
+) -> Iterator[dict[str, Any]]:
     """Each page of the connection at `path`, from the one past `after` to the last.
 
     `fetch` reads one page given the cursor to start after, or `None` for the first, and returns

@@ -148,7 +148,12 @@ _LEADERS = frozenset(
 _ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 _REDIR_OP = re.compile(r"<<<|>>|>&|<&|>\||<>|>|<")
 _SEPARATORS = ("&&", "||", ";;", "|&", ";", "&", "|")
-_XARGS_VALUE_OPTS = frozenset({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"})
+# Each launcher that `_launch` reads past, and those of its options that take the next word.
+_LAUNCHER_VALUES = {
+    **dict.fromkeys(("nohup", "command", "exec", "nice"), frozenset({"-n"})),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "xargs": frozenset({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}),
+}
 _ENV_LONG = {
     "argv0": "a",
     "block-signal": "",
@@ -231,6 +236,10 @@ class _Seg:
     big: bool = False
 
 
+class _Kept(str):
+    """Text whose every `$` the shell keeps. Text built from it is a plain `str`, so a second reading loses the mark."""
+
+
 def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], int]:
     """Split shell text into segments, honoring quotes, backslash escapes, and heredocs.
 
@@ -241,8 +250,8 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
     segs: list[_Seg] = []
     words: list[str] = []
     redirs: list[tuple[str, str]] = []
+    # The pieces of the word being read, empty between words.
     cur: list[str] = []
-    in_word = False
     redir: str | None = None
     pending: list[tuple[str, bool]] = []
     depth = 0
@@ -250,12 +259,13 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
     n = len(text)
 
     def end_word() -> None:
-        nonlocal in_word, redir, big
-        if not in_word:
+        nonlocal redir, big
+        if not cur:
             return
         word = "".join(cur)
+        bare = "".join(p for p in cur if not isinstance(p, _Kept))
+        kept = "$" in word and not re.search("[$`(]", bare)
         cur.clear()
-        in_word = False
         if redir is not None:
             redirs.append((redir, word.translate(_BRACE_BACK)))
             redir = None
@@ -264,7 +274,8 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             big = big or got is None
             words.extend(w.translate(_BRACE_BACK) for w in got or [word] if w)
         else:
-            words.append(word.translate(_BRACE_BACK))
+            word = word.translate(_BRACE_BACK)
+            words.append(_Kept(word) if kept else word)
 
     def end_seg(op: str) -> None:
         nonlocal words, redirs, big
@@ -275,28 +286,23 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
 
     while i < n:
         c = text[i]
-        if c == "\\":
-            if text.startswith("\\\n", i):
-                i += 2
-                continue
-            cur.append(text[i + 1 : i + 2])
-            in_word = True
+        if text.startswith("\\\n", i):
+            i += 2
+        elif c == "\\":
+            cur.append(_Kept(text[i + 1 : i + 2]))
             i += 2
         elif c == "'":
             j = text.find("'", i + 1)
             j = n if j < 0 else j
-            cur.append(text[i + 1 : j])
-            in_word = True
+            cur.append(_Kept(text[i + 1 : j]))
             i = j + 1
         elif c == '"':
             i = _double_quoted(text, i + 1, cur)
-            in_word = True
         elif c == "`" or text.startswith(("$(", "${"), i):
             j = _span_end(text, i)
             cur.append(text[i:j])
-            in_word = True
             i = j
-        elif c == "#" and not in_word:
+        elif c == "#" and not cur:
             j = text.find("\n", i)
             i = n if j < 0 else j
         elif c in " \t":
@@ -307,10 +313,9 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             i = _skip_heredocs(text, i + 1, pending)
             pending.clear()
         elif c in "<>":
-            fd = "".join(cur) if in_word and "".join(cur).isdigit() else ""
+            fd = "".join(cur) if "".join(cur).isdigit() else ""
             if fd:
                 cur.clear()
-                in_word = False
             end_word()
             if text.startswith("<<", i) and not text.startswith("<<<", i):
                 i = _heredoc_opener(text, i + 2, pending)
@@ -321,13 +326,13 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             i = m.end()
         elif c == "(":
             if (
-                (redir is not None and not in_word)
-                or (in_word and _opens_group("".join(cur)))
-                or (not in_word and text.startswith("((", i))
+                (redir is not None and not cur)
+                # An array, an extglob group, or a process substitution.
+                or "".join(cur)[-1:] in tuple("=@?*+!<>")
+                or (not cur and text.startswith("((", i))
             ):
                 j = _paren_end(text, i)
                 cur.append(text[i:j])
-                in_word = True
                 i = j
             else:
                 end_seg("(")
@@ -350,31 +355,25 @@ def _tokenize(text: str, i: int = 0, nested: bool = False) -> tuple[list[_Seg], 
             i += len(op)
         else:
             cur.append(c.translate(_BRACE_MAP))
-            in_word = True
             i += 1
     end_seg("")
     return segs, n
 
 
-def _opens_group(word: str) -> bool:
-    """True when a `(` after `word` opens an array, an extglob group, or a process substitution."""
-    return word[-1:] != "" and word[-1:] in "=@?*+!<>"
-
-
 def _double_quoted(text: str, i: int, cur: list[str]) -> int:
     """Append a double-quoted span's text to `cur`, returning the index after its closing quote."""
     n = len(text)
+    cur.append("")
     while i < n and text[i] != '"':
         if text[i] == "\\" and i + 1 < n and text[i + 1] in '"\\$`\n':
-            if text[i + 1] != "\n":
-                cur.append(text[i + 1])
+            cur.append(_Kept(text[i + 1].strip("\n")))
             i += 2
         elif text[i] == "`" or text.startswith(("$(", "${"), i):
             j = _span_end(text, i)
             cur.append(text[i:j])
             i = j
         else:
-            cur.append(text[i])
+            cur.append(text[i] if text[i] == "$" else _Kept(text[i]))
             i += 1
     return i + 1
 
@@ -496,9 +495,7 @@ def _env_option(
     for j, ch in enumerate(word[1:], 2):
         letter = ch if ch in _ENV_VALUE_LETTERS or ch in _ENV_FLAG_LETTERS else "?"
         if letter in _ENV_VALUE_LETTERS or (letter == "?" and take()):
-            return (
-                (opts + [(letter, word[j:])], 1) if word[j:] else (opts + [(letter, nxt or "")], 2)
-            )
+            return opts + [(letter, word[j:] or nxt or "")], 1 if word[j:] else 2
         opts.append((letter, ""))
     return opts, 1
 
@@ -548,19 +545,17 @@ def _launch(argv: list[str], takes: int = 0) -> _Launch:
     while argv:
         name, rest = _base(argv[0]), argv[1:]
         i = 0
-        if name == "timeout":
-            while i < len(rest) and rest[i].startswith("-"):
-                i += 2 if rest[i] in ("-s", "-k", "--signal", "--kill-after") else 1
-            if i >= len(rest):
-                break
-            argv, out.timed = rest[i + 1 :], True
-        elif name in ("nohup", "command", "exec", "nice"):
+        if name in _LAUNCHER_VALUES:
             if name == "command" and rest[:1] in (["-v"], ["-V"]):
-                out.argv = []
                 return out
             while i < len(rest) and rest[i].startswith("-"):
-                i += 2 if rest[i] == "-n" else 1
-            argv = rest[i:]
+                i += 2 if rest[i] in _LAUNCHER_VALUES[name] else 1
+            if name == "timeout":
+                if i >= len(rest):
+                    break
+                i, out.timed = i + 1, True
+            # An xargs replaces text in these words, so none names a file as written.
+            argv = [str(a) for a in rest[i:]] if name == "xargs" else rest[i:]
         elif name == "env":
             assigned, chdir = False, None
             while i < len(rest):
@@ -590,10 +585,6 @@ def _launch(argv: list[str], takes: int = 0) -> _Launch:
                         if value and take():
                             rest = rest[:i] + _split_string(value) + rest[i:]
             out.chdirs += [] if chdir is None else [chdir]
-            argv = rest[i:]
-        elif name == "xargs":
-            while i < len(rest) and rest[i].startswith("-"):
-                i += 2 if rest[i] in _XARGS_VALUE_OPTS else 1
             argv = rest[i:]
         else:
             break
@@ -698,6 +689,10 @@ def _read(
                     _read(body, where, dict(here), out, 1, silenced, bounded, unread)
             else:
                 out.big = out.big or (seg.big and name in ("git", "gh"))
+                # Each of these, a wrapper body the outer shell expands included, can change the file a word names.
+                expanded = depth > 0 and not isinstance(text, _Kept)
+                if unread or expanded or any(k.startswith("GIT_") for k in here):
+                    argv = [str(a) for a in argv]
                 out.cmds.append(_Cmd(argv, here, where, silenced, own, unread))
 
 
@@ -798,6 +793,9 @@ def _git(argv: list[str]) -> _Git:
             continue
         else:
             g.sub, g.args = ("add" if a == "stage" else a), argv[i + 1 :]
+            # A global option other than -C can change the file a word names.
+            if i != 1 + 2 * len(g.c_dirs):
+                g.args = [str(w) for w in g.args]
             return g
         if a == "-C":
             g.c_dirs.append(value)
@@ -1292,22 +1290,13 @@ def _in_place_allows(sub: str, args: list[str], target: str, branch: str) -> boo
     """
     if sub == "push":
         pos = [a for a in args if not a.startswith("-")]
-        specs = {branch, "HEAD", f"refs/heads/{branch}", f"{branch}:{branch}", f"HEAD:{branch}"}
-        return (
-            set(args) - set(pos) <= _IN_PLACE_PUSH_FLAGS
-            and len(pos) == 2
-            and pos[0] == "origin"
-            and pos[1] in specs
-        )
+        specs = (branch, "HEAD", f"refs/heads/{branch}", f"{branch}:{branch}", f"HEAD:{branch}")
+        named = pos in [["origin", spec] for spec in specs]
+        return named and set(args) - set(pos) <= _IN_PLACE_PUSH_FLAGS
     if sub == "commit":
         flags = _flags("commit", args)
-        return not any(
-            not a.startswith("-")
-            or a == "--"
-            or a in _COMMIT_SWEEPS
-            or a.startswith("--pathspec")
-            or re.search(r"[apio]", a[1:])
-            and not a.startswith("--")
+        return not _short_has(flags, "apio") and not any(
+            a[:1] != "-" or a == "--" or a in _COMMIT_SWEEPS or a.startswith("--pathspec")
             for a in flags
         )
     paths = args[args.index("--") + 1 :] if "--" in args else args
@@ -1322,14 +1311,23 @@ _DIR_SPELLING = re.compile(r"(^|[/\\])\.\.?[/\\]?$|[/\\]$")
 _NOT_EXPLICIT = re.compile(r"[*?\[$`]|^:|^\.$")
 
 
+def _names_file(word: str, target: str) -> bool:
+    """Whether a `_Kept` word names an existing file, and neither git nor the shell reads it another way."""
+    path = _join_dir(target or None, word.replace("$", "\0")) or ""
+    return not re.search(r"[*?\[`\\~]|^:", word) and os.path.isfile(path.replace("\0", "$"))
+
+
 def _explicit_paths(paths: list[str], target: str, no_dirs: bool) -> bool:
     """Whether `paths` names files only, the one meaning of "explicit path" for requirements 6 and 11."""
+    if not paths or not all(_names_file(p, target) for p in paths if isinstance(p, _Kept)):
+        return False
+    paths = [p for p in paths if not isinstance(p, _Kept)]
     joined = [_join_dir(target, p) for p in paths]
     literal = [
         j is not None and os.path.isfile(j) and set(glob.glob(j)) <= {j} and "$" not in p
         for p, j in zip(paths, joined)
     ]
-    if not paths or any(_NOT_EXPLICIT.search(p) and not lit for p, lit in zip(paths, literal)):
+    if any(_NOT_EXPLICIT.search(p) and not lit for p, lit in zip(paths, literal)):
         return False
     return not no_dirs or all(j and not os.path.isdir(j) for j in joined)
 
@@ -1348,13 +1346,13 @@ def _blanket_denial(cmd: _Cmd, known_origin: bool) -> str | None:
     paths = [w for w in words[:cut] if not w.startswith("-")] + words[cut + 1 :]
     if "--dry-run" in flags or (git.sub == "add" and _short_has(flags, "n")):
         return None
-    sweeps = any(a.startswith("--pathspec") for a in flags) or any(
-        _DIR_SPELLING.search(p) for p in paths
+    sweeps = (
+        any(a.startswith("--pathspec") for a in flags)
+        or any(_DIR_SPELLING.search(p) for p in paths)
+        or (git.sub == "commit" and ("--all" in flags or _short_has(flags, "a")))
+        or bool(paths or git.sub == "add")
+        and not _explicit_paths(paths, target or "", target is not None)
     )
-    if git.sub == "commit" and ("--all" in flags or _short_has(flags, "a")):
-        sweeps = True
-    if paths or git.sub == "add":
-        sweeps = sweeps or not _explicit_paths(paths, target or "", target is not None)
     named = _named_git_dir(cmd, git)
     where = None if named is None else _join_dir(target, named)
     query = ["--git-dir", where] if where else []
@@ -2102,6 +2100,31 @@ _BLANKET = (
 )
 
 
+# Stages run in a linked worktree holding `_LIVE_FILES`, beside its primary `live` and `bare`, which has no origin.
+# Those files include each literal name a denied row could be taken for, so its denial comes from the reading.
+_LIVE_FILES = (
+    *("f", "d/f", "a[1].txt", "a1.txt", "b[1].txt", "1", "01/f", "$$F", "data/plain name.pdf"),
+    *("data/a $2,100 b.pdf", "Check (2) $5.pdf", "d$F/$F", "$F", "$F$F", "~$F", "[$F]", "$F+(f)"),
+)
+_LIVE_PACKED = (
+    "deny:cd ../live && git add -A|deny:git add -A|allow:cd ../bare && git add -A"
+    "|deny:cd ../bare && git --git-dir=../live/.git add -A|allow:git add -N f|deny:git add d"
+    "|deny:cd ../bare && cd \"$X\" && git add -A|allow:git add 'b[1].txt'|deny:git add '[$F]'"
+    "|deny:git add 'a[1].txt'|deny:git add {01..01}|allow:git add -- 'data/plain name.pdf'"
+    r"""|deny:git add -- "data/a $2,100 b.pdf"|allow:git add -- 'data/a $2,100 b.pdf'"""
+    r"""|allow:git add -- "data/a \$2,100 b.pdf"|allow:git add -- data/a\ \$2,100\ b.pdf"""
+    r"""|deny:git add "$F"|deny:git add $F|deny:git add $'$F'|deny:git add "$F"'$F'"""
+    r"""|deny:git add "$F" '$F'|allow:git add '$F' f|deny:git add {'$F',f}|deny:git add '$F' d"""
+    r"""|deny:bash -c "git add \$F" x|allow:bash -c "git add '\$F'" x|deny:sh -c 'git add $F'"""
+    r"""|deny:bash -c "git add '$F'" x|deny:eval "git add '$F'" x|deny:eval git add '$F'"""
+    r"""|deny:env -S 'git add $F'|deny:xargs -I F git add '$F'|deny:env --ch=d git add '$F'"""
+    r"""|allow:git add "Check (2) \$5.pdf"|allow:bash -c 'git add "Check (2) \$5.pdf"'"""
+    r"""|deny:git add '$F'+(f)|deny:git add 'd$F'|deny:git add 'gone$F'|deny:git add '~$F'"""
+    r"""|allow:git -C d/.. add '$F'|deny:cd 'd$F' && git add '$F'|deny:cd "$X" && git add '$F'"""
+    r"""|deny:git --work-tree=d add '$F'|deny:GIT_WORK_TREE=d git add '$F'"""
+)
+
+
 def _host_pin_selftest() -> bool:
     """Whether the branch-rules read hands its child `GH_HOST=github.com` under a constructed `GH_HOST`."""
     from unittest import mock
@@ -2111,33 +2134,26 @@ def _host_pin_selftest() -> bool:
         mock.patch.object(subprocess, "run") as run,
     ):
         _live_branch_rules("example", "repo", "develop")
-    return run.call_args.kwargs["env"]["GH_HOST"] == "github.com"
+    return bool(run.call_args.kwargs["env"]["GH_HOST"] == "github.com")
 
 
 def _blanket_live_selftest() -> bool | str:
-    """Judge a blanket add against a real origin, a real linked worktree, and a real repository with none."""
+    """Judge each stage of `_LIVE_PACKED` against a real origin, a real linked worktree, and a real repository with none."""
     with tempfile.TemporaryDirectory() as tmp:
         live, bare, linked = (os.path.join(tmp, n) for n in ("live", "bare", "linked"))
         url = "https://github.com/example/repo.git"
         steps = [["remote", "add", "origin", url], ["worktree", "add", "-q", linked, "-b", "x"]]
         if not (_build_selftest_repo(live, steps) and _build_selftest_repo(bare, [])):
             return "skip"
-
-        def verdict(cmd: str, cwd: str) -> str:
-            return classify(cmd, cwd, environ={}, primary_checkout_lookup=lambda _d: None)[0]
-
-        got = [verdict("git add -A", d) for d in (live, linked, bare)]
-        got += [
-            verdict(f"git --git-dir={live.replace(chr(92), '/')}/.git add -A", bare),
-            verdict("git add -N f", linked),
-        ]
-        os.mkdir(os.path.join(linked, "d"))
-        got += [verdict("git add d", linked), verdict('cd "$X" && git add -A', bare)]
-        os.mkdir(os.path.join(live, "01"))
-        for name, arg in (("a[1].txt", "'a[1].txt'"), ("a1.txt", "'a[1].txt'"), ("1", "{01..01}")):
-            open(os.path.join(live, name), "w").close()
-            got.append(verdict(f"git add {arg}", live))
-        return ",".join(got) == "deny,deny,allow,deny,allow,deny,deny,allow,deny,deny"
+        for path in (os.path.join(linked, name) for name in _LIVE_FILES):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+        ok = True
+        for want, cmd in (row.split(":", 1) for row in _LIVE_PACKED.split("|")):
+            got, _ = classify(cmd, linked, environ={}, primary_checkout_lookup=lambda _d: None)
+            ok = ok and got == want
+            print(f"  {'ok  ' if got == want else 'FAIL'} [{got:5}] want={want:5} R11: {cmd}")
+        return ok
 
 
 def _fixture_lookup(directory: str) -> bool | None:
@@ -2245,15 +2261,15 @@ def _in_place_selftest() -> bool | str:
         if not run(publish):
             return "skip"
         got.append(_in_place_branch(repo))
-        got += [
-            classify(f"git add {p}", repo, environ={})[0] for p in (".github/x.json", ".github/dir")
-        ]
+        open(os.path.join(repo, ".github", "$x"), "w").close()
+        for path in (".github/x.json", ".github/dir", "'.github/$x'", '".github/$x"'):
+            got.append(classify(f"git add {path}", repo, environ={})[0])
         if not commit(
             '{"version": 2, "guard": {"primaryCheckout": {"commitInPlace": {"branches": ["develop"]}}}}'
         ) or not run(publish):
             return "skip"
         got.append(_in_place_branch(repo))
-        return got == [None, None, "develop", "allow", "deny", "develop", None]
+        return got == [None, None, "develop", "allow", "deny", "allow", "deny", "develop", None]
 
 
 def _rows(packed: str, expand: str) -> list[list[str]]:
@@ -2284,9 +2300,6 @@ _PUSH_REPO_PACKED = (
     "|env --default-signal=INT --ignore-signal --block-signal @ => example"
     "|env --list-signal-handling -C {b} @ => stranger"
 )
-_PUSH_REPO_CASES: list[tuple[str, str | None]] = [
-    (c, None if o == "-" else o) for c, o in _rows(_PUSH_REPO_PACKED, "git push origin :feature/x")
-]
 _PUSH_BRANCH_PACKED = (
     "@ => feature/a|git --git-dir={b}/.@ => develop|GIT_DIR={b}/.git @ => develop"
     '|cd "$X" && git --git-dir={b}/.@ => develop|GIT_DIR={b}/.git; @ => -'
@@ -2299,9 +2312,6 @@ _PUSH_BRANCH_PACKED = (
     "|env --ch=/nowhere git -C {b} push origin => develop"
     "|env --nu git -C {b} push origin => develop|env --nu sh -c 'cd {b} && @' => develop"
 )
-_PUSH_BRANCH_CASES: list[tuple[str, str | None]] = [
-    (c, None if o == "-" else o) for c, o in _rows(_PUSH_BRANCH_PACKED, "git push origin")
-]
 _PUSH_UNDETERMINED_PACKED = (
     "env --ch={b} @ feature/x => allow|env --chd {b} @ feature/x => allow"
     "|env -X @ feature/x => allow|cd {b} && env --ch=.. git push -u origin HEAD => deny*"
@@ -2318,22 +2328,10 @@ _PUSH_UNDETERMINED_PACKED = (
     "|GH_REPO=stranger/x env --nu true && gh issue comment 5 --body hi => allow"
     "|GH_REPO=stranger/x env --a -i gh issue comment 5 --body hi => deny"
 )
-_PUSH_UNDETERMINED_CASES: list[tuple[str, str]] = [
-    (c, w) for c, w in _rows(_PUSH_UNDETERMINED_PACKED, "git push origin")
-]
-
 _PUSH_UNREAD_PACKED = (
     " => main => deny*| HEAD => master => deny*| @ => develop => deny*| => - => allow"
     "| HEAD main => main => deny| HEAD develop => main,develop => deny"
 )
-_PUSH_UNREAD_RULES_CASES: list[tuple[str, dict[str, set[str]] | None, str]] = [
-    (
-        f"env --ch=/nowhere git push origin{c}",
-        {k: {"pull_request"} for k in r.split(",") if k != "-"},
-        w,
-    )
-    for c, r, w in _rows(_PUSH_UNREAD_PACKED, "@")
-]
 
 
 def _push_repo_selftest() -> bool | str:
@@ -2362,34 +2360,36 @@ def _push_repo_selftest() -> bool | str:
             c = [r for r in reading.cmds if _base(r.argv[0]) == "git"][-1]
             return c, _git(c.argv)
 
-        for tag, table in (("repo ", _PUSH_REPO_CASES), ("branch", _PUSH_BRANCH_CASES)):
-            for cmd, want in table:
+        for tag, packed, push in (
+            ("repo ", _PUSH_REPO_PACKED, "git push origin :feature/x"),
+            ("branch", _PUSH_BRANCH_PACKED, "git push origin"),
+        ):
+            for cmd, want in _rows(packed, push):
                 c, git = last_git(cmd)
                 if tag == "repo ":
                     pushed = _push_repo(c, git, _push_targets(git.args, lambda: ())[0])
-                    got = pushed[0] if pushed else None
+                    got = pushed[0] if pushed else "-"
                 else:
-                    got = _bare_branch(c, git)
+                    got = _bare_branch(c, git) or "-"
                 ok = ok and got == want
                 print(f"  {'ok  ' if got == want else 'FAIL'} [{tag}] want={want} R4: {cmd}")
-        cases: list[tuple[str, dict[str, set[str]] | None, str]] = [
-            (cmd, None, want) for cmd, want in _PUSH_UNDETERMINED_CASES
+        cases: list[tuple[str, Callable[[str], set[str] | None] | None, str]] = [
+            (cmd, None, want) for cmd, want in _rows(_PUSH_UNDETERMINED_PACKED, "git push origin")
         ]
-        for cmd, rules, want in cases + _PUSH_UNREAD_RULES_CASES:
-            lookup: Callable[[str], set[str] | None] | None = None
-            if rules is not None:
-                lookup = lambda br, r=rules: r.get(br, set())
-            verdict, reason = classify(
+        for refs, ruled, want in _rows(_PUSH_UNREAD_PACKED, "@"):
+            on = {b: {"pull_request"} if b in ruled else set() for b in _PROTECTED_DEFAULT}
+            cases.append((f"env --ch=/nowhere git push origin{refs}", on.__getitem__, want))
+        for cmd, lookup, want in cases:
+            got, reason = classify(
                 cmd.format(a=a, b=b),
                 a,
                 rules_lookup=lookup,
                 environ={},
                 primary_checkout_lookup=lambda _d: False,
             )
-            verdict += "*" if "the branch it writes could not be read" in reason else ""
-            ok = ok and verdict == want
-            mark = "ok  " if verdict == want else "FAIL"
-            print(f"  {mark} [{verdict:5}] want={want:5} 3725: {cmd}")
+            got += "*" if "the branch it writes could not be read" in reason else ""
+            ok = ok and got == want
+            print(f"  {'ok  ' if got == want else 'FAIL'} [{got:5}] want={want:5} 3725: {cmd}")
         return ok
 
 
@@ -2466,7 +2466,7 @@ def _selftest_cases() -> int:
 
 def _main() -> None:
     try:
-        data = json.load(sys.stdin)
+        data: object = json.load(sys.stdin)
     # The hook never crashes on input it does not recognize.
     except Exception:  # noqa: BLE001
         sys.exit(0)

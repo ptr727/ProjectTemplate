@@ -21,6 +21,7 @@
       "outside the diff \\((?P<n>\\d+)\\)",
       "additional findings \\((?P<n>\\d+)\\)",
       "architecture findings",
+      "inline comments",
       "(?:&nbsp;\\s*)*\\[additional comments\\]\\s*(?P<n>\\d+)"
     ],
     "vetted": []
@@ -30,10 +31,29 @@
   "skipped_entry": "",
   "labels": [],
   "finding_lists": [],
+  "severity_line": [
+    "critical",
+    "major",
+    "minor",
+    "trivial",
+    "info",
+    "potential issue",
+    "nitpick",
+    "refactor suggestion",
+    "functional correctness",
+    "data integrity & integration",
+    "stability & availability",
+    "security & privacy",
+    "maintainability & code quality",
+    "performance & scalability",
+    "quick win",
+    "heavy lift",
+    "low value"
+  ],
   "effort": "",
   "table_header": "",
   "table_findings": "",
   "table_finding_marker": "",
   "table_unread_note": "",
-  "discussion_link": ""
+  "discussion_link": "(?:#finding-|cr-comment:v1:)(?P<id>[0-9a-f]+)"
 }

@@ -78,6 +78,7 @@
     "review findings remain:",
     "the review identified these findings:"
   ],
+  "severity_line": [],
   "effort": "review effort(?: level)?:? *(?:default *\\( *(?P<default>lite|balanced|max) *\\)|(?P<level>lite|balanced|max))",
   "table_header": "file",
   "table_findings": "findings|(?P<notes>review notes)",

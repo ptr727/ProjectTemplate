@@ -42,18 +42,23 @@ from unittest import mock
 import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import gh_graphql as shared
 import pr_review
 import pr_review_answers
 import pr_review_check_lines
 import pr_review_checks
 import pr_review_closing
 import pr_review_copilot
-import pr_review_digest
+import pr_review_excerpt
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
+import pr_review_references
 import pr_review_rounds
+import pr_review_routes
+import pr_review_side
 import pr_review_title
+from pr_review_payload import Node
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "spec"))
 from git_env import without_git_location
@@ -66,9 +71,9 @@ from test_pre_commit_hook import (
 )
 from test_skills_install import reap_grandchild, stalled_tree
 
-DEFAULT_POLICY = pr_review.review_policy.load_default()
+DEFAULT_POLICY = pr_review_policy.load_default()
 _POLICY_PATCH = mock.patch.object(
-    pr_review.review_policy, "policy_for", return_value=pr_review.review_policy.load_default()
+    pr_review_policy, "policy_for", return_value=pr_review_policy.load_default()
 )
 
 
@@ -86,7 +91,7 @@ def tearDownModule() -> None:
 
 
 REPO = Path(__file__).resolve().parent.parent
-# The gate and the reader modules it imports, which every whole-source guard below reads together.
+# The gate and the reader modules it and `merge` import, read together by every whole-source guard below.
 GATE_SOURCES = (
     "pr_review.py",
     "pr_review_checks.py",
@@ -94,9 +99,12 @@ GATE_SOURCES = (
     "pr_review_rounds.py",
     "pr_review_digest.py",
     "pr_review_answers.py",
+    "pr_review_routes.py",
     "pr_review_payload.py",
+    "pr_review_bot.py",
     "pr_review_promotion.py",
     "pr_review_closing.py",
+    "pr_review_range.py",
     "pr_review_settle.py",
     "pr_review_hold.py",
     "pr_review_summary.py",
@@ -106,19 +114,23 @@ GATE_SOURCES = (
     "pr_review_references.py",
     "pr_review_notes.py",
     "pr_review_tables.py",
+    "pr_review_excerpt.py",
 )
 WRITE_SCANNED = (*GATE_SOURCES, "pr_review_side.py", "pr_review_policy.py")
-# What a reader may import: the stdlib it parses with, the reviewer adapter, and the other readers.
+# What a reader may import: the stdlib and Markdown parser it reads with, the reviewer adapter, and the other readers.
 READER_IMPORTS = frozenset(
     {
         "__future__",
         "collections",
         "datetime",
         "hashlib",
+        "markdown_it",
         "re",
         "typing",
         "pr_review_answers",
+        "pr_review_bot",
         "pr_review_copilot",
+        "pr_review_excerpt",
         "pr_review_checks",
         "pr_review_check_lines",
         "pr_review_closing",
@@ -127,6 +139,7 @@ READER_IMPORTS = frozenset(
         "pr_review_notes",
         "pr_review_payload",
         "pr_review_promotion",
+        "pr_review_range",
         "pr_review_references",
         "pr_review_rounds",
         "pr_review_settle",
@@ -142,9 +155,12 @@ READER_FLOORS = {
     "pr_review_rounds": "pr_review_copilot",
     "pr_review_digest": "pr_review_answers",
     "pr_review_answers": "pr_review_rounds",
+    "pr_review_routes": "pr_review_title",
     "pr_review_payload": "typing",
+    "pr_review_bot": "pr_review_payload",
     "pr_review_promotion": "pr_review_rounds",
     "pr_review_closing": "pr_review_rounds",
+    "pr_review_range": "pr_review_rounds",
     "pr_review_settle": "pr_review_closing",
     "pr_review_hold": "pr_review_checks",
     "pr_review_summary": "pr_review_rounds",
@@ -154,6 +170,7 @@ READER_FLOORS = {
     "pr_review_references": "typing",
     "pr_review_notes": "typing",
     "pr_review_tables": "pr_review_copilot",
+    "pr_review_excerpt": "markdown_it",
 }
 # What a reader must never load, directly or through the adapter.
 REACHING_OUT = ("pr_review", "gh_graphql", "subprocess")
@@ -209,7 +226,7 @@ def review(
     body: str = OVERVIEW + "\n<!-- fleet-review: reviewed=1 changed=1 -->",
     at: str = EARLY,
     rid: str = "PRR_one",
-) -> dict:
+) -> Node:
     return {
         "id": rid,
         "author": {"login": login},
@@ -220,7 +237,7 @@ def review(
     }
 
 
-def into(pr: dict, base: str = "develop", attest: bool = False) -> dict:
+def into(pr: Node, base: str = "develop", attest: bool = False) -> Node:
     """A pull request into `base` on a repository whose default branch is main."""
     pr = {**pr, "baseRefName": base, "baseRepository": {"defaultBranchRef": {"name": "main"}}}
     if attest:
@@ -234,7 +251,7 @@ def into(pr: dict, base: str = "develop", attest: bool = False) -> dict:
     return pr
 
 
-def request_state(pending: bool = False, events: tuple[str, ...] = ()) -> dict:
+def request_state(pending: bool = False, events: tuple[str, ...] = ()) -> Node:
     """What a review request leaves on a pull request, in the shape `REQUEST_STATE` reads it.
 
     `events` are the ids of review-request events naming the reviewer, oldest first. The request
@@ -250,7 +267,7 @@ def request_state(pending: bool = False, events: tuple[str, ...] = ()) -> dict:
 RECORDED = (request_state(events=("RRE_1",)), request_state(True, ("RRE_1", "RRE_2")))
 
 
-def answer_request(query: str, variables: dict, states: tuple[dict, dict]) -> dict | None:
+def answer_request(query: str, variables: Node, states: tuple[Node, Node]) -> Node | None:
     """The pre-request read and the mutation, answered from `states`, or None for any other document."""
     if "requestReviews" in query:
         return {"requestReviews": {"pullRequest": {"id": variables.get("pr"), **states[1]}}}
@@ -259,7 +276,7 @@ def answer_request(query: str, variables: dict, states: tuple[dict, dict]) -> di
     return None
 
 
-def hist_review(number: int, body: str, at: str = LATE) -> dict:
+def hist_review(number: int, body: str, at: str = LATE) -> Node:
     """One `pullRequests.nodes` entry in the shape `copilot_history` reads it: a pull request
     number paired with one reviewer review, for the repo-wide reading `wire_history` drives.
 
@@ -291,7 +308,7 @@ def comment(
     login: str = pr_review_rounds.REVIEWER,
     at: str = LATE,
     body: str = "I have reached my quota limit and cannot review this now.",
-) -> dict:
+) -> Node:
     return {"author": {"login": login}, "createdAt": at, "body": body}
 
 
@@ -303,7 +320,7 @@ def unplaced(finding: str = "The retry bound is off by one.") -> str:
     )
 
 
-def ack(fp: str, association: str, text: str | None = None) -> dict:
+def ack(fp: str, association: str, text: str | None = None) -> Node:
     """A conversation comment acknowledging the unplaced set under `fp`, by `association`."""
     written = f"Fixed in abc1234: the bound.\n\n{pr_review_rounds.ACK_MARKER.format(fp)}"
     return {
@@ -444,7 +461,7 @@ def thread(
     line: int = 1,
     rid: str | None = None,
     cid: str | None = None,
-) -> dict:
+) -> Node:
     """One `reviewThreads` node. `rid` is the review that opened it, which the manifest counts.
 
     `cid` is its first comment's database id, which an overview entry's `#discussion_r` anchor
@@ -504,7 +521,7 @@ def check(
     app_id: int = 15368,
     suite_status: str | None = None,
     run: int | None = None,
-) -> dict:
+) -> Node:
     """One CheckRun rollup node, in the shape the live rollup returns.
 
     The run's `databaseId` is carried only where a case names one. A case may name the suite's
@@ -518,12 +535,12 @@ def check(
     """
     if suite_status is None:
         suite_status = "IN_PROGRESS" if status == "IN_PROGRESS" else "COMPLETED"
-    workflow_run: dict | None = None
+    workflow_run: Node | None = None
     if workflow is not None:
         workflow_run = {"workflow": {"databaseId": workflow}}
         if run is not None:
             workflow_run["databaseId"] = run
-    check_suite: dict = {
+    check_suite: Node = {
         "databaseId": suite,
         "app": {"slug": slug, "databaseId": app_id},
         "workflowRun": workflow_run,
@@ -541,7 +558,7 @@ def check(
 
 def status_context(
     context: str = "ci/external", state: str = "SUCCESS", created: str | None = None
-) -> dict:
+) -> Node:
     """One StatusContext rollup node, which spells every field differently from a CheckRun."""
     return {
         "__typename": "StatusContext",
@@ -552,20 +569,20 @@ def status_context(
 
 
 def payload(
-    reviews: list[dict],
-    threads: list[dict] | None = None,
+    reviews: list[Node],
+    threads: list[Node] | None = None,
     merge: str = "CLEAN",
-    comments: list[dict] | None = None,
+    comments: list[Node] | None = None,
     older: bool = False,
     older_reviews: bool = False,
     pending: bool = False,
-    checks: list[dict] | None = None,
+    checks: list[Node] | None = None,
     rollup_oid: str | None = None,
     files: list[str] | None = None,
     more_files: bool = False,
     more_threads: bool = False,
     lineless: list[str] | None = None,
-) -> dict:
+) -> Node:
     requested = (
         [{"requestedReviewer": {"__typename": "Bot", "login": pr_review_rounds.REVIEWER}}]
         if pending
@@ -644,7 +661,7 @@ class GqlCase(unittest.TestCase):
         )
         self.enterContext(mock.patch.object(pr_review, "READ_RETRY_DELAYS", ()))
 
-    def answer(self, *responses: dict) -> mock.MagicMock:
+    def answer(self, *responses: Node) -> mock.MagicMock:
         """Patch `gql` to return each response in turn, repeating the last one.
 
         Also patches `gh_graphql` directly with a default reporting no Copilot review anywhere
@@ -663,15 +680,24 @@ class GqlCase(unittest.TestCase):
 
         `page_files` is patched to leave each response as it stands, since a response here is
         the whole read, a list marked cut short included. A case about paging patches
-        `gh_graphql` itself rather than calling this.
+        `gh_graphql` itself rather than calling this. `every_thread` answers with the last
+        response's own threads for the same reason, and a case about its walk patches it again.
         """
         queue = list(responses)
+        read: list[Node] = []
         self.enterContext(mock.patch.object(pr_review, "page_files"))
 
-        def fake(_query, _owner, _repo, _num):
+        def walk(_owner: str, _repo: str, _num: int) -> list[Node]:
+            nodes: list[Node] = read[-1]["reviewThreads"]["nodes"]
+            return nodes
+
+        self.enterContext(mock.patch.object(pr_review, "every_thread", side_effect=walk))
+
+        def fake(_query: str, _owner: str, _repo: str, _num: int) -> Node:
             pr = queue.pop(0) if len(queue) > 1 else queue[0]
+            read.append(pr)
             if isinstance(pr, dict) and pr.get("baseRefName"):
-                pr.setdefault(pr_review.POLICY_KEY, DEFAULT_POLICY)
+                pr.setdefault(pr_review_payload.POLICY_KEY, DEFAULT_POLICY)
             return pr
 
         patched = self.enterContext(mock.patch.object(pr_review, "gql", side_effect=fake))
@@ -928,7 +954,7 @@ class TestDigest(GqlCase):
         )
         self.assertEqual([], [ln for ln in out.splitlines() if ln.startswith("status=")])
         refused = f"{out}\nstatus=THREADS_UNRESOLVED 1 review thread(s) are unresolved\n"
-        self.assertEqual("redrive", pr_review_answers.route(1, False, refused))
+        self.assertEqual("redrive", pr_review_routes.route(1, False, refused))
 
 
 class TestOneLine(unittest.TestCase):
@@ -949,14 +975,14 @@ class TestOneLine(unittest.TestCase):
             "\u2029",
         ):
             with self.subTest(brk=repr(brk)):
-                got = pr_review_digest.one_line(f"    T1 a{brk}status=MERGED x:1  body{brk}")
+                got = pr_review_answers.one_line(f"    T1 a{brk}status=MERGED x:1  body{brk}")
                 self.assertEqual("    T1 a status=MERGED x:1 body", got)
                 self.assertEqual([got], got.splitlines())
 
     def test_a_line_with_no_break_prints_as_it_is(self) -> None:
         for line in ("", "repo=o/r pr=7", "  CHECK  spaced\ttext "):
             with self.subTest(line=line):
-                self.assertEqual(line, pr_review_digest.one_line(line))
+                self.assertEqual(line, pr_review_answers.one_line(line))
 
 
 CROWDED_DIGEST = "\n".join(
@@ -1029,20 +1055,20 @@ class TestReviewPaging(unittest.TestCase):
     """Every page of a pull request's reviews is read, so answering threads cannot lose a round."""
 
     @staticmethod
-    def windowed(*reviews: dict, older: bool = True) -> dict:
+    def windowed(*reviews: Node, older: bool = True) -> Node:
         """The windowed read's response, holding `reviews` with older ones behind it where `older`."""
         reviews_node = {"nodes": list(reviews), "pageInfo": {"hasPreviousPage": older}}
         return {"repository": {"pullRequest": {"reviews": reviews_node}}}
 
     @staticmethod
-    def page(*reviews: dict, cursor: str | None = None) -> dict:
+    def page(*reviews: Node, cursor: str | None = None) -> Node:
         """One page of the forward walk, claiming another past `cursor` where it names one."""
         info = {"hasNextPage": cursor is not None, "endCursor": cursor}
         return {
             "repository": {"pullRequest": {"reviews": {"nodes": list(reviews), "pageInfo": info}}}
         }
 
-    def read(self, query: str, *responses: object) -> tuple[dict, mock.Mock]:
+    def read(self, query: str, *responses: object) -> tuple[Node, mock.Mock]:
         """`gql` answered by `responses` in order, and the mock that recorded each read."""
         with mock.patch.object(pr_review, "gh_graphql", side_effect=list(responses)) as sent:
             return pr_review.gql(query, "o", "r", 7, policy=False), sent
@@ -1108,7 +1134,7 @@ class TestOtherReviewers(GqlCase):
     covers this head".
     """
 
-    def other_review(self, login: str, oid: str = HEAD, body: str = "") -> dict:
+    def other_review(self, login: str, oid: str = HEAD, body: str = "") -> Node:
         """A review node for a tracked non-Copilot reviewer, `body` empty unless a case needs it."""
         return {
             "author": {"login": login},
@@ -1157,7 +1183,7 @@ class TestOtherReviewers(GqlCase):
                 out = io.StringIO()
                 with (
                     contextlib.redirect_stdout(out),
-                    mock.patch.object(pr_review.time, "sleep"),
+                    mock.patch.object(time, "sleep"),
                 ):
                     pr_review.main([*command, "--repo", "o/r"])
                 self.assertIn("unresolved=1 (other=1)", out.getvalue())
@@ -1195,7 +1221,7 @@ class TestOtherReviewers(GqlCase):
         out, _ = pr_review.digest("o", "r", 7)
         self.assertNotIn("other_reviewed", out)
 
-    def rabbit_summary(self, end: str, clean: bool = True) -> dict:
+    def rabbit_summary(self, end: str, clean: bool = True) -> Node:
         """CodeRabbit's summary comment, recording one reviewed range ending at `end`."""
         verdict = "No actionable comments were generated in the recent review.\n\n" if clean else ""
         body = f"{verdict}Reviewing files that changed between {'c' * 40} and {end}."
@@ -1217,9 +1243,11 @@ class TestOtherReviewers(GqlCase):
                 self.assertEqual(named, "other_reviewed=coderabbitai" in out)
                 self.assertNotIn("other_unknown", out)
 
-    def rabbit_policy(self, pr: dict, bases: str = "^develop$") -> dict:
+    def rabbit_policy(self, pr: Node, bases: str = "^develop$") -> Node:
         """`pr` carrying the default policy with CodeRabbit asked explicitly on `bases`."""
-        data = json.loads((REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8"))
+        data: Node = json.loads(
+            (REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8")
+        )
         rabbit = {"trigger": "explicit", "bases": [bases], "command": "full review"}
         data["review"]["bots"]["coderabbit"] = rabbit
         pr[pr_review_payload.POLICY_KEY] = pr_review_policy.parse(data, "test")
@@ -1535,7 +1563,7 @@ class TestRefusal(GqlCase):
         self.answer(payload([review(body=REFUSED, at=EARLY), review(at=LATE)]))
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(0, pr_review.main(["wait", "7", "--repo", "o/r"]))
         self.assertNotIn("status=REVIEW_IS_A_REFUSAL", out.getvalue())
@@ -1564,7 +1592,7 @@ class TestRefusal(GqlCase):
         self.assertNotIn("shapes=HELD", out)
         with (
             contextlib.redirect_stdout(io.StringIO()) as captured,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(41, pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"]))
         self.assertIn("status=REVIEW_IS_A_REFUSAL", captured.getvalue())
@@ -1590,7 +1618,7 @@ class TestQuotaRefusal(GqlCase):
         self.assertNotIn("refusal=YES", out)
         with (
             contextlib.redirect_stdout(io.StringIO()) as captured,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(41, pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"]))
         self.assertIn("status=COPILOT_QUOTA_EXHAUSTED", captured.getvalue())
@@ -1604,7 +1632,7 @@ class TestQuotaRefusal(GqlCase):
         self.assertIn("refusal=YES", out)
         with (
             contextlib.redirect_stdout(io.StringIO()),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(41, pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"]))
 
@@ -1626,7 +1654,9 @@ class TestHostPin(unittest.TestCase):
     def test_the_rest_reads_and_the_archive_read_run_on_github_com(self) -> None:
         hosts: list[str] = []
 
-        def run(argv: list[str], timeout: float, **options: Any) -> subprocess.CompletedProcess:
+        def run(
+            argv: list[str], timeout: float, **options: Any
+        ) -> subprocess.CompletedProcess[str]:
             hosts.append(options["env"]["GH_HOST"])
             return subprocess.CompletedProcess(argv, 1, "", "")
 
@@ -1662,7 +1692,7 @@ class TestRestReadRetry(unittest.TestCase):
     def test_a_mutation_is_not_sent_again_after_a_reset(self) -> None:
         run = mock.MagicMock(return_value=(1, "", self.RESET))
         with (
-            mock.patch.object(pr_review.shared, "run_subprocess", run),
+            mock.patch.object(shared, "run_subprocess", run),
             mock.patch("time.sleep") as sleep,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit),
@@ -1788,7 +1818,7 @@ class TestCheckShapes(unittest.TestCase):
     maintainer rather than from the digest.
     """
 
-    def shape(self, node: dict, grace: float = 300, stall: float = 1800) -> str:
+    def shape(self, node: Node, grace: float = 300, stall: float = 1800) -> str:
         """Judged through the normalizer, since that is the only shape the digest ever feeds it.
 
         Handing `check_shape` a raw rollup node instead reads every field as absent, which scores
@@ -2074,7 +2104,7 @@ class TestCheckShapes(unittest.TestCase):
             "NOT_PICKED_UP", self.shape(check(status="PENDING", conclusion="", started=ago(900)))
         )
 
-    def conclusions(self, *runs: dict) -> list[str]:
+    def conclusions(self, *runs: Node) -> list[str]:
         """The conclusions the normalizer keeps for one head's runs, in kept order."""
         nodes = pr_review_checks.check_nodes(payload([review()], checks=list(runs)))
         return [n["conclusion"] for n in nodes]
@@ -2117,7 +2147,7 @@ class TestCheckShapes(unittest.TestCase):
             kept = sorted((n["name"], n["conclusion"]) for n in nodes)
             self.assertEqual([("leg", "FAILURE"), ("lint", "SUCCESS")], kept)
 
-    def superseded_rollup(self, newer: str) -> list[dict]:
+    def superseded_rollup(self, newer: str) -> list[Node]:
         """A cancelled run's failed aggregator, beside the jobs of a newer run on the same head."""
         gate = "Check pull request workflow status job"
         return [
@@ -2301,7 +2331,7 @@ class TestCheckShapes(unittest.TestCase):
         """
         now = datetime.now(UTC)
         login = pr_review_rounds.CODERABBIT_LOGIN
-        cases: tuple[tuple[dict, list[str]], ...] = (
+        cases: tuple[tuple[Node, list[str]], ...] = (
             ({**status_context("review", "PENDING"), "creator": {"login": login}}, ["review"]),
             (status_context("CodeRabbit", "PENDING"), ["CodeRabbit"]),
             (check(name="Qodo", status="IN_PROGRESS", conclusion="", slug="x"), ["Qodo"]),
@@ -2441,7 +2471,7 @@ class TestCheckShapes(unittest.TestCase):
 
 
 class TestDigestReportsChecks(GqlCase):
-    def digest(self, pr: dict) -> str:
+    def digest(self, pr: Node) -> str:
         out, _ = pr_review.digest("o", "r", 7, pr=pr, now=NOW)
         return out
 
@@ -2575,7 +2605,7 @@ class TestDigestReportsChecks(GqlCase):
         body = {"data": {"repository": {"pullRequest": pr_in}}, "errors": errors}
         done = subprocess.CompletedProcess([], 1, json.dumps(body), "")
         with (
-            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done),
+            mock.patch.object(shared, "run_with_deadline", return_value=done),
             contextlib.redirect_stderr(io.StringIO()) as warned,
         ):
             pr = pr_review.gql(pr_review.Q_FULL, "o", "r", 7)
@@ -2632,7 +2662,7 @@ class TestDigestReportsChecks(GqlCase):
         doubling one caller up. Raised in review here, on the commit that halved it."""
         pr = payload([review()], merge="BLOCKED", checks=[check(name="lint")])
         with self.parse_spies() as spies:
-            pr_review.digest("o", "r", 7, pr=pr, now=NOW, checks=pr_review.check_nodes(pr))
+            pr_review.digest("o", "r", 7, pr=pr, now=NOW, checks=pr_review_checks.check_nodes(pr))
         # The one call is the case's own, so the digest made none of its own.
         self.assertEqual(1, sum(s.call_count for s in spies))
 
@@ -2684,7 +2714,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         super().setUp()
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
-    def status(self, pr: dict) -> int:
+    def status(self, pr: Node) -> int:
         self.answer(pr)
         return pr_review.main(["status", "7", "--repo", "o/r"])
 
@@ -2746,9 +2776,9 @@ class TestReadingsThroughTheAdapter(GqlCase):
         ):
             part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=3 -->"
             full = f"{OVERVIEW}\n<!-- fleet-review: reviewed=2 changed=2 -->"
-            data = json.loads(pr_review.review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
+            data: Node = json.loads(pr_review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
             data["review"]["bots"]["copilot"].update(copilot)
-            policy = pr_review.review_policy.parse(data, "test")
+            policy = pr_review_policy.parse(data, "test")
             row = noted(["a.py", "b.md"], "b.md")
             for body, named, earlier in (
                 (row, True, []),
@@ -2761,7 +2791,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
                     self.out.truncate()
                     rounds = [*earlier, review(body=body, rid="B")]
                     pr = into(payload(rounds, files=["a.py", "b.md"]), attest=True)
-                    self.assertEqual(0, self.status({**pr, pr_review.POLICY_KEY: policy}))
+                    self.assertEqual(0, self.status({**pr, pr_review_payload.POLICY_KEY: policy}))
                     out = self.out.getvalue()
                     self.assertIn("coverage=local ", out)
                     self.assertIn("COVERAGE IS LOCAL: an attested local pass", out)
@@ -2931,7 +2961,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertIn(f"round {OLD[:8]}: the body carries no", self.out.getvalue())
 
     def test_a_body_the_reader_trips_on_holds_and_is_never_a_refusal(self) -> None:
-        with mock.patch.object(pr_review_rounds.adapter, "_read", side_effect=ValueError("boom")):
+        with mock.patch.object(pr_review_copilot, "_read", side_effect=ValueError("boom")):
             self.assertEqual(50, self.status(payload([review(body="odd body")], files=["a.py"])))
         out = self.out.getvalue()
         self.assertIn("review_on_head=yes ", out)
@@ -3136,7 +3166,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
                 self.assertIn("FINDINGS WITH NO THREAD (2)", out)
                 self.assertIn("Each findings list item prints below", out)
                 self.assertIn(
-                    "    [no thread at its line] **Moderate, P2 \u2014 `src/x.py:12`", out
+                    "    [no Copilot thread at its line] **Moderate, P2 \u2014 `src/x.py:12`", out
                 )
                 self.assertIn("    [thread at its line] **Moderate, P1 \u2014 `src/y.py:40`", out)
                 self.assertIn("    [no path:line code span] **Nit, P3:** Name the constant.", out)
@@ -3162,7 +3192,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertRegex(out, r"FINDINGS WITH NO THREAD \(1\) \(?key=[0-9a-f]{12}")
         self.assertIn("    [thread on its path] `src/x.py`: **moderate**", out)
-        self.assertIn("    [no thread on its path] `docs/y.md`: **nit**", out)
+        self.assertIn("    [no Copilot thread matches it] `docs/y.md`: **nit**", out)
 
     def test_a_review_notes_finding_prints_under_no_thread_and_a_filler_row_is_nothing(
         self,
@@ -3186,7 +3216,8 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertNotIn("REVIEWER OUTPUT NOTED", out)
         self.assertIn("FINDINGS WITH NO THREAD (1)", out)
         self.assertIn(
-            "    [no thread on its path] `scripts/example.py`: [P1] Guard the empty input", out
+            "    [no Copilot thread matches it] `scripts/example.py`: [P1] Guard the empty input",
+            out,
         )
         self.assertNotIn("Reviewed.", out)
 
@@ -3197,17 +3228,55 @@ class TestReadingsThroughTheAdapter(GqlCase):
             1,
         )
         threads = [thread("T1", path="src/y.py", line=40, cid="4000000001")]
-        for cut, mark in ((False, "no thread at its line"), (True, "thread page cut, unknown")):
-            with self.subTest(cut=cut):
+        at_line = "no Copilot thread at its line"
+        for files, more_files, cut, mark in (
+            (["src/x.py"], False, False, at_line),
+            (["src/x.py"], False, True, "thread page cut, unknown"),
+            (["src/y.py"], True, False, at_line),
+            ([], False, False, at_line),
+        ):
+            with self.subTest(files=files, more_files=more_files, cut=cut):
                 self.out.seek(0)
                 self.out.truncate()
                 pr = payload(
-                    [review(body=text)], threads=threads, files=["src/x.py"], more_threads=cut
+                    [review(body=text)],
+                    threads=threads,
+                    files=files,
+                    more_files=more_files,
+                    more_threads=cut,
                 )
                 self.assertEqual(0, self.status(pr))
                 out = self.out.getvalue()
                 self.assertIn("FINDINGS WITH NO THREAD (1)", out)
                 self.assertIn(f"    [{mark}] **P2 `src/x.py:12`:** Guard.", out)
+
+    def test_a_plain_path_on_a_short_list_is_owed_though_the_counts_balance(self) -> None:
+        text = overview_v2(open_count="1 open issue", entries=1).replace(
+            "- Narrow the reader.\n",
+            "- Narrow the reader.\n\nOutstanding findings:\n- **P2 `src/x.py`:** Guard.\n",
+            1,
+        )
+        threads = [thread("T1", path="src/y.py", line=40, cid="4000000001")]
+        unmatched = "no Copilot thread matches it"
+        for files, more_files, cut, mark in (
+            (["src/y.py"], True, False, unmatched),
+            ([], False, False, unmatched),
+            (["src/y.py"], False, True, "thread page cut, unknown"),
+        ):
+            with self.subTest(files=files, cut=cut):
+                self.out.seek(0)
+                self.out.truncate()
+                pr = payload(
+                    [review(body=text)],
+                    threads=threads,
+                    files=files,
+                    more_files=more_files,
+                    more_threads=cut,
+                )
+                self.assertEqual(0, self.status(pr))
+                out = self.out.getvalue()
+                self.assertIn("FINDINGS WITH NO THREAD (1)", out)
+                self.assertIn(f"    [{mark}] **P2 `src/x.py`:** Guard.", out)
 
     def test_a_previously_missed_finding_is_counted_by_round_and_printed(self) -> None:
         missed = (
@@ -3310,7 +3379,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertEqual((1, 2), (counts["previously_missed"], counts["suppressed"]))
 
     def test_qodo_s_open_findings_are_read_from_its_findings_comment(self) -> None:
-        def qodo(badge: str) -> dict:
+        def qodo(badge: str) -> Node:
             text = (
                 "<h3>Code Review by Qodo</h3>\n\n<details>\n<summary>  1.  Bad naming"
                 f"{badge} <code>Bug</code></summary>\n\nThe name misleads.\n</details>\n"
@@ -3421,7 +3490,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
     def test_a_wait_on_a_drifted_login_ends_on_forty(self) -> None:
         drifted = review(login="copilot-pull-request-reviewer-v2")
         self.answer(payload([drifted], files=["a.py"]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             code = pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"])
         self.assertEqual(40, code)
         out = self.out.getvalue()
@@ -3434,7 +3503,7 @@ class TestGqlTransport(unittest.TestCase):
         """Returning nothing on failure would read as a PR with no reviews and no threads."""
         failed = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
         with (
-            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=failed),
+            mock.patch.object(shared, "run_with_deadline", return_value=failed),
             contextlib.redirect_stderr(io.StringIO()) as err,
             self.assertRaises(SystemExit),
         ):
@@ -3444,7 +3513,7 @@ class TestGqlTransport(unittest.TestCase):
     def test_a_successful_call_unwraps_to_the_pull_request(self) -> None:
         body = json.dumps({"data": {"repository": {"pullRequest": {"headRefOid": HEAD}}}})
         done = subprocess.CompletedProcess(args=[], returncode=0, stdout=body, stderr="")
-        with mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done) as run:
+        with mock.patch.object(shared, "run_with_deadline", return_value=done) as run:
             self.assertEqual({"headRefOid": HEAD}, pr_review.gql("query", "o", "r", 1))
         # Read-only: the transport shells out to `gh api graphql` and nothing else.
         self.assertEqual(["gh", "api", "graphql"], run.call_args.args[0][:3])
@@ -3460,11 +3529,11 @@ class TestNullNodes(unittest.TestCase):
     """
 
     @staticmethod
-    def body(pr: dict) -> subprocess.CompletedProcess:
+    def body(pr: Node) -> subprocess.CompletedProcess[str]:
         out = json.dumps({"data": {"repository": {"pullRequest": pr}}})
         return subprocess.CompletedProcess(args=[], returncode=0, stdout=out, stderr="")
 
-    def holding_null(self) -> dict:
+    def holding_null(self) -> Node:
         pr = payload([review()], comments=[comment(at=EARLY)])
         pr["comments"]["nodes"].insert(0, None)
         return pr
@@ -3473,12 +3542,12 @@ class TestNullNodes(unittest.TestCase):
         clean = payload([review()], comments=[comment(at=EARLY)])
         reads = [self.body(self.holding_null()), self.body(clean)]
         with (
-            mock.patch.object(pr_review.shared, "run_with_deadline", side_effect=reads) as run,
+            mock.patch.object(shared, "run_with_deadline", side_effect=reads) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0,)),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             read = pr_review.gql("query", "o", "r", 7)
-        self.assertIsNotNone(read.pop(pr_review.POLICY_KEY))
+        self.assertIsNotNone(read.pop(pr_review_payload.POLICY_KEY))
         self.assertEqual(clean, read)
         self.assertEqual(2, run.call_count)
 
@@ -3486,12 +3555,12 @@ class TestNullNodes(unittest.TestCase):
         """The reported crash's shape, a null in `comments`, now ends on a named unread read."""
         with (
             mock.patch.object(
-                pr_review.shared,
+                shared,
                 "run_with_deadline",
                 return_value=self.body(self.holding_null()),
             ) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0, 0)),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
             self.assertRaises(SystemExit) as stop,
         ):
             pr_review.gql("query", "o", "r", 7)
@@ -3502,12 +3571,12 @@ class TestNullNodes(unittest.TestCase):
     def test_a_mutation_answered_with_a_null_node_is_never_sent_again(self) -> None:
         with (
             mock.patch.object(
-                pr_review.shared,
+                shared,
                 "run_with_deadline",
                 return_value=self.body(self.holding_null()),
             ) as run,
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0, 0)),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
             self.assertRaises(SystemExit) as stop,
         ):
             pr_review.gh_graphql("mutation{ x }")
@@ -3520,7 +3589,7 @@ class TestPullRequestNotOpen(GqlCase):
 
     MERGE = "c" * 40
 
-    def merged(self) -> dict:
+    def merged(self) -> Node:
         pr = payload([review()], merge="UNKNOWN")
         return {**pr, "state": "MERGED", "mergedAt": LATE, "mergeCommit": {"oid": self.MERGE}}
 
@@ -3550,7 +3619,7 @@ class TestPullRequestNotOpen(GqlCase):
         self.answer({**self.merged(), "reviews": {"nodes": [], "pageInfo": {}}})
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "sleep") as slept,
             mock.patch.object(
                 pr_review, "request_copilot_review", return_value=("", None)
             ) as requested,
@@ -3568,7 +3637,7 @@ class TestPullRequestNotOpen(GqlCase):
         self.answer(merged)
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
             mock.patch.object(
                 pr_review, "request_copilot_review", return_value=("", None)
             ) as requested,
@@ -3587,7 +3656,7 @@ class TestPullRequestNotOpen(GqlCase):
         self.answer(opened, opened, {**self.merged(), "reviews": {"nodes": [], "pageInfo": {}}})
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "sleep") as slept,
         ):
             self.assertEqual(0, pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "3"]))
         self.assertEqual(1, slept.call_count)
@@ -3597,7 +3666,9 @@ class TestPullRequestNotOpen(GqlCase):
 
 class TestCli(GqlCase):
     def setUp(self) -> None:
+        """No head here is a conflicted-promotion cut, whose read `test_pr_review_closing` drives."""
         super().setUp()
+        self.enterContext(mock.patch.object(pr_review, "carries_develop", return_value=False))
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def cli(self, argv: list[str]) -> int:
@@ -3612,7 +3683,7 @@ class TestCli(GqlCase):
     def test_wait_returns_zero_once_the_review_lands_on_the_head(self) -> None:
         """The first poll already sees it, so the loop body never runs."""
         self.answer(payload([review()]))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_not_called()
         self.assertIn("waited=", self.out.getvalue())
@@ -3630,8 +3701,8 @@ class TestCli(GqlCase):
             clock[0] += seconds
 
         with (
-            mock.patch.object(pr_review.time, "monotonic", side_effect=lambda: clock[0]),
-            mock.patch.object(pr_review.time, "sleep", side_effect=sleep),
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(time, "sleep", side_effect=sleep),
         ):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "100"]))
         self.assertEqual(100, clock[0])
@@ -3655,7 +3726,7 @@ class TestCli(GqlCase):
                 checks=[check(name="gate", status="QUEUED", conclusion="", started=real_ago(900))],
             )
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(44, self.cli(["wait", "7"]))
         out = self.out.getvalue()
         self.assertIn("status=CHECKS_NOT_MERGEABLE", out)
@@ -3673,7 +3744,7 @@ class TestCli(GqlCase):
             suite_status="COMPLETED",
         )
         self.answer(payload([review()], merge="BLOCKED", checks=[stale]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(44, self.cli(["wait", "7"]))
         out = self.out.getvalue()
         self.assertIn("status=CHECKS_NOT_MERGEABLE", out)
@@ -3708,7 +3779,7 @@ class TestCli(GqlCase):
             ),
         ]
         self.answer(payload([review()], merge="BLOCKED", checks=rollup))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         out = self.out.getvalue()
         self.assertNotIn("status=CHECKS_NOT_MERGEABLE", out)
@@ -3735,7 +3806,7 @@ class TestCli(GqlCase):
         gate = next(n for n in pr_review_checks.check_nodes(pr) if n["name"] == "gate")
         self.assertTrue(gate.get("superseded"))
         self.answer(pr)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertNotIn("CHECK SUPERSEDED", self.out.getvalue())
 
@@ -3757,7 +3828,7 @@ class TestCli(GqlCase):
                 ],
             )
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         out = self.out.getvalue()
         self.assertIn("stuck=NOT_PICKED_UP", out)
@@ -3775,7 +3846,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 failed = {**check(name="scan", conclusion="FAILURE"), "isRequired": required}
                 self.answer(payload([review()], merge="BLOCKED", checks=[failed]))
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7"]))
                 out = self.out.getvalue()
                 self.assertIn("stuck=FAILED", out)
@@ -3789,7 +3860,7 @@ class TestCli(GqlCase):
         optional = {**check(name="scan", conclusion="FAILURE"), "isRequired": False}
         gate = {**check(name="gate", conclusion="FAILURE", suite=2), "isRequired": True}
         self.answer(payload([review()], merge="BLOCKED", checks=[optional, gate]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(44, self.cli(["wait", "7"]))
         status = next(
             line
@@ -3813,7 +3884,7 @@ class TestCli(GqlCase):
                 checks=[check(name="lint", status="QUEUED", conclusion="", started=real_ago(30))],
             )
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertNotIn("stuck=", self.out.getvalue())
 
@@ -3826,7 +3897,7 @@ class TestCli(GqlCase):
                 checks=[check(name="gate", status="QUEUED", conclusion="", started=real_ago(900))],
             )
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("status=PENDING", out)
@@ -3836,7 +3907,7 @@ class TestCli(GqlCase):
     def test_wait_polls_again_after_a_pending_round(self) -> None:
         """Each iteration re-reads the head, since a push during the wait moves it."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
 
@@ -3854,7 +3925,7 @@ class TestCli(GqlCase):
             payload([review()], pending=True),
             payload([review(), review(rid="PRR_two", at=LATE)]),
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--min-rounds", "1"]))
         slept.assert_called_once()
 
@@ -3862,7 +3933,7 @@ class TestCli(GqlCase):
         """A round no higher than `--min-rounds` must not report success at the timeout either.
         Otherwise the exit code repeats the bug the polling half of this fix already closes."""
         self.answer(payload([review()], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--min-rounds", "1", "--timeout", "0"]))
         self.assertIn("\nstatus=PENDING\n", self.out.getvalue())
 
@@ -3884,8 +3955,8 @@ class TestCli(GqlCase):
                 self.answer(payload(seen, pending=True), payload([*seen, fourth]))
                 clock = itertools.count(0, 100).__next__
                 with (
-                    mock.patch.object(pr_review.time, "sleep") as slept,
-                    mock.patch.object(pr_review.time, "monotonic", clock),
+                    mock.patch.object(time, "sleep") as slept,
+                    mock.patch.object(time, "monotonic", clock),
                 ):
                     argv = ["wait", "7", "--min-rounds", str(baseline), "--timeout", "150"]
                     self.assertEqual(code, self.cli(argv))
@@ -3918,8 +3989,8 @@ class TestCli(GqlCase):
                 )
                 clock = itertools.count(0, 100).__next__
                 with (
-                    mock.patch.object(pr_review.time, "sleep") as slept,
-                    mock.patch.object(pr_review.time, "monotonic", clock),
+                    mock.patch.object(time, "sleep") as slept,
+                    mock.patch.object(time, "monotonic", clock),
                 ):
                     argv = ["wait", "7", "--min-rounds", "2", "--timeout", "150"]
                     self.assertEqual(30, self.cli(argv))
@@ -3945,7 +4016,7 @@ class TestCli(GqlCase):
                 ]
             ),
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--min-rounds", "2"]))
         slept.assert_called_once()
 
@@ -3968,7 +4039,7 @@ class TestCli(GqlCase):
             payload([bodyless_refusal], pending=True),
             payload([review(body=REFUSED, rid="PRR_refusal"), review(rid="PRR_genuine", at=LATE)]),
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--min-rounds", "1"]))
         slept.assert_called_once()
 
@@ -3985,7 +4056,7 @@ class TestCli(GqlCase):
         round actually is. That is the correct, narrower failure `refusing_review` names.
         """
         self.answer(payload([review(rid="PRR_one"), review(body=REFUSED, rid="PRR_ref", at=LATE)]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--min-rounds", "1", "--timeout", "0"]))
         self.assertIn("status=REVIEW_IS_A_REFUSAL", self.out.getvalue())
 
@@ -4003,21 +4074,21 @@ class TestCli(GqlCase):
         self.answer(
             stale, payload([review(oid=OLD, rid="PRR_stale"), review(rid="PRR_two", at=LATE)])
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--min-rounds", "1"]))
         slept.assert_called_once()
 
     def test_wait_exits_thirty_at_the_timeout_rather_than_reporting_success(self) -> None:
         """Pending is not failure and not success, so it takes a code of its own."""
         self.answer(payload([review(oid=OLD)]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=PENDING", self.out.getvalue())
 
     def test_the_timeout_carries_the_digest_rather_than_a_bare_pending_line(self) -> None:
         """A wait that ends with no evidence reports a slow reviewer and a broken poll alike."""
         self.answer(payload([review(oid=OLD)], [thread("T1")]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("review_on_head=NO", out)
@@ -4030,7 +4101,7 @@ class TestCli(GqlCase):
         pending spins the loop for the whole default wait, and a case that hangs gates nothing.
         """
         self.answer(payload([review(oid=OLD)], comments=[comment()]))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(40, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         out = self.out.getvalue()
@@ -4040,7 +4111,7 @@ class TestCli(GqlCase):
     def test_wait_exits_forty_one_on_a_review_that_says_it_did_not_review(self) -> None:
         """Returning zero here is the failure: the digest is the clean pass byte for byte."""
         self.answer(payload([review(body=REFUSED)]))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         # Terminal, so it ends the wait rather than polling out the timeout against it.
         slept.assert_not_called()
@@ -4057,7 +4128,7 @@ class TestCli(GqlCase):
         """
         bodyless = {k: v for k, v in review().items() if k != "body"}
         self.answer(payload([bodyless]), payload([review(body=REFUSED)]))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "600"]))
         slept.assert_not_called()
         self.assertIn("status=REVIEW_IS_A_REFUSAL", self.out.getvalue())
@@ -4065,13 +4136,13 @@ class TestCli(GqlCase):
     def test_a_landed_review_wins_over_an_older_answer(self) -> None:
         """Coverage is the success case, and a spent comment does not downgrade it to 40."""
         self.answer(payload([review(at=LATE)], comments=[comment(at=EARLY)]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
 
     def test_a_pending_effort_labeled_request_reaches_the_timeout(self) -> None:
         """Missing pickup telemetry cannot prove that an effort-labeled request is abandoned."""
         self.answer(payload([review(oid=OLD)], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("status=PENDING", out)
@@ -4080,13 +4151,13 @@ class TestCli(GqlCase):
     def test_a_pending_request_can_complete_without_pickup_telemetry(self) -> None:
         """One observed lifecycle reaches a review without `copilot_work_started`."""
         self.answer(payload([review(oid=OLD)], pending=True), payload([review()], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "600"]))
 
     def test_a_pending_review_landing_during_the_final_read_wins_over_timeout(self) -> None:
         """The digest and exit code come from one payload when the review lands at timeout."""
         self.answer(payload([review(oid=OLD)], pending=True), payload([review()], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("review_on_head=yes", out)
@@ -4094,7 +4165,7 @@ class TestCli(GqlCase):
     def test_a_review_landing_during_the_last_read_wins_over_the_timeout(self) -> None:
         """Same disagreement at the other exit: printing coverage and returning PENDING."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("review_on_head=yes", out)
@@ -4103,7 +4174,7 @@ class TestCli(GqlCase):
     def test_pickup_grace_remains_an_ignored_compatibility_option(self) -> None:
         """Existing callers keep parsing while the option makes no liveness claim."""
         self.answer(payload([review(oid=OLD)], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--pickup-grace", "0", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("status=PENDING", out)
@@ -4111,7 +4182,7 @@ class TestCli(GqlCase):
     def test_an_answer_ends_a_pending_request(self) -> None:
         """An answer remains terminal regardless of absent pickup telemetry."""
         self.answer(payload([review(oid=OLD)], comments=[comment()], pending=True))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(40, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_the_repo_argument_splits_into_owner_and_name(self) -> None:
@@ -4149,8 +4220,8 @@ class TestCli(GqlCase):
         self.assertIn("repo=o/r pr=7", self.out.getvalue())
 
     def wire_history(
-        self, prs: list[dict], states: tuple[dict, dict] = RECORDED
-    ) -> list[tuple[str, dict]]:
+        self, prs: list[Node], states: tuple[Node, Node] = RECORDED
+    ) -> list[tuple[str, Node]]:
         """Route `gh_graphql` calls after `self.answer(...)`, answering the bot-id/history query
         with `prs` verbatim as `pullRequests.nodes`, and recording every call made.
 
@@ -4160,9 +4231,9 @@ class TestCli(GqlCase):
         either. `wire_bot` is the narrower case, an id and nothing else. The tests further
         down need a review's own body and `submittedAt` too, which `hist_review` builds.
         """
-        calls: list[tuple[str, dict]] = []
+        calls: list[tuple[str, Node]] = []
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             calls.append((query, variables))
             if "pullRequests(first:$prs" in query:
                 return {"repository": {"pullRequests": {"nodes": prs}}}
@@ -4175,8 +4246,8 @@ class TestCli(GqlCase):
         return calls
 
     def wire_bot(
-        self, bot_id: str | None, states: tuple[dict, dict] = RECORDED
-    ) -> list[tuple[str, dict]]:
+        self, bot_id: str | None, states: tuple[Node, Node] = RECORDED
+    ) -> list[tuple[str, Node]]:
         """`wire_history` narrowed to just an id, for the tests that need nothing else."""
         if bot_id is None:
             return self.wire_history([], states)
@@ -4200,7 +4271,7 @@ class TestCli(GqlCase):
         """The gap this closed: nothing outstanding and nothing ever asked for, twice measured."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
         calls = self.wire_bot("BOT_123")
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         mutations = [(q, v) for q, v in calls if "requestReviews" in q]
@@ -4217,12 +4288,12 @@ class TestCli(GqlCase):
             number=7,
             timeout=60,
             min_rounds=0,
-            check_grace=pr_review.CHECK_GRACE,
-            check_stall=pr_review.CHECK_STALL,
+            check_grace=pr_review_checks.CHECK_GRACE,
+            check_stall=pr_review_checks.CHECK_STALL,
             ignore_quota_signal=False,
             request=False,
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, pr_review.run_wait("o", "r", ns, may_request=False))
         self.assertFalse([c for c in calls if "requestReviews" in c[0]])
         self.assertNotIn("auto-request:", self.out.getvalue())
@@ -4231,7 +4302,7 @@ class TestCli(GqlCase):
         """A repository with no Copilot history falls back to plain polling, not a crash."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
         calls = self.wire_bot(None)
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         self.assertFalse([c for c in calls if "requestReviews" in c[0]])
@@ -4241,10 +4312,10 @@ class TestCli(GqlCase):
         """The end-to-end path for a widened lookback. `wait`'s own auto-request still finds a
         bot id once the narrow window has aged out, rather than falling back to polling only."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
-        calls: list[tuple[str, dict]] = []
+        calls: list[tuple[str, Node]] = []
         states = RECORDED
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             calls.append((query, variables))
             if "pullRequests(first:$prs" in query:
                 if variables.get("prs") == pr_review.HISTORY_PRS:
@@ -4270,7 +4341,7 @@ class TestCli(GqlCase):
             raise AssertionError(f"unexpected document: {query[:60]}")
 
         self.enterContext(mock.patch.object(pr_review, "gh_graphql", side_effect=fake))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         mutations = [(q, v) for q, v in calls if "requestReviews" in q]
@@ -4295,7 +4366,7 @@ class TestCli(GqlCase):
         self.answer(payload([review(oid=OLD)]))
         unchanged = request_state(events=("RRE_1",))
         calls = self.wire_bot("BOT_123", (unchanged, unchanged))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(40, self.cli(["wait", "7"]))
         slept.assert_called_once_with(15)
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
@@ -4308,14 +4379,14 @@ class TestCli(GqlCase):
         """A pull request with no request event before it has no id to compare against."""
         self.answer(payload([review(oid=OLD)]))
         self.wire_bot("BOT_123", (request_state(), request_state()))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(40, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_a_new_event_alone_counts_as_recorded(self) -> None:
         """A request the reviewer already left the pending set for still added its event."""
         self.answer(payload([review(oid=OLD)]), payload([review()]))
         self.wire_bot("BOT_123", (request_state(), request_state(events=("RRE_1",))))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         self.assertNotIn("REQUEST_NOT_RECORDED", self.out.getvalue())
@@ -4325,7 +4396,7 @@ class TestCli(GqlCase):
         self.answer(payload([review(oid=OLD)]), payload([review()]))
         same = ("RRE_1",)
         self.wire_bot("BOT_123", (request_state(events=same), request_state(True, same)))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertNotIn("REQUEST_NOT_RECORDED", self.out.getvalue())
 
@@ -4334,7 +4405,7 @@ class TestCli(GqlCase):
         self.answer(payload([review(oid=OLD)]), payload([review()]))
         unchanged = request_state(events=("RRE_1",))
         self.wire_bot("BOT_123", (unchanged, unchanged))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
 
     def test_a_reviewer_pending_on_the_confirming_read_is_polled_for(self) -> None:
@@ -4347,7 +4418,7 @@ class TestCli(GqlCase):
         )
         unchanged = request_state(events=("RRE_1",))
         self.wire_bot("BOT_123", (unchanged, unchanged))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(2, slept.call_count)
         out = self.out.getvalue()
@@ -4375,7 +4446,7 @@ class TestCli(GqlCase):
     def test_a_null_answer_is_not_read_as_unrecorded(self) -> None:
         """A field answered null was not read, the same as one left out."""
         before = request_state(events=("RRE_1",))
-        read: dict = {"nodes": []}
+        read: Node = {"nodes": []}
         self.assertIsNone(
             pr_review_rounds.request_recorded(
                 before, {"reviewRequests": None, "timelineItems": read}
@@ -4387,7 +4458,7 @@ class TestCli(GqlCase):
             )
         )
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             if "requestReviews" in query:
                 return {"requestReviews": {"pullRequest": None}}
             answered = answer_request(query, variables, (before, before))
@@ -4396,7 +4467,7 @@ class TestCli(GqlCase):
 
         with (
             mock.patch.object(pr_review, "gh_graphql", side_effect=fake),
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "sleep") as slept,
         ):
             _, recorded = pr_review.request_copilot_review("o", "r", 7, "PR_test", "BOT_123", 15)
         self.assertIsNone(recorded)
@@ -4412,7 +4483,7 @@ class TestCli(GqlCase):
         reads = [before, request_state(events=("RRE_1", "RRE_2"))]
         order: list[str] = []
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             if "requestReviews" in query:
                 order.append("request")
                 return {"requestReviews": {"pullRequest": {"id": "PR_test", **before}}}
@@ -4421,9 +4492,7 @@ class TestCli(GqlCase):
 
         with (
             mock.patch.object(pr_review, "gh_graphql", side_effect=fake),
-            mock.patch.object(
-                pr_review.time, "sleep", side_effect=lambda s: order.append(f"sleep {s}")
-            ),
+            mock.patch.object(time, "sleep", side_effect=lambda s: order.append(f"sleep {s}")),
         ):
             _, recorded = pr_review.request_copilot_review("o", "r", 7, "PR_test", "BOT_123", 15)
         self.assertIs(True, recorded)
@@ -4434,14 +4503,14 @@ class TestCli(GqlCase):
         """Only an answer reading as unrecorded pays the settle delay."""
         before, after = RECORDED
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             answered = answer_request(query, variables, (before, after))
             assert answered is not None
             return answered
 
         with (
             mock.patch.object(pr_review, "gh_graphql", side_effect=fake),
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "sleep") as slept,
         ):
             _, recorded = pr_review.request_copilot_review("o", "r", 7, "PR_test", "BOT_123", 15)
         self.assertIs(True, recorded)
@@ -4461,7 +4530,7 @@ class TestCli(GqlCase):
         only relearn that same account state a call late, so the wait stops here instead."""
         self.answer(payload([]))
         calls = self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7"]))
         slept.assert_not_called()
         out = self.out.getvalue()
@@ -4474,7 +4543,7 @@ class TestCli(GqlCase):
         """An earlier round on this very pull request is still a valid id to request with."""
         self.answer(payload([review(oid=OLD)]))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED, at=EARLY)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         mutations = [(q, v) for q, v in calls if "requestReviews" in q]
@@ -4502,7 +4571,7 @@ class TestCli(GqlCase):
                 hist_review(7, OVERVIEW + "\n" + COVERED, at=LATE),
             ]
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         mutations = [(q, v) for q, v in calls if "requestReviews" in q]
@@ -4515,7 +4584,7 @@ class TestCli(GqlCase):
         """This pull request's own older refusal is read from its own reviews, ahead of the repo-wide reading."""
         self.answer(payload([review(oid=OLD, body=QUOTA_REFUSED, at=EARLY)]))
         self.wire_history([hist_review(7, QUOTA_REFUSED, at=EARLY)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         self.assertIn("status=COPILOT_QUOTA_EXHAUSTED", self.out.getvalue())
@@ -4530,7 +4599,7 @@ class TestCli(GqlCase):
                 hist_review(965, OVERVIEW + "\n" + COVERED, at=LATE),
             ]
         )
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         out = self.out.getvalue()
@@ -4543,7 +4612,7 @@ class TestCli(GqlCase):
         changes whether the signal is acted on, not whether it is read."""
         self.answer(payload([]))
         self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             code = self.cli(["wait", "7", "--timeout", "0", "--ignore-quota-signal"])
         self.assertEqual(30, code)
         slept.assert_not_called()
@@ -4552,7 +4621,7 @@ class TestCli(GqlCase):
         self.assertNotIn("note: the reviewer's own most recent activity", out)
         self.assertIn("status=PENDING", out)
 
-    def bodyless(self, oid: str) -> dict:
+    def bodyless(self, oid: str) -> Node:
         """A liveness payload, whose reviews carry no body, as `Q_LIVE` asks for none."""
         return payload([{k: v for k, v in review(oid=oid).items() if k != "body"}])
 
@@ -4565,7 +4634,7 @@ class TestCli(GqlCase):
         )
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         spy = self.enterContext(mock.patch.object(pr_review, "liveness", wraps=pr_review.liveness))
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(slept.call_count + 1, spy.call_count)
 
@@ -4577,7 +4646,7 @@ class TestCli(GqlCase):
             payload([review(oid=OLD, body=ERROR_REFUSED), review(rid="PRR_new")]),
         )
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called()
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -4590,7 +4659,7 @@ class TestCli(GqlCase):
             payload([review(oid=OLD, body=QUOTA_REFUSED), review(rid="PRR_new")]),
         )
         calls = self.wire_history([hist_review(7, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called()
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -4604,7 +4673,7 @@ class TestCli(GqlCase):
             payload([refused, review(at=LATE, rid="PRR_new")]),
         )
         calls = self.wire_history([hist_review(7, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--ignore-quota-signal"]))
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -4621,7 +4690,7 @@ class TestCli(GqlCase):
         self.answer(pr)
         out, _ = pr_review.digest("o", "r", 7)
         self.assertIn("refusal=QUOTA", out)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_an_older_file_count_refusal_still_yields_to_coverage(self) -> None:
@@ -4652,7 +4721,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(*reads)
                 self.wire_history([])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(argv))
                 out = self.out.getvalue()
                 self.assertIn(said, out)
@@ -4662,7 +4731,7 @@ class TestCli(GqlCase):
     def test_a_fix_push_after_the_first_round_is_not_requested(self) -> None:
         self.answer(self.into(payload([review(oid=OLD)])))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(49, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -4671,14 +4740,14 @@ class TestCli(GqlCase):
     def test_an_attested_fix_push_closes_the_wait(self) -> None:
         self.answer(self.into(payload([review(oid=OLD)]), attest=True))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         out = self.out.getvalue()
         self.assertIn("review_on_head=local", out)
         self.assertIn("coverage=local", out)
 
-    def table_less(self, first: str = OVERVIEW, attest: bool = True) -> dict:
+    def table_less(self, first: str = OVERVIEW, attest: bool = True) -> Node:
         """A first round on an earlier head, then a round on this head stating nothing."""
         rounds = [review(oid=OLD, body=first, rid="PRR_a"), review(body=OVERVIEW, rid="PRR_b")]
         return self.into(payload(rounds, files=["a.md"]), attest=attest)
@@ -4691,7 +4760,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(self.table_less())
                 calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(0, self.cli(cmd))
                 self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
                 out = self.out.getvalue()
@@ -4753,7 +4822,7 @@ class TestCli(GqlCase):
         """Waiting for a second round holds for the local pass rather than requesting one."""
         self.answer(self.into(payload([review(body=OVERVIEW)], files=["a.md"]), attest=True))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0", "--min-rounds", "2"])
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -4796,7 +4865,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(self.table_less(first=part))
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertNotEqual(0, self.cli(cmd))
                 self.assertNotIn("coverage=local", self.out.getvalue())
 
@@ -4806,7 +4875,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[running]), attest=True)
         self.answer(pr)
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         out = self.out.getvalue()
@@ -4821,12 +4890,12 @@ class TestCli(GqlCase):
         green = self.into(payload([review(oid=OLD)], checks=[check()]), attest=True)
         self.answer(pending, pending, green)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called_once()
         self.assertNotIn("CHECKS_PENDING", self.out.getvalue())
 
-    def fresh_head(self, run_status: str) -> dict:
+    def fresh_head(self, run_status: str) -> Node:
         """A CLEAN head whose first-stage jobs passed while its workflow run has more to start.
 
         A matrix job's children enter the rollup only once the jobs they need finish. The rollup
@@ -4846,7 +4915,7 @@ class TestCli(GqlCase):
         """Read right after a push, a CLEAN merge and a green rollup exited 0 with jobs unstarted."""
         self.answer(self.fresh_head("IN_PROGRESS"))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("status=CHECKS_PENDING", out)
@@ -4857,7 +4926,7 @@ class TestCli(GqlCase):
         done = self.fresh_head("COMPLETED")
         self.answer(running, running, done)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called_once()
         self.assertNotIn("CHECKS_PENDING", self.out.getvalue())
@@ -4866,7 +4935,7 @@ class TestCli(GqlCase):
         """A gated run's later jobs have not run either, so it holds like any other open run."""
         self.answer(self.fresh_head("WAITING"))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("not completed: run 200", self.out.getvalue())
 
@@ -4876,7 +4945,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[starved]), attest=True)
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(44, self.cli(["wait", "7"]))
         slept.assert_not_called()
 
@@ -4892,7 +4961,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(44, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_not_called()
 
@@ -4908,7 +4977,7 @@ class TestCli(GqlCase):
         )
         self.answer(blocked, blocked, passed)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called_once()
 
@@ -4921,7 +4990,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=CHECKS_PENDING", self.out.getvalue())
 
@@ -4938,7 +5007,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(46, self.cli(["wait", "7", "--timeout", "60"]))
         slept.assert_not_called()
         self.assertIn(
@@ -4961,7 +5030,7 @@ class TestCli(GqlCase):
         )
         self.answer(quiet, quiet, landed)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(46, self.cli(["wait", "7", "--timeout", "60"]))
         slept.assert_called_once()
         self.assertIn("status=THREADS_UNRESOLVED", self.out.getvalue())
@@ -4981,7 +5050,7 @@ class TestCli(GqlCase):
                     )
                     self.answer(pr)
                     self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                    with mock.patch.object(pr_review.time, "sleep"):
+                    with mock.patch.object(time, "sleep"):
                         self.assertEqual(expected, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_a_cut_thread_page_is_walked_once_per_read(self) -> None:
@@ -4999,8 +5068,8 @@ class TestCli(GqlCase):
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         with (
-            mock.patch.object(pr_review, "unresolved_threads", return_value=[]) as walk,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(pr_review, "every_thread", return_value=[]) as walk,
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(0, self.cli(["wait", "7"]))
         walk.assert_called_once_with("o", "r", 7)
@@ -5017,7 +5086,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(46, self.cli(["wait", "7"]))
         self.assertIn("1 unresolved thread(s) opened by an unnamed author", self.out.getvalue())
 
@@ -5041,8 +5110,8 @@ class TestCli(GqlCase):
                 self.out.seek(0)
                 self.out.truncate()
                 with (
-                    mock.patch.object(pr_review, "unresolved_threads", return_value=walked) as walk,
-                    mock.patch.object(pr_review.time, "sleep"),
+                    mock.patch.object(pr_review, "every_thread", return_value=walked) as walk,
+                    mock.patch.object(time, "sleep"),
                 ):
                     self.assertEqual(code, self.cli(["wait", "7"]))
                 walk.assert_called_with("o", "r", 7)
@@ -5066,7 +5135,7 @@ class TestCli(GqlCase):
                 )
                 self.answer({**pr, "state": state})
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(0, self.cli(["wait", "7"]))
 
     def test_only_resolved_threads_leave_a_settled_held_head_at_0(self) -> None:
@@ -5081,7 +5150,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertNotIn("status=THREADS_UNRESOLVED", self.out.getvalue())
 
@@ -5103,7 +5172,7 @@ class TestCli(GqlCase):
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
                 self.out.seek(0)
                 self.out.truncate()
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 if code == 45:
                     self.assertIn("status=CHECKS_MISSING", self.out.getvalue())
@@ -5122,7 +5191,7 @@ class TestCli(GqlCase):
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
                 self.out.seek(0)
                 self.out.truncate()
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 if code == 45:
                     self.assertIn("status=CHECKS_MISSING", self.out.getvalue())
@@ -5144,7 +5213,7 @@ class TestCli(GqlCase):
         )
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_not_called()
 
@@ -5157,7 +5226,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[optional]), attest=True)
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=CHECKS_PENDING", self.out.getvalue())
 
@@ -5165,7 +5234,7 @@ class TestCli(GqlCase):
         running = check(status="IN_PROGRESS", conclusion="", started=real_ago(60))
         self.answer(self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[running])))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(49, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_not_called()
 
@@ -5189,14 +5258,14 @@ class TestCli(GqlCase):
         )
         self.answer(short, short, full)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called_once()
         self.out.seek(0)
         self.out.truncate()
         self.answer(short)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=CHECKS_PENDING", self.out.getvalue())
         self.assertIn("required, unmet: Later workflow", self.out.getvalue())
@@ -5206,7 +5275,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[check()]), attest=True)
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertNotEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
 
@@ -5225,7 +5294,7 @@ class TestCli(GqlCase):
                 )
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep") as slept:
+                with mock.patch.object(time, "sleep") as slept:
                     self.assertEqual(45, self.cli(["wait", "7", "--timeout", "1"]))
                 slept.assert_not_called()
                 out = self.out.getvalue()
@@ -5278,7 +5347,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(self.into(pr, attest=True))
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "1"]))
                 if reason:
                     self.assertIn(reason, self.out.getvalue())
@@ -5320,7 +5389,7 @@ class TestCli(GqlCase):
                     self.rules("Check pull request workflow status job", "Later workflow")
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(0, self.cli(["wait", "7", "--timeout", "1"]))
 
     def test_a_released_merge_with_every_required_check_registered_exits_0(self) -> None:
@@ -5332,7 +5401,7 @@ class TestCli(GqlCase):
                 )
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(0, self.cli(["wait", "7", "--timeout", "1"]))
 
     def test_an_unread_rules_read_keeps_the_old_result_and_says_so(self) -> None:
@@ -5340,7 +5409,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[check()]), attest=True)
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertNotEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("rules for develop were unread", self.out.getvalue())
 
@@ -5357,7 +5426,7 @@ class TestCli(GqlCase):
                 )
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep") as slept:
+                with mock.patch.object(time, "sleep") as slept:
                     self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
                 slept.assert_not_called()
 
@@ -5373,7 +5442,7 @@ class TestCli(GqlCase):
                 )
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertIn("(reviewing: CodeRabbit)", self.out.getvalue())
 
@@ -5390,7 +5459,7 @@ class TestCli(GqlCase):
                 pr = self.into(payload([review(oid=OLD)], checks=[done]), attest=True)
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertIn(said, self.out.getvalue())
 
@@ -5417,8 +5486,8 @@ class TestCli(GqlCase):
                 )
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
                 with (
-                    mock.patch.object(pr_review.side, "ask", return_value=sent),
-                    mock.patch.object(pr_review.time, "sleep"),
+                    mock.patch.object(pr_review_side, "ask", return_value=sent),
+                    mock.patch.object(time, "sleep"),
                 ):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertEqual(reads, len(gql.call_args_list))
@@ -5442,8 +5511,8 @@ class TestCli(GqlCase):
         gql = self.enterContext(mock.patch.object(pr_review, "gql", side_effect=pr_review.gql))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         with (
-            mock.patch.object(pr_review.side, "ask", side_effect=lambda *a: a[6] == "on-open"),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(pr_review_side, "ask", side_effect=lambda *a: a[6] == "on-open"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(4, len(gql.call_args_list))
@@ -5466,8 +5535,8 @@ class TestCli(GqlCase):
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
                 with (
                     mock.patch.object(pr_review, "gh_rest", side_effect=rest) as read,
-                    mock.patch.object(pr_review.side, "ask", return_value=True),
-                    mock.patch.object(pr_review.time, "sleep"),
+                    mock.patch.object(pr_review_side, "ask", return_value=True),
+                    mock.patch.object(time, "sleep"),
                 ):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 logs = [c for c in read.call_args_list if "/activity?" in c.args[0]]
@@ -5493,7 +5562,7 @@ class TestCli(GqlCase):
                 pr["comments"]["nodes"].append(limited)
                 self.answer(pr)
                 self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertIn("other_rate_limited=coderabbitai", self.out.getvalue())
 
@@ -5507,7 +5576,7 @@ class TestCli(GqlCase):
         self.answer(empty, empty, green)
         gql = self.enterContext(mock.patch.object(pr_review, "gql", side_effect=pr_review.gql))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
         queries = [c.args[0] for c in gql.call_args_list]
         self.assertEqual(
@@ -5519,7 +5588,7 @@ class TestCli(GqlCase):
         self.answer(green)
         gql = self.enterContext(mock.patch.object(pr_review, "gql", side_effect=pr_review.gql))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_not_called()
         self.assertEqual(
@@ -5539,7 +5608,7 @@ class TestCli(GqlCase):
         )
         self.answer(empty, empty, green, unknown, green)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         self.assertEqual(2, slept.call_count)
 
@@ -5560,7 +5629,7 @@ class TestCli(GqlCase):
         with (
             mock.patch.object(pr_review, "READ_RETRY_DELAYS", (0,)),
             mock.patch.object(pr_review, "gh_rest", return_value=compare),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "600"]))
         self.assertIn("coverage=carried:table ", self.out.getvalue())
@@ -5573,7 +5642,7 @@ class TestCli(GqlCase):
         self.answer(held)
         served = pr_review.gql
 
-        def narrow(query: str, owner: str, repo: str, num: int) -> dict:
+        def narrow(query: str, owner: str, repo: str, num: int) -> Node:
             pr = served(query, owner, repo, num)
             if query is pr_review.Q_HELD:
                 thin = [
@@ -5589,8 +5658,8 @@ class TestCli(GqlCase):
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         clock = iter([0.0, 0.0])
         with (
-            mock.patch.object(pr_review.time, "monotonic", side_effect=lambda: next(clock, 1e9)),
-            mock.patch.object(pr_review.time, "sleep") as slept,
+            mock.patch.object(time, "monotonic", side_effect=lambda: next(clock, 1e9)),
+            mock.patch.object(time, "sleep") as slept,
         ):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "60"]))
         slept.assert_called_once()
@@ -5602,14 +5671,14 @@ class TestCli(GqlCase):
         green = self.into(payload([review(oid=OLD)], checks=[check()]), attest=True)
         self.answer(empty, empty, green)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7"]))
         slept.assert_called_once()
         self.out.seek(0)
         self.out.truncate()
         self.answer(empty)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=CHECKS_PENDING", self.out.getvalue())
 
@@ -5623,7 +5692,7 @@ class TestCli(GqlCase):
         )
         self.answer(held, held, requested)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_called_once()
         self.assertNotIn("CHECKS_PENDING", self.out.getvalue())
@@ -5638,7 +5707,7 @@ class TestCli(GqlCase):
         )
         self.answer(held, held, requested)
         self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "1"]))
         self.assertNotIn("status=PENDING", self.out.getvalue())
 
@@ -5666,8 +5735,8 @@ class TestCli(GqlCase):
                 self.wire_history([hist_review(962, QUOTA_REFUSED, at="2026-08-02T10:30:00Z")])
                 clock = itertools.count(0, 100).__next__
                 with (
-                    mock.patch.object(pr_review.time, "sleep"),
-                    mock.patch.object(pr_review.time, "monotonic", clock),
+                    mock.patch.object(time, "sleep"),
+                    mock.patch.object(time, "monotonic", clock),
                 ):
                     argv = ["wait", "7", "--min-rounds", "4", "--timeout", "150"]
                     self.assertEqual(30, self.cli(argv))
@@ -5682,7 +5751,7 @@ class TestCli(GqlCase):
         """
         self.answer(payload([review(at="2026-08-02T10:00:00Z")]))
         self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--min-rounds", "1", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertNotIn("COPILOT_QUOTA_EXHAUSTED_REPO_WIDE", out)
@@ -5699,7 +5768,7 @@ class TestCli(GqlCase):
         moved = payload([review(oid=OLD, at="2026-08-02T10:00:00Z")], pending=True)
         self.answer(start, start, moved)
         self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--min-rounds", "1", "--timeout", "0"]))
         self.assertIn("status=COPILOT_QUOTA_EXHAUSTED_REPO_WIDE", self.out.getvalue())
 
@@ -5720,7 +5789,7 @@ class TestCli(GqlCase):
                 self.answer(start, start, moved)
                 self.wire_history([hist_review(962, QUOTA_REFUSED, at="2026-08-02T10:30:00Z")])
                 argv = ["wait", "7", "--min-rounds", "1", "--timeout", "0"]
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(30, self.cli(argv))
                 self.assertNotIn("COPILOT_QUOTA_EXHAUSTED_REPO_WIDE", self.out.getvalue())
 
@@ -5731,7 +5800,7 @@ class TestCli(GqlCase):
         """
         self.answer(payload([review(oid=OLD, at=LATE)]))
         self.wire_history([hist_review(962, QUOTA_REFUSED, at="2026-08-02T10:30:00Z")])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertNotIn("note: the reviewer's own most recent activity", out)
@@ -5743,7 +5812,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="BLOCKED", checks=[slow]), attest=True)
         self.answer(pr)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertIn("status=CHECKS_PENDING", self.out.getvalue())
 
@@ -5755,7 +5824,7 @@ class TestCli(GqlCase):
         pr = payload([review(oid=OLD)], merge="BLOCKED", checks=[check()], rollup_oid="d" * 40)
         self.answer(self.into(pr, attest=True))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(45, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_not_called()
         self.assertIn("status=CHECKS_MISSING", self.out.getvalue())
@@ -5774,7 +5843,7 @@ class TestCli(GqlCase):
         requested = {**held, "reviewRequests": payload([], pending=True)["reviewRequests"]}
         self.answer(held, held, requested)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(40, self.cli(["wait", "7", "--timeout", "1"]))
         self.assertNotIn("status=PENDING", self.out.getvalue())
 
@@ -5783,7 +5852,7 @@ class TestCli(GqlCase):
         pr = self.into(payload([review(oid=OLD)], merge="UNKNOWN", checks=[check()]), attest=True)
         self.answer({**pr, "state": "MERGED"})
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_not_called()
 
@@ -5796,7 +5865,7 @@ class TestCli(GqlCase):
         moved["headRefOid"] = "c" * 40
         self.answer(held, held, moved)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(49, self.cli(["wait", "7", "--timeout", "1"]))
         slept.assert_called_once()
 
@@ -5811,7 +5880,7 @@ class TestCli(GqlCase):
         )
         self.answer(unknown, unknown, blocked)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(44, self.cli(["wait", "7"]))
         slept.assert_called_once()
 
@@ -5843,7 +5912,7 @@ class TestCli(GqlCase):
     def test_request_asks_for_a_round_on_a_fix_push(self) -> None:
         self.answer(self.into(payload([review(oid=OLD)])))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0", "--request"])
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -5859,7 +5928,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(self.into(payload([]), attest=attest))
                 calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
                 out = self.out.getvalue()
@@ -5872,7 +5941,7 @@ class TestCli(GqlCase):
         """The refusal defeats the local cover, so the note matches the verdict rather than the attestation."""
         self.answer(self.into(payload([review(body=REFUSED)]), attest=True))
         self.wire_history([])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             code = self.cli(["wait", "7", "--ignore-quota-signal", "--timeout", "0"])
         out = self.out.getvalue()
         self.assertEqual(41, code)
@@ -5910,7 +5979,7 @@ class TestCli(GqlCase):
                 self.out.truncate()
                 self.answer(pr)
                 calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.cli(["wait", "7", "--timeout", "0"])
                 self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -5931,7 +6000,7 @@ class TestCli(GqlCase):
                 full = self.into(payload([review(body=EXCLUDED_REFUSED)]), attest=attest)
                 self.answer(self.into(live, attest=attest), full)
                 calls = self.wire_history([hist_review(7, EXCLUDED_REFUSED)])
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(code, self.cli(["wait", "7", "--timeout", "0"]))
                 self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
                 out = self.out.getvalue()
@@ -5945,7 +6014,7 @@ class TestCli(GqlCase):
         full = payload([review(body=EXCLUDED_REFUSED)], merge="BLOCKED", checks=[running])
         self.answer(self.into(live, attest=True), self.into(full, attest=True))
         self.wire_history([hist_review(7, EXCLUDED_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("An attested head has its checks polled instead", out)
@@ -5956,7 +6025,7 @@ class TestCli(GqlCase):
         full = payload([review(body=EXCLUDED_REFUSED)], pending=True)
         self.answer(self.into(live, attest=True), self.into(full, attest=True))
         calls = self.wire_history([hist_review(7, EXCLUDED_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         self.assertNotIn("REVIEW_EXCLUDED_FILES_ONLY", self.out.getvalue())
@@ -5980,7 +6049,7 @@ class TestCli(GqlCase):
             self.into(payload([refused, landed]), attest=True),
         )
         calls = self.wire_history([hist_review(7, EXCLUDED_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(0, self.cli(["wait", "7", "--request", "--timeout", "600"]))
         self.assertTrue(slept.called)
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -5990,7 +6059,7 @@ class TestCli(GqlCase):
         rounds = [review(rid="PRR_a"), review(body=EXCLUDED_REFUSED, at=LATE, rid="PRR_b")]
         self.answer(self.into(live), self.into(payload(rounds)))
         self.wire_history([hist_review(7, EXCLUDED_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertNotIn("AWAITING_LOCAL_PASS", self.out.getvalue())
 
@@ -6009,7 +6078,7 @@ class TestCli(GqlCase):
                 args = ["wait", "7", "--timeout", "0"] + (
                     ["--request"] if name == "--request" else []
                 )
-                with mock.patch.object(pr_review.time, "sleep"):
+                with mock.patch.object(time, "sleep"):
                     self.assertEqual(41, self.cli(args))
                 self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
                 out = self.out.getvalue()
@@ -6021,7 +6090,7 @@ class TestCli(GqlCase):
         """An error refusal on an earlier head is spent by an attested later one, as item 2 says."""
         self.answer(self.into(payload([review(oid=OLD, body=ERROR_REFUSED, at=LATE)]), attest=True))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         out = self.out.getvalue()
@@ -6035,14 +6104,14 @@ class TestCli(GqlCase):
         ]
         self.answer(self.into(payload(rounds), attest=True))
         self.wire_history([hist_review(7, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_a_partial_on_record_requests_a_round_rather_than_holding(self) -> None:
         part = OVERVIEW + "\n<!-- fleet-review: reviewed=1 changed=2 -->"
         self.answer(self.into(payload([review(oid=OLD, body=part)]), attest=True))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0"])
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
         self.assertNotIn("AWAITING_LOCAL_PASS", self.out.getvalue())
@@ -6053,13 +6122,13 @@ class TestCli(GqlCase):
         attested["comments"]["nodes"].append(comment(at=LATE))
         self.answer(attested)
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
 
     def test_a_pending_request_on_a_fix_push_is_polled_for(self) -> None:
         self.answer(self.into(payload([review(oid=OLD)], pending=True), attest=True))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -6073,14 +6142,14 @@ class TestCli(GqlCase):
         moved["headRefOid"] = "c" * 40
         self.answer(first, moved)
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(49, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
 
     def test_a_truncated_review_history_requests_a_round_rather_than_holding(self) -> None:
         self.answer(self.into(payload([review(oid=OLD)], older_reviews=True), attest=True))
         calls = self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0"])
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -6133,7 +6202,7 @@ class TestCli(GqlCase):
     def test_ignore_quota_signal_requests_past_the_repo_wide_signal(self) -> None:
         self.answer(payload([]))
         calls = self.wire_history([hist_review(962, QUOTA_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0", "--ignore-quota-signal"])
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -6159,7 +6228,7 @@ class TestCli(GqlCase):
 
         def rest(
             path: str, jq: str | None = None, raw: bool = False
-        ) -> subprocess.CompletedProcess:
+        ) -> subprocess.CompletedProcess[str]:
             seen.append(jq or "")
             return subprocess.CompletedProcess([], 1, "", "not read")
 
@@ -6180,7 +6249,7 @@ class TestCli(GqlCase):
 
         def rest(
             path: str, jq: str | None = None, raw: bool = False
-        ) -> subprocess.CompletedProcess:
+        ) -> subprocess.CompletedProcess[str]:
             if log is None:
                 return subprocess.CompletedProcess([], 1, "", "not read")
             if "/actions/runs?" in path:
@@ -6202,7 +6271,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(None)
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -6212,7 +6281,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
         self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(RATE_LIMIT_LOG)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7"]))
         out = self.out.getvalue()
         self.assertIn("status=COPILOT_QUOTA_EXHAUSTED", out)
@@ -6221,7 +6290,7 @@ class TestCli(GqlCase):
     def test_ignore_quota_signal_requests_past_an_error_round(self) -> None:
         self.answer(payload([review(oid=OLD, body=ERROR_REFUSED)]))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.cli(["wait", "7", "--timeout", "0", "--ignore-quota-signal"])
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
 
@@ -6278,7 +6347,7 @@ class TestCli(GqlCase):
                 self.answer(self.bodyless(OLD), payload([refused]), answered)
                 calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
                 self.run_log(TRANSIENT_LOG)
-                with mock.patch.object(pr_review.time, "sleep") as slept:
+                with mock.patch.object(time, "sleep") as slept:
                     self.assertEqual(0, self.cli(["wait", "7"]))
                 self.assertEqual(1, slept.call_count)
                 self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
@@ -6293,7 +6362,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([first]), again)
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
@@ -6309,7 +6378,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload(rounds))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         slept.assert_not_called()
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -6320,7 +6389,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload(refused), payload(refused, pending=True))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(1, len([c for c in calls if "requestReviews" in c[0]]))
         reads = [q for q, _ in calls if "REVIEW_REQUESTED_EVENT" in q and "requestReviews" not in q]
@@ -6335,7 +6404,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED, at=EARLY)]))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)], (sent, sent))
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         self.assertIn("one re-request was sent with no round answering it", self.out.getvalue())
@@ -6345,7 +6414,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), refused)
         self.wire_history([hist_review(7, ERROR_REFUSED)], (request_state(), request_state()))
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(40, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn("status=REQUEST_NOT_RECORDED", out)
@@ -6360,7 +6429,7 @@ class TestCli(GqlCase):
         self.answer(live, payload([first], pending=True), again)
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)], (SENT_AFTER, SENT_AFTER))
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual(41, self.cli(["wait", "7"]))
         self.assertEqual(1, slept.call_count)
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
@@ -6370,7 +6439,7 @@ class TestCli(GqlCase):
         self.answer(self.into(payload([review(oid=OLD, body=ERROR_REFUSED)])))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         out = self.out.getvalue()
@@ -6388,8 +6457,8 @@ class TestCli(GqlCase):
         self.assertEqual(1, len(lines), out)
         self.assertIn(FORGED, lines[0])
         self.assertFalse([ln for ln in out.splitlines() if ln.startswith(FORGED)], out)
-        route = pr_review_answers.NEXT.get(status, "maintainer")
-        self.assertEqual(route, pr_review_answers.route(code, False, out))
+        route = pr_review_routes.NEXT.get(status, "maintainer")
+        self.assertEqual(route, pr_review_routes.route(code, False, out))
 
     def test_a_broken_run_log_line_prints_inside_the_pending_line(self) -> None:
         """A carriage return inside the matched log line would open a `status=` line of its own."""
@@ -6397,7 +6466,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload(refused), payload(refused, pending=True))
         self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG.replace("\n", f"\r{FORGED}\n"))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(30, "PENDING")
 
@@ -6405,7 +6474,7 @@ class TestCli(GqlCase):
         self.answer(self.into(payload([review(oid=OLD, body=ERROR_REFUSED)])))
         self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(TRANSIENT_LOG.replace("\n", f"\r{FORGED}\n"))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(41, "COPILOT_ERROR_TRANSIENT")
 
@@ -6418,7 +6487,7 @@ class TestCli(GqlCase):
         }
         self.answer(self.into(payload([review(oid=OLD)], checks=[reviewing]), attest=True))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(30, "CHECKS_PENDING")
         self.assertIn("(reviewing: Review status=PEER_MERGED x)", self.out.getvalue())
@@ -6428,7 +6497,7 @@ class TestCli(GqlCase):
         part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1\nchanged=3 -->"
         self.answer(payload([review(body=part)], files=["a.py"]))
         self.wire_history([hist_review(7, part)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(42, self.cli(["wait", "7", "--timeout", "0"]))
         lines = self.out.getvalue().splitlines()
         partial = [ln for ln in lines if ln.startswith("status=COVERAGE_IS_PARTIAL ")]
@@ -6443,7 +6512,7 @@ class TestCli(GqlCase):
         reason = ("partial", f"a reading\n{FORGED}")
         with (
             mock.patch.object(pr_review_answers, "coverage", return_value=reason),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             self.assertEqual(42, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(42, "COVERAGE_IS_PARTIAL")
@@ -6453,7 +6522,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
         self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(RATE_LIMIT_LOG.replace("12:00 AM", f"12:00 AM\r{FORGED}", 1))
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7"]))
         self.assert_no_forged_line(41, "COPILOT_QUOTA_EXHAUSTED")
 
@@ -6465,7 +6534,7 @@ class TestCli(GqlCase):
         skipped["completedAt"] = real_ago(600)
         self.answer(self.into(payload([review(oid=OLD)], checks=[done, skipped]), attest=True))
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7", "--timeout", "0"]))
         out = self.out.getvalue()
         self.assertIn(f"(skipped, not a review: Review {FORGED})", out)
@@ -6475,7 +6544,7 @@ class TestCli(GqlCase):
         self.answer(self.bodyless(OLD), payload([review(oid=OLD, body=ERROR_REFUSED)]))
         calls = self.wire_history([hist_review(7, ERROR_REFUSED)])
         self.run_log(None)
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(41, self.cli(["wait", "7", "--timeout", "0"]))
         self.assertEqual(0, len([c for c in calls if "requestReviews" in c[0]]))
         self.assertIn("Its run log was unread or names neither", self.out.getvalue())
@@ -6541,20 +6610,21 @@ class TestCli(GqlCase):
                 self.assertTrue(all(ln.startswith("    ") for ln in lines[start + 1 : at]))
                 self.assertLess(at, after)
 
-    def hold_title_and_closing(self, pr: dict) -> dict:
+    def hold_title_and_closing(self, pr: Node) -> Node:
         """`pr` with a title ending in a period, and every full read carrying a held closing set.
 
         The set is attached by a stub in place of the range walk, so an exit's wiring is read on
         whatever base reaches it. The title is the payload's own, read on every query.
         """
         missing = pr_review_closing.Closing(((25, "#45"),))
-        self.enterContext(
-            mock.patch.object(
-                pr_review.promotion.closing,
-                "attach",
-                side_effect=lambda read, *_: {**read, pr_review_closing.CLOSING_KEY: missing},
+        for name in ("attach", "fill"):
+            self.enterContext(
+                mock.patch.object(
+                    pr_review_closing,
+                    name,
+                    side_effect=lambda read, *_: {**read, pr_review_closing.CLOSING_KEY: missing},
+                )
             )
-        )
         return {**pr, "title": "Fix the thing."}
 
     def assert_holds_printed(self, code: int, status: str, argv: list[str]) -> None:
@@ -6562,7 +6632,7 @@ class TestCli(GqlCase):
 
         A `--timeout 0` leaves the held set no re-read before the bound, so it prints as unread.
         """
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(code, self.cli(argv))
         out = self.out.getvalue()
         named = [ln.split()[0] for ln in out.splitlines() if ln.startswith("status=")]
@@ -6602,8 +6672,8 @@ class TestCli(GqlCase):
     def test_a_checks_hold_prints_the_title_hold_beside_the_closing_hold(self) -> None:
         self.answer(self.hold_title_and_closing(into(payload([]), base="main")))
         with (
-            mock.patch.object(pr_review.side, "holds_for_checks", return_value=True),
-            mock.patch.object(pr_review.side, "await_green", return_value="FAILURE"),
+            mock.patch.object(pr_review_side, "holds_for_checks", return_value=True),
+            mock.patch.object(pr_review_side, "await_green", return_value="FAILURE"),
         ):
             self.assert_holds_printed(40, "CHECKS_BEFORE_REVIEW", ["wait", "7", "--timeout", "0"])
 
@@ -6724,7 +6794,7 @@ class TestCopilotHistoryReadings(GqlCase):
         self.answer(payload([]))
         seen: list[object] = []
 
-        def fake(_query: str, **variables: object) -> dict:
+        def fake(_query: str, **variables: object) -> Node:
             seen.append(variables["prs"])
             if variables["prs"] == pr_review.HISTORY_PRS:
                 return {"repository": {"pullRequests": {"nodes": []}}}
@@ -6740,7 +6810,7 @@ class TestCopilotHistoryReadings(GqlCase):
         self.answer(payload([]))
         seen: list[object] = []
 
-        def fake(_query: str, **variables: object) -> dict:
+        def fake(_query: str, **variables: object) -> Node:
             seen.append(variables["prs"])
             return {"repository": {"pullRequests": {"nodes": [hist_review(900, QUOTA_REFUSED)]}}}
 
@@ -6760,7 +6830,7 @@ class TestCopilotHistoryReadings(GqlCase):
             "comments": {"nodes": [comment(at=LATE)]},
         }
 
-        def fake(_query: str, **variables: object) -> dict:
+        def fake(_query: str, **variables: object) -> Node:
             seen.append(variables["prs"])
             if variables["prs"] == pr_review.HISTORY_PRS:
                 return {"repository": {"pullRequests": {"nodes": [narrow_node]}}}
@@ -6791,7 +6861,7 @@ class TestCopilotHistoryReadings(GqlCase):
         self.assertIsNone(pr_review_rounds.copilot_bot_id([]))
 
     def test_the_bot_id_is_read_from_the_first_review_entry_that_carries_one(self) -> None:
-        history: list[tuple[int, dict]] = [
+        history: list[tuple[int, Node]] = [
             (1, {"_kind": "review", "author": {"id": None}}),
             (2, {"_kind": "review", "author": {"id": "BOT_9"}}),
         ]
@@ -6799,7 +6869,7 @@ class TestCopilotHistoryReadings(GqlCase):
 
     def test_a_comment_entry_carries_no_id_to_read_even_if_it_had_one(self) -> None:
         """The id field belongs to the review connection's `... on Bot{ id }` selection only."""
-        history: list[tuple[int, dict]] = [(1, {"_kind": "comment", "author": {"id": "BOT_9"}})]
+        history: list[tuple[int, Node]] = [(1, {"_kind": "comment", "author": {"id": "BOT_9"}})]
         self.assertIsNone(pr_review_rounds.copilot_bot_id(history))
 
     def test_the_signal_names_the_pull_request_the_refusal_came_from(self) -> None:
@@ -6834,7 +6904,7 @@ def rthread(
     line: int = 12,
     resolved: bool = False,
     login: str = pr_review_rounds.REVIEWER,
-) -> dict:
+) -> Node:
     """A thread as the reply query reads it, with `path` and `line` on the thread itself."""
     return {
         "id": tid,
@@ -6845,7 +6915,7 @@ def rthread(
     }
 
 
-def page(threads: list[dict], more: bool = False, cursor: str | None = None) -> dict:
+def page(threads: list[Node], more: bool = False, cursor: str | None = None) -> Node:
     return {"nodes": threads, "pageInfo": {"hasNextPage": more, "endCursor": cursor}}
 
 
@@ -6865,8 +6935,8 @@ class CommentCase(unittest.TestCase):
         self.enterContext(mock.patch.object(pr_review, "origin_owner", return_value="o"))
         self.calls: list[tuple[str, dict[str, object]]] = []
 
-    def wire(self, target: dict | None = None, comment: dict | None = COMMENT) -> None:
-        def fake(query: str, **variables: object) -> dict:
+    def wire(self, target: Node | None = None, comment: Node | None = COMMENT) -> None:
+        def fake(query: str, **variables: object) -> Node:
             self.calls.append((query, variables))
             if "pullRequest(number" in query:
                 return {"repository": {"pullRequest": target}}
@@ -6940,7 +7010,7 @@ class TestCommentAcknowledgesAFinding(CommentCase):
         "\n\nIn code that has not changed since last review\n\n[P2] Guard the write.\n</details>"
     )
 
-    def target(self, body: str = MISSED) -> dict:
+    def target(self, body: str = MISSED) -> Node:
         pr = payload([review(oid=OLD, body=body, rid="A"), review(rid="B")], files=["a.py"])
         return {**pr, "id": "PR_from_query", "url": "https://github.com/o/r/pull/7"}
 
@@ -7026,11 +7096,11 @@ class ReplyCase(unittest.TestCase):
         self.enterContext(mock.patch.object(pr_review, "origin_owner", return_value="o"))
         self.docs: list[str] = []
 
-    def wire(self, *pages: dict, reply: dict | None = LANDED, resolved: bool = True) -> None:
+    def wire(self, *pages: Node, reply: Node | None = LANDED, resolved: bool = True) -> None:
         """Answer the thread reads from `pages`, and each mutation from the given shape."""
         queue = list(pages) or [page([])]
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             self.docs.append(query)
             if "reviewThreads" in query:
                 return {"repository": {"pullRequest": {"reviewThreads": queue.pop(0)}}}
@@ -7075,7 +7145,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         """The whole point: the id each mutation carries is one this same run just read."""
         ids = []
 
-        def capture(query: str, **variables: object) -> dict:
+        def capture(query: str, **variables: object) -> Node:
             if "reviewThreads" in query:
                 return {
                     "repository": {
@@ -7124,7 +7194,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
     def test_all_identical_answers_and_resolves_every_copy(self) -> None:
         ids = []
 
-        def capture(query: str, **variables: object) -> dict:
+        def capture(query: str, **variables: object) -> Node:
             if "reviewThreads" in query:
                 threads = [rthread("t1", line=118), rthread("t2", line=399)]
                 return {"repository": {"pullRequest": {"reviewThreads": page(threads)}}}
@@ -7193,7 +7263,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         replies = [LANDED, {"id": "c2", "url": None, "body": ""}]
         ids = []
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             if "reviewThreads" in query:
                 threads = [rthread("t1"), rthread("t2"), rthread("t3")]
                 return {"repository": {"pullRequest": {"reviewThreads": page(threads)}}}
@@ -7205,6 +7275,8 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         with mock.patch.object(pr_review, "gh_graphql", side_effect=fake):
             self.assertEqual(62, self.run_reply("--resolve", "--all-identical"))
         self.assertEqual(["t1", "t1", "t2"], ids)
+        self.assertIn("this run did not resolve this thread", self.out.getvalue())
+        self.assertNotIn("resolved nothing", self.out.getvalue())
         self.assertIn(
             "1 of 3 identical threads are confirmed to carry this reply", self.out.getvalue()
         )
@@ -7214,7 +7286,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         resolves = [True, False]
         ids = []
 
-        def fake(query: str, **variables: object) -> dict:
+        def fake(query: str, **variables: object) -> Node:
             if "reviewThreads" in query:
                 threads = [rthread("t1"), rthread("t2"), rthread("t3")]
                 return {"repository": {"pullRequest": {"reviewThreads": page(threads)}}}
@@ -7235,6 +7307,7 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         self.wire(page([rthread("t1", resolved=True)]))
         self.assertEqual(60, self.run_reply("--resolve"))
         self.assertFalse(self.wrote())
+        self.assertIn("--late-reply selects one", self.out.getvalue())
 
     def test_the_match_follows_the_cursor_to_the_last_page(self) -> None:
         """A first page read as the whole set reports no match on a thread further along."""
@@ -7320,13 +7393,171 @@ class TestReplySelectsWithoutAnId(ReplyCase):
         self.assertIn("of 2 unresolved thread(s) total", self.out.getvalue())
 
 
+ICON = '<picture><img src="https://icons.example/amber-16.svg" width="16" alt=""></picture>'
+RABBIT_OPENING = (
+    f"<!-- marker:v1 -->\n\n**{ICON} Minor** \u00b7 **Functional Correctness** \u00b7 **Quick win**"
+)
+RABBIT_TITLE = "**The bound is off by one.**"
+RABBIT_FINDING = f"{RABBIT_OPENING}\n\n{RABBIT_TITLE}\n\nThe loop reads `items[n]`."
+RABBIT_LOG = (
+    f"<details>\n<summary>{ICON} Analysis chain</summary>\n<dl><dd>\n\n```shell\nls <dir>\n```\n\n"
+    "<details>\n<summary>Inner</summary>\n\nMore.\n\n</details>\n\n</dd></dl>\n</details>"
+)
+QODO_FINDING = (
+    '<img src="https://icons.example/Medium.svg" height="20px" alt="Remediation recommended">\n\n'
+    "<s>1\\. Semicolon in comment</s> <code>Rule</code>\n\n<pre><s>\nA <b><i>new</i></b> comment.\n</s></pre>"
+)
+
+
+class TestThreadWords(ReplyCase):
+    """A printed thread line opens on the finding, and its text still selects the thread."""
+
+    def words(self, body: str, login: str = pr_review_rounds.CODERABBIT_LOGIN) -> str:
+        return pr_review_excerpt.finding_words(body, login)
+
+    def test_each_shape_opens_on_the_findings_own_words(self) -> None:
+        body = "The loop reads `items[n]`."
+        cases = (
+            ("coderabbit", RABBIT_FINDING, f"{RABBIT_TITLE} {body}"),
+            (
+                "coderabbit, a log before the finding",
+                f"{RABBIT_OPENING}\n\n{RABBIT_LOG}\n\n{RABBIT_TITLE}",
+                f"{RABBIT_TITLE} Analysis chain ```shell ls <dir> ``` Inner More.",
+            ),
+            (
+                "coderabbit, the older severity line",
+                f"_\u26a0\ufe0f Potential issue_ | _\U0001f7e0 Major_\n\n{RABBIT_TITLE}",
+                RABBIT_TITLE,
+            ),
+            ("qodo", QODO_FINDING, "<s>1\\. Semicolon in comment</s> Rule <s> A new comment. </s>"),
+            (
+                "coderabbit, a severity line alone",
+                RABBIT_OPENING,
+                "** Minor** \u00b7 **Functional Correctness** \u00b7 **Quick win**",
+            ),
+            ("a tag that breaks a line", "First.<br>Second <b>one</b>.", "First. Second one."),
+            ("a summary in no section", "<summary>One.</summary>\n\nTwo.", "One. Two."),
+            ("a badge image", "**![P1](https://icons.example/p1)  Quote it.**", "** Quote it.**"),
+        )
+        for name, raw, want in cases:
+            with self.subTest(name=name):
+                self.assertEqual(want, self.words(raw))
+
+    def test_text_that_is_not_markup_prints_as_it_was_written(self) -> None:
+        """Copilot posts plain Markdown, and each of these prints exactly as its raw text does."""
+        for raw in (
+            "Return `List<int>` here,\n  not `<b>x</b>`.",
+            "Quote <path> and List<int>.",
+            "It is 2<sup>32</sup>, or H<sub>2</sub>O.",
+            "<del>Keep the lock.</del> <s>Or not.</s> <strike>No.</strike> <ins>Drop it.</ins>",
+            "- Add the marker line:\n    ```html\n    <!-- ok -->\n\n    text\n    ```",
+            "3) Outer\n   * ```\n     <b>x</b>\n\n     y\n     ```\n   + -     <b>code</b>",
+            f"Read the list.\n\n{'- ' * 20}deep",
+            "1. First\n\n> - `a` | b\n\n# Head\n---",
+            "```html\n<b>x</b> <!-- kept -->\n\n<i>y</i>\n```",
+            "See [it](<a>).",
+            "Text.\n\n    <b>indented code</b>",
+            "[P1]: broken",
+            "An escaped \\<b> tag and an unclosed <!-- comment.",
+            "\x1b[31mred\x1b[0m\u2028text",
+            "???",
+            "",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(" ".join(raw.split()), self.words(raw))
+
+    def test_a_leading_line_is_dropped_only_where_it_is_a_severity_line(self) -> None:
+        for raw in (
+            "**Major** \u00b7 **This loop never ends.**\n\nIt has no exit.",
+            "**Minor**\n\nIt has no exit.",
+            "**Minor** \u00b7 **Quick win**\n**The title sits on the next line.**",
+            "**Minor** \u00b7 **Quick win**",
+            "**Minor** \u00b7 **Quick win**\n\n---",
+            "**Minor** \u00b7 **Quick win** <path>\n\nIt has no exit.",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(" ".join(raw.split()), self.words(raw))
+
+    def test_only_the_reviewer_that_writes_severity_lines_has_one_dropped(self) -> None:
+        raw = "**Minor** \u00b7 **Quick win**\n\nIt has <b>no</b> exit."
+        self.assertEqual("It has no exit.", self.words(raw))
+        kept = "**Minor** \u00b7 **Quick win** It has no exit."
+        for login in (pr_review_rounds.REVIEWER, "someone", ""):
+            with self.subTest(login=login):
+                self.assertEqual(kept, self.words(raw, login))
+
+    def test_a_finding_inside_a_collapsed_section_still_prints(self) -> None:
+        for name, tail in (("closed", "\n\n</details>"), ("never closed", "")):
+            with self.subTest(name=name):
+                raw = f"{RABBIT_OPENING}\n\n<details>\n\n{RABBIT_TITLE}{tail}"
+                self.assertEqual(RABBIT_TITLE, self.words(raw))
+
+    def test_a_comment_of_markup_alone_prints_its_raw_text(self) -> None:
+        for raw in ("<!-- marker:v1 -->", ICON, "![P1](https://icons.example/p1)", f"**{ICON}**"):
+            with self.subTest(raw=raw):
+                self.assertEqual(raw, self.words(raw))
+
+    def test_a_body_the_parser_trips_on_prints_raw_and_stays_selectable(self) -> None:
+        with mock.patch.object(pr_review_excerpt, "PARSER") as parser:
+            parser.parse.side_effect = IndexError
+            raw = " ".join(RABBIT_FINDING.split())
+            self.assertEqual(raw, self.words(RABBIT_FINDING))
+            self.wire(page([rthread("t1", body=RABBIT_FINDING)]))
+            self.assertEqual(0, self.run_reply("--resolve", "--match", "off by one"))
+
+    def test_both_printed_lines_open_on_the_finding(self) -> None:
+        rabbit = pr_review_rounds.CODERABBIT_LOGIN
+        named = pr_review_rounds.describe(rthread("t1", body=RABBIT_FINDING, login=rabbit))
+        self.assertIn(f": {RABBIT_TITLE}", named)
+        opened = [thread("T1", login=rabbit, body=RABBIT_FINDING), thread("T2", body=ICON)]
+        pr = payload([review()], opened)
+        with mock.patch.object(pr_review, "gql", return_value=pr):
+            out, unresolved = pr_review.digest("o", "r", 7)
+        self.assertEqual(2, unresolved)
+        self.assertIn(f"\n  T1 a.py:1 {RABBIT_TITLE} The loop", out)
+        self.assertIn(f"\n  T2 a.py:1 {ICON}"[:160], out)
+
+    def test_a_pattern_from_the_printed_line_or_the_raw_comment_selects_the_thread(self) -> None:
+        printed = pr_review_rounds.describe(rthread("t1", body=QODO_FINDING)).split(": ", 1)[1]
+        raw = " ".join(QODO_FINDING.split())
+        self.assertNotIn(printed, raw)
+        for match in (printed, raw, "A <b><i>new</i></b> comment", "a NEW comment"):
+            with self.subTest(match=match):
+                threads = [rthread("t1", body=QODO_FINDING), rthread("t2", body=RABBIT_FINDING)]
+                self.wire(page(threads))
+                self.assertEqual(0, self.run_reply("--resolve", "--match", match))
+
+    def test_a_pattern_matching_one_thread_in_each_form_refuses(self) -> None:
+        """Preferring the raw form would answer t1 with words copied from the line t2 printed."""
+        threads = [
+            rthread("t1", body="Another place where a new comment is wrong."),
+            rthread("t2", body="Here a <b>new</b> comment is wrong."),
+        ]
+        self.wire(page(threads))
+        self.assertEqual(61, self.run_reply("--resolve", "--match", "a new comment is wrong"))
+        self.assertFalse(self.wrote())
+        self.assertIn("2 unresolved threads carry", self.out.getvalue())
+
+    def test_all_identical_still_compares_the_raw_comments(self) -> None:
+        """Two comments that print alike and differ in their markup are not one finding."""
+        other = RABBIT_FINDING.replace("amber-16", "major-16")
+        self.assertEqual(*map(self.words, (RABBIT_FINDING, other)))
+        for body, code in ((RABBIT_FINDING, 0), (other, 61)):
+            with self.subTest(code=code):
+                self.wire(page([rthread("t1", body=RABBIT_FINDING), rthread("t2", body=body)]))
+                match = ("--match", "off by one")
+                self.assertEqual(code, self.run_reply("--resolve", "--all-identical", *match))
+
+
 class TestReplyConfirmsBeforeResolving(ReplyCase):
     def test_a_reply_returning_no_url_leaves_the_thread_open(self) -> None:
         """Three replies posted empty and the resolves still succeeded, closing them unanswered."""
         self.wire(page([rthread("t1")]), reply={"id": "c1", "url": None, "body": ""})
         self.assertEqual(62, self.run_reply("--resolve"))
         self.assertFalse(self.resolved_a_thread())
-        self.assertIn("REPLY_NOT_CONFIRMED", self.out.getvalue())
+        self.assertRegex(
+            self.out.getvalue(), r"REPLY_NOT_CONFIRMED .*response below.*\n  response: "
+        )
 
     def test_a_reply_whose_body_came_back_empty_leaves_the_thread_open(self) -> None:
         """A url alone says a comment exists, not that it carries the answer."""
@@ -7419,7 +7650,13 @@ class TestReplyArguments(unittest.TestCase):
                 self.assertIn("--body", self.err(["comment", "7", "--repo", "o/r", "--body", body]))
 
     def test_reply_only_options_are_rejected_on_comment(self) -> None:
-        for flag in (["--match", "x"], ["--resolve"], ["--path", "a.py"], ["--all-identical"]):
+        for flag in (
+            ["--match", "x"],
+            ["--resolve"],
+            ["--path", "a.py"],
+            ["--all-identical"],
+            ["--late-reply"],
+        ):
             with self.subTest(flag=flag[0]):
                 self.assertIn(
                     flag[0],
@@ -7434,6 +7671,7 @@ class TestReplyArguments(unittest.TestCase):
             ["--resolve"],
             ["--path", "a.py"],
             ["--all-identical"],
+            ["--late-reply"],
         ):
             with self.subTest(flag=flag[0]):
                 self.assertIn(flag[0], self.err(["status", "7", "--repo", "o/r", *flag]))
@@ -7527,7 +7765,7 @@ class TestReplyArguments(unittest.TestCase):
         with mock.patch.object(pr_review, "run_wait", fake_wait):
             pr_review.main(["wait", "7", "--repo", "o/r"])
             pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "5", "--min-rounds", "3"])
-        grace, stall = pr_review.CHECK_GRACE, pr_review.CHECK_STALL
+        grace, stall = pr_review_checks.CHECK_GRACE, pr_review_checks.CHECK_STALL
         self.assertEqual([(2700, 0, grace, stall), (5, 3, grace, stall)], seen)
 
     def test_every_owner_in_the_table_is_a_subcommand(self) -> None:
@@ -7544,7 +7782,7 @@ PIN = "actions/checkout@" + "9" * 40
 
 
 def refs(body: str) -> tuple[list[str], list[str]]:
-    return pr_review.body_references(body)
+    return pr_review_references.body_references(body)
 
 
 class TestBodyReferences(unittest.TestCase):
@@ -7626,7 +7864,7 @@ class ClaimsCase(unittest.TestCase):
         self.carried: set[str] | None = set()
 
     def run_claims(self, body: str, head: str = HEAD) -> tuple[int, str]:
-        def rest(path: str, jq: str | None = None) -> subprocess.CompletedProcess:
+        def rest(path: str, jq: str | None = None) -> subprocess.CompletedProcess[str]:
             rc, out, err = self.compare.get(path, (1, "", "gh: Not Found (HTTP 404)"))
             return subprocess.CompletedProcess([path], rc, out, err)
 
@@ -7845,7 +8083,7 @@ class TestContract(unittest.TestCase):
         """Copilot never wrote the marker, so nothing asks for it and only its two counts read."""
         for doc in (RUNBOOK, CODE_REVIEW_SKILL):
             self.assertNotIn("fleet-review:", doc.read_text(encoding="utf-8"))
-        read = pr_review_rounds.adapter.read
+        read = pr_review_copilot.read
         self.assertEqual(
             "full", read(f"{OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=1 -->").coverage
         )
@@ -7962,7 +8200,7 @@ class TestContract(unittest.TestCase):
         for name in WRITE_SCANNED:
             with self.subTest(module=name):
                 self.assertNotIn("PRRT_", (REPO / "scripts" / name).read_text(encoding="utf-8"))
-        parser_options = re.findall(r"add_argument\(\s*[\"'](--[a-z-]+)[\"']", source)
+        parser_options: list[str] = re.findall(r"add_argument\(\s*[\"'](--[a-z-]+)[\"']", source)
         # A floor, since a quoting change once emptied this scan and zero options read as a pass.
         self.assertGreaterEqual(len(parser_options), 5)
         for opt in parser_options:
@@ -8008,7 +8246,7 @@ class TestContract(unittest.TestCase):
     def test_the_guard_tests_the_window_the_queries_actually_read(self) -> None:
         """A guard measuring one number while the query fetches another reads clean on drift."""
         source = (REPO / "scripts" / "pr_review.py").read_text(encoding="utf-8")
-        windows = set(re.findall(r"(?:comments|reviews)\(last:(\d+)\)", source))
+        windows: set[str] = set(re.findall(r"(?:comments|reviews)\(last:(\d+)\)", source))
         self.assertEqual({str(pr_review.WINDOW)}, windows)
         # The guard reads `hasPreviousPage`, so a connection that stops asking reports no.
         # That is the silent narrowing this holds every window against.
@@ -8116,8 +8354,8 @@ class TestContract(unittest.TestCase):
 
         reads = iter(range(1, 100))
         with (
-            mock.patch.object(pr_review.time, "monotonic", side_effect=lambda: clock[0]),
-            mock.patch.object(pr_review.time, "sleep", side_effect=sleep),
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(time, "sleep", side_effect=sleep),
         ):
             last = pr_review.backoff(0, lambda: next(reads), lambda _: True, 0.0, 400)
         self.assertEqual([15, 20, 30, 45, 60, 120, 110], slept)
@@ -8125,11 +8363,11 @@ class TestContract(unittest.TestCase):
 
     def test_the_backoff_returns_the_first_value_it_does_not_keep(self) -> None:
         """A met condition ends the poll without a sleep, and a later one ends it on that read."""
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             self.assertEqual("done", pr_review.backoff("done", str, lambda v: v != "done", 0.0, 9))
         slept.assert_not_called()
         reads = iter(["more", "done", "never"])
-        with mock.patch.object(pr_review.time, "sleep") as slept:
+        with mock.patch.object(time, "sleep") as slept:
             last = pr_review.backoff("start", lambda: next(reads), lambda v: v != "done", 0.0, 1e9)
         self.assertEqual("done", last)
         self.assertEqual([mock.call(15), mock.call(20)], slept.call_args_list)
@@ -8509,7 +8747,7 @@ class TestEveryWriteCommandRefusesCrossOwner(unittest.TestCase):
                     mock.patch.object(pr_review, "origin_owner", return_value="acme"),
                     mock.patch.object(pr_review, "gql", side_effect=boom) as gql,
                     mock.patch.object(pr_review, "gh_graphql", side_effect=boom) as gh_graphql,
-                    mock.patch.object(pr_review.shared, "request", side_effect=boom) as request,
+                    mock.patch.object(shared, "request", side_effect=boom) as request,
                     mock.patch.object(pr_review, "gh_rest", side_effect=boom) as rest,
                 ):
                     code = pr_review.main(argv)
@@ -8648,7 +8886,7 @@ class TestRequiredContexts(unittest.TestCase):
         node["checkSuite"]["app"] = None
         self.assertTrue(self.held([node], ("Gate", 222)))
 
-    def held(self, nodes: list[dict], entry: tuple[str, int | None]) -> bool:
+    def held(self, nodes: list[Node], entry: tuple[str, int | None]) -> bool:
         pr = payload([], merge="BLOCKED", checks=nodes)
         return pr_review_checks.held_checks_open(
             pr, pr_review_checks.check_nodes(pr), datetime.now(UTC), 600, 3600, frozenset({entry})
@@ -8704,16 +8942,16 @@ class TestRunsOpen(unittest.TestCase):
     """A head's workflow run that has not completed holds a held wait whatever the merge reads."""
 
     @staticmethod
-    def suite(status: str, run: int | None = 200, sid: int = 20) -> dict:
+    def suite(status: str, run: int | None = 200, sid: int = 20) -> Node:
         workflow_run = {"databaseId": run, "workflow": {"databaseId": 7}} if run else None
         return {"databaseId": sid, "status": status, "workflowRun": workflow_run}
 
-    def held(self, merge: str, checks: list[dict], *suites: dict) -> dict:
+    def held(self, merge: str, checks: list[Node], *suites: Node) -> Node:
         pr = payload([], merge=merge, checks=checks)
         pr["commits"]["nodes"][0]["commit"]["checkSuites"] = {"nodes": list(suites)}
         return pr
 
-    def is_open(self, pr: dict) -> bool:
+    def is_open(self, pr: Node) -> bool:
         return pr_review_checks.held_checks_open(
             pr, pr_review_checks.check_nodes(pr), NOW, 300, 1800
         )
@@ -8837,7 +9075,7 @@ class TestRegistrationGrace(unittest.TestCase):
 
     CODERABBIT = pr_review_rounds.CODERABBIT_LOGIN
 
-    def ask(self, at: str, association: str = "OWNER", body: str = "@coderabbitai review") -> dict:
+    def ask(self, at: str, association: str = "OWNER", body: str = "@coderabbitai review") -> Node:
         return {
             "author": {"login": "maintainer"},
             "authorAssociation": association,
@@ -8846,7 +9084,9 @@ class TestRegistrationGrace(unittest.TestCase):
             "isMinimized": False,
         }
 
-    def window(self, checks: list[dict], comments: list[dict] | None = None) -> tuple | None:
+    def window(
+        self, checks: list[Node], comments: list[Node] | None = None
+    ) -> tuple[datetime, datetime] | None:
         pr = payload([review()], checks=checks, comments=comments)
         return pr_review_hold.hosted_grace(pr, pr_review_checks.check_nodes(pr))
 
@@ -8857,7 +9097,7 @@ class TestRegistrationGrace(unittest.TestCase):
             **check(name="CodeRabbit", conclusion="SKIPPED", slug="coderabbitai", started=ago(890)),
             "completedAt": ago(30),
         }
-        cases: tuple[tuple[list[dict], str], ...] = (
+        cases: tuple[tuple[list[Node], str], ...] = (
             ([], ago(600)),
             ([self.ask(ago(300))], ago(300)),
             ([self.ask(ago(300), body="/review")], ago(300)),
@@ -8871,9 +9111,13 @@ class TestRegistrationGrace(unittest.TestCase):
                 self.assertEqual(want, pr_review_hold.stamp(got[0]))
                 self.assertEqual(pr_review_hold.HOSTED_GRACE, (got[1] - got[0]).total_seconds())
 
-    def bots_off(self, comments: list[dict] | None = None, *off: str) -> tuple | None:
+    def bots_off(
+        self, comments: list[Node] | None = None, *off: str
+    ) -> tuple[datetime, datetime] | None:
         """The window under the default policy with each bot in `off` turned off."""
-        data = json.loads((REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8"))
+        data: Node = json.loads(
+            (REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8")
+        )
         for name in off:
             data["review"]["bots"][name]["trigger"] = "off"
         settled = {**check(started=ago(900)), "completedAt": ago(30)}
@@ -8978,7 +9222,7 @@ class TestRegistrationGrace(unittest.TestCase):
             ]
         )
         rest = mock.Mock(side_effect=lambda *_: next(answers))
-        read = pr_review.side.push_log(rest)
+        read = pr_review_side.push_log(rest)
         pr = {**payload([review()]), "headRefName": "feature"}
         pr["headRepository"] = {"nameWithOwner": "o/r"}
         got = [read(pr)[pr_review_hold.PUSHED_KEY] for _ in range(3)]
@@ -9030,6 +9274,7 @@ class TestAttest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.outside_repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
         for args in (
             ["init", "-q", "-b", "feature"],
@@ -9072,8 +9317,8 @@ class TestAttest(unittest.TestCase):
 
     def run_attest(self, head: str, check_exit: int = 0, base: str | None = None) -> int:
         """Run `attest` with a stub `local_review.py` that records how it was called."""
-        record = Path(self.dir).parent / f"calls-{check_exit}.txt"
-        stub = Path(self.dir).parent / f"stub-{check_exit}.py"
+        record = self.outside_repo / f"calls-{check_exit}.txt"
+        stub = self.outside_repo / f"stub-{check_exit}.py"
         stub.write_text(
             "import json, os, sys\n"
             f"open({str(record)!r}, 'a').write(os.getcwd() + '|' + ' '.join(sys.argv[1:]) + '\\n')\n"
@@ -9082,8 +9327,6 @@ class TestAttest(unittest.TestCase):
             " 'findings': {'agent-skill': 2, 'coderabbit-cli': 1}}))\n"
             f"sys.exit({check_exit})\n"
         )
-        self.addCleanup(stub.unlink)
-        self.addCleanup(lambda: record.unlink(missing_ok=True))
         self.record = record
         target = {"headRefOid": head, "baseRefName": "develop"}
         merge_base = subprocess.CompletedProcess([], 0, (base or self.head) + "\n", "")
@@ -9111,7 +9354,7 @@ class TestAttest(unittest.TestCase):
         replies = iter(heads)
         target = {"headRefOid": heads[0], "baseRefName": "develop"}
 
-        def gql(query: str, *_: object, **__: object) -> dict:
+        def gql(query: str, *_: object, **__: object) -> Node:
             if query == pr_review.Q_ATTEST_BRANCH:
                 return {
                     "state": "OPEN",
@@ -9124,16 +9367,15 @@ class TestAttest(unittest.TestCase):
         remote = subprocess.CompletedProcess([], 0, f"{tip}\trefs/heads/feature\n", "")
         original = pr_review._git
 
-        def git(checkout: str, *args: str) -> subprocess.CompletedProcess:
+        def git(checkout: str, *args: str) -> subprocess.CompletedProcess[str]:
             return remote if args[0] == "ls-remote" else original(checkout, *args)
 
         merge_base = subprocess.CompletedProcess([], 0, self.head + "\n", "")
-        stub = Path(self.dir).parent / "stub-lag.py"
+        stub = self.outside_repo / "stub-lag.py"
         stub.write_text(
             "import json, sys\n"
             "print(json.dumps({'covered': True, 'receiptProblems': [], 'findings': {'a': 0}}))\n"
         )
-        self.addCleanup(stub.unlink)
         with (
             mock.patch.object(pr_review, "gql", side_effect=gql),
             mock.patch.object(pr_review, "_git", side_effect=git),
@@ -9186,7 +9428,7 @@ class TestAttest(unittest.TestCase):
         original = pr_review._git
         reads: list[str] = []
 
-        def moved(checkout: str, *args: str) -> subprocess.CompletedProcess:
+        def moved(checkout: str, *args: str) -> subprocess.CompletedProcess[str]:
             proc = original(checkout, *args)
             if args == ("rev-parse", "HEAD"):
                 reads.append("HEAD")
@@ -9230,7 +9472,7 @@ class TestAttest(unittest.TestCase):
 class TestAttestationReadings(unittest.TestCase):
     """What the gate reads an attestation, a promotion, and a hold from."""
 
-    def comment(self, body: str, association: str = "OWNER") -> dict:
+    def comment(self, body: str, association: str = "OWNER") -> Node:
         return {"body": body, "authorAssociation": association, "author": {"login": "someone"}}
 
     def test_the_attestation_carries_the_findings_count(self) -> None:
@@ -9289,7 +9531,7 @@ class TestAttestationReadings(unittest.TestCase):
                 self.assertIs(expected, pr_review_rounds.holds(pr))
                 self.assertIs(expected, pr_review_rounds.local_cover(pr))
 
-    def into_main(self, rounds: list[dict], marker: bool = True, older: bool = False) -> dict:
+    def into_main(self, rounds: list[Node], marker: bool = True, older: bool = False) -> Node:
         """A pull request into the default branch changing three files, attested against `main`."""
         pr = payload(rounds, files=["a.py", "b.py", "c.py"], older_reviews=older)
         return into(pr, "main", attest=marker)
@@ -9352,9 +9594,9 @@ class TestAttestationReadings(unittest.TestCase):
 
     def test_a_spent_cap_on_a_reviewed_main_head_keeps_every_condition(self) -> None:
         """The cap is spent on the head itself, so the round stays owed and nothing is waived."""
-        data = json.loads(pr_review.review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
+        data: Node = json.loads(pr_review_policy.DEFAULT_PATH.read_text(encoding="utf-8"))
         data["review"]["bots"]["copilot"]["maxRounds"] = 1
-        capped = pr_review.review_policy.parse(data, "a capped test policy")
+        capped = pr_review_policy.parse(data, "a capped test policy")
         part = f"{OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=3 -->"
         odd = f"{OVERVIEW}\n<!-- fleet-review: reviewed=4 changed=3 -->"
         refused = review(body=REFUSED, at=LATE, rid="R")
@@ -9372,7 +9614,7 @@ class TestAttestationReadings(unittest.TestCase):
             ("cut", [review(body=OVERVIEW)], True, "none", False),
         ):
             with self.subTest(case=case):
-                pr = {**self.into_main(rounds, older=older), pr_review.POLICY_KEY: capped}
+                pr = {**self.into_main(rounds, older=older), pr_review_payload.POLICY_KEY: capped}
                 self.assertIs(True, pr_review_rounds.copilot_settled(pr))
                 self.assertIs(True, pr_review_rounds.promotion(pr))
                 self.assertEqual(expected, pr_review_rounds.coverage(pr)[0])
@@ -9390,9 +9632,9 @@ class TestWriteCommandsPartitionParserChoices(unittest.TestCase):
 
     def test_write_and_read_only_commands_together_equal_the_parsers_cmd_choices(self) -> None:
         original_add_argument = argparse.ArgumentParser.add_argument
-        captured_choices = []
+        captured_choices: list[Any] = []
 
-        def capture(self, *args, **kwargs):
+        def capture(self: argparse.ArgumentParser, *args: str, **kwargs: Any) -> argparse.Action:
             action = original_add_argument(self, *args, **kwargs)
             if args and args[0] == "cmd":
                 captured_choices.append(action.choices)
@@ -9468,10 +9710,10 @@ class TestWorkflowRunErrorTolerance(unittest.TestCase):
         "workflowRun",
     ]
 
-    def read(self, payload_in: dict, code: int = 1) -> dict:
+    def read(self, payload_in: Node, code: int = 1) -> Node:
         """Run `gh_graphql` against a constructed response, as `gh api graphql` emits it."""
         done = subprocess.CompletedProcess([], code, json.dumps(payload_in), "")
-        with mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done):
+        with mock.patch.object(shared, "run_with_deadline", return_value=done):
             return pr_review.gh_graphql("query{ x }")
 
     def test_a_workflow_run_only_error_is_tolerated_with_the_data_kept(self) -> None:
@@ -9512,13 +9754,13 @@ class TestWorkflowRunErrorTolerance(unittest.TestCase):
         """A 502 is read again on the transport's delays, then aborts as any failed read does."""
         done = subprocess.CompletedProcess([], 1, "", "HTTP 502")
         with (
-            mock.patch.object(pr_review.shared, "run_with_deadline", return_value=done) as run,
-            mock.patch.object(pr_review.shared.time, "sleep") as sleep,
+            mock.patch.object(shared, "run_with_deadline", return_value=done) as run,
+            mock.patch.object(time, "sleep") as sleep,
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit),
         ):
             pr_review.gh_graphql("query{ x }")
-        delays = pr_review.shared.TRANSPORT_RETRY_DELAYS
+        delays = shared.TRANSPORT_RETRY_DELAYS
         self.assertEqual(run.call_count, len(delays) + 1)
         self.assertEqual(tuple(c.args[0] for c in sleep.call_args_list), delays)
 

@@ -1,22 +1,17 @@
 # ProjectTemplate
 
-Container image for the ProjectTemplate .NET application.
+Agent enablement for a fleet of repositories: autonomy and repeatable quality inside guardrails.
 
 ## Image Tags
 
-- **`latest`** - the current stable release, built from `main`.
-- **`develop`** - the current prerelease, built from `develop`.
-- Immutable version tags (NBGV SemVer2): `X.Y.Z` for stable releases, `X.Y.Z-g<sha>` for develop prereleases.
-
-## Usage
-
-```sh
-docker run --rm docker.io/ptr727/projecttemplate:latest
-```
+- **`latest`** - the current stable release, built from `main`, for `linux/amd64` and `linux/arm64`.
+- **`develop`** - the current prerelease, built from `develop`, for `linux/amd64` and `linux/arm64`.
+- **`X.Y.Z`** - one stable release, for the same platforms as `latest`.
+- **`X.Y.Z-g<sha>`** - one prerelease, for the same platforms as `develop`.
 
 ## Links
 
-- Source, issues, and CI/CD: [GitHub][projecttemplate-link]
+- Usage, installation, configuration, and support: [GitHub][projecttemplate-link]
 - Versioned releases: [GitHub Releases][releases-link]
 - License: [MIT][license-link]
 

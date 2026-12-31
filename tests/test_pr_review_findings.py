@@ -11,6 +11,7 @@ import contextlib
 import io
 import itertools
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,10 +20,11 @@ import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
-import pr_review_answers
 import pr_review_findings as findings
+import pr_review_routes
 import pr_review_title
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 LINKED = "- [ ] `a.py`: wording. Reads ambiguously. Recorded on #4486."
 UNLINKED = "- [ ] `b.py`: wrong output. Returns the head for the base."
@@ -392,7 +394,7 @@ class TestUnrecorded(unittest.TestCase):
 
 
 class TestReport(unittest.TestCase):
-    def report(self, pr: dict, code: int) -> tuple[int, str]:
+    def report(self, pr: Node, code: int) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             got = findings.report(pr, code)
@@ -450,7 +452,7 @@ class TestRoute(unittest.TestCase):
     def test_a_merge_held_on_an_unrecorded_entry_routes_to_a_redrive(self) -> None:
         """A body edit clears the hold, so the seat that can edit the body is where it goes."""
         line = f"status={findings.STATUS} 1 entry under a findings heading in the body"
-        self.assertEqual("redrive", pr_review_answers.route(50, False, line))
+        self.assertEqual("redrive", pr_review_routes.route(50, False, line))
 
 
 class TestGate(fixtures.GqlCase):
@@ -459,7 +461,7 @@ class TestGate(fixtures.GqlCase):
     def run_main(self, body: str, command: str) -> tuple[int, str]:
         self.answer({**fixtures.payload([fixtures.review()]), "body": body})
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(pr_review.time, "sleep"):
+        with contextlib.redirect_stdout(out), mock.patch.object(time, "sleep"):
             code = pr_review.main([command, "7", "--repo", "o/r"])
         return code, out.getvalue()
 

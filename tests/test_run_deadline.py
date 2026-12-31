@@ -118,7 +118,7 @@ class StartWindowTests(HandlerCase):
     def run_starting(self, start: mock.Mock) -> mock.Mock:
         """Run the helper with `start` as `Popen`, expecting the interrupt, and return the kill mock."""
         with (
-            mock.patch.object(run_deadline.subprocess, "Popen", side_effect=start),
+            mock.patch.object(subprocess, "Popen", side_effect=start),
             mock.patch.object(run_deadline, "kill_process_tree") as kill,
             self.assertRaises(KeyboardInterrupt),
         ):
@@ -186,7 +186,7 @@ class StartWindowTests(HandlerCase):
             except ValueError as error:
                 outcome.append(error)
 
-        with mock.patch.object(run_deadline.subprocess, "Popen", side_effect=start):
+        with mock.patch.object(subprocess, "Popen", side_effect=start):
             worker = threading.Thread(target=call)
             worker.start()
             worker.join(timeout=60)
@@ -213,7 +213,7 @@ class KillWindowTests(HandlerCase):
 
         process.wait.side_effect = wait
         with (
-            mock.patch.object(run_deadline.subprocess, "Popen", return_value=process),
+            mock.patch.object(subprocess, "Popen", return_value=process),
             mock.patch.object(run_deadline, "kill_process_tree") as kill,
             signal_as_called(run_deadline.kill_and_reap.__code__),
             self.assertRaises(KeyboardInterrupt),
@@ -245,7 +245,7 @@ class KillWindowTests(HandlerCase):
                 process.reset_mock(return_value=False, side_effect=False)
                 process.returncode = None
                 with (
-                    mock.patch.object(run_deadline.subprocess, "Popen", return_value=process),
+                    mock.patch.object(subprocess, "Popen", return_value=process),
                     mock.patch.object(
                         run_deadline,
                         "kill_process_tree",
@@ -288,7 +288,7 @@ class StopTests(HandlerCase):
 
     def test_a_first_signal_as_the_hold_is_installed_leaves_the_second_call_to_stop(self) -> None:
         """The SIGTERM lands after SIGINT is swapped and before SIGTERM is, so the caller raises."""
-        real = run_deadline.signal.signal
+        real = signal.signal
         swaps: list[int] = []
 
         def swap(signum: int, handler: object) -> object:
@@ -300,7 +300,7 @@ class StopTests(HandlerCase):
 
         child = FakeChild()
         with (
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             self.assertRaises(KeyboardInterrupt),
         ):
             stop_as_a_caller_does(child)
@@ -410,7 +410,7 @@ class HoldTests(HandlerCase):
 
     def hold_with_signal_as_put_back(self, signum: int, held: int | None) -> None:
         """A swap delivering `signum` as a handler is put back, after `held` lands in the block."""
-        real = run_deadline.signal.signal
+        real = signal.signal
 
         def swap(swapped: int, handler: object) -> object:
             previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
@@ -419,7 +419,7 @@ class HoldTests(HandlerCase):
             return previous
 
         with (
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             run_deadline.hold_signals(),
         ):
             if held is not None:
@@ -447,7 +447,7 @@ class HoldTests(HandlerCase):
         The one on the hold is delivered first, then the one on the caller's handler, and `fired`
         notes the first.
         """
-        real = run_deadline.signal.signal
+        real = signal.signal
 
         def swap(swapped: int, handler: object) -> object:
             previous = real(swapped, handler)  # type: ignore[arg-type]  # passed through as given
@@ -462,7 +462,7 @@ class HoldTests(HandlerCase):
             return previous
 
         with (
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             run_deadline.hold_signals(),
         ):
             self.assertFalse(installing, "the block ran though the install raised")
@@ -513,7 +513,7 @@ class HoldTests(HandlerCase):
         starts, before it records anything. Each is given the frame Python gives it, and `fired`
         notes both in order.
         """
-        real = run_deadline.signal.signal
+        real = signal.signal
         later: list[int] = []
 
         def enter(frame: FrameType, event: str, _arg: object) -> None:
@@ -545,7 +545,7 @@ class HoldTests(HandlerCase):
             return previous
 
         with (
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             run_deadline.hold_signals(),
         ):
             pass
@@ -597,7 +597,7 @@ class HoldTests(HandlerCase):
 
         A stand-in swap raises as SIGINT's handler is first put back, before swapping it.
         """
-        real = run_deadline.signal.signal
+        real = signal.signal
         raised: list[int] = []
 
         def swap(swapped: int, handler: object) -> object:
@@ -608,7 +608,7 @@ class HoldTests(HandlerCase):
 
         with (
             self.assertRaises(KeyboardInterrupt),
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             run_deadline.hold_signals(),
         ):
             pass
@@ -638,7 +638,7 @@ class HoldTests(HandlerCase):
         The hold hands SIGINT on at once, and the handler has a later Ctrl-C ignored and returns.
         The put-back's swap then replaces that change, so it puts the change back.
         """
-        real = run_deadline.signal.signal
+        real = signal.signal
         pending: list[int] = []
 
         def ignore_later(signum: int, frame: FrameType | None) -> None:
@@ -653,7 +653,7 @@ class HoldTests(HandlerCase):
 
         self.use(ignore_later)
         with (
-            mock.patch.object(run_deadline.signal, "signal", side_effect=swap),
+            mock.patch.object(signal, "signal", side_effect=swap),
             run_deadline.hold_signals(),
         ):
             pass

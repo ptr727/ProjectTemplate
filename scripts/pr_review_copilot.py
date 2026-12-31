@@ -27,14 +27,15 @@ import re
 import sys
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
 from markdown_it.rules_inline.html_inline import html_inline
 from markdown_it.token import Token
+from pr_review_payload import Node
 
 VOCABULARY = Path(__file__).resolve().parent / "reviewers"
 REVIEWERS = ("copilot", "coderabbit", "qodo")
@@ -62,6 +63,7 @@ KEYS = {
     "skipped_entry": str,
     "labels": list,
     "finding_lists": list,
+    "severity_line": list,
     "effort": str,
     "table_header": str,
     "table_findings": str,
@@ -101,26 +103,30 @@ BREAK = re.compile(r"\r\n?|\n")
 CUT_SHORT = "a skipped-files list naming "
 
 
-def html_at(state: StateInline, silent: bool) -> bool:
-    """markdown-it's inline HTML rule, recording where each tag opens in its inline source.
+def spanned(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
+    """An inline rule, recording on the token it adds where its inline source starts and ends.
 
     A wrapped code span or tag leaves no break token, so only that offset places a later tag.
     """
-    at, pushed = state.pos, len(state.tokens)
-    found = html_inline(state, silent)
-    for token in state.tokens[pushed:] if found and not silent else []:
-        if token.type == "html_inline":
-            token.meta["at"] = at
-    return found
+
+    def run(state: StateInline, silent: bool) -> bool:
+        at = state.pos
+        found = rule(state, silent)
+        if found and not silent:
+            state.tokens[-1].meta.update(at=at, end=state.pos)
+        return found
+
+    return run
 
 
-PARSER.inline.ruler.at("html_inline", html_at)
+PARSER.inline.ruler.at("html_inline", spanned(html_inline))
 
 
 class Section(NamedTuple):
     """One counted section: its kind, the count its label states, its title, and its text.
 
-    `findings` is None where the label states a count this reader cannot believe.
+    `findings` is None where the label states a count this reader cannot believe. A headed section's
+    leaves out each finding a thread carries.
     """
 
     kind: str
@@ -205,12 +211,14 @@ class Reading(NamedTuple):
         }
 
 
-def load(name: str) -> dict:
+def load(name: str) -> dict[str, Any]:
     """The vocabulary in `reviewers/<name>.json`."""
-    return json.loads((VOCABULARY / f"{name}.json").read_text(encoding="utf-8"))
+    text = (VOCABULARY / f"{name}.json").read_text(encoding="utf-8")
+    vocabulary: dict[str, Any] = json.loads(text)
+    return vocabulary
 
 
-def compiled(vocabulary: dict) -> dict:
+def compiled(vocabulary: dict[str, Any]) -> dict[str, Any]:
     """The vocabulary with every pattern compiled, case-insensitively, so a typo fails at import."""
 
     def each(patterns: list[str]) -> list[re.Pattern[str]]:
@@ -230,6 +238,7 @@ def compiled(vocabulary: dict) -> dict:
         "skipped_entry": re.compile(vocabulary["skipped_entry"] or r"(?!)", re.IGNORECASE),
         "labels": each([re.escape(x) for x in vocabulary["labels"]]),
         "finding_lists": each([re.escape(x) for x in vocabulary["finding_lists"]]),
+        "severity_line": each([re.escape(x) for x in vocabulary["severity_line"]]),
         "comment_heading": re.compile(vocabulary["comment_heading"] or r"(?!)", re.IGNORECASE),
         "effort": re.compile(vocabulary["effort"] or r"(?!)", re.IGNORECASE),
         "discussion_link": re.compile(vocabulary["discussion_link"] or r"(?!)"),
@@ -263,12 +272,20 @@ def matched(patterns: list[re.Pattern[str]], text: str) -> re.Match[str] | None:
     return next((m for p in patterns if (m := p.fullmatch(text))), None)
 
 
-def spelled(vocab: dict, name: str) -> tuple[str, re.Match[str]] | None:
+def spelled(vocab: dict[str, Any], name: str) -> tuple[str, re.Match[str]] | None:
     """The section kind a label is spelled as, with the spelling's match, or None."""
     return next(((k, m) for k, ps in vocab["sections"].items() if (m := matched(ps, name))), None)
 
 
-def badged(vocab: dict, summary: str) -> tuple[str, re.Match[str]] | None:
+def finding_ids(vocab: dict[str, Any], text: str) -> set[str]:
+    """The id of each finding `text` links or carries, by the vocabulary's `discussion_link`.
+
+    One thread can carry several findings, so ids are matched rather than threads counted.
+    """
+    return {m["id"] for m in vocab["discussion_link"].finditer(text)}
+
+
+def badged(vocab: dict[str, Any], summary: str) -> tuple[str, re.Match[str]] | None:
     """The section kind a `<details>` summary is spelled as, its badges dropped or else read.
 
     A summary no spelling matches with its badges dropped is matched again with each badge read
@@ -278,7 +295,7 @@ def badged(vocab: dict, summary: str) -> tuple[str, re.Match[str]] | None:
     return spelled(vocab, label(summary)) or spelled(vocab, label(plain(summary)))
 
 
-def skips_vetted(vocab: dict, block: str) -> tuple[int, int] | None:
+def skips_vetted(vocab: dict[str, Any], block: str) -> tuple[int, int] | None:
     """How many files a section of skipped files lists, and how many its cut leaves out.
 
     None is a section, as raw source, holding anything but files the reviewer skipped for a vetted
@@ -468,15 +485,19 @@ def read(
     reviewer: str = "copilot",
     threads: tuple[str, ...] | None = None,
     thread_texts: tuple[tuple[str, str], ...] = (),
+    known: frozenset[str] | None = None,
 ) -> Reading:
     """The reading of one body by `reviewer`'s vocabulary, never raising.
 
     `threads` is the database id of each thread's first comment on the pull request, which an
-    open entry's link names. None counts every linked entry as threaded. `thread_texts` is each
-    thread's path and opening text, which an item naming no line is matched against.
+    open entry's link names. None counts every linked entry as threaded. `thread_texts` is the
+    path and opening text of each thread `reviewer` opened, which an item naming no line is
+    matched against. A headed finding is matched against it by id, so without it every headed
+    finding counts. `known` is `known_paths` over the pull request, and a listed item's span on any
+    other path is dropped before that match. None, where those paths are not all read, drops none.
     """
     try:
-        return _read(body or "", reviewer, threads, thread_texts)
+        return _read(body or "", reviewer, threads, thread_texts, known)
     except Exception as exc:  # noqa: BLE001
         failed = f"the reader failed on this body ({type(exc).__name__})"
         part = Unplaced(failed, (body or "").replace("\r\n", "\n").strip())
@@ -489,6 +510,7 @@ def _read(
     reviewer: str,
     threads: tuple[str, ...] | None,
     thread_texts: tuple[tuple[str, str], ...],
+    known: frozenset[str] | None,
 ) -> Reading:
     vocab = VOCABULARIES[reviewer]
     text = body.replace("\r\n", "\n")
@@ -572,11 +594,17 @@ def _read(
     counted: list[tuple[int, int]] = []
     opens: list[int | None] = []
     entries = linked = 0
+    opened = finding_ids(vocab, "\n".join(said for _, said in thread_texts))
     for head in [] if vet else headed(tokens, found, vocab, lines):
         claimed.append((head.start, head.end))
         counted.append((head.start, head.end))
         content = unquoted(lines[head.body : head.end])
         findings = count_of(head.match, label(head.title), head.start)
+        ids = finding_ids(vocab, "\n".join(lines[head.body : head.end]))
+        if findings is not None and (threaded := ids & opened):
+            findings = max(findings, len(ids)) - len(threaded)
+            if not findings:
+                continue
         sections.append(Section(head.kind, findings, head.title, content))
     for node in found:
         end = node.end if node.end is not None else len(lines)
@@ -816,7 +844,8 @@ def _read(
         listed_items = table_items
     listed = max(listed, tabled)
     named = max(open_count or 0, listed)
-    linked = max(linked, len(carried(listed_items, thread_texts)))
+    matched_items = listed_items if known is None else on_known(listed_items, known)
+    linked = max(linked, len(carried(matched_items, thread_texts)))
     return Reading(
         coverage=coverage,
         coverage_line=coverage_line,
@@ -856,7 +885,7 @@ class Headed(NamedTuple):
 
 
 def headed(
-    tokens: list[Token], found: list[_Details], vocab: dict, lines: list[str]
+    tokens: list[Token], found: list[_Details], vocab: dict[str, Any], lines: list[str]
 ) -> list[Headed]:
     """Each section a paragraph or heading of its own heads, with the `<details>` run following it.
 
@@ -943,7 +972,7 @@ def excerpt(text: str) -> list[str]:
 
 
 def entries_in(
-    tokens: list[Token], start: int, end: int, found: list[_Details], vocab: dict
+    tokens: list[Token], start: int, end: int, found: list[_Details], vocab: dict[str, Any]
 ) -> tuple[int, list[list[str]]]:
     """The entries at a section's margin and the thread ids each one links.
 
@@ -1037,15 +1066,53 @@ def items_after(tokens: list[Token], start: int, lines: list[str]) -> list[Item]
     return items
 
 
-def first_comment(thread: dict) -> dict:
+def first_comment(thread: Node) -> Node:
     """The thread's opening comment, which is the finding itself."""
-    return ((thread.get("comments") or {}).get("nodes") or [{}])[0]
+    opening: Node = ((thread.get("comments") or {}).get("nodes") or [{}])[0]
+    return opening
 
 
-def carriers(threads: list[dict]) -> tuple[tuple[str, str], ...]:
-    """Each thread's path and opening text, what `carried` matches an item naming no line against."""
-    firsts = [first_comment(t) for t in threads]
+def thread_author(t: Node) -> str:
+    """The login on a thread's opening comment, or `""` where there is none to read."""
+    return (first_comment(t).get("author") or {}).get("login") or ""
+
+
+def raised(threads: list[Node], login: str) -> list[Node]:
+    """The threads `login` opened, the only ones that can carry a finding of that reviewer's.
+
+    Anyone can open a thread on a public pull request, repeat a finding's words or id in it, and
+    resolve it. So another account's thread answers nothing.
+    """
+    return [t for t in threads if thread_author(t) == login]
+
+
+def carriers(threads: list[Node], login: str) -> tuple[tuple[str, str], ...]:
+    """The path and opening text of each thread `login` opened, which `read` matches findings against."""
+    firsts = [first_comment(t) for t in raised(threads, login)]
     return tuple((c.get("path") or "", c.get("body") or "") for c in firsts)
+
+
+def known_paths(threads: list[Node], changed: Iterable[str]) -> frozenset[str]:
+    """The paths a listed item's code span can name a line on: each changed file's and thread's."""
+    threaded = (first_comment(t).get("path") for t in threads)
+    return frozenset(p for p in (*changed, *threaded) if p)
+
+
+def span_paths(pr: Node) -> frozenset[str] | None:
+    """`known_paths` over `pr`, None where its changed files or threads are not read whole.
+
+    None drops no span, since a span's path can be among those unread.
+    """
+    files, threads = pr.get("files") or {}, pr.get("reviewThreads") or {}
+    nodes = files.get("nodes") or []
+    if not nodes or any((c.get("pageInfo") or {}).get("hasNextPage") for c in (files, threads)):
+        return None
+    return known_paths(threads.get("nodes") or [], (n.get("path") or "" for n in nodes))
+
+
+def on_known(items: Iterable[Item], known: frozenset[str]) -> tuple[Item, ...]:
+    """Each item with its spans on a path outside `known` dropped, so `node:20` is no line."""
+    return tuple(i._replace(spans=tuple(s for s in i.spans if s[0] in known)) for i in items)
 
 
 def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[int]:
@@ -1073,16 +1140,23 @@ def carried(items: Iterable[Item], texts: tuple[tuple[str, str], ...]) -> set[in
 
 
 def listed_lines(
-    items: tuple[Item, ...], threads: list[dict], files: list[dict], cut: bool
+    items: tuple[Item, ...], threads: list[Node], files: list[Node], cut: bool, whole: bool = True
 ) -> tuple[int, list[str]]:
-    """How many items name a `path:line` no read thread sits on, and each item marked by that.
+    """How many items naming a line or path that counts match no read Copilot thread.
 
-    A span counts only where its path is a changed file or a thread's, so `node:20` is no line.
+    Each item is returned marked. A path is known per `known_paths`. Where `whole`, a span on any other is dropped per `on_known`,
+    so it hides no path beside it. Pass False where `span_paths` reads None.
     A mark is a pointer rather than a match, since a thread on the same line can hold another
     finding. An outdated thread's lines predate the head, so one on an item's path says only
-    that. Where `cut`, the thread page was cut, so an item no read thread sits on is unknown. An
-    item naming a path and no line is marked by `carried`.
+    that. Where `cut`, the thread page was cut, so an item matching no read thread is unknown. An
+    item left naming no line is marked by `carried`, and otherwise counts where it names a known path,
+    or where not `whole` any path. Only a thread Copilot opened marks an item, while any thread's
+    path is known.
     """
+    login: str = VOCABULARIES["copilot"]["login"]
+    known = known_paths(threads, (n.get("path") or "" for n in files))
+    items = on_known(items, known) if whole else items
+    threads = raised(threads, login)
     firsts = [first_comment(t) for t in threads]
     spots = {
         (c["path"], c.get("startLine") or c["line"], c["line"])
@@ -1094,25 +1168,23 @@ def listed_lines(
         for t, c in zip(threads, firsts, strict=True)
         if c.get("path") and t.get("isOutdated")
     }
-    known = {n.get("path") for n in files} | {c.get("path") for c in firsts}
-    held = carried(items, carriers(threads))
+    held = carried(items, carriers(threads, login))
     out = []
     unmatched = 0
     for n, item in enumerate(items):
-        named = [(p, a, b) for p, a, b in item.spans if p in known]
         if n in held:
             mark = "thread on its path"
-        elif not named and known.intersection(item.paths) and not item.spans:
-            mark = "thread page cut, unknown" if cut else "no thread on its path"
+        elif not item.spans and (known.intersection(item.paths) if whole else item.paths):
+            mark = "thread page cut, unknown" if cut else "no Copilot thread matches it"
             unmatched += 1
-        elif not named:
+        elif not item.spans:
             mark = "no path:line code span"
-        elif any(p == q and a <= d and c <= b for p, a, b in named for q, c, d in spots):
+        elif any(p == q and a <= d and c <= b for p, a, b in item.spans for q, c, d in spots):
             mark = "thread at its line"
-        elif any(p in outdated for p, _, _ in named):
+        elif any(p in outdated for p, _, _ in item.spans):
             mark = "outdated thread on its path"
         else:
-            mark = "thread page cut, unknown" if cut else "no thread at its line"
+            mark = "thread page cut, unknown" if cut else "no Copilot thread at its line"
             unmatched += 1
         out.append(f"    [{mark}] {item.text}")
     return unmatched, out
@@ -1142,7 +1214,7 @@ def rows_left(named: tuple[str, ...], changed: list[str], gone: frozenset[str]) 
     return tuple(e for e in named if names(e, changed) or not names(e, gone))
 
 
-def left_out(named: tuple[str, ...], files: list[dict]) -> set[str]:
+def left_out(named: tuple[str, ...], files: list[Node]) -> set[str]:
     """The changed files a file table may leave out: each one GitHub counts no changed line in.
 
     Such a file is added, modified, renamed, or deleted with no added and no deleted line, a binary
@@ -1164,7 +1236,7 @@ def left_out(named: tuple[str, ...], files: list[dict]) -> set[str]:
     return {p for p in lineless if not any(row_names(e, p) for e in named)}
 
 
-def unread_row(vocab: dict, row: list[Token]) -> bool:
+def unread_row(vocab: dict[str, Any], row: list[Token]) -> bool:
     """Whether a file table row is no record of its file being read.
 
     It is one where a cell carries the reviewer's note saying so. It is also one where no cell

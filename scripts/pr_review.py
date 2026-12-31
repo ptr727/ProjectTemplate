@@ -14,7 +14,7 @@ Discipline" for the rule this implements.
 This file is the gate: the plumbing, the wait loop, and the writes. The head's checks
 are read by `pr_review_checks.py` and its review rounds by `pr_review_rounds.py`, both off a payload
 this file fetched. `pr_review_digest.py` renders the digest from those readings.
-`pr_review_answers.py` holds the verdict's exit, the acknowledgment record, and `merge`'s routes. What a reviewer's
+`pr_review_answers.py` holds the verdict's exit and the acknowledgment record. What a reviewer's
 body says is read by `pr_review_copilot.py`, whose vocabulary lives in
 `reviewers/<name>.json`. A change in the reviewer's wording is therefore a data edit there and
 never an edit here. A part of a head round the adapter cannot place holds the gate. A trusted author's
@@ -57,8 +57,10 @@ Subcommands
            reason. It squash-merges a pull request into `develop` only where the Merge Gate's
            mechanically readable items read met. The items no code here reads stay the driver's
            per `pr-review-conduct`'s Merge Gate.
-           It ends on one `next=` line naming the route its status lines decide.
-  status   One digest line, any unresolved threads, and any finding no thread carries. Read-only.
+           A run that may merge ends on one `next=` line naming the route its status lines
+           decide. With `--open-promotions` it only reads, and prints none.
+  status   One digest line, any unresolved threads, any late reply in a resolved thread, and any
+           finding no thread carries. Read-only.
            Exit 0 = no Copilot review covers the head yet. 0 is also the exit where the review
            covering the head states no partial coverage and its verdict counts what it flags. 42 = the
            round covering the head states it read fewer files than the pull request changed. 42 is
@@ -83,9 +85,9 @@ Subcommands
            head and its coverage does not read partial. A retitle clears it, and `merge` refuses
            it on any head. Dependabot's reads `title=exempt`. 50 is also a promotion whose body
            lacks a closing keyword for an issue its range's `Closes on promotion:` lines name, or
-           whose range is unread, on any head, as `pr_review_closing.py` states. 50 is also an
-           entry under a findings heading in the body that references no issue, on any open head,
-           as `pr_review_findings.py` states.
+           whose range is unread, or a head into the default branch not shown to be no promotion, on
+           any head, as `pr_review_closing.py` states. 50 is also an entry under a findings heading in
+           the body that references no issue, on any open head, as `pr_review_findings.py` states.
            `coverage=` names how the head's diff is shown read: `full` or `PARTIAL` as the round
            states it, `UNKNOWN` for a statement this cannot believe or a body it failed on (`PARTIAL`
            beside an earlier partial round), `table` where a round covering the head names exactly
@@ -127,17 +129,19 @@ Subcommands
            `+` and a `THREADS TRUNCATED` block naming a cut page. `suppressed=`,
            `previously_missed=`, and `cr_outside_diff=N (on_head=X earlier=Y)` count findings
            collapsed into review bodies over every round, split into the head's and earlier ones,
-           each printed whole with its acknowledgment key since no thread carries it. A tally holding a count the reader cannot believe reads `?`. `qodo_open=N`
+           each printed whole with its acknowledgment key since no thread its reviewer opened carries it. A tally holding a count the reader cannot believe reads `?`. `qodo_open=N`
            counts Qodo's findings comment entries with no Resolved or Dismissed badge, `unknown`
            where that comment can sit behind the window. `overview=T/M` is the open findings the
            round covering the head states beside the threads that round opened, `?` where it
            states no count. A count it cannot believe reads `?` too. `FINDINGS WITH NO THREAD`
-           names findings the round names that no thread on the pull request carries. Each
-           findings list item prints beneath it, marked by whether a read thread sits on a
-           `path:line` its code spans name. Each of these is owed the triage a suppressed finding
+           counts the round's findings with no thread and marks each listed item, as
+           `scripts/README.md` defines. Each of these is owed the triage a suppressed finding
            gets, and none decides an exit code. `merge` refuses until a `comment --ack` answers
            each, and each noted part, by the `key=` printed beside it. On a pull request no longer open, `pr=` is
            followed by `state=` with `merged_at=` and `merge_commit=`, or with `closed_at=`. Its `merge=UNKNOWN` never clears.
+           A resolved thread whose newest comment is another author's, who did not resolve it,
+           prints under `LATE REPLIES` with that comment's link. `pr_review_resolved.py` states the
+           reading. `wait` and `merge` print it too, and it decides no exit code.
            An open pull request whose target moved after its head's checks ran prints `note: BASE_MOVED`, as `pr_review_base.py` states. It decides no exit code.
   reply    Answer one thread selected by its text, and resolve it on request. Exists
            because the hand-run form keeps failing the same way. The failure is a node id typed
@@ -145,9 +149,11 @@ Subcommands
            rather than failing. This takes a pull request number and words from the
            finding, queries the id itself, and offers no argument an id fits in. A finding
            posted twice on one file, threads whose opening comments read the same, is
-           answered as one under --all-identical. Exit 0 = done. 60 = no thread matched.
+           answered as one under --all-identical. --late-reply matches the words against the
+           threads `status` names under `LATE REPLIES` in place of the unresolved ones, and takes
+           no --resolve. Exit 0 = done. 60 = no thread matched.
            61 = more than one did and the flag did not apply. 62 = the reply returned
-           no comment url so nothing was resolved. 63 = the resolve did not report the
+           no comment url so its thread was not resolved. 63 = the resolve did not report the
            thread resolved. 64 = the write scope could not be established or excludes the target.
   wait     Request a review where none is outstanding, then poll until Copilot's review lands on the
            current head, then print the digest. The auto-request is skipped:
@@ -174,7 +180,7 @@ Subcommands
            Every exit printing the digest also prints a held title's and a promotion's closing-set status lines, which leave a non-zero code as it is.
            Exit 0 = review present, or on a held head an attested local pass whose checks no longer
            hold the poll, with no thread open where the pull request is open. Exit 0 on a review
-           present polls the checks only for an after-checks CodeRabbit or Qodo still to ask, so it does not prove the required checks ran. On an open attested held head whose commit the payload carries,
+           present polls the checks only for an after-checks CodeRabbit or Qodo still to ask, so it does not prove the required checks ran. On an open attested held head that the payload's commits include,
            every workflow run the read reaches on that head has then completed. The read reaches the
            head's last 50 check suites and those of its first CHECKS_WINDOW rollup contexts. A
            CLEAN, UNSTABLE, or HAS_HOOKS merge owes no required check. Under any other merge, an
@@ -260,14 +266,18 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from subprocess import CompletedProcess
+from typing import Any
 
 import gh_graphql as shared
 import interrupt
 import pr_review_policy as review_policy
 import pr_review_promotion as promotion
+import pr_review_resolved as resolved
 import pr_review_side as side
-from pr_review_answers import ack_lines, report_verdict
+from pr_review_answers import ack_lines, one_line, report_verdict
 from pr_review_base import report_moved
+from pr_review_bot import Bots
 from pr_review_checks import (
     CHECK_GRACE,
     CHECK_STALL,
@@ -280,9 +290,10 @@ from pr_review_checks import (
     held_checks_open,
 )
 from pr_review_copilot import has_prose
-from pr_review_digest import digest_refusal, one_line, render, run_log_reading
+from pr_review_digest import digest_refusal, render, run_log_reading
 from pr_review_hold import grace_note, grace_open, pending_line
-from pr_review_payload import POLICY_KEY, page_files, page_reviews
+from pr_review_payload import POLICY_KEY, Node, default_branch, page_files, page_reviews
+from pr_review_references import body_references
 from pr_review_rounds import (
     ACK_MARKER,
     REVIEWER,
@@ -434,11 +445,12 @@ query($o:String!,$r:String!,$n:Int!){
 Q_FULL = """
 query($o:String!,$r:String!,$n:Int!){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ __HELD_FIELDS__ baseRefOid baseRef{ target{ oid } }
-    body number reviewThreads(first:100){ nodes{ id isResolved isOutdated
+    body number reviewThreads(first:100){ nodes{ id isResolved isOutdated __LATE_FIELDS__
       comments(first:1){ nodes{ author{login} path line startLine body fullDatabaseId pullRequestReview{ id } } } } pageInfo{ hasNextPage } }
     files(first:__FILES_WINDOW__){ pageInfo{ hasNextPage endCursor } nodes{ path additions deletions changeType } }
   }}}
 """.replace("__HELD_FIELDS__", HELD_FIELDS).replace("__FILES_WINDOW__", str(FILES_WINDOW))
+Q_FULL = Q_FULL.replace("__LATE_FIELDS__", resolved.FIELDS)
 Q_FILES = """
 query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid
@@ -463,17 +475,6 @@ Q_CLAIMS = """
 query($o:String!,$r:String!,$n:Int!){
   repository(owner:$o,name:$r){ pullRequest(number:$n){ headRefOid body }}}
 """
-
-# A `uses:` reference quoted in a description, in the spelling a workflow writes it.
-BODY_USES = re.compile(r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']+)')
-# A commit the description claims this branch carries, being a verb plus a SHA rather than a SHA.
-# A bare SHA scan flagged only correct prose, so the verb is what makes it a claim about this branch.
-# The vocabulary is an inclusion list, so a phrasing it misses costs a detection and never invents a finding.
-BODY_CLAIM = re.compile(
-    r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
-    r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
-    re.IGNORECASE,
-)
 # What a reference reads as where GitHub never answered for it.
 UNREAD = "unread"
 # Longer than the ordinary read's, since this one downloads a repository.
@@ -484,10 +485,10 @@ Q_THREADS = """
 query($o:String!,$r:String!,$n:Int!,$after:String){
   repository(owner:$o,name:$r){ pullRequest(number:$n){
     reviewThreads(first:100, after:$after){
-      nodes{ id isResolved path line comments(first:1){ nodes{ author{login} body } } }
+      nodes{ id isResolved __LATE_FIELDS__ comments(first:1){ nodes{ author{login} body } } }
       pageInfo{ hasNextPage endCursor } }
   }}}
-"""
+""".replace("__LATE_FIELDS__", resolved.FIELDS)
 
 # The PR id for a conversation comment is read in the same run that writes it.
 Q_COMMENT_TARGET = """
@@ -523,7 +524,7 @@ mutation($threadId:ID!){
 """
 
 
-def gh_graphql(query: str, **variables) -> dict:
+def gh_graphql(query: str, **variables: object) -> Node:
     """Run one GraphQL document and return its `data`, ending the run on a failed read.
 
     The transport raises `GraphQLError` and never exits, so a failed read prints its detail and
@@ -554,22 +555,23 @@ def gh_graphql(query: str, **variables) -> dict:
     return data
 
 
-def unconfirmed(status: str, why: str, response: dict, code: int) -> int:
+def unconfirmed(status: str, why: str, response: Node, code: int) -> int:
     """Print why a write is unconfirmed, then the response it returned, and return `code`."""
     print(f"status={status} {why}")
     print(f"  response: {json.dumps(response)[:400]}")
     return code
 
 
-def gql(query: str, owner: str, repo: str, num: int, policy: bool = True) -> dict:
+def gql(query: str, owner: str, repo: str, num: int, policy: bool = True) -> Node:
     data = gh_graphql(query, o=owner, r=repo, n=num)
-    pr = data["repository"]["pullRequest"]
+    pr: Node = data["repository"]["pullRequest"]
     if data.get(WORKFLOW_KEYS_UNAVAILABLE) and isinstance(pr, dict):
         pr[WORKFLOW_KEYS_UNAVAILABLE] = True
     if policy and isinstance(pr, dict) and pr.get("baseRefName"):
-        pr[POLICY_KEY] = review_policy.policy_for(
+        rules: Bots = review_policy.policy_for(
             owner, repo, pr["baseRefName"], reread, answered_absent
         )
+        pr[POLICY_KEY] = rules
     pages = Q_REVIEWS_LIVE if query == Q_LIVE else Q_REVIEWS_HELD
     page_reviews(pr, functools.partial(follow, pages, owner, repo, num, "reviews", strict=True))
     return pr
@@ -583,13 +585,13 @@ def follow(
     connection: str,
     after: str | None = None,
     strict: bool = False,
-) -> Iterator[dict]:
+) -> Iterator[Node]:
     """Each page of the pull request's `connection`, from the one past `after` to the last.
 
     `strict` ends the run on a page carrying no `hasNextPage`, rather than reading it as the last.
     """
 
-    def fetch(cursor: str | None) -> dict:
+    def fetch(cursor: str | None) -> Node:
         extra: dict[str, str] = {"after": cursor} if cursor else {}
         return gh_graphql(query, o=owner, r=repo, n=num, **extra)
 
@@ -602,7 +604,7 @@ def follow(
         raise SystemExit(str(exc)) from exc
 
 
-def copilot_history(owner: str, repo: str) -> list[tuple[int, dict]]:
+def copilot_history(owner: str, repo: str) -> list[tuple[int, Node]]:
     """The reviewer's own reviews and comments across the most recently updated pull requests.
 
     Newest activity first, whichever connection it came from. Read at HISTORY_PRS and, where that
@@ -615,7 +617,7 @@ def copilot_history(owner: str, repo: str) -> list[tuple[int, dict]]:
     return _copilot_history_window(owner, repo, HISTORY_PRS_WIDE)
 
 
-def _copilot_history_window(owner: str, repo: str, prs: int) -> list[tuple[int, dict]]:
+def _copilot_history_window(owner: str, repo: str, prs: int) -> list[tuple[int, Node]]:
     """One read of `copilot_history`'s traversal over the `prs` most recently updated pull
     requests.
 
@@ -701,22 +703,23 @@ def run_cause(owner: str, repo: str, oid: str, before: str) -> tuple[str, str, s
     if proc.returncode != 0:
         return None
     log = ANSI.sub("", proc.stdout)
-    kinds, said = RUN_ERROR_TYPE.findall(log), RUN_RATE_LIMIT.search(log)
-    fetch = RUN_TRANSIENT.findall(log)
+    kinds: list[str] = RUN_ERROR_TYPE.findall(log)
+    said = RUN_RATE_LIMIT.search(log)
+    fetch: list[str] = RUN_TRANSIENT.findall(log)
     if not kinds and not fetch:
         return None
     kind = "rate_limit" if "rate_limit" in kinds else kinds[-1] if kinds else ""
     return kind, said.group(1).strip() if said else "", fetch[-1].strip() if fetch else ""
 
 
-def node_cause(owner: str, repo: str, node: dict) -> tuple[str, str, str] | None:
+def node_cause(owner: str, repo: str, node: Node) -> tuple[str, str, str] | None:
     """`run_cause` for an error refusal's own commit and submission time, else None."""
     if not possible_quota(node):
         return None
     return run_cause(owner, repo, commit_oid(node) or "", node.get("submittedAt") or "")
 
 
-def confirmed_quota(owner: str, repo: str, node: dict) -> str:
+def confirmed_quota(owner: str, repo: str, node: Node) -> str:
     """The run log's rate-limit sentence where an error refusal's run logged a rate limit, else ""."""
     cause = node_cause(owner, repo, node)
     if cause is None or cause[0] != "rate_limit":
@@ -724,7 +727,7 @@ def confirmed_quota(owner: str, repo: str, node: dict) -> str:
     return one_line(cause[1]) or "the run logged a rate limit and stated no reset time"
 
 
-def transient_error(owner: str, repo: str, node: dict) -> str:
+def transient_error(owner: str, repo: str, node: Node) -> str:
     """The run log's transient-failure line where an error refusal's run logged no rate limit, else "".
 
     A logged rate limit wins, since a re-request into a reached limit spends quota.
@@ -735,7 +738,7 @@ def transient_error(owner: str, repo: str, node: dict) -> str:
     return cause[2]
 
 
-def transient_state(owner: str, repo: str, num: int, pr: dict, node: dict) -> tuple[str, str]:
+def transient_state(owner: str, repo: str, num: int, pr: Node, node: Node) -> tuple[str, str]:
     """Where an error refusal stands on its one re-request, and its run log's transient line.
 
     The state is `owed` until a request postdates the refusal, then `pending` while one is
@@ -770,16 +773,31 @@ def transient_state(owner: str, repo: str, num: int, pr: dict, node: dict) -> tu
     return ("pending" if reviewer_requested(pr) else "sent"), line
 
 
-def full_read(owner: str, repo: str, num: int, pr: dict | None = None) -> dict:
+def full_read(owner: str, repo: str, num: int, pr: Node | None = None) -> Node:
     """The full payload with its files paged, re-read while they are unread, and its push stamp."""
 
-    def read(held: dict | None = None) -> dict:
+    def read(held: Node | None = None) -> Node:
         fresh = gql(Q_FULL, owner, repo, num) if held is None else held
         page_files(fresh, functools.partial(follow, Q_FILES, owner, repo, num, "files"))
         return fresh
 
     pr = backoff(read(pr), read, files_unread, delays=READ_RETRY_DELAYS)
-    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow)
+    carries = functools.partial(carries_develop, owner, repo)
+    return promotion.attach(side.pushed(pr, gh_rest), owner, repo, num, follow, carries)
+
+
+def carries_develop(owner: str, repo: str, pr: Node) -> bool:
+    """Whether `pr`'s head holds a `develop` commit its default branch lacks, ending the run unread."""
+    sys.modules.setdefault("pr_review", sys.modules[__name__])
+    import pr_merge_promotions
+    from pr_cleanup_rest import CleanupUnread
+
+    try:
+        return pr_merge_promotions.carries_develop(
+            owner, repo, default_branch(pr), pr["headRefOid"]
+        )
+    except CleanupUnread as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def reread_json(path: str, jq: str) -> object:
@@ -790,7 +808,7 @@ def reread_json(path: str, jq: str) -> object:
     return parsed_json(reread(path, jq))
 
 
-def reread(path: str, jq: str) -> subprocess.CompletedProcess:
+def reread(path: str, jq: str) -> CompletedProcess[str]:
     """The last of `reread_json`'s reads, whole, so a caller can say why nothing parsed."""
     read = functools.partial(gh_rest, path, jq)
     return backoff(
@@ -801,7 +819,7 @@ def reread(path: str, jq: str) -> subprocess.CompletedProcess:
     )
 
 
-def parsed_json(proc: subprocess.CompletedProcess) -> object:
+def parsed_json(proc: CompletedProcess[str]) -> object:
     """The read's JSON, or None where it failed or printed nothing parseable."""
     if proc.returncode != 0:
         return None
@@ -812,10 +830,10 @@ def parsed_json(proc: subprocess.CompletedProcess) -> object:
 
 
 def required_for(
-    pr: dict, owner: str, repo: str, gated: frozenset[str] = frozenset({"BLOCKED"})
+    pr: Node, owner: str, repo: str, states: frozenset[str] = frozenset({"BLOCKED"})
 ) -> frozenset[tuple[str, int | None]]:
-    """The required entries a merge in `gated` can be short of, empty wherever none can matter."""
-    if not is_open(pr) or pr.get("mergeStateStatus") not in gated:
+    """The required entries a merge in one of `states` can lack, empty wherever none can matter."""
+    if not is_open(pr) or pr.get("mergeStateStatus") not in states:
         return frozenset()
     return required_contexts(owner, repo, pr.get("baseRefName") or "") or frozenset()
 
@@ -867,7 +885,7 @@ def required_contexts(owner: str, repo: str, base: str) -> frozenset[tuple[str, 
     return frozenset((e[0], e[1]) for e in entries)
 
 
-def liveness(pr: dict, min_rounds: int = 0) -> tuple[bool, dict | None, list[str]]:
+def liveness(pr: Node, min_rounds: int = 0) -> tuple[bool, Node | None, list[str]]:
     """Return (head_review_done, answered_outside_review, reviewer_login_drift) off one payload.
 
     The three readings `wait`'s Copilot poll stops on, shared by its first evaluation and every
@@ -880,7 +898,7 @@ def liveness(pr: dict, min_rounds: int = 0) -> tuple[bool, dict | None, list[str
 
 def live_state(
     owner: str, repo: str, num: int, min_rounds: int = 0
-) -> tuple[bool, dict | None, list[str]]:
+) -> tuple[bool, Node | None, list[str]]:
     """Return `liveness` off one fresh `Q_LIVE`, since a push during the wait moves the head."""
     return liveness(gql(Q_LIVE, owner, repo, num), min_rounds)
 
@@ -890,11 +908,11 @@ def digest(
     repo: str,
     num: int,
     seen: set[str] | None = None,
-    pr: dict | None = None,
+    pr: Node | None = None,
     now: datetime | None = None,
     grace: float = CHECK_GRACE,
     stall: float = CHECK_STALL,
-    checks: list[dict] | None = None,
+    checks: list[Node] | None = None,
     fields_out: list[tuple[str, object]] | None = None,
 ) -> tuple[str, int]:
     """Read what the digest needs, unless the caller supplied it, and render it.
@@ -913,22 +931,10 @@ def digest(
             "  RUN LOG READING: possible quota. The run log was unread or names neither a rate "
             "limit nor a transient fetch failure"
         )
-    return render(
-        owner,
-        repo,
-        num,
-        pr,
-        checks,
-        now,
-        grace,
-        stall,
-        quota,
-        reading,
-        seen,
-        HUB,
-        WINDOW,
-        fields_out,
-    )
+    rest = (quota, reading, seen, HUB, WINDOW, fields_out)
+    text, unresolved = render(owner, repo, num, pr, checks, now, grace, stall, *rest)
+    replies = resolved.late_lines(whole_threads(owner, repo, num, pr), owner, repo, num)
+    return "\n".join([text, *map(one_line, replies)]), unresolved
 
 
 def origin_owner() -> str | None:
@@ -944,7 +950,9 @@ def origin_owner() -> str | None:
     }
     argv = ["git", "-C", str(HERE), "remote", "get-url", "origin"]
     try:
-        url = _run(argv, 5, "git could not be run", text=True, encoding="utf-8", env=env).stdout
+        url: str = _run(
+            argv, 5, "git could not be run", text=True, encoding="utf-8", env=env
+        ).stdout
     # `_run` returns a missing git or a timeout as no output, and a decode error lands here.
     except Exception:  # noqa: BLE001
         return None
@@ -995,24 +1003,29 @@ def scope_refusal(owner: str) -> int:
     return 0 if ok else not_written("OUT_OF_SCOPE", why, 64)
 
 
-def unresolved_threads(owner: str, repo: str, num: int) -> list[dict]:
-    """Every unresolved review thread, following the cursor to the end."""
-    out: list[dict] = []
+def every_thread(owner: str, repo: str, num: int) -> list[Node]:
+    """Every review thread, resolved or not, following the cursor to the end."""
+    out: list[Node] = []
     for pr in follow(Q_THREADS, owner, repo, num, "reviewThreads"):
-        out += open_threads(pr["reviewThreads"]["nodes"])
+        out += pr["reviewThreads"]["nodes"]
     return out
 
 
-def open_on_head(owner: str, repo: str, num: int, pr: dict) -> list[dict]:
-    """Every unresolved thread in `pr`, walking every page where its thread read was cut.
+def whole_threads(owner: str, repo: str, num: int, pr: Node) -> list[Node]:
+    """Every thread in `pr`, walking every page where its thread read was cut.
 
-    The answer is kept on `pr` as `_open`, since the poll judges one read more than once.
+    The answer is kept on `pr` as `_threads`, since the poll judges one read more than once.
     """
-    if "_open" not in pr:
+    if "_threads" not in pr:
         cut = threads_truncated(pr)
-        nodes = pr["reviewThreads"]["nodes"]
-        pr["_open"] = unresolved_threads(owner, repo, num) if cut else open_threads(nodes)
-    return pr["_open"]
+        pr["_threads"] = every_thread(owner, repo, num) if cut else pr["reviewThreads"]["nodes"]
+    threads: list[Node] = pr["_threads"]
+    return threads
+
+
+def open_on_head(owner: str, repo: str, num: int, pr: Node) -> list[Node]:
+    """Every unresolved thread in `pr`, off the whole thread list."""
+    return open_threads(whole_threads(owner, repo, num, pr))
 
 
 def comment_on_pr(owner: str, repo: str, num: int, body: str) -> int:
@@ -1194,7 +1207,7 @@ def receipt_reading(checkout: str, base: str) -> tuple[bool, str, str]:
         encoding="utf-8",
     )
     try:
-        data = json.loads(proc.stdout)
+        data: object = json.loads(proc.stdout)
     except ValueError:
         return False, "unknown", proc.stdout or proc.stderr
     if proc.returncode != 0 or not isinstance(data, dict) or data.get("covered") is not True:
@@ -1211,15 +1224,15 @@ def receipt_reading(checkout: str, base: str) -> tuple[bool, str, str]:
     return True, str(sum(counts.values())), proc.stdout
 
 
-def _run(argv: list[str], timeout: float, unrun: str, **options) -> subprocess.CompletedProcess:
+def _run(argv: list[str], timeout: float, unrun: str, **options: Any) -> CompletedProcess[Any]:
     """Run one command captured in `shared.pinned_env` unless `env` is passed, an unrun one exiting 1 with `unrun`."""
     try:
         return run_with_deadline(argv, timeout, **{"env": shared.pinned_env(), **options})
     except (OSError, subprocess.SubprocessError):
-        return subprocess.CompletedProcess(argv, 1, "", unrun)
+        return CompletedProcess(argv, 1, "", unrun)
 
 
-def _git(checkout: str, *args: str) -> subprocess.CompletedProcess:
+def _git(checkout: str, *args: str) -> CompletedProcess[str]:
     """One read-only git command in `checkout`, returned whole rather than raised."""
     return _run(["git", "-C", checkout, *args], 30, "git could not be run", encoding="utf-8")
 
@@ -1264,11 +1277,13 @@ def reply_to_thread(
     path: str | None,
     resolve: bool,
     all_identical: bool = False,
+    late_reply: bool = False,
 ) -> int:
     """Answer the one thread `match` selects, and resolve it where asked. Returns an exit code.
 
     Every refusal is a stop rather than a fallback: no guessed id, no second-best thread, and no
-    resolve on a reply that did not land. A no-match names the unresolved count.
+    resolve on a reply that did not land. A no-match names the count it selected among. That is the
+    unresolved threads, or under `late_reply` the resolved ones holding a late reply.
 
     `all_identical` covers a reviewer posting the same finding as two threads. It answers every
     candidate with the one body, only when they all sit on one file and fold identically.
@@ -1276,18 +1291,22 @@ def reply_to_thread(
     if refused := scope_refusal(owner):
         return refused
 
-    threads = unresolved_threads(owner, repo, num)
+    every = every_thread(owner, repo, num)
+    threads = resolved.late(every) if late_reply else open_threads(every)
+    kind = "late-replied" if late_reply else "unresolved"
     hits = matching_threads(threads, match, path)
     if not hits:
         return not_written(
             "NO_MATCH",
-            f"no unresolved thread on {owner}/{repo} #{num} carries {match!r}"
+            f"no {kind} thread on {owner}/{repo} #{num} carries {match!r}"
             + (f" at {path}" if path else "")
-            + f", of {len(threads)} unresolved thread(s) total"
+            + f", of {len(threads)} {kind} thread(s) total"
             + ". Widen the words or drop --path rather than reaching for an id, since the "
-            "thread may also be resolved already, which reads the same from here.",
+            f"thread may also be {'answered' if late_reply else 'resolved'} already, which reads "
+            "the same from here."
+            + ("" if late_reply else " --late-reply selects one `status` names as a late reply."),
             60,
-            *(f"  unresolved: {describe(t)}" for t in threads),
+            *(f"  {kind}: {describe(t)}" for t in threads),
         )
     paths = {t.get("path") for t in hits}
     identical = len(paths) == 1 and len({finding_text(t) for t in hits}) == 1
@@ -1308,7 +1327,7 @@ def reply_to_thread(
             hint = "Quote more of the finding, or add --path."
         return not_written(
             "AMBIGUOUS",
-            f"{len(hits)} unresolved threads carry {match!r}, and picking one of them is the "
+            f"{len(hits)} {kind} threads carry {match!r}, and picking one of them is the "
             f"failure this avoids rather than a default it can take. {hint}",
             61,
             *(f"  candidate: {describe(t)}" for t in hits),
@@ -1326,6 +1345,9 @@ def reply_to_thread(
             return code
 
     count = f" ({len(hits)} identical threads)" if len(hits) > 1 else ""
+    if late_reply:
+        print(f"status=REPLIED{count} answered in a thread that was resolved already")
+        return 0
     if not resolve:
         print(
             f"status=REPLIED{count} answered and left open, since --resolve was not given. "
@@ -1336,7 +1358,7 @@ def reply_to_thread(
     return 0
 
 
-def answer_thread(target: dict, body: str, resolve: bool) -> int:
+def answer_thread(target: Node, body: str, resolve: bool) -> int:
     """Reply to one selected thread and resolve it where asked. Returns 0, or an exit code."""
     print(f"answering: {describe(target)}")
     reply = mutated(
@@ -1347,8 +1369,8 @@ def answer_thread(target: dict, body: str, resolve: bool) -> int:
     if not comment.get("url") or not (comment.get("body") or "").strip():
         return unconfirmed(
             "REPLY_NOT_CONFIRMED",
-            "the reply returned no url or an empty body, so the thread is NOT resolved and the "
-            "answer is not recorded. Read the response above before retrying, since a write "
+            "the reply returned no url or an empty body, so this run did not resolve this thread and the "
+            "answer is not recorded. Read the response below before retrying, since a write "
             "that appears to fail may have taken on the server.",
             reply,
             62,
@@ -1370,7 +1392,7 @@ def answer_thread(target: dict, body: str, resolve: bool) -> int:
     return 0
 
 
-def gh_rest(path: str, jq: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
+def gh_rest(path: str, jq: str | None = None, raw: bool = False) -> CompletedProcess[str]:
     """One GET, returned whole so a 404 is an answer, and read again on a failure `transport_failed` names.
 
     `raw` is a job log, which newer `gh` prints only with `--allow-escape-sequences`.
@@ -1387,38 +1409,19 @@ def gh_takes_escape_flag() -> bool:
     return _gh_run(["gh", "api", "--allow-escape-sequences", "--help"], False).returncode == 0
 
 
-def _gh_run(argv: list[str], raw: bool) -> subprocess.CompletedProcess:
+def _gh_run(argv: list[str], raw: bool) -> CompletedProcess[str]:
     """Run one `gh` read, again after a failure `transport_failed` names, a log decoded leniently as the runner's own."""
     kw = {"text": True, "encoding": "utf-8", "errors": "replace" if raw else "strict"}
     pick = operator.attrgetter("returncode", "stdout", "stderr")
     code, out, err = shared.run_read(
         argv, run=lambda c: pick(_run(c, 30, "gh could not be run", **kw))
     )
-    return subprocess.CompletedProcess(argv, code, out, err)
+    return CompletedProcess(argv, code, out, err)
 
 
-def answered_absent(proc: subprocess.CompletedProcess) -> bool:
+def answered_absent(proc: CompletedProcess[str]) -> bool:
     """Whether GitHub said the object is not there, as opposed to nothing having been read."""
     return shared.said_absent(proc.stderr)
-
-
-def body_references(body: str) -> tuple[list[str], list[str]]:
-    """The `uses:` refs and the claimed commits a description quotes, de-duplicated and sorted.
-
-    A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
-    history, another repository, or quoted output. Prose claims stay out, as judging them needs a
-    similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
-    as `accede` is never read as a commit.
-    """
-    uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
-    shas = sorted(
-        {
-            m.group("sha")
-            for m in BODY_CLAIM.finditer(body)
-            if any(c.isdigit() for c in m.group("sha"))
-        }
-    )
-    return uses, shas
 
 
 def commit_state(owner: str, repo: str, sha: str, head: str) -> str:
@@ -1528,7 +1531,7 @@ def utf8_console() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
-def run_status(owner: str, repo: str, a: argparse.Namespace, pr: dict | None = None) -> int:
+def run_status(owner: str, repo: str, a: argparse.Namespace, pr: Node | None = None) -> int:
     """Print the digest and return the verdict's code, both off one payload, read where not given."""
     pr = full_read(owner, repo, a.number) if pr is None else pr
     pr = settle(pr, owner, repo, a.number, follow, backoff)
@@ -1590,7 +1593,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
     # Request before the first poll, so `wait` makes a review happen rather than only watching for one.
     # Skipped once a round past --min-rounds covers the head, Copilot answered outside a review, or a request is pending.
     recorded: bool | None = None
-    final: dict | None = full if done else None
+    final: Node | None = full if done else None
     owed = (
         may_request
         and not done
@@ -1659,7 +1662,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
             "still move its merge."
         )
 
-        def still_held(polled: dict, registration: bool = False) -> bool:
+        def still_held(polled: Node, registration: bool = False) -> bool:
             """The held poll's test, the grace judged only after the asks, since an ask moves it."""
             return (
                 holds(polled)
@@ -1681,7 +1684,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         assert snapshot is not None
         last_full = [snapshot]
 
-        def held_read(keep: Callable[[dict], bool] = still_held) -> dict:
+        def held_read(keep: Callable[[Node], bool] = still_held) -> Node:
             polled = gql(Q_HELD, owner, repo, a.number)
             if keep(polled):
                 return polled
@@ -1710,7 +1713,7 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         )
     elif watch:
 
-        def read_live() -> tuple[bool, dict | None, list[str], bool]:
+        def read_live() -> tuple[bool, Node | None, list[str], bool]:
             live = gql(Q_LIVE, owner, repo, a.number)
             fresh = len(reviewer_nodes(live, "reviews")) > rounds_before
             return (*liveness(live, a.min_rounds), fresh)
@@ -1729,7 +1732,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         final = polled if polled is last_full[0] else None
     # One payload decides the digest and the exit code together, and the digest also prints at the timeout.
     final = full_read(owner, repo, a.number, None if polls else final)
-    poll, deadline = functools.partial(backoff, start=start, timeout=a.timeout), start + a.timeout
+    poll = functools.partial(backoff, start=start, timeout=a.timeout)
+    deadline: float = start + a.timeout
     final = settle(final, owner, repo, a.number, follow, poll, lambda: deadline - time.monotonic())
     if not is_open(final):
         return run_status(owner, repo, a, final)
@@ -1960,6 +1964,7 @@ FLAG_OWNERS = (
     ("--path", ("reply",), False),
     ("--resolve", ("reply",), False),
     ("--all-identical", ("reply",), False),
+    ("--late-reply", ("reply",), False),
     ("--request", ("wait",), False),
     ("--checkout", ("attest", "cleanup", "merge"), False),
     ("--cleanup", ("merge",), False),
@@ -1981,7 +1986,7 @@ def main(argv: list[str] | None = None) -> int:
     pre.add_argument("first", nargs="?")
     for flag in ("--repo", "--checkout", "--min-age-hours", "--expect-head"):
         pre.add_argument(flag)
-    first = pre.parse_known_args(args)[0].first
+    first: str | None = pre.parse_known_args(args)[0].first
     if first in ("cleanup", "merge"):
         sys.modules.setdefault("pr_review", sys.modules[__name__])
         import pr_cleanup
@@ -2053,7 +2058,7 @@ def main(argv: list[str] | None = None) -> int:
         "--match",
         metavar="TEXT",
         help="reply: words from the finding, matched against the thread's opening "
-        "comment, and required to select exactly one unresolved thread",
+        "comment, and required to select exactly one thread, unresolved but for --late-reply",
     )
     ap.add_argument(
         "--path",
@@ -2065,6 +2070,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="reply: where --match selects several threads whose opening comments read the "
         "same, a finding posted twice, answer each of them with --body rather than refusing",
+    )
+    ap.add_argument(
+        "--late-reply",
+        action="store_true",
+        help="reply: match among the resolved threads `status` names under LATE REPLIES",
     )
     ap.add_argument(
         "--body",
@@ -2104,7 +2114,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def refuse_foreign(late: bool) -> None:
         for flag, owners, row_late in FLAG_OWNERS:
-            value = getattr(a, flag.removeprefix("--").replace("-", "_"))
+            value: object = getattr(a, flag.removeprefix("--").replace("-", "_"))
             if (
                 row_late is late
                 and a.cmd not in owners
@@ -2121,6 +2131,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.number is None:
         ap.error("the following arguments are required: number")
     refuse_foreign(late=True)
+    if a.late_reply and a.resolve:
+        ap.error("--late-reply selects a thread already resolved, so it takes no --resolve")
     a.timeout = 2700 if a.timeout is None else a.timeout
     a.min_rounds = 0 if a.min_rounds is None else a.min_rounds
     a.check_grace = CHECK_GRACE if a.check_grace is None else a.check_grace
@@ -2145,9 +2157,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     # A bare name is the near-miss a required argument still admits, and unpacking it raises a
     # ValueError traceback rather than saying which half is missing.
-    owner, _, repo = a.repo.partition("/")
+    target: str = a.repo
+    owner, _, repo = target.partition("/")
     if not owner or not repo or "/" in repo:
-        ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
+        ap.error(f"--repo takes OWNER/NAME, not {target!r}")
 
     if a.cmd == "claims":
         return check_claims(owner, repo, a.number)
@@ -2171,9 +2184,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(owner, repo, a)
 
     if a.cmd == "reply":
-        return reply_to_thread(
-            owner, repo, a.number, a.match, a.body, a.path, a.resolve, a.all_identical
-        )
+        only = (a.path, a.resolve, a.all_identical, a.late_reply)
+        return reply_to_thread(owner, repo, a.number, a.match, a.body, *only)
 
     return run_wait(owner, repo, a)
 

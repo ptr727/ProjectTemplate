@@ -43,6 +43,29 @@ import re
 import shutil
 import sys
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Iterable, Sequence
+    from typing import Any, Protocol
+
+    from fidelity_text import CodeBlock, Heading, LinkDefinition
+
+    class _Reader(Protocol):
+        """The part of spec/fidelity_text.py this script reads, which loads on first use."""
+
+        def section_key(self, name: str) -> str: ...
+
+        def heading_regions(
+            self, text: str, key: Callable[[str], str], want: str
+        ) -> list[tuple[Heading, int | None]]: ...
+
+        def code_blocks(self, text: str) -> list[CodeBlock]: ...
+
+        def code_lines(self, text: str) -> frozenset[int]: ...
+
+        def link_definitions(self, text: str) -> list[LinkDefinition]: ...
+
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_SRC = ROOT / ".agents" / "skills"
@@ -56,14 +79,14 @@ GITHUB_SKILLS = ROOT / ".github" / "skills"
 DESCRIPTION_LIMIT = 1024
 
 
-def skill_names():
+def skill_names() -> list[str]:
     """Every .agents/skills/<name>/ directory that carries a SKILL.md, sorted for a stable digest."""
     if not SKILLS_SRC.is_dir():
         return []
     return sorted(p.name for p in SKILLS_SRC.iterdir() if (p / "SKILL.md").is_file())
 
 
-def reject_symlinks(skill_dir):
+def reject_symlinks(skill_dir: Path) -> None:
     """Raise if `skill_dir` itself, or anything in its tree, is a symlink.
 
     .agents/skills/ is the one hand-authored source, with no legitimate reason to hold a symlink.
@@ -81,7 +104,7 @@ def reject_symlinks(skill_dir):
             raise ValueError(f"{p} is a symlink; .agents/skills/ must contain only real files")
 
 
-def skill_description(name):
+def skill_description(name: str) -> str | None:
     """The parsed `description` of a skill's SKILL.md frontmatter, or None where it states none.
 
     Measured on the YAML-parsed string rather than the raw lines, since a folded block scalar's
@@ -99,20 +122,20 @@ def skill_description(name):
     except ValueError:
         raise ValueError(f"{path}: frontmatter opens with --- and never closes") from None
     try:
-        meta = yaml.safe_load("\n".join(lines[1:end]))
+        meta: object = yaml.safe_load("\n".join(lines[1:end]))
     except yaml.YAMLError as exc:
         raise ValueError(f"{path}: frontmatter is not valid YAML: {exc}") from None
     if meta is None:
         return None
     if isinstance(meta, dict):
-        description = meta.get("description")
+        description: object = meta.get("description")
         if description is None or isinstance(description, str):
             return description
         raise ValueError(f"{path}: frontmatter description is not a string")
     raise ValueError(f"{path}: frontmatter is not a mapping")
 
 
-def check_descriptions(names):
+def check_descriptions(names: Iterable[str]) -> None:
     """Raise if any named skill's description is longer than DESCRIPTION_LIMIT characters.
 
     DESCRIPTION_LIMIT is the Agent Skills specification's documented maximum. A loader can keep only
@@ -133,7 +156,7 @@ def check_descriptions(names):
         )
 
 
-def tree_digest(root, names):
+def tree_digest(root: Path, names: Iterable[str]) -> str:
     """One digest over every file under `root/<name>` for each name, order-independent per skill.
 
     Rooted at an arbitrary directory rather than hardcoding SKILLS_SRC. So the same function
@@ -163,12 +186,12 @@ def tree_digest(root, names):
     return h.hexdigest()[:16]
 
 
-def skill_digest(name):
+def skill_digest(name: str) -> str:
     """The digest of one skill's authored files, which is what its stamp under DIGEST_DIR holds."""
     return tree_digest(SKILLS_SRC, [name])
 
 
-def has_exact_entries(root, names, directories):
+def has_exact_entries(root: Path, names: Iterable[str], directories: bool) -> bool:
     """Whether `root` exists and holds exactly one entry per name, each a directory or each a file."""
     if not root.is_dir() or root.is_symlink():
         return False
@@ -181,12 +204,12 @@ def has_exact_entries(root, names, directories):
     return shaped and {entry.name for entry in entries} == set(names)
 
 
-def has_exact_skill_directories(root, names):
+def has_exact_skill_directories(root: Path, names: Iterable[str]) -> bool:
     """Whether `root` exists and contains only the expected skill directories."""
     return has_exact_entries(root, names, directories=True)
 
 
-def expected_manifest(names):
+def expected_manifest(names: Iterable[str]) -> dict[str, object]:
     """The plugin.json content `names` should produce, entirely deterministic.
 
     The one source is_stale() compares the actual manifest against. So a hand-edited field of
@@ -202,7 +225,7 @@ def expected_manifest(names):
     }
 
 
-def write_plugin_manifest(names):
+def write_plugin_manifest(names: Iterable[str]) -> None:
     PLUGIN_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     manifest = expected_manifest(names)
     # LF, matching this repo's JSON default (.editorconfig `[*] end_of_line = lf`).
@@ -265,7 +288,7 @@ _MAX_INDENT = 3
 # So functools.cache here would raise AttributeError at import on 3.7 and 3.8, breaking the one path that has to survive an old host.
 # The python3 entry in spec/host-tools.json records that 3.7 floor and why it sits below the fleet's own.
 @functools.lru_cache(maxsize=None)  # noqa: UP033
-def _fidelity_text():
+def _fidelity_text() -> _Reader:
     """spec/fidelity_text.py, imported on first use rather than at module import, then held.
 
     Imported lazily because scripts/skills_install.py imports this module under a plain python3,
@@ -280,7 +303,7 @@ def _fidelity_text():
     return fidelity_text
 
 
-def _code_lines(lines):
+def _code_lines(lines: Iterable[str]) -> frozenset[int]:
     """The indexes of `lines` inside a code block, read by spec/fidelity_text.py.
 
     One reading of CommonMark across the fidelity checks, the review ledger, and this generator,
@@ -289,12 +312,12 @@ def _code_lines(lines):
     return _fidelity_text().code_lines("\n".join(lines))
 
 
-def _lf(text):
+def _lf(text: str) -> str:
     """`text` with every line ending as LF, so a scan sees one line shape whatever the file carries."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _read_lines(path):
+def _read_lines(path: Path) -> tuple[list[str], str, bool]:
     """`(lines, newline, mixed)` for a text file, with the newline the file uses kept for writing it back.
 
     Detected from the bytes rather than assumed. That is because a generated rewrite that flattened
@@ -312,7 +335,9 @@ def _read_lines(path):
     return _lf(data.decode("utf-8")).split("\n"), newline, mixed
 
 
-def _marker(line, in_code, where):
+def _marker(
+    line: str, in_code: bool, where: str
+) -> tuple[re.Match[str] | None, re.Match[str] | None]:
     """One line's marker match: `(start_match, end_match)`, both None for a line inside a code block.
 
     A marker shown inside a code sample is content rather than a region boundary, whether the
@@ -343,7 +368,7 @@ def _marker(line, in_code, where):
     return opens, closes
 
 
-def _exact_case(rel, parts):
+def _exact_case(rel: str, parts: Iterable[str]) -> None:
     """Refuse a key whose spelling differs from the tree's, so a key resolves alike on every host.
 
     A case-insensitive filesystem would resolve `agents.md` to `AGENTS.md`. So a region keyed that
@@ -356,7 +381,7 @@ def _exact_case(rel, parts):
         current = current / part
 
 
-def include_source(rel):
+def include_source(rel: str) -> Path:
     """The file an include key names, refused where it could name anything but authored text under the root.
 
     A generated tree is never a source. That is because its text is this script's own output. It is
@@ -386,7 +411,7 @@ def include_source(rel):
     return path
 
 
-def _trailing_definitions(lines, start, reader):
+def _trailing_definitions(lines: Sequence[str], start: int, reader: _Reader) -> int:
     """The line where the file's trailing link-reference definitions begin, or `len(lines)` where none trail it.
 
     Only a body running to the end of the file reaches them, and they belong to the whole document rather than to its last section.
@@ -413,7 +438,7 @@ def _trailing_definitions(lines, start, reader):
     return cut if found else len(lines)
 
 
-def heading_body(lines, heading, key):
+def heading_body(lines: Sequence[str], heading: str, key: str) -> list[str]:
     """The lines under the one heading whose text case-folds to `heading`, up to the next heading at its level or above.
 
     Any level from two down. So a key can name a GOVERNANCE.md section, an AGENTS.md subsection, or
@@ -456,7 +481,7 @@ def heading_body(lines, heading, key):
     # Dropping a marker leaves the blank line the fill put on each side of it beside the source's own.
     # Two blanks in a row are what markdownlint refuses in a file nobody may hand-edit.
     # Inside a code block a doubled blank is the sample's own text, so it stays.
-    body = []
+    body: list[str] = []
     for index in range(start + 1, end):
         line = lines[index]
         opens, closes = _marker(line, index in code, f"include {key!r} source line {index + 1}")
@@ -476,7 +501,7 @@ def heading_body(lines, heading, key):
     return body
 
 
-def include_body(key, stack):
+def include_body(key: str, stack: tuple[Path, ...]) -> list[str]:
     """What the region for `key` holds: the named heading's body, taken from the source as it renders now."""
     rel, delimiter, heading = key.partition(SECTION_DELIM)
     if not delimiter or not heading.strip():
@@ -485,7 +510,7 @@ def include_body(key, stack):
     return heading_body(lines, heading, key)
 
 
-def filled_lines(rel, stack=()):
+def filled_lines(rel: str, stack: tuple[Path, ...] = ()) -> tuple[list[str], str, bool]:
     """`(lines, newline, has_regions)` for `rel` with every include region holding its source's current content.
 
     Recursive, so a region filled from a file that carries regions of its own reads the text that
@@ -525,7 +550,7 @@ def filled_lines(rel, stack=()):
                 f"{rel}:{index + 1}: an include region in a file the generator does not walk is never filled,"
                 f" so add {rel!r} to INCLUDE_DESTINATIONS or move the region under a skill's own directory"
             )
-        key = opens.group("key")
+        key: str = opens.group("key")
         end = None
         for probe in range(index + 1, len(lines)):
             nested, closing = _marker(lines[probe], probe in code, f"{rel}:{probe + 1}")
@@ -546,7 +571,7 @@ def filled_lines(rel, stack=()):
     return out, newline, has_regions
 
 
-def filled_bytes(rel):
+def filled_bytes(rel: str) -> bytes:
     """The bytes `rel` holds once its include regions are current, or its bytes as they are when it has none."""
     lines, newline, has_regions = filled_lines(rel)
     if not has_regions:
@@ -554,13 +579,13 @@ def filled_bytes(rel):
     return newline.join(lines).encode("utf-8")
 
 
-def skill_documents():
+def skill_documents() -> list[str]:
     """Every Markdown file under the authored skills tree, as root-relative POSIX paths.
 
     Symlinks are refused before the walk, since a fill writes through whatever the walk found.
     Symlinks are also refused because a skill directory that is a symlink would put generated text into the tree it points at.
     """
-    out = []
+    out: list[str] = []
     for name in skill_names():
         reject_symlinks(SKILLS_SRC / name)
         out.extend(
@@ -583,7 +608,7 @@ def skill_documents():
 _CARRYING_FIDELITIES = frozenset({"intent", "verbatim", "interface"})
 
 
-def _manifest_entries(manifest, key):
+def _manifest_entries(manifest: object, key: str) -> list[dict[str, Any]]:
     """The list under `key`, refused rather than coerced where the manifest is not the shape expected.
 
     json.loads accepts any JSON. So a manifest that is a list, or one whose baseline holds a
@@ -605,7 +630,7 @@ def _manifest_entries(manifest, key):
         )
     if key not in manifest:
         raise ValueError(f"spec/files.json declares no {key!r}, which its schema requires")
-    entries = manifest[key]
+    entries: object = manifest[key]
     if not isinstance(entries, list):
         raise ValueError(  # noqa: TRY004
             f"spec/files.json {key!r} is not a list, so its declarations cannot be read"
@@ -616,7 +641,7 @@ def _manifest_entries(manifest, key):
     return entries
 
 
-def tree_source(source):
+def tree_source(source: object) -> str:
     """`source` reduced to the plain root-relative form the prefix test compares.
 
     The schema requires a source to be a non-empty string other than ".", and constrains its
@@ -657,7 +682,7 @@ def tree_source(source):
     return "/".join(parts)
 
 
-def manifest_carried_destination(rel, manifest):
+def manifest_carried_destination(rel: str, manifest: object) -> dict[str, Any] | None:
     """The `manifest` entry that would carry `rel`'s bytes to another repository, or None.
 
     A destination is written by the fill and then committed, and carriage copies committed bytes.
@@ -674,7 +699,7 @@ def manifest_carried_destination(rel, manifest):
     for entry in _manifest_entries(manifest, "baseline"):
         if entry.get("reference") == rel:
             return entry
-        fidelity = entry.get("fidelity")
+        fidelity: object = entry.get("fidelity")
         if fidelity is not None and not isinstance(fidelity, str):
             # Hashed against the set below, so a list or an object here raises TypeError, which main() does not catch.
             raise ValueError(
@@ -692,7 +717,7 @@ def manifest_carried_destination(rel, manifest):
     return None
 
 
-def include_destinations():
+def include_destinations() -> list[str]:
     """The declared non-skill destinations, refused where writing generated text into one would be wrong.
 
     Each is held to the path rules include_source() holds a source to, because filling a region
@@ -720,7 +745,7 @@ def include_destinations():
         return []
     path = INCLUDE_ROOT / "spec" / "files.json"
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(
             f"INCLUDE_DESTINATIONS is not empty and {path} could not be read, so whether a"
@@ -739,7 +764,7 @@ def include_destinations():
     return list(INCLUDE_DESTINATIONS)
 
 
-def include_documents():
+def include_documents() -> list[str]:
     """Every file an include region may sit in: the authored skills tree, plus the declared destinations.
 
     The two halves are found differently on purpose. A skill document is discovered, since the walk
@@ -752,7 +777,7 @@ def include_documents():
     return sorted({*skill_documents(), *include_destinations()})
 
 
-def include_drift():
+def include_drift() -> list[str]:
     """Authored files whose include regions differ from what their sources render now.
 
     A hand edit inside a region and a source edit nobody regenerated for both land here. A source
@@ -763,7 +788,7 @@ def include_drift():
     ]
 
 
-def fill_includes():
+def fill_includes() -> list[str]:
     """Rewrite every authored file whose include regions are behind their sources, and return those paths."""
     changed = []
     for rel in include_documents():
@@ -775,7 +800,7 @@ def fill_includes():
     return changed
 
 
-def regenerate():
+def regenerate() -> list[str]:
     names = skill_names()
     check_descriptions(names)
     # Before the copy, so the mirrors carry the filled text and the digests hash it.
@@ -804,7 +829,7 @@ def regenerate():
     return names
 
 
-def is_stale(drift=None):
+def is_stale(drift: Collection[str] | None = None) -> bool:
     """Whether a generated distribution needs regenerating: missing, corrupted, or built from
     different source bytes. Checks the manifest's own content and the generated tree's actual
     bytes, not only the digest stamps. That is because a stamp surviving any of the following would
@@ -826,7 +851,7 @@ def is_stale(drift=None):
         return True
     names = skill_names()
     try:
-        manifest = json.loads(PLUGIN_MANIFEST.read_text(encoding="utf-8"))
+        manifest: object = json.loads(PLUGIN_MANIFEST.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         # A corrupted or hand-edited manifest is exactly the stale case this function exists to catch.
         return True
@@ -860,7 +885,7 @@ def is_stale(drift=None):
     return False
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",

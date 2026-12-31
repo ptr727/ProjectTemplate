@@ -30,6 +30,7 @@ VIEW = function("actions_policy_view")
 POLICY_ID = function("actions_policy_id")
 SETTLES = function("read_back_settles")
 ATTEMPTS = int(lift(r"^readback_attempts=(\d+)$"))
+DELAY = lift(r"^readback_delay=(\d+)$")
 PREFLIGHT = lift(
     r"(    # The Actions event policies are validated and read here.*?\n    fi\n.*?\n    fi\n)"
     r"    # The secret plan"
@@ -379,6 +380,32 @@ class ReadBackArgumentsCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "settled=read 77 extra")
+
+
+class ReadBackDelayCase(unittest.TestCase):
+    """read_back_settles sleeps the script's own delay between two reads, and never after the last one."""
+
+    def sleeps(self, settles_on: int) -> list[str]:
+        """The argument of each sleep, for a reader that answers the wanted value from its settles_on-th read."""
+        with tempfile.TemporaryDirectory() as tmp:
+            reads = shlex.quote(str(Path(tmp) / "reads"))
+            result = run_bash(
+                f"readback_attempts={ATTEMPTS}\nreadback_delay={DELAY}\n"
+                'sleep() { echo "slept $*"; }\n'
+                f'reader() {{ echo x >>{reads}; if [ "$(grep -c x {reads})" -ge {settles_on} ]; then echo new; else echo old; fi; }}\n'
+                f'{SETTLES}if read_back_settles reader new; then echo "settled"; else echo "unsettled"; fi\n'
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        *slept, verdict = result.stdout.splitlines()
+        self.assertEqual(verdict, "settled" if settles_on <= ATTEMPTS else "unsettled")
+        return slept
+
+    def test_each_retry_waits_the_delay_first(self) -> None:
+        self.assertGreater(int(DELAY), 0)
+        for settles_on in range(1, ATTEMPTS + 2):
+            with self.subTest(settles_on=settles_on):
+                waits = min(settles_on, ATTEMPTS) - 1
+                self.assertEqual(self.sleeps(settles_on), [f"slept {DELAY}"] * waits)
 
 
 class WiringCase(unittest.TestCase):

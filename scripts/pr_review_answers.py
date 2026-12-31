@@ -1,23 +1,21 @@
-"""What a driver has answered on a pull request, what stands unanswered, and where `merge` routes.
+"""What a driver has answered on a pull request, and what stands unanswered.
 
 This is a library module and has no command line, and nothing here makes a call. Its importers
-are `pr_review.py`, `pr_review_digest.py`, and `pr_merge.py`. A finding no thread carries has nothing
-to resolve, so its answer is an acknowledgment record instead. That is a comment from an owner,
-member, or collaborator carrying the written outcomes. Beneath them sits one
+are `pr_review.py`, `pr_review_digest.py`, `pr_merge.py`, and `pr_merge_promotions.py`. A finding no
+thread carries has nothing to resolve, so its answer is an acknowledgment record instead. That is a
+comment from an owner, member, or collaborator carrying the written outcomes. Beneath them sits one
 `<!-- fleet-finding-ack: key=<key> outcome=<outcome> -->` line per item, which
 `pr_review.py comment --ack` posts. Each item's key is derived from the round or comment raising
 it and from its own text. So a new round raising it again owes a new answer. Code checks that every item carries a recorded outcome. Whether that outcome is right stays the
 driver's per `pr-review-conduct`. A verdict naming no counted finding is answered the same way.
 It is never answered as `fixed`, since a fix pushes a new head that the verdict no longer covers.
-`merge` then
-prints one `next=` route its status lines decide, off the table here, so a skill follows that field
-rather than listing every state.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -29,8 +27,8 @@ from pr_review_checks import (
     check_nodes,
     hosted_reviews_running,
 )
-from pr_review_findings import STATUS as FINDINGS_HELD
 from pr_review_hold import HOSTED_GRACE, grace_open, stamp
+from pr_review_payload import Node
 from pr_review_promotion import coverage
 from pr_review_rounds import (
     CARRIED_PARTIAL,
@@ -101,7 +99,7 @@ def key(kind: str, anchor: str, text: str) -> str:
     return hashlib.sha256(raw).hexdigest()[: adapter.FINGERPRINT_HEX]
 
 
-def acknowledged(pr: dict) -> dict[str, str]:
+def acknowledged(pr: Node) -> dict[str, str]:
     """Each key a trusted comment carrying written outcomes acknowledges, with its outcome."""
     found: dict[str, str] = {}
     for lines in answering_comments(pr):
@@ -111,7 +109,7 @@ def acknowledged(pr: dict) -> dict[str, str]:
     return found
 
 
-def noted(pr: dict) -> list[Item]:
+def noted(pr: Node) -> list[Item]:
     """Each part the reader placed nowhere outside a head hold, on every round, and login drift.
 
     Every round is read, since a renamed section on an earlier round hides a finding too.
@@ -134,7 +132,7 @@ def noted(pr: dict) -> list[Item]:
     return list(found.values())
 
 
-def owed(pr: dict) -> tuple[int, list[str]]:
+def owed(pr: Node) -> tuple[int, list[str]]:
     """How many findings the head's newest round names that no thread carries, each item marked."""
     newest = newest_of(head_reviews(pr))
     if newest is None:
@@ -142,12 +140,16 @@ def owed(pr: dict) -> tuple[int, list[str]]:
     found = reading(newest, pr=pr)
     threads, files = pr["reviewThreads"]["nodes"], (pr.get("files") or {}).get("nodes") or []
     unmatched, marked = adapter.listed_lines(
-        found.listed_items, threads, files, threads_truncated(pr)
+        found.listed_items,
+        threads,
+        files,
+        threads_truncated(pr),
+        adapter.span_paths(pr) is not None,
     )
     return max(found.unthreaded, unmatched), marked
 
 
-def items(pr: dict) -> list[Item]:
+def items(pr: Node) -> list[Item]:
     """Every item an acknowledgment can answer, in the order the digest prints them."""
     found = []
     for kind, (login, section, _) in SOURCES.items():
@@ -193,7 +195,7 @@ def answer_of(item: Item, acks: dict[str, str]) -> str:
     return outcome if takes(item, outcome) else ""
 
 
-def answered(pr: dict, kind: str) -> bool:
+def answered(pr: Node, kind: str) -> bool:
     """True where the pull request holds items under `kind` and each one carries an outcome."""
     acks = acknowledged(pr)
     found = [it for it in items(pr) if it.kind == kind and it.where != DRIFT]
@@ -201,7 +203,7 @@ def answered(pr: dict, kind: str) -> bool:
     return (bool(found) or drift) and all(answer_of(it, acks) for it in found)
 
 
-def unanswered(pr: dict, fields: dict) -> tuple[list[str], list[str], list[str]]:
+def unanswered(pr: Node, fields: Mapping[str, object]) -> tuple[list[str], list[str], list[str]]:
     """The counts `fields` holds that no acknowledgment answers, the noted ones apart, and the unread.
 
     A count not built, holding no number, or cut short by a window is unread rather than zero.
@@ -220,7 +222,7 @@ def unanswered(pr: dict, fields: dict) -> tuple[list[str], list[str], list[str]]
     return counts, notes, unread
 
 
-def unmet(pr: dict, fields: dict, opened: list[dict]) -> list[tuple[str, str]]:
+def unmet(pr: Node, fields: Mapping[str, object], opened: list[Node]) -> list[tuple[str, str]]:
     """Each Merge Gate item `wait`'s 0 leaves undecided that `fields` and `opened` read unmet.
 
     `fields` is the digest's, and `opened` every unresolved thread. A count every item under which
@@ -281,7 +283,7 @@ def unmet(pr: dict, fields: dict, opened: list[dict]) -> list[tuple[str, str]]:
     return found
 
 
-def ack_lines(pr: dict, pairs: list[str]) -> tuple[list[str], str]:
+def ack_lines(pr: Node, pairs: list[str]) -> tuple[list[str], str]:
     """The marker lines for `--ack KEY=OUTCOME` pairs, or empty with the reason one is refused."""
     known = {it.key: it for it in items(pr)}
     lines = []
@@ -310,7 +312,7 @@ def ack_hint(owner: str, repo: str, num: int) -> str:
     return f"`comment {num} --repo {owner}/{repo} --ack <key>=<outcome> --body <outcomes>`"
 
 
-def unthreaded_lines(pr: dict, owner: str, repo: str, num: int) -> list[str]:
+def unthreaded_lines(pr: Node, owner: str, repo: str, num: int) -> list[str]:
     """The digest's block for each finding no thread carries, printed whole until it is answered."""
     acks, lines = acknowledged(pr), []
     hint = ack_hint(owner, repo, num)
@@ -342,7 +344,13 @@ def unthreaded_lines(pr: dict, owner: str, repo: str, num: int) -> list[str]:
     return lines
 
 
-def report_verdict(pr: dict) -> int:
+def one_line(line: str) -> str:
+    """`line`, or past its indent on one line, so an API string's break opens no `status=` line."""
+    indent = line[: len(line) - len(line.lstrip(" "))]
+    return line if line.splitlines() == [line] else indent + " ".join(line.split())
+
+
+def report_verdict(pr: Node) -> int:
     """Print the blocking verdict's own status line, and return the exit code it carries.
 
     A missing head review has no verdict yet, which the wait path owns. Coverage shown nowhere is a
@@ -350,8 +358,7 @@ def report_verdict(pr: dict) -> int:
     a verdict naming no counted finding until its key is. A title breaking its contract's mechanical
     part prints its line on any head. It is an exit beside a head review, until a retitle. `merge`
     refuses it on any head. A partial reading's reason prints on one line, since a break in it could
-    open a line `route()` reads as a status line. It is collapsed here rather than through
-    `pr_review_digest.one_line`, since that module imports this one.
+    open a line `route()` reads as a status line.
     """
     if titled := title_status(pr):
         print(titled)
@@ -359,7 +366,7 @@ def report_verdict(pr: dict) -> int:
         return 0
     state, why = coverage(pr)
     if state == "partial":
-        why = " ".join(why.split())
+        why = one_line(why)
         if why.startswith(CARRIED_PARTIAL):
             print(
                 f"status=COVERAGE_IS_PARTIAL the head reads as partial because {why}, so part of "
@@ -403,43 +410,3 @@ def report_verdict(pr: dict) -> int:
             "head, so Merge Gate item 2 is unmet unless the promotion case it states applies"
         )
     return 0
-
-
-# Each `merge` status line's `next=` route, `wait`'s too, so a skill follows the field, not a list.
-ROUTES = ("readback", "cleanup", "redrive", "retry", "maintainer")
-NEXT = {
-    "MERGE_NOT_CONFIRMED": "readback",
-    "PEER_MERGED": "cleanup",
-    **dict.fromkeys(("UNREAD", "MERGE_REFUSED"), "retry"),
-    **dict.fromkeys(
-        (
-            *("HEAD_MOVED", "THREADS_UNRESOLVED", "UNPLACED_PARTS_UNACKNOWLEDGED"),
-            *("REVIEW_PENDING", "UNTHREADED_FINDINGS", "OUTPUT_NOTED", "MERGE_NOT_CLEAN"),
-            *("VERDICT_NAMES_UNCOUNTED_FINDINGS", "AWAITING_LOCAL_PASS", "PENDING"),
-            *("CHECKS_PENDING", "CHECKS_NOT_MERGEABLE", "CHECKS_MISSING", "BAD_CHECKOUT"),
-            *("COPILOT_ERROR_TRANSIENT", "CHECKS_BEFORE_REVIEW", TITLE_HELD, FINDINGS_HELD),
-        ),
-        "redrive",
-    ),
-}
-# A refusal naming only that the pull request already merged owes the cleanup a merge would have run.
-MERGED_ELSEWHERE = re.compile(
-    r"^status=REFUSED nothing was merged into \S+ #\d+: it reads MERGED, not OPEN$"
-)
-STATUS = re.compile(r"^status=([A-Z_]+)")
-
-
-def route(code: int, cleanup: bool, text: str) -> str:
-    """The `next=` route for a run that exited `code` having printed `text`.
-
-    A confirmed merge is `done` once `cleanup` ran clean, else `cleanup`, and the maintainer's
-    where `cleanup` stopped. A run printing no status line goes to the maintainer.
-    """
-    lines = [ln for ln in text.splitlines() if STATUS.match(ln)]
-    if any(ln.startswith("status=MERGED ") for ln in lines):
-        return "maintainer" if code else "done" if cleanup else "cleanup"
-    named = {
-        "cleanup" if MERGED_ELSEWHERE.match(ln) else NEXT.get(ln[7:].split()[0], "maintainer")
-        for ln in lines
-    }
-    return next((r for r in ROUTES if r in named), "maintainer")

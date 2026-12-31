@@ -65,7 +65,7 @@ class Unreadable(RuntimeError):
 Reader = Callable[[str], "str | None"]
 
 
-def entry_for(registry_data: Any, name: str) -> dict[str, Any]:
+def entry_for(registry_data: object, name: str) -> dict[str, Any]:
     """The registry entry named `name`, or an empty one where there is none."""
     repos = registry_data.get("repos", []) if isinstance(registry_data, dict) else []
     for entry in repos:
@@ -79,7 +79,7 @@ def override_bots(entry: dict[str, Any], name: str) -> dict[str, Any]:
     if "agentPolicy" not in entry:
         return {}
     where = f"{name}: agentPolicy"
-    declared = entry["agentPolicy"]
+    declared: object = entry["agentPolicy"]
     if not isinstance(declared, dict) or set(declared) - {"review"}:
         raise Refusal(f"{where} must be an object holding only 'review'")
     review = declared.get("review", {})
@@ -97,11 +97,11 @@ def override_bots(entry: dict[str, Any], name: str) -> dict[str, Any]:
     return bots
 
 
-def render(registry_data: Any, name: str, model: str) -> dict[str, Any]:
+def render(registry_data: object, name: str, model: str) -> dict[str, Any]:
     """The policy file for `name`, or a Refusal naming the repo and the fault."""
-    default = json.loads(policy_lib.DEFAULT_PATH.read_text(encoding="utf-8"))
+    default: dict[str, Any] = json.loads(policy_lib.DEFAULT_PATH.read_text(encoding="utf-8"))
     overrides = override_bots(entry_for(registry_data, name), name)
-    bots = {
+    bots: dict[str, dict[str, Any]] = {
         bot: {**raw, **overrides.get(bot, {})} for bot, raw in default["review"]["bots"].items()
     }
     guard: dict[str, Any] = {}
@@ -152,7 +152,7 @@ def carried_globs(manifest_path: Path = MANIFEST_PATH) -> list[str]:
     Such a tree is the hub's text byte for byte, so a finding on it belongs at the hub's source.
     Every such tree is listed whatever its appliesTo, since skipping a path a repository lacks is harmless.
     """
-    trees = json.loads(manifest_path.read_text(encoding="utf-8"))["trees"]
+    trees: list[dict[str, Any]] = json.loads(manifest_path.read_text(encoding="utf-8"))["trees"]
     return [f"{tree['target']}/**" for tree in trees if tree["fidelity"] == "verbatim-tree"]
 
 
@@ -193,7 +193,7 @@ def ruleset_sources(model: str, config_dir: Path = CONFIG_DIR) -> dict[str, Path
 
 
 def rulesets(
-    registry_data: Any, name: str, model: str, config_dir: Path = CONFIG_DIR
+    registry_data: object, name: str, model: str, config_dir: Path = CONFIG_DIR
 ) -> dict[str, dict[str, Any]]:
     """Each branch's ruleset payload under `model`, composed for the repository `name`.
 
@@ -202,10 +202,12 @@ def rulesets(
     repo-config/configure.sh applies and checks these, and spec/audit.py expects them.
     """
     sources = ruleset_sources(model, config_dir)
-    payloads = {
+    payloads: dict[str, dict[str, Any]] = {
         branch: json.loads(path.read_text(encoding="utf-8")) for branch, path in sources.items()
     }
-    copilot = [r for r in payloads["main"]["rules"] if r.get("type") == "copilot_code_review"]
+    copilot: list[dict[str, Any]] = [
+        r for r in payloads["main"]["rules"] if r.get("type") == "copilot_code_review"
+    ]
     wanted = copilot_rule(render(registry_data, name, model))
     if not copilot and any(wanted.values()):
         raise Refusal(
@@ -219,7 +221,9 @@ def rulesets(
                 f"{name}: the required status check is kept, and {sources[branch]} carries none"
             )
     for branch, payload in payloads.items():
-        rules = [r for r in payload["rules"] if r.get("type") != "copilot_code_review"]
+        rules: list[dict[str, Any]] = [
+            r for r in payload["rules"] if r.get("type") != "copilot_code_review"
+        ]
         if wanted[branch]:
             rules += copilot
         if not keep_check:
@@ -228,15 +232,16 @@ def rulesets(
     return payloads
 
 
-def load_registry(path: str) -> Any:
+def load_registry(path: str) -> object:
     """The registry JSON, or None where the file is absent."""
     target = Path(path)
     if not target.exists():
         return None
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
+        data: object = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise Refusal(f"registry {path} is unreadable ({exc})") from exc
+    return data
 
 
 def git_out(checkout: Path, *args: str) -> str:
@@ -376,8 +381,9 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     """
     from io import StringIO
 
-    from ruamel.yaml import YAML, YAMLError
+    from ruamel.yaml import YAML
     from ruamel.yaml.comments import CommentedMap
+    from ruamel.yaml.error import YAMLError
 
     yaml = YAML()
     yaml.preserve_quotes = True
@@ -385,7 +391,7 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     yaml.width = 4096
     existing = lf_text(path)
     try:
-        doc = yaml.load(existing) if existing is not None else None
+        doc: object = yaml.load(existing) if existing is not None else None
     except YAMLError as exc:
         raise Refusal(f"{path} does not parse as YAML ({exc})") from exc
     if doc is None:
@@ -403,8 +409,8 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     filters_absent = missing(reviews.get("path_filters"), want["path_filters"])
     if filters_absent is None:
         raise Refusal(f"{path}: reviews.path_filters is not a list")
-    branches = list(want["base_branches"])
-    pause = want["auto_pause_after_reviewed_commits"]
+    branches: list[str] = list(want["base_branches"])
+    pause: int = want["auto_pause_after_reviewed_commits"]
     enabled_ok = exactly(node.get("enabled"), want["enabled"])
     pause_ok = exactly(node.get("auto_pause_after_reviewed_commits"), pause)
     same = enabled_ok and pause_ok and node.get("base_branches") == branches and not filters_absent
@@ -454,7 +460,7 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
     globs_absent = missing(None if ignore is None else ignore.get("glob"), want["ignore_glob"])
     if globs_absent is None:
         raise Refusal(f"{path}: ignore.glob is not a list")
-    value = want["disable_auto_feedback"]
+    value: bool = want["disable_auto_feedback"]
     feedback_ok = exactly(config.get("disable_auto_feedback"), value)
     if existing is not None and feedback_ok and not globs_absent:
         return None
@@ -466,7 +472,8 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
         if ignore.get("glob") is None:
             ignore["glob"] = tomlkit.array()
         ignore["glob"].extend(globs_absent)
-    return tomlkit.dumps(doc)
+    text: str = tomlkit.dumps(doc)
+    return text
 
 
 def plan(rendered: dict[str, Any], checkout: Path, repo: str) -> list[tuple[str, str | None]]:
@@ -499,7 +506,7 @@ def wants_crlf(path: Path) -> bool:
     import editorconfig
 
     try:
-        props = editorconfig.get_properties(str(path.resolve()))
+        props: dict[str, str] = editorconfig.get_properties(str(path.resolve()))
     except editorconfig.EditorConfigError as exc:
         raise Refusal(f"{path}: the .editorconfig governing it does not parse ({exc})") from exc
     return props.get("end_of_line") == "crlf"
@@ -607,9 +614,10 @@ def check_file(
 def judge_policy(rendered: dict[str, Any]) -> Callable[[str], list[tuple[bool, str]]]:
     def judge(text: str) -> list[tuple[bool, str]]:
         try:
-            same = json.loads(text) == rendered
+            found: object = json.loads(text)
         except ValueError:
             return [(False, f"{policy_lib.POLICY_PATH} is not JSON")]
+        same = found == rendered
         msg = f"{policy_lib.POLICY_PATH} equals the policy rendered from the registry"
         return [(same, msg if same else msg.replace("equals", "differs from"))]
 
@@ -618,15 +626,16 @@ def judge_policy(rendered: dict[str, Any]) -> Callable[[str], list[tuple[bool, s
 
 def judge_yaml(want: dict[str, Any]) -> Callable[[str], list[tuple[bool, str]]]:
     def judge(text: str) -> list[tuple[bool, str]]:
-        from ruamel.yaml import YAML, YAMLError
+        from ruamel.yaml import YAML
+        from ruamel.yaml.error import YAMLError
 
         try:
-            doc = YAML(typ="safe").load(text)
+            doc: Any = YAML(typ="safe").load(text)
         except YAMLError:
             return [(False, f"{YAML_PATH} does not parse as YAML")]
         auto = ((doc or {}).get("reviews") or {}).get("auto_review") or {}
-        branches = auto.get("base_branches")
-        pause = want["auto_pause_after_reviewed_commits"]
+        branches: object = auto.get("base_branches")
+        pause: int = want["auto_pause_after_reviewed_commits"]
         enabled_ok = exactly(auto.get("enabled"), want["enabled"])
         branches_ok = isinstance(branches, list) and set(branches) == set(want["base_branches"])
         pause_ok = exactly(auto.get("auto_pause_after_reviewed_commits"), pause)
@@ -661,7 +670,7 @@ def judge_toml(want: dict[str, Any]) -> Callable[[str], list[tuple[bool, str]]]:
             doc = tomllib.loads(text)
         except tomllib.TOMLDecodeError:
             return [(False, f"{TOML_PATH} does not parse as TOML")]
-        got = (doc.get("config") or {}).get("disable_auto_feedback")
+        got: object = (doc.get("config") or {}).get("disable_auto_feedback")
         ignore = doc.get("ignore")
         table = ignore is None or isinstance(ignore, dict)
         globs_ok = table and missing((ignore or {}).get("glob"), want["ignore_glob"]) == []

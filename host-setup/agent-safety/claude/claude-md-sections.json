@@ -1,5 +1,5 @@
 {
-    "note": "Each host CLAUDE.md block section that says it is kept in sync with a governance section, paired with that section and the digest of its text when the pair was last reviewed. A section is read and hashed as scripts/canonical_review.py reads a unit, and each key is that tool's unit key. The host text is a condensed rewording rather than a copy, so no byte check fits it. tests/test_claude_md_sync.py fails when a section's text no longer matches its digest. Re-recording the digest here is the review step. The reviewer reads the moved section, confirms the host section still states its rules without contradicting them, and edits the host section where it does not. Only the governance side is pinned, since an edit to a host block is an agent-safety change a human already approves.",
+    "note": "Each host CLAUDE.md block section that says it is kept in sync with a governance section, paired with that section and the digest of its text when the pair was last reviewed. A section is read and hashed as scripts/canonical_review.py reads a unit, and each key is that tool's unit key. The host text is a condensed rewording rather than a copy, so no byte check fits it. tests/test_claude_md_sync.py fails when a section's text no longer matches its digest. Re-recording the digest here is the review step. The reviewer reads the moved section, confirms the host section contradicts none of its rules, and edits the host section where it does. Where the host section holds a rule in short form, or names the skill that carries its steps, the short form must still protect a session that sees neither the skill nor the governance section. Only the governance side is pinned, since an edit to a host block is an agent-safety change a human already approves.",
     "pairs": [
         {
             "host": "host-setup/agent-safety/claude/claude-md-safety.md > Repository Boundaries and Write Safety (Any Project, Every Session)",
@@ -9,7 +9,12 @@
         {
             "host": "host-setup/agent-safety/claude/claude-md-safety.md > Data in Agent-Authored Text (Any Project, Every Session)",
             "section": "GOVERNANCE.md > Representative Data in Agent-Authored Text",
-            "digest": "sha256:19b960091552fa23cbe9043dcd4667f4964d58d76192c2f910d083ce8476518b"
+            "digest": "sha256:dc970c15dcedd80532b5a2f4f8cd6080b6fc4ea046e619636249a79a88de96d0"
+        },
+        {
+            "host": "host-setup/agent-safety/claude/claude-md-safety.md > Past Decisions and Questions (Any Project, Every Session)",
+            "section": "GOVERNANCE.md > Communicating with the User",
+            "digest": "sha256:b17d78b4790d960cc4c9bd7e91c161bbfbc5887e2581091c158e8a3cb7e63b0d"
         },
         {
             "host": "host-setup/agent-safety/claude/claude-md-fleet.md > Fleet Governance Entry Point (Any Project, Every Session)",

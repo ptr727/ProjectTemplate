@@ -12,6 +12,7 @@ import contextlib
 import io
 import re
 import sys
+import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -24,7 +25,9 @@ import pr_review
 import pr_review_closing as closing
 import pr_review_findings as findings
 import pr_review_settle as settle
+import test_pr_review as fixtures
 import test_pr_review_closing as base
+from pr_review_payload import Node
 
 LINES = (
     base.merged("1" * 40, 45, "Closes on promotion: #25"),
@@ -37,13 +40,13 @@ UNRECORDED = (
 )
 
 
-def read(*numbers: int, head: str = base.HEAD, into: str = "main", body: str = "") -> dict:
+def read(*numbers: int, head: str = base.HEAD, into: str = "main", body: str = "") -> Node:
     """The range's one page into `into`, its body `body`, its closing references `numbers`."""
     page = base.page(*LINES, closes=base.refs(*numbers), head=head)
     return {**page, "baseRefName": into, "body": body}
 
 
-def reads(*pages: dict | BaseException) -> mock.MagicMock:
+def reads(*pages: Node | BaseException) -> mock.MagicMock:
     """A pager answering each walk with the next of `pages` in turn, an exception raised."""
 
     def walk(*_: object) -> object:
@@ -77,12 +80,12 @@ def schedule(slept: list[float]) -> Callable[..., settle.Pair]:
 
 class TestSettle(unittest.TestCase):
     def settle(
-        self, first: dict, *later: dict | BaseException, left: float = float("inf")
-    ) -> tuple[dict, mock.MagicMock, list]:
+        self, first: Node, *later: Node | BaseException, left: float = float("inf")
+    ) -> tuple[Node, mock.MagicMock, list[float]]:
         """The promotion after its first read, `first`, the re-reads `later`, and `left` seconds."""
         pr = base.promotion()
         follow = reads(first, *later)
-        closing.attach(pr, "o", "r", 7, follow)
+        closing.fill(pr, "o", "r", 7, follow)
         slept: list[float] = []
         settle.settle(pr, "o", "r", 7, follow, schedule(slept), lambda: left - sum(slept))
         return pr, follow, slept
@@ -185,7 +188,7 @@ class Clock:
         self.now += seconds
 
 
-class TestGate(base.fixtures.GqlCase):
+class TestGate(fixtures.GqlCase):
     """Through `main`, so each command's wiring, and the clock it waits on, are held too."""
 
     def run_main(self, follow: mock.MagicMock, *argv: str) -> tuple[int, str, Clock]:
@@ -193,8 +196,8 @@ class TestGate(base.fixtures.GqlCase):
         clock, out = Clock(), io.StringIO()
         with (
             mock.patch.object(pr_review, "follow", follow),
-            mock.patch.object(pr_review.time, "monotonic", clock.monotonic),
-            mock.patch.object(pr_review.time, "sleep", clock.sleep),
+            mock.patch.object(time, "monotonic", clock.monotonic),
+            mock.patch.object(time, "sleep", clock.sleep),
             contextlib.redirect_stdout(out),
         ):
             code = pr_review.main([argv[0], "7", "--repo", "o/r", *argv[1:]])

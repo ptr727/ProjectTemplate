@@ -27,7 +27,9 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any
 
+import git_fixtures
 import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip, requires_symlink
 
@@ -105,7 +107,9 @@ class RepoCase(unittest.TestCase):
     def marks(self) -> dict[str, str]:
         return local_review.fingerprints(local_review.merge_base(self.target, self.tmp), self.tmp)
 
-    def record(self, reviewer: str, findings: int | None = 0, target: str | None = None) -> dict:
+    def record(
+        self, reviewer: str, findings: int | None = 0, target: str | None = None
+    ) -> dict[str, Any]:
         t = target or self.target
         base, digest, _ = local_review.current_state(t, self.tmp)
         return local_review.write_pass(self.tmp, t, base, digest, reviewer, findings)
@@ -428,24 +432,11 @@ class ContentKeyCase(RepoCase):
     def test_a_submodule_bump_is_a_state_not_a_crash(self) -> None:
         """A gitlink is a directory on disk, so reading it as a file would raise."""
         sub = self.outside / "sub"
-        sub.mkdir()
-        run(sub, "init", "--initial-branch=main", ".")
-        run(sub, "config", "user.email", "test@example.invalid")
-        run(sub, "config", "user.name", "Test")
-        run(sub, "config", "commit.gpgsign", "false")
-        (sub / "f.txt").write_text("x\n", encoding="utf-8")
-        run(sub, "add", "f.txt")
-        run(sub, "commit", "-m", "sub")
-        added = subprocess.run(
-            ["git", "-c", "protocol.file.allow=always", "submodule", "add", str(sub), "sub"],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        if added.returncode != 0:
-            self.skipTest(f"submodules unavailable here: {added.stderr.strip()}")
+        git_fixtures.library_repository(sub, {"f.txt": "x\n"})
+        try:
+            git_fixtures.add_submodule(self.tmp, sub, "sub")
+        except subprocess.CalledProcessError as failed:
+            self.skipTest(f"submodules unavailable here: {failed.stderr.strip()}")
         before = self.digest()
         self.assertIn("160000:", self.marks()["sub"])
         # Adding a submodule is not bumping one, and only the bump exercises the gitlink state.
@@ -453,15 +444,7 @@ class ContentKeyCase(RepoCase):
         run(sub, "commit", "-am", "advance")
         # The same file-protocol allowance the add above needed.
         # Without it this call fails outright on a git that disables the protocol by default.
-        run(
-            self.tmp / "sub",
-            "-c",
-            "protocol.file.allow=always",
-            "pull",
-            "--ff-only",
-            str(sub),
-            "main",
-        )
+        run(self.tmp / "sub", *git_fixtures.ALLOW_FILE, "pull", "--ff-only", str(sub), "develop")
         self.assertNotEqual(self.digest(), before, "a submodule bump did not move the key")
 
     def test_staging_the_worktree_writes_nothing_into_the_object_database(self) -> None:
@@ -536,8 +519,7 @@ class ContentKeyCase(RepoCase):
                 seen.add(env["GIT_INDEX_FILE"])
             return real_git(*args, **kwargs)  # type: ignore[arg-type]
 
-        # Suppressing assignment here: the wrapper's signature is intentionally wider.
-        local_review.git = capture  # type: ignore[assignment]
+        local_review.git = capture
         self.addCleanup(setattr, local_review, "git", real_git)
         local_review.worktree_states(self.tmp)
         local_review.worktree_states(self.tmp)
@@ -607,7 +589,7 @@ class DanglingRemoteTrackingCase(RepoCase):
         """A files store also holds it as a loose file, which would hide a gap on a reftable store."""
         run(self.tmp, "symbolic-ref", "refs/remotes/upstream/main", "refs/remotes/upstream/gone")
         hidden = FileNotFoundError(2, "No such file or directory")
-        with unittest.mock.patch.object(local_review.Path, "stat", side_effect=hidden):
+        with unittest.mock.patch.object(Path, "stat", side_effect=hidden):
             self.assertTrue(local_review.ref_name_exists("refs/remotes/upstream/main", self.tmp))
 
     def test_a_loose_ref_file_that_cannot_be_checked_is_a_boundary(self) -> None:
@@ -618,8 +600,8 @@ class DanglingRemoteTrackingCase(RepoCase):
         """
         too_long = OSError(36, "File name too long")
         with (
-            unittest.mock.patch.object(local_review.Path, "stat", side_effect=too_long),
-            unittest.mock.patch.object(local_review.Path, "is_file", return_value=False),
+            unittest.mock.patch.object(Path, "stat", side_effect=too_long),
+            unittest.mock.patch.object(Path, "is_file", return_value=False),
             self.assertRaises(local_review.CannotRun),
         ):
             local_review.remote_tracking_ref("upstream/main", self.tmp)
@@ -1173,18 +1155,16 @@ class ReceiptCase(RepoCase):
         base, digest, _ = local_review.current_state(self.target, self.tmp)
         real = local_review._write_pass_locked
 
-        def slow(*args: object, **kwargs: object) -> dict:
+        def slow(*args: object, **kwargs: object) -> dict[str, Any]:
             # Widen the read-modify-write window the lock exists to close.
             time.sleep(0.2)
             # Suppressing arg-type here: the captured original is typed by its own signature.
             # This deliberately generic forwarding wrapper cannot restate that signature.
             return real(*args, **kwargs)  # type: ignore[arg-type]
 
-        # Suppressing assignment here: rebinding a module function to a stand-in is the case.
-        # The stand-in cannot match the original's exact signature.
-        local_review._write_pass_locked = slow  # type: ignore[assignment]
+        local_review._write_pass_locked = slow
         self.addCleanup(setattr, local_review, "_write_pass_locked", real)
-        done: list[dict] = []
+        done: list[dict[str, Any]] = []
         threads = [
             threading.Thread(
                 target=lambda r=r: done.append(
@@ -1536,8 +1516,7 @@ class ExitCodeCase(RepoCase):
         def boom(*_args: object, **_kwargs: object) -> tuple[str, str, int]:
             raise RuntimeError("something nobody anticipated")
 
-        # Suppressing assignment here: the stand-in raises rather than returning.
-        local_review.current_state = boom  # type: ignore[assignment]
+        local_review.current_state = boom
         self.addCleanup(setattr, local_review, "current_state", original)
         self.assertEqual(self.main_quiet(["check", "--target", self.target]), 2)
 

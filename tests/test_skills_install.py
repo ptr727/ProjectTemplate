@@ -21,6 +21,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -28,6 +29,8 @@ from host_capability import requires_symlink, requires_unprivileged_root
 from test_tooling_encoding import spawning_calls
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host-setup" / "agent-safety"))
+import global_rules
 import run_deadline
 import skills_install
 
@@ -51,7 +54,7 @@ class SourceRefCase(unittest.TestCase):
     def test_git_status_is_scoped_to_both_watched_paths(self) -> None:
         calls = []
 
-        def fake_run(args, **kwargs):
+        def fake_run(args: list[str], **kwargs: object) -> mock.Mock:
             calls.append(args)
             result = mock.Mock()
             result.returncode = 0
@@ -76,7 +79,7 @@ class SourceRefCase(unittest.TestCase):
         """A bootstrap runs the installer from a tarball tree with no .git, and hands in the commit
         it resolved before downloading. So the stamp stays checkable rather than permanently stale."""
 
-        def no_git(args, **kwargs):
+        def no_git(args: list[str], **kwargs: object) -> mock.Mock:
             result = mock.Mock()
             result.returncode = 128
             result.stdout = ""
@@ -138,7 +141,7 @@ class SourceRefCase(unittest.TestCase):
     def test_a_git_answer_outranks_a_handed_in_commit(self) -> None:
         """In a real checkout the environment variable is stray state, and the checkout is the truth."""
 
-        def fake_run(args, **kwargs):
+        def fake_run(args: list[str], **kwargs: object) -> mock.Mock:
             result = mock.Mock()
             result.returncode = 0
             result.stdout = "deadbeef\n" if "rev-parse" in args else ""
@@ -158,7 +161,7 @@ class MaterializeCase(unittest.TestCase):
         self.addCleanup(self._restore, skills_install.SKILLS_SRC)
         skills_install.SKILLS_SRC = self.src
 
-    def _restore(self, src) -> None:
+    def _restore(self, src: Path) -> None:
         skills_install.SKILLS_SRC = src
 
     def test_materializing_with_no_source_creates_an_empty_target(self) -> None:
@@ -304,13 +307,17 @@ class ReportCase(unittest.TestCase):
             return_value={"registered": True, "branch": "develop", "commit": "dev", "dirty": True},
         ).start()
 
-    def write_stamp(self, source) -> None:
+    def write_stamp(self, source: object) -> None:
         self.stamp.write_text(
             json.dumps({"stampVersion": skills_install.STAMP_VERSION, "source": source}),
             encoding="utf-8",
         )
 
-    def run_report(self, intended=("abc", "refs/remotes/origin/main"), intended_rev=None):
+    def run_report(
+        self,
+        intended: tuple[str | None, str | None] = ("abc", "refs/remotes/origin/main"),
+        intended_rev: str | None = None,
+    ) -> tuple[int, str]:
         self.resolver = mock.patch("skills_install.intended_commit", return_value=intended).start()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -406,7 +413,7 @@ class ReportCase(unittest.TestCase):
         self.write_stamp({"commit": "abc"})
         judged = json.loads(self.run_report()[1])["snapshot"]
         self.assertTrue(keys >= set(judged))
-        cases = {
+        cases: dict[str, Callable[[], object]] = {
             "missing": lambda: self.stamp.unlink(missing_ok=True),
             "unreadable": lambda: self.stamp.write_text("{{{", encoding="utf-8"),
             "unrecognized": lambda: self.stamp.write_text(
@@ -631,6 +638,258 @@ class ClaudeCmdShimCase(unittest.TestCase):
         self.assertIn("plugin install", self.logged())
 
 
+@unittest.skipIf(os.name == "nt", "WSL is a Linux, and its PATH is a posix one")
+class WslClaudeLookupCase(unittest.TestCase):
+    """Under WSL, a `claude` on a Windows drive counts as absent and is never run."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.windows = self.stub(self.tmp / "mnt" / "c" / "npm")
+        self.linux = self.stub(self.tmp / "linux")
+        self.empty = self.tmp / "empty"
+        self.empty.mkdir()
+        self.proc_version = self.tmp / "version"
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(skills_install, "PROC_VERSION", self.proc_version).start()
+        self.mount_table = self.tmp / "mountinfo"
+        self.mount_table.write_text(
+            f"148 68 0:78 / {self.tmp}/mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;uid=1000\n",
+            encoding="utf-8",
+        )
+        mock.patch.object(skills_install, "MOUNT_TABLE", self.mount_table).start()
+        mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Test"}).start()
+
+    def stub(self, directory: Path) -> Path:
+        directory.mkdir(parents=True)
+        claude = directory / "claude"
+        claude.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+        claude.chmod(0o755)
+        return claude
+
+    def path(self, *directories: Path) -> None:
+        os.environ["PATH"] = os.pathsep.join(map(str, directories))
+
+    def assert_absent(self) -> None:
+        self.assertFalse(skills_install.claude_available())
+        with self.assertRaises(FileNotFoundError):
+            skills_install.claude_argv("plugin", "list")
+        with mock.patch("skills_install.run_with_deadline") as runner:
+            self.assertIsNone(skills_install.claude_json("plugin", "list"))
+        runner.assert_not_called()
+
+    def assert_linux(self) -> None:
+        self.assertTrue(skills_install.claude_available())
+        self.assertEqual(skills_install.claude_argv("plugin"), [str(self.linux), "plugin"])
+
+    def test_a_windows_copy_alone_is_absent(self) -> None:
+        self.path(self.windows.parent)
+        self.assert_absent()
+
+    def test_the_kernel_version_alone_says_wsl(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.proc_version.write_text("Linux version 1.0-Microsoft-standard\n", encoding="utf-8")
+        self.path(self.windows.parent)
+        self.assert_absent()
+
+    def test_a_linux_copy_alone_is_found(self) -> None:
+        self.path(self.linux.parent)
+        self.assert_linux()
+
+    def test_the_linux_copy_is_found_in_either_order(self) -> None:
+        for order in ((self.windows, self.linux), (self.linux, self.windows)):
+            with self.subTest(first=order[0].parent.name):
+                self.path(*(claude.parent for claude in order))
+                self.assert_linux()
+
+    def test_no_copy_is_absent(self) -> None:
+        self.path(self.empty)
+        self.assert_absent()
+
+    def test_outside_wsl_a_folder_under_the_mount_root_is_searched(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.proc_version.write_text("Linux version 1.0-generic\n", encoding="utf-8")
+        self.path(self.windows.parent)
+        self.assertEqual(skills_install.claude_argv(), [str(self.windows)])
+
+    def test_a_folder_no_drive_is_mounted_on_is_searched(self) -> None:
+        self.mount_table.unlink()
+        self.path(self.windows.parent)
+        self.assertEqual(skills_install.claude_argv(), [str(self.windows)])
+
+    def test_an_install_skips_the_registration_for_a_windows_copy_alone(self) -> None:
+        self.path(self.windows.parent)
+        mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
+        mock.patch("skills_install.materialize_global_skills").start()
+        mock.patch("skills_install.build_stamp", return_value={}).start()
+        register = mock.patch("skills_install.register_claude_marketplace").start()
+        mock.patch("sys.argv", ["skills_install.py"]).start()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(skills_install.main(), 0)
+        register.assert_not_called()
+
+    def test_the_report_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"],
+            "no Linux `claude` found on PATH, and a Windows copy is not counted",
+        )
+
+    def test_an_install_says_no_linux_copy_was_found(self) -> None:
+        self.path(self.windows.parent)
+        mock.patch("skills_install.agents_home", return_value=self.tmp / "agents").start()
+        mock.patch("skills_install.materialize_global_skills").start()
+        mock.patch("skills_install.build_stamp", return_value={}).start()
+        mock.patch("sys.argv", ["skills_install.py"]).start()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(skills_install.main(), 0)
+        self.assertIn(
+            "no Linux `claude` found on PATH, and a Windows copy is not counted, skipping",
+            err.getvalue(),
+        )
+
+    def test_outside_wsl_the_message_names_no_linux_copy(self) -> None:
+        del os.environ["WSL_DISTRO_NAME"]
+        self.path(self.empty)
+        self.assertEqual(
+            skills_install.marketplace_channel()["reason"], "`claude` not found on PATH"
+        )
+
+
+# The mounts beside the drives, in the shape of the table in https://github.com/microsoft/WSL/issues/11074.
+LINUX_MOUNTS = r"""68 60 8:32 / / rw,relatime - ext4 /dev/sdc rw,discard,errors=remount-ro
+69 68 0:28 / /usr/lib/wsl/drivers ro,nosuid,nodev,noatime - 9p none ro,dirsync,aname=drivers;fmask=222;dmask=222,trans=fd
+70 68 0:29 / /usr/lib/wsl/lib ro,nosuid,nodev,noatime - 9p lib ro,aname=lib;fmask=222;dmask=222,trans=fd
+71 68 0:30 / /mnt/wsl rw,relatime shared:1 - tmpfs none rw
+72 68 0:31 / /mnt/shared_memory rw,relatime - virtiofs wslg rw
+"""
+# A drive on WSL 2, where 9p names it in the options alone.
+PLAN9 = "148 68 0:78 / {} rw,noatime shared:2 - 9p {} rw,dirsync,aname=drvfs;path={};uid=1000,trans=fd\n"
+GUID = "0a1b2c3d-0000-4000-8000-0a1b2c3d4e5f"
+
+# A name, the drive lines of a mount table or None for no table, the paths on a drive, and paths that are not.
+MOUNT_CASES: list[tuple[str, str | None, list[str], list[str]]] = [
+    (
+        "the default root",
+        PLAN9.format("/mnt/c", "C:\\134", "C:\\"),
+        ["/mnt/c/npm"],
+        ["/c/npm", "/usr/lib/wsl/drivers/x", "/usr/lib/wsl/lib", "/mnt/shared_memory/x"],
+    ),
+    (
+        "root = /",
+        PLAN9.format("/c", "drvfs", "C:\\") + PLAN9.format("/e", "drvfsa", "E:"),
+        ["/c", "/c/", "/c/npm", "/e/tools/npm"],
+        ["/d/npm", "/cache/bin", "/c2/npm", "/usr/c/npm", "/", "/C/npm", "c/npm"],
+    ),
+    (
+        "a custom root",
+        PLAN9.format("/windows/c", "C:\\134", "C:\\"),
+        ["/windows/c", "/windows/c/npm"],
+        ["/windows", "/windows/d/npm", "/windows/data/bin", "/c/npm"],
+    ),
+    (
+        "WSL 1",
+        (
+            "9 2 0:7 / /c rw,noatime - drvfs C:\\134 rw,uid=0,gid=0,case=off\n"
+            "10 2 0:8 / /win rw,noatime - drvfs d: rw,case=off\n"
+            "11 2 0:9 / /work rw,noatime - drvfs C:\\134Work rw,case=off\n"
+        ),
+        ["/c/npm", "/win/npm"],
+        ["/work/bin", "/windows/npm"],
+    ),
+    (
+        "virtiofs",
+        (
+            "20 68 0:40 / /c rw,noatime - virtiofs drvfsC0 rw\n"
+            f"21 68 0:41 / /win/d rw,noatime - virtiofs {GUID} rw\n"
+            f"22 68 0:42 /{GUID} /e rw,noatime - virtiofs drvfsa rw\n"
+            "23 68 0:42 / /run/wsl/virtiofs-mounts/drvfsa rw,relatime - virtiofs drvfsa rw\n"
+            f"24 68 0:42 /{GUID}/Users /srv/u rw,noatime - virtiofs drvfsa rw\n"
+        ),
+        ["/c/npm", "/win/d/npm", "/e/npm"],
+        ["/run/wsl/virtiofs-mounts/drvfsa/x", "/srv/u/bin"],
+    ),
+    (
+        "a mount point the kernel escapes",
+        PLAN9.format("/my\\0401\\043drive", "C:\\134", "C:\\")
+        + PLAN9.format("/a\\134040b", "d:", "d:"),
+        ["/my 1#drive/npm", "/a\\040b/npm"],
+        ["/my/npm", "/my\\0401\\043drive/npm", "/a b/npm"],
+    ),
+    (
+        "a folder of a drive, which can hold Linux tools",
+        PLAN9.format("/work", "C:\\134Work", "C:\\Work")
+        + PLAN9.format("/srv/test", "C:\\134", "C:\\").replace(" / /srv", " /Tools /srv"),
+        [],
+        ["/work/bin", "/srv/test/bin"],
+    ),
+    ("no mount table", None, [], ["/c/npm"]),
+    ("a line cut short", "148 68 0:78 / /c rw\n\n- 9p\n", [], ["/c/npm"]),
+]
+# Counted with every table, the unreadable ones included.
+ALWAYS_WINDOWS = ["/mnt/c", "/mnt/c/", "/mnt/d/tools/npm"]
+NEVER_WINDOWS = ["", "/mnt", "/mnt/data/bin", "/mnt/wsl", "/mnt/C", "/usr/mnt/c", "mnt/c"]
+
+
+class WindowsPathCase(unittest.TestCase):
+    """The two Linux scripts and the two Python copies call the same paths Windows ones."""
+
+    def setUp(self) -> None:
+        self.table = Path(self.enterContext(tempfile.TemporaryDirectory())) / "mountinfo"
+
+    def python_says(self, module: ModuleType, paths: list[str]) -> list[bool]:
+        with mock.patch.object(module, "MOUNT_TABLE", self.table):
+            drives = module.windows_drives()
+        return [module.is_windows_path(path, drives) for path in paths]
+
+    def script_says(self, name: str, paths: list[str]) -> list[bool]:
+        """What a copy of the script answers, with its run replaced by the question and its mount table by the test's."""
+        text = (skills_install.ROOT / "host-setup" / "linux" / name).read_text(encoding="utf-8")
+        self.assertIn("/proc/self/mountinfo", text)
+        self.assertTrue(text.endswith('\nmain "$@"\n'))
+        ask = 'read_windows_drives\nfor p; do is_windows_path "$p" && echo yes || echo no; done\n'
+        copy = self.table.with_name(name)
+        copy.write_text(
+            text.replace("/proc/self/mountinfo", str(self.table)).removesuffix('main "$@"\n') + ask,
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            ["bash", str(copy), *paths],
+            capture_output=True, text=True, encoding="utf-8", check=False, timeout=60,
+            env={"PATH": os.defpath, "LC_ALL": "C.UTF-8"},
+        )  # fmt: skip
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return [answer == "yes" for answer in result.stdout.splitlines()]
+
+    def check(self, windows: list[str], linux: list[str]) -> None:
+        windows, linux = ALWAYS_WINDOWS + windows, NEVER_WINDOWS + linux
+        expected = {**dict.fromkeys(windows, True), **dict.fromkeys(linux, False)}
+        paths = list(expected)
+        for module in (skills_install, global_rules):
+            with self.subTest(script=f"{module.__name__}.py"):
+                answers = self.python_says(module, paths)
+                self.assertEqual(dict(zip(paths, answers, strict=True)), expected)
+        if sys.platform != "linux":
+            return
+        for name in ("install-agents.sh", "install-safety-kit.sh"):
+            with self.subTest(script=name):
+                answers = self.script_says(name, paths)
+                self.assertEqual(dict(zip(paths, answers, strict=True)), expected)
+
+    def test_a_folder_on_a_mounted_drive_is_a_windows_one(self) -> None:
+        for name, drives, windows, linux in MOUNT_CASES:
+            with self.subTest(table=name):
+                self.table.unlink(missing_ok=True)
+                if drives is not None:
+                    self.table.write_text(LINUX_MOUNTS + drives, encoding="utf-8", newline="\n")
+                self.check(windows, linux)
+
+    def test_a_table_that_cannot_be_read_leaves_the_default_root(self) -> None:
+        # Opening a directory succeeds and reading it fails, for root as well.
+        self.table.mkdir()
+        self.check([], ["/c/npm"])
+
+
 class IntendedCommitCase(unittest.TestCase):
     """The default intended revision is the promoted main, remote-tracking ref first."""
 
@@ -682,7 +941,7 @@ class IntendedCommitCase(unittest.TestCase):
     def test_a_named_revision_replaces_the_defaults_and_is_not_read_as_an_option(self) -> None:
         calls = []
 
-        def fake(_root, *args):
+        def fake(_root: Path, *args: str) -> None:
             calls.append(args)
 
         with mock.patch("skills_install.git_in", side_effect=fake):
@@ -697,6 +956,7 @@ class LiveChannelCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
         mock.patch("skills_install.claude_available", return_value=True).start()
         mock.patch(
             "skills_install.plugin_state",
@@ -809,7 +1069,7 @@ class LiveChannelCase(unittest.TestCase):
         answers = {"symbolic-ref": "develop", "rev-parse": "dev", "status": ""}
         roots = []
 
-        def fake(root, *args):
+        def fake(root: Path, *args: str) -> str | None:
             roots.append(root)
             return answers[args[0]]
 
@@ -842,7 +1102,7 @@ class LiveChannelCase(unittest.TestCase):
         )
         calls = []
 
-        def fake(_root, *args):
+        def fake(_root: Path, *args: str) -> str:
             calls.append(args)
             return ""
 
@@ -917,6 +1177,7 @@ class PluginStateCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
 
     def plugin_list(self, stdout: str, returncode: int = 0) -> None:
         result = mock.Mock(returncode=returncode, stdout=stdout)
@@ -1054,6 +1315,7 @@ class RegisterCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(mock.patch.stopall)
+        mock.patch("skills_install.in_wsl", return_value=False).start()
         self.elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.calls: list[list[str]] = []
         self.entries: list[dict[str, str]] | None = []

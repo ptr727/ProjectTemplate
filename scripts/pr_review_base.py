@@ -20,13 +20,14 @@ push to the head clears it, since the push moves `baseRefOid` to the target's he
 
 from __future__ import annotations
 
+from pr_review_payload import Node
 from pr_review_rounds import is_open
 
 MOVED = "BASE_MOVED"
 SHORT = 12
 
 
-def moved(pr: dict) -> tuple[str, str] | None:
+def moved(pr: Node) -> tuple[str, str] | None:
     """The target's head the checks ran against and its head now, where an open pull request's differ.
 
     None on a pull request no longer open, and where the payload carries either commit unread,
@@ -41,7 +42,7 @@ def moved(pr: dict) -> tuple[str, str] | None:
     return ran, now
 
 
-def moved_line(pr: dict) -> str:
+def moved_line(pr: Node) -> str:
     """The advisory line where the target moved since the head's checks ran, or empty."""
     if (pair := moved(pr)) is None:
         return ""
@@ -55,7 +56,7 @@ def moved_line(pr: dict) -> str:
     )
 
 
-def report_moved(pr: dict, code: int) -> int:
+def report_moved(pr: Node, code: int) -> int:
     """Print the advisory line where the target moved, and return `code` as it is."""
     if line := moved_line(pr):
         print(line)

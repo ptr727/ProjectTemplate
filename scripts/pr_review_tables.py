@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import pr_review_copilot as adapter
+from pr_review_payload import Node
 
 
 class Fit(NamedTuple):
@@ -50,7 +51,7 @@ def table_matches(named: tuple[str, ...], changed: list[str]) -> bool:
     )
 
 
-def fit(found: adapter.Reading, files: list[dict], changed: list[str], gone: frozenset[str]) -> Fit:
+def fit(found: adapter.Reading, files: list[Node], changed: list[str], gone: frozenset[str]) -> Fit:
     """The table `found` carries against `changed`, `files` being each changed file's counts."""
     named = adapter.rows_left(found.table or (), changed, gone)
     skip = adapter.left_out(named, files)
@@ -58,7 +59,7 @@ def fit(found: adapter.Reading, files: list[dict], changed: list[str], gone: fro
     return Fit(named, [p for p in changed if p not in skip], len(skip), noted)
 
 
-def omitted(found: adapter.Reading, files: list[dict], gone: frozenset[str]) -> tuple[str, ...]:
+def omitted(found: adapter.Reading, files: list[Node], gone: frozenset[str]) -> tuple[str, ...]:
     """The changed files outside `gone` that the table `found` carries leaves out.
 
     Empty where a row names no changed path.

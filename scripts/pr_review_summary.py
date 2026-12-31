@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from pr_review_payload import Node
 from pr_review_rounds import CODERABBIT_LOGIN, head_nodes, page_flag, reading, reviewer_nodes
 
 CLEAN_PASS = re.compile(r"^No actionable comments were generated", re.MULTILINE)
@@ -19,7 +20,7 @@ SUMMARY_MARKER = re.compile(
 )
 
 
-def summaries(pr: dict) -> list[dict]:
+def summaries(pr: Node) -> list[Node]:
     """CodeRabbit's comments in view carrying its summary marker or a reviewed range, oldest first.
 
     The marker stands from the summary's first state, a pass still running or skipped included, and
@@ -33,7 +34,7 @@ def summaries(pr: dict) -> list[dict]:
     ]
 
 
-def summary_blind(pr: dict) -> bool:
+def summary_blind(pr: Node) -> bool:
     """True where CodeRabbit's summary can sit behind the comments window unseen.
 
     One summary edited in place is all CodeRabbit keeps, so one in view decides.
@@ -41,21 +42,21 @@ def summary_blind(pr: dict) -> bool:
     return page_flag(pr, "comments", "hasPreviousPage") and not summaries(pr)
 
 
-def clean_pass(pr: dict) -> str:
+def clean_pass(pr: Node) -> str:
     """The commit CodeRabbit's summary records a clean pass on, empty where it records none.
 
     That pass leaves no review, only its summary saying no actionable comments were generated, each
     range it prints ending at the commit read. A rate-limit notice prints one too and never counts.
     """
     for n in reversed(summaries(pr)):
-        ends = set(REVIEWED_UP_TO.findall(text := n.get("body") or ""))
+        ends: set[str] = set(REVIEWED_UP_TO.findall(text := n.get("body") or ""))
         limited = reading(n, CODERABBIT_LOGIN).rate_limited
         if CLEAN_PASS.search(text) and len(ends) == 1 and not limited:
             return ends.pop()
     return ""
 
 
-def rabbit_on_head(pr: dict) -> bool:
+def rabbit_on_head(pr: Node) -> bool:
     """Whether CodeRabbit reviewed the current head, by a review on its commit or a clean pass on it."""
     reviewed = head_nodes(pr, reviewer_nodes(pr, "reviews", CODERABBIT_LOGIN))
     return bool(reviewed) or clean_pass(pr) == pr["headRefOid"]

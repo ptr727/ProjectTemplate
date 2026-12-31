@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -93,7 +94,9 @@ class FetchCase(DevelopCase):
         real_git = audit_develop._git
         interleaved = []
 
-        def fetch_main_after_each_fetch(root, *args):
+        def fetch_main_after_each_fetch(
+            root: pathlib.Path, *args: str
+        ) -> subprocess.CompletedProcess[str]:
             done = real_git(root, *args)
             if args[0] == "fetch":
                 interleaved.append(real_git(root, "fetch", "-q", "origin", "main").returncode)
@@ -112,6 +115,7 @@ class FetchCase(DevelopCase):
     def test_a_missing_branch_and_a_missing_remote_report_an_error(self) -> None:
         sha, error = audit_develop.fetch(self.checkout, "no-such-branch")
         self.assertIsNone(sha)
+        assert error is not None
         self.assertIn("git fetch origin no-such-branch failed", error)
         bare = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.git(bare, "init", "-q")
@@ -140,7 +144,9 @@ class FetchCase(DevelopCase):
 
 
 class VerbatimCase(DevelopCase):
-    def verbatim(self, down: str, main: str | None, history: list[str], rel: str = "doc.md", **kw):
+    def verbatim(
+        self, down: str, main: str | None, history: list[str], rel: str = "doc.md", **kw: Any
+    ) -> list[tuple[str, str]]:
         with (
             mock.patch.object(audit, "canonical_current_text", return_value=main),
             mock.patch.object(audit, "git_file_history", return_value=history),
@@ -182,6 +188,7 @@ class VerbatimCase(DevelopCase):
 
     def test_a_copy_matching_a_past_main_revision_and_the_develop_tip_stays_stale(self) -> None:
         develop = audit_develop.text(self.checkout, "doc.md")
+        assert develop is not None
         got = self.verbatim(develop, CLEAN_DOC, [develop])
         self.assertEqual(["DRIFT"], [k for k, _ in got])
         self.assertIn("past hub revision", got[0][1])
@@ -193,6 +200,7 @@ class VerbatimCase(DevelopCase):
 
     def test_a_canonical_unreadable_on_main_that_develop_added_is_an_advisory(self) -> None:
         added = audit_develop.text(self.checkout, "added-only.md")
+        assert added is not None
         for extract in (None, region):
             with self.subTest(extract=extract):
                 got = self.verbatim(added, None, [], rel="added-only.md", extract=extract)
@@ -202,6 +210,7 @@ class VerbatimCase(DevelopCase):
         self,
     ) -> None:
         added = audit_develop.text(self.checkout, "added-only.md")
+        assert added is not None
         for extract in (None, region):
             with self.subTest(extract=extract):
                 got = self.verbatim(added, None, [added], rel="added-only.md", extract=extract)
@@ -252,9 +261,9 @@ class TreeCase(DevelopCase):
         entries: dict[str, str],
         include: tuple[str, ...] = ("**/*",),
         in_main_history: tuple[str, str] | None = None,
-    ):
+    ) -> list[tuple[str, str]]:
         declaration = {"source": "src", "target": "dst", "include": list(include), "prune": True}
-        run = SimpleNamespace(
+        run: Any = SimpleNamespace(
             entries=entries,
             spec={"files": {"trees": [declaration]}},
             sel=set(),

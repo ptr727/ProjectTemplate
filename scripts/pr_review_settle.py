@@ -19,10 +19,12 @@ still filling lacks references rather than inventing them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 import pr_review_closing as closing
 from pr_review_closing import CLOSING_KEY, Closing
+from pr_review_payload import Node
+from pr_review_range import Follow
 
 DELAYS = (30,) * 5
 CUT = f"the wait's bound left no time for a full re-read {DELAYS[0]} seconds after the last read"
@@ -38,20 +40,20 @@ def unsettled(pair: Pair) -> bool:
 
 
 def settle(
-    pr: dict,
+    pr: Node,
     owner: str,
     repo: str,
     num: int,
-    follow: Callable[..., Iterator[dict]],
+    follow: Follow,
     poll: Callable[..., Pair],
     left: Callable[[], float] = lambda: float("inf"),
-) -> dict:
+) -> Node:
     """Re-read a closing set with an issue missing until two reads agree, and return `pr`.
 
     `poll` takes `backoff`'s value, read, and keep-going test, with `DELAYS` as its schedule.
     `left` is the seconds a wait's bound leaves. A re-read runs only where a full delay fits, so
     no pair of reads closer than `DELAYS[0]` counts as agreeing. Each re-read walks the range
-    again through `pr_review_closing.attach`. So a moved head, a retarget, or a failed read
+    again through `pr_review_closing.fill`. So a moved head, a retarget, or a failed read
     meanwhile is kept as its reason, and the set reads unread. So does a set the bound or
     the schedule ends before two reads agree, with that cause as its reason. A whole re-read also
     puts its own body in `pr`, so the verdict reads the body the set it keeps was read against.
@@ -62,7 +64,7 @@ def settle(
     last = [held]
 
     def read() -> Pair:
-        last.append(closing.attach(pr, owner, repo, num, follow)[CLOSING_KEY])
+        last.append(closing.fill(pr, owner, repo, num, follow)[CLOSING_KEY])
         return last[-2], last[-1]
 
     def keep(pair: Pair) -> bool:

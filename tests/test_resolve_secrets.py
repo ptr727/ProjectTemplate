@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -682,7 +683,7 @@ def tree_reader(
     trees: dict[str, set[str]],
     branches: list[tuple[str, str]] | None = None,
     missing: frozenset[str] = frozenset(),
-):
+) -> Callable[[str, str], set[str]]:
     def read(slug: str, branch: str) -> set[str]:
         if branches is not None:
             branches.append((slug, branch))

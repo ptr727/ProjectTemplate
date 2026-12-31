@@ -12,8 +12,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" },
-                "workflowModel": { "$ref": "#/$defs/workflowModel" }
+                "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" }
             }
         },
         "repos": {
@@ -23,7 +22,11 @@
     },
     "$defs": {
         "releaseTrigger": { "enum": ["dispatch-only", "scheduled", "scheduled-upstream-pin", "bot-push"], "$comment": "The publishing model, one per WORKFLOW.md \"Release Model\" row. It has no fleet default, so spec/validate.py requires it on every cataloged repo." },
-        "workflowModel": { "enum": ["release", "operational"] },
+        "workflowModel": {
+            "enum": ["release", "operational"],
+            "description": "The repository's workflow model, chosen by the rule in GOVERNANCE.md \"Operational Repositories\".",
+            "$comment": "It has no fleet default, so spec/validate.py requires it on every cataloged repo."
+        },
         "lineEndings": { "enum": ["lf", "crlf"] },
         "mechanism": { "enum": ["oidc", "static-secret", "none"] },
         "target": { "enum": ["nuget", "pypi", "docker", "github-release", "self-hosted"] },
@@ -49,9 +52,9 @@
             "required": ["name", "shortName", "url", "status"],
             "allOf": [
                 {
-                    "$comment": "An operational repo must declare its line endings (release repos use the fleet LF default).",
+                    "$comment": "An operational repo must declare its line endings (release repos use the fleet LF default) and its in-place consumer.",
                     "if": { "properties": { "workflowModel": { "const": "operational" } }, "required": ["workflowModel"] },
-                    "then": { "required": ["lineEndings"] }
+                    "then": { "required": ["lineEndings", "inPlaceConsumer"] }
                 },
                 {
                     "$comment": "An excluded repo records the deliberate decision that put it out of audit scope, not just the fact.",
@@ -96,6 +99,19 @@
                 "groundTruthBranch": { "$ref": "#/$defs/groundTruthBranch" },
                 "workflowModel": { "$ref": "#/$defs/workflowModel" },
                 "lineEndings": { "$ref": "#/$defs/lineEndings" },
+                "inPlaceConsumer": {
+                    "type": "object",
+                    "required": ["kind"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "kind": { "enum": ["service", "tool", "maintainer"] },
+                        "name": { "type": "string", "minLength": 1 }
+                    },
+                    "if": { "properties": { "kind": { "const": "maintainer" } }, "required": ["kind"] },
+                    "then": { "not": { "required": ["name"] } },
+                    "else": { "required": ["name"] },
+                    "$comment": "An operational repository's consumer, of a kind GOVERNANCE.md \"Operational Repositories\" lists. A service or a tool is named as the repository's AGENTS.md declaration names it, since spec/audit.py looks for that name there. The maintainer kind names itself, so it takes no name. spec/validate.py checks the value and refuses it on a release repository."
+                },
                 "hasDevelop": { "type": "boolean" },
                 "pullRequestCheck": {
                     "type": "boolean",

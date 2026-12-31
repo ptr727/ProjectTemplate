@@ -2,8 +2,7 @@
     "$schema": "./repos.schema.json",
     "owner": "ptr727",
     "defaults": {
-        "groundTruthBranch": "main",
-        "workflowModel": "release"
+        "groundTruthBranch": "main"
     },
     "repos": [
         {
@@ -14,6 +13,7 @@
             "status": "cataloged",
             "types": ["source-only", "docs", "python", "host-secrets"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -43,6 +43,7 @@
             "publicInteraction": "issues",
             "types": ["csharp", "nuget"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "nuget", "mechanism": "oidc" }],
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
@@ -60,6 +61,7 @@
             "publicInteraction": "issues",
             "types": ["csharp", "nuget", "codegen"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "nuget", "mechanism": "oidc" }],
             "requiredSecrets": ["NUGET_USERNAME", "CODECOV_TOKEN"],
@@ -78,6 +80,7 @@
             "publicInteraction": "issues",
             "types": ["python", "pypi"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "pypi", "mechanism": "oidc" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -99,6 +102,7 @@
             "publicInteraction": "issues",
             "types": ["python", "homeassistant"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -118,6 +122,7 @@
             "publicInteraction": "issues",
             "types": ["python", "homeassistant"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -133,6 +138,7 @@
             "status": "cataloged",
             "types": ["python", "source-only"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -164,6 +170,7 @@
             "status": "cataloged",
             "types": ["csharp", "dotnet-publish", "docker", "python"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [
                 { "target": "docker", "mechanism": "static-secret" },
@@ -197,6 +204,7 @@
             "publicInteraction": "issues",
             "types": ["docker", "upstream-wrapper"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "docker", "mechanism": "static-secret" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
@@ -216,6 +224,7 @@
             "publicInteraction": "issues",
             "types": ["docker"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "docker", "mechanism": "static-secret" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN"],
@@ -233,6 +242,7 @@
             "status": "cataloged",
             "types": ["docker", "upstream-wrapper", "codegen", "csharp"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "docker", "mechanism": "static-secret" }, { "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
@@ -279,6 +289,7 @@
             "url": "https://github.com/ptr727/KiCadLibrary",
             "status": "cataloged",
             "types": ["eda", "python"],
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -305,6 +316,7 @@
             "url": "https://github.com/ptr727/EspDinIoT",
             "status": "cataloged",
             "types": ["eda"],
+            "workflowModel": "release",
             "hasDevelop": true,
             "pullRequestCheck": false,
             "publish": [],
@@ -319,7 +331,7 @@
                     }
                 }
             },
-            "driftNotes": ["EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
+            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
         },
         {
             "name": "ESPHome-Config",
@@ -332,6 +344,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "service", "name": "ESPHome dashboard" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -354,6 +367,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "service", "name": "Home Assistant" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": [],
@@ -370,7 +384,7 @@
             "driftNotes": [
                 "Home Assistant CONFIGURATION (configuration.yaml + automations/blueprints), NOT a HACS integration (no custom_components/manifest.json, no hacs.json).",
                 "groundTruthBranch intentionally main: develop is the working branch (direct signed commits), main the promoted stable snapshot the audit targets - deliberately not flipped to develop (ptr727/ProjectTemplate#340).",
-                "Private, deployed by git pull into the HA config dir.",
+                "Private. Its checkout is the config directory Home Assistant loads.",
                 "Two incidental Python helpers sit at the root, resize_snapshot.py (a shell_command that imports Pillow from the Home Assistant environment, which Home Assistant runs at runtime with its bundled interpreter) and rename_entities.py (a stdlib-only command-line tool for bulk entity renames, run by hand). They are not a Python project, with no pyproject, no declared dependencies, and no tests, so the python type is not declared (python.directories.declared)."
             ]
         },
@@ -396,6 +410,7 @@
             "status": "cataloged",
             "publicInteraction": "issues",
             "types": ["csharp", "dotnet-publish", "docker"],
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [{ "target": "docker", "mechanism": "static-secret" }, { "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["DOCKER_HUB_USERNAME", "DOCKER_HUB_ACCESS_TOKEN", "CODECOV_TOKEN"],
@@ -415,6 +430,7 @@
             "status": "cataloged",
             "types": ["csharp", "dotnet-publish"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -440,6 +456,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "tool", "name": "Design Center" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -472,6 +489,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "tool", "name": "xLights" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -529,6 +547,7 @@
             "groundTruthBranch": "main",
             "workflowModel": "operational",
             "lineEndings": "lf",
+            "inPlaceConsumer": { "kind": "maintainer" },
             "hasDevelop": true,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
@@ -544,7 +563,7 @@
                 }
             },
             "driftNotes": [
-                "Private document repository the maintainer edits directly on develop. Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
+                "Private document repository the maintainer edits directly on develop. The maintainer ruled that it stays operational, although no service or tool reads it, since a person editing documents in the checkout is the same in nature as a tool editing its files there (#4675). Its maintained Python is the scripts tree, which has no root pyproject.toml or uv.lock.",
                 "(python.directories.coverage) Anything under an Archive directory is verbatim source material that is never modified, so the repository's own style and Markdown checks skip it. The one holding Python, `Resume/Archive`, is retired, neither run nor maintained any more, so the maintainer kept it outside pythonDirectories (2026-12-24) and it owes no type check.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep.",
                 "(version.floor-agent) `aadf7a2` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped.",
@@ -559,6 +578,7 @@
             "publicInteraction": "issues",
             "types": ["python", "docker"],
             "groundTruthBranch": "main",
+            "workflowModel": "release",
             "hasDevelop": true,
             "publish": [
                 { "target": "docker", "mechanism": "static-secret" },

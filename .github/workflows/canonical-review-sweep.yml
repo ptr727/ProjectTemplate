@@ -70,6 +70,7 @@ jobs:
           uv run --no-project --script scripts/canonical_review.py sweep > "$RUNNER_TEMP/sweep.md" || status=$?
           if [ "$status" -gt 1 ]; then
             echo "::error::canonical_review.py sweep could not run, so this run says nothing about coverage"
+            rm -f "$RUNNER_TEMP/sweep.md"
             exit 1
           fi
           echo "owed=$status" >> "$GITHUB_OUTPUT"
@@ -84,6 +85,7 @@ jobs:
           TITLE: Canonical content review sweep
         run: |
           set -Eeuo pipefail
+          trap 'rm -f "$RUNNER_TEMP"/{sweep.md,issues.json,labeled.txt,titled.txt}' EXIT
           # The commit this run measured, read from the checkout rather than from GITHUB_SHA.
           # On a scheduled event GITHUB_SHA names the default branch's head and not the develop tip checked out above.
           head_sha="$(git rev-parse HEAD)"

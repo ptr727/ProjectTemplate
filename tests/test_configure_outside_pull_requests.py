@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
@@ -186,7 +187,7 @@ class CreationPolicyCase(unittest.TestCase):
             "has_discussions": False,
             "pull_request_creation_policy": policy,
         }
-        run = SimpleNamespace(
+        run: Any = SimpleNamespace(
             spec={"settings": {}}, live=live, entry={"name": "Fixture"}, main=None
         )
         return [text for _, text in audit.check_settings_general(run)]

@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from audit_dependabot import stale_exemptions
-from audit_pins import _listed
+from audit_paging import paged
 from secret_names import contents_text
 
 PATH = "version.json"
@@ -98,15 +98,7 @@ def findings(moved: list[Move], ground: str, spans: Sequence[list[str]]) -> list
 
 def history(slug: str, ref: str, gh: Callable[[str], Any]) -> list[dict[str, Any]]:
     """Every commit touching version.json reachable from `ref`, newest first, read a page at a time."""
-    commits: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        path = f"repos/{slug}/commits?path={PATH}&sha={ref}&per_page={PAGE}&page={page}"
-        batch = _listed(gh, path)
-        commits += batch
-        if len(batch) < PAGE:
-            return commits
-        page += 1
+    return paged(gh, f"repos/{slug}/commits?path={PATH}&sha={ref}", PAGE)
 
 
 def check(

@@ -80,7 +80,7 @@
             "required": ["trigger", "bases"],
             "properties": {
                 "trigger": {
-                    "description": "How a review arrives. explicit: wait requests it. auto: the bot starts on its own, and wait fills a missed start only for a gated bot. off: never requested or waited on.",
+                    "description": "How a review arrives. explicit: wait requests it. auto: the bot starts on its own, and wait fills a missed start only for a gated bot. off: never requested, and no review of its is expected. A CodeRabbit or Qodo check running on the head can still hold the merge under any trigger.",
                     "enum": ["auto", "explicit", "off"]
                 },
                 "bases": {
@@ -104,7 +104,7 @@
                     "minimum": 1
                 },
                 "gate": {
-                    "description": "Whether the merge waits for this bot's review on the head. Copilot alone can gate, and it defaults to true. An explicit Copilot must gate, since wait requests Copilot only for a round the merge waits on. CodeRabbit and Qodo are asked but never waited on.",
+                    "description": "Whether the merge waits for this bot's review on the head. Copilot alone can gate, and it defaults to true. An explicit Copilot must gate, since wait requests Copilot only for a round the merge waits on. CodeRabbit and Qodo cannot gate, so neither review is required, while a check of either running on the head can still hold the merge.",
                     "type": "boolean"
                 },
                 "command": { "type": "string" }

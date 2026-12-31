@@ -103,7 +103,9 @@ class AttributionCase(unittest.TestCase):
 class MovesCase(unittest.TestCase):
     """The agent-attributed commits whose own change moved the floor."""
 
-    def moved(self, commits: list[dict[str, Any]], texts: dict[int, str | None]) -> list:
+    def moved(
+        self, commits: list[dict[str, Any]], texts: dict[int, str | None]
+    ) -> list[tuple[str, str, str, str]]:
         return audit_floor.moves(commits, lambda s: texts.get(int(s, 16)))
 
     def test_an_agent_move_is_reported_in_either_direction(self) -> None:
@@ -195,7 +197,7 @@ class CheckCase(unittest.TestCase):
         entry = {"name": "r", "driftNotes": notes or []}
         return SimpleNamespace(tree=tree, slug=SLUG, ref=sha(99), ground="main", entry=entry)
 
-    def floor_check(self, run: SimpleNamespace, gh: Any) -> list:
+    def floor_check(self, run: SimpleNamespace, gh: Any) -> list[tuple[str, str]]:
         """The check with spec/audit.py's own helpers, its reads going to `gh`."""
         with mock.patch.object(audit, "gh", gh):
             return audit_floor.check(run, gh, audit.spanned_notes, audit.read_baseline_file)

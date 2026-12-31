@@ -11,6 +11,7 @@ import argparse
 
 import pr_cleanup
 import pr_review as core
+from pr_cleanup_rest import CleanupUnread
 
 MERGE_TIMEOUT = 120
 UNRUN = "gh could not be run or did not finish"
@@ -39,7 +40,8 @@ def send(owner: str, repo: str, a: argparse.Namespace, head: str, moved: str) ->
     `moved` is the status a head other than `head` prints. A merge that landed can read OPEN for a
     moment, so the read back is retried on `cleanup`'s delays.
     """
-    target, num = f"{owner}/{repo}", a.number
+    target = f"{owner}/{repo}"
+    num: int = a.number
     answered = merge_call(target, num, head)
     try:
         landed = core.backoff(
@@ -48,7 +50,7 @@ def send(owner: str, repo: str, a: argparse.Namespace, head: str, moved: str) ->
             lambda polled: polled.get("state") != "MERGED",
             delays=pr_cleanup.DELETE_SETTLE_DELAYS,
         )
-    except pr_cleanup.CleanupUnread as exc:
+    except CleanupUnread as exc:
         print(
             f"status=MERGE_NOT_CONFIRMED the merge of #{num} on {target} was sent, and reading "
             f"it back did not answer, so the merge may have happened on the server: {exc}"

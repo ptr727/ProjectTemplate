@@ -33,12 +33,15 @@ import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pr_review
+import pr_review_answers as answers
+import pr_review_hold
 import pr_review_payload as payload
 import pr_review_policy as policy
 import pr_review_rounds as rounds
 import pr_review_side as side
 import pr_review_summary as summary
 import test_pr_review as fixtures
+from pr_review_payload import Node
 
 REPO = Path(__file__).resolve().parent.parent
 MOVED = "b" * 40
@@ -46,26 +49,28 @@ BASE = "c" * 40
 NOW = datetime(2026, 8, 2, 12, 0, tzinfo=UTC)
 WINDOWS = (300.0, 1800.0)
 ARGS = argparse.Namespace(timeout=60.0, check_grace=WINDOWS[0], check_stall=WINDOWS[1])
-DEFAULT = json.loads((REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8"))
+DEFAULT: Node = json.loads(
+    (REPO / "spec" / "agent-policy.default.json").read_text(encoding="utf-8")
+)
 BOTS = DEFAULT["review"]["bots"]
-SCHEMA = json.loads((REPO / "spec" / "agent-policy.schema.json").read_text(encoding="utf-8"))
+SCHEMA: Node = json.loads((REPO / "spec" / "agent-policy.schema.json").read_text(encoding="utf-8"))
 
 
-def stated(**bots: dict) -> dict:
+def stated(**bots: Node) -> Node:
     """The default policy's data with each named bot's settings replaced by `bots`."""
-    data = copy.deepcopy(DEFAULT)
+    data: Node = copy.deepcopy(DEFAULT)
     for name, settings in bots.items():
         data["review"]["bots"][name] = settings
     return data
 
 
-def parsed(**bots: dict) -> policy.Policy:
+def parsed(**bots: Node) -> policy.Policy:
     return policy.parse(stated(**bots), "test")
 
 
 def with_policy(
-    pr: dict, rules: policy.Policy, base: str = "develop", default: str = "main"
-) -> dict:
+    pr: Node, rules: policy.Policy, base: str = "develop", default: str = "main"
+) -> Node:
     """`pr` into `base`, the default branch named, carrying `rules` the way `gql` attaches them."""
     pr["baseRefName"] = base
     pr["baseRepository"] = {"defaultBranchRef": {"name": default}}
@@ -73,7 +78,7 @@ def with_policy(
     return pr
 
 
-def trusted(body: str, at: str) -> dict:
+def trusted(body: str, at: str) -> Node:
     """A conversation comment from the repository's owner."""
     return {
         "author": {"login": "maintainer"},
@@ -83,11 +88,11 @@ def trusted(body: str, at: str) -> dict:
     }
 
 
-def committed(pr: dict, at: str) -> dict:
+def committed(pr: Node, at: str) -> Node:
     """`pr` on a branch of its own, its head pushed and its first suite created at `at`."""
     pr["headRepository"], pr["headRefName"] = {"nameWithOwner": "o/r"}, "feature/a"
     pr["commits"]["nodes"][-1]["commit"]["checkSuites"] = {"nodes": [{"createdAt": at}]}
-    pr[side.PUSHED_KEY] = at
+    pr[pr_review_hold.PUSHED_KEY] = at
     return pr
 
 
@@ -97,7 +102,7 @@ def logged(at: str, code: int = 0) -> mock.MagicMock:
     Any other path reads as failed, as the suite's own `gh_rest` stand-in does.
     """
 
-    def rest(path: str, *_args: object, **_kwargs: object) -> subprocess.CompletedProcess:
+    def rest(path: str, *_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if "/activity?" in path:
             return subprocess.CompletedProcess([], code, f"{at}\n", "")
         return subprocess.CompletedProcess([], 1, "", "no read in this suite")
@@ -105,7 +110,7 @@ def logged(at: str, code: int = 0) -> mock.MagicMock:
     return mock.MagicMock(side_effect=rest)
 
 
-def dated(pr: dict, at: str) -> dict:
+def dated(pr: Node, at: str) -> Node:
     """`pr` with its head commit's own date, which its author's clock sets, at `at`."""
     pr["commits"]["nodes"][-1]["commit"]["committedDate"] = at
     return pr
@@ -234,7 +239,7 @@ class TestFetch(unittest.TestCase):
     def test_a_carried_file_is_decoded_and_parsed(self) -> None:
         data = stated(qodo={"trigger": "off", "bases": []})
         content = base64.b64encode(json.dumps(data).encode()).decode()
-        seen: list[tuple] = []
+        seen: list[tuple[str, ...]] = []
 
         def read(*args: str) -> str:
             seen.append(args)
@@ -250,14 +255,14 @@ class TestFetch(unittest.TestCase):
             policy.fetch("o", "r", "develop", lambda *_: bad)
 
 
-def proc(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess:
+def proc(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess([], code, out, err)
 
 
 class TestReadContents(unittest.TestCase):
     @staticmethod
     def read(
-        answer: subprocess.CompletedProcess, ref: str = "develop"
+        answer: subprocess.CompletedProcess[str], ref: str = "develop"
     ) -> tuple[str | None, mock.MagicMock]:
         rest = mock.MagicMock(return_value=answer)
         found = policy.contents_reader(rest, pr_review.answered_absent)(
@@ -334,7 +339,7 @@ EXPLICIT_RABBIT = {
 RABBIT_MARKER = "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->"
 
 
-def rabbit_summary(*ends: str, clean: bool = True, limited: bool = False) -> dict:
+def rabbit_summary(*ends: str, clean: bool = True, limited: bool = False) -> Node:
     """CodeRabbit's summary comment, printing one reviewed commit range per entry of `ends`."""
     parts = [RABBIT_MARKER]
     if limited:
@@ -363,7 +368,7 @@ class TestSideReaders(unittest.TestCase):
         stranger = {**trusted("/review", fixtures.LATE), "authorAssociation": "NONE"}
         chatty = trusted("/review please", fixtures.LATE)
         pr = fixtures.payload([], comments=[stranger, chatty])
-        self.assertEqual([], side.side_asks(pr, "/review"))
+        self.assertEqual([], pr_review_hold.side_asks(pr, "/review"))
 
     def test_the_asks_and_the_rounds_trust_the_same_comments(self) -> None:
         """Each reader keeps only shown comments from write access, so the two cannot drift.
@@ -383,12 +388,12 @@ class TestSideReaders(unittest.TestCase):
         pr = fixtures.payload([], comments=nodes)
         kept = nodes[:3]
         self.assertEqual(kept, payload.trusted_comment_nodes(pr))
-        self.assertEqual(kept, side.side_asks(pr, "/review"))
+        self.assertEqual(kept, pr_review_hold.side_asks(pr, "/review"))
         bodies = [body for body, _ in rounds.trusted_comments(pr)]
         self.assertEqual([n["body"] for n in kept], bodies)
 
     def test_coderabbit_answers_with_a_review_on_the_head_commit(self) -> None:
-        body = side.side_command("coderabbit", "full review")
+        body = pr_review_hold.side_command("coderabbit", "full review")
         self.assertEqual("@coderabbitai full review", body)
         moved = fixtures.payload([fixtures.review(login=rounds.CODERABBIT_LOGIN, oid=MOVED)])
         self.assertFalse(side.side_answered(moved, "coderabbit"))
@@ -408,7 +413,7 @@ class TestSideReaders(unittest.TestCase):
 
         A pass on an earlier head still answers nothing on this one, yet stays a spent round.
         """
-        body = side.side_command("coderabbit", "full review")
+        body = pr_review_hold.side_command("coderabbit", "full review")
         for comment, answered, spent in (
             (rabbit_summary(fixtures.HEAD), True, 1),
             (rabbit_summary(MOVED), False, 1),
@@ -424,7 +429,7 @@ class TestSideReaders(unittest.TestCase):
         self.assertFalse(side.side_answered(pr, "qodo"))
 
     def test_a_clean_summary_beside_a_review_on_the_head_counts_that_head_once(self) -> None:
-        body = side.side_command("coderabbit", "full review")
+        body = pr_review_hold.side_command("coderabbit", "full review")
         pr = fixtures.payload(
             [fixtures.review(login=rounds.CODERABBIT_LOGIN, oid=MOVED)],
             comments=[rabbit_summary(fixtures.HEAD)],
@@ -454,12 +459,12 @@ class TestSideReaders(unittest.TestCase):
 
 
 class SideCase(unittest.TestCase):
-    def ruled(self, comments: list[dict] | None = None, **bots: dict) -> dict:
+    def ruled(self, comments: list[Node] | None = None, **bots: Node) -> Node:
         pr = fixtures.payload([], comments=comments or [])
         return committed(with_policy(pr, parsed(**bots), "develop"), fixtures.EARLY)
 
 
-def posted(body: str) -> dict:
+def posted(body: str) -> Node:
     """The answer an addComment mutation gives for `body`."""
     node = {"id": "IC_1", "url": "https://example.test/c/1", "body": body}
     return {"addComment": {"commentEdge": {"node": node}}}
@@ -467,9 +472,9 @@ def posted(body: str) -> dict:
 
 class TestRequestSideReviews(SideCase):
     def run_requests(
-        self, pr: dict, answer: dict | None = None, held: str = "", phase: str = "on-open"
+        self, pr: Node, answer: Node | None = None, held: str = "", phase: str = "on-open"
     ) -> tuple[mock.MagicMock, mock.MagicMock]:
-        def send(body: str) -> tuple[dict, bool]:
+        def send(body: str) -> tuple[Node, bool]:
             reply = (
                 posted(body)
                 if answer is None
@@ -541,9 +546,9 @@ class TestRequestSideReviews(SideCase):
 
     def test_before_any_suite_the_push_bounds_an_ask(self) -> None:
         pr = fixtures.payload([], comments=[trusted("/review", fixtures.LATE)])
-        pr[side.PUSHED_KEY] = fixtures.EARLY
+        pr[pr_review_hold.PUSHED_KEY] = fixtures.EARLY
         self.assertTrue(side.side_asked_on_head(pr, "/review"))
-        pr[side.PUSHED_KEY] = "2026-08-02T12:00:00Z"
+        pr[pr_review_hold.PUSHED_KEY] = "2026-08-02T12:00:00Z"
         self.assertFalse(side.side_asked_on_head(pr, "/review"))
 
     def test_an_unconfirmed_request_ends_the_run(self) -> None:
@@ -552,7 +557,7 @@ class TestRequestSideReviews(SideCase):
             self.run_requests(self.ruled(qodo=EXPLICIT_QODO), answer=wrong)
 
 
-def checked(*nodes: dict, at: str = fixtures.EARLY) -> dict:
+def checked(*nodes: Node, at: str = fixtures.EARLY) -> Node:
     """A payload whose head carries `nodes` as its checks, committed at `at`."""
     pr = fixtures.payload([], checks=list(nodes))
     pr["commits"]["nodes"][-1]["commit"]["checkSuites"] = {"nodes": [{"createdAt": at}]}
@@ -594,12 +599,12 @@ class TestChecksHold(unittest.TestCase):
     def test_the_head_arrives_with_its_first_check_not_its_commit(self) -> None:
         pr = checked(fixtures.check(started=fixtures.LATE), at=fixtures.LATE)
         pr["commits"]["nodes"][-1]["commit"]["committedDate"] = fixtures.EARLY
-        self.assertEqual(fixtures.LATE, side.head_arrived(pr))
-        self.assertEqual("", side.head_arrived(fixtures.payload([])))
+        self.assertEqual(fixtures.LATE, pr_review_hold.head_arrived(pr))
+        self.assertEqual("", pr_review_hold.head_arrived(fixtures.payload([])))
 
     def test_an_ask_before_a_later_push_is_not_one_on_the_head(self) -> None:
         pr = checked(fixtures.check(started=fixtures.LATE), at=fixtures.LATE)
-        pr[side.PUSHED_KEY] = fixtures.LATE
+        pr[pr_review_hold.PUSHED_KEY] = fixtures.LATE
         pr["comments"]["nodes"] = [trusted("/review", "2026-08-02T10:30:00Z")]
         self.assertFalse(side.side_asked_on_head(pr, "/review"))
 
@@ -612,7 +617,7 @@ class TestChecksHold(unittest.TestCase):
                 checked(fixtures.check(started=fixtures.EARLY)),
             ]
         )
-        with mock.patch.object(pr_review.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             held = side.await_green(
                 lambda: next(reads),
                 time.monotonic(),
@@ -667,6 +672,25 @@ class TestUngatedSideReviewers(SideCase):
             ):
                 parsed(**{name: {"trigger": "explicit", "bases": [], "gate": True}})
 
+    def test_an_off_side_reviewer_s_running_check_still_holds_the_merge(self) -> None:
+        off = {"trigger": "off", "bases": []}
+        rules = parsed(coderabbit=off, qodo=off)
+        running = [
+            fixtures.check(
+                name=name, status="IN_PROGRESS", conclusion="", started=fixtures.EARLY, slug="x"
+            )
+            for name in ("CodeRabbit", "Qodo")
+        ]
+        held = (
+            "CHECKS_PENDING",
+            "a hosted review of the head is running: CodeRabbit, Qodo",
+        )
+        self.assertIn(held, answers.unmet(with_policy(checked(*running), rules), {}, []))
+        for name in ("coderabbit", "qodo"):
+            with self.subTest(name):
+                self.assertFalse(rules.bot(name).requests())
+                self.assertTrue(rules.bot(name).never_waited_on())
+
     def test_an_automatic_side_reviewer_is_never_asked(self) -> None:
         post = mock.MagicMock()
         pr = self.ruled(qodo={"trigger": "auto", "bases": ["^develop$"]})
@@ -713,7 +737,7 @@ class TestPolicyFreeReads(unittest.TestCase):
         target = {"repository": {"pullRequest": {"headRefOid": fixtures.HEAD, "baseRefName": "x"}}}
         with (
             mock.patch.object(pr_review, "gh_graphql", return_value=target),
-            mock.patch.object(pr_review.review_policy, "policy_for") as fetched,
+            mock.patch.object(policy, "policy_for") as fetched,
         ):
             pr = pr_review.gql(pr_review.Q_ATTEST_TARGET, "o", "r", 7, policy=False)
             self.assertNotIn(payload.POLICY_KEY, pr)
@@ -766,7 +790,7 @@ class TestSchemaParity(unittest.TestCase):
 PARTIAL = f"{fixtures.OVERVIEW}\n<!-- fleet-review: reviewed=1 changed=3 -->"
 
 
-def attested_on(pr: dict) -> dict:
+def attested_on(pr: Node) -> Node:
     """`pr` with its owner attesting a local pass over its head against its base."""
     marker = (
         f"Attested.\n\n<!-- fleet-local-review: head={fixtures.HEAD} "
@@ -786,7 +810,7 @@ class TestCopilotGate(unittest.TestCase):
 
     def test_a_copilot_never_waited_on_lets_a_partial_or_cut_history_hold(self) -> None:
         """No round is coming to settle that history, so `wait` must not poll for one."""
-        histories = {
+        histories: dict[str, Callable[[], Node]] = {
             "partial": lambda: fixtures.payload([fixtures.review(oid=fixtures.OLD, body=PARTIAL)]),
             "truncated": lambda: fixtures.payload([fixtures.review(oid=MOVED)], older_reviews=True),
         }
@@ -814,7 +838,7 @@ class TestCopilotGate(unittest.TestCase):
 class TestCopilotOutputOnTheHead(unittest.TestCase):
     """Copilot's own word on the head settles nothing where the policy never waits on it."""
 
-    def cases(self) -> dict[str, dict]:
+    def cases(self) -> dict[str, Node]:
         return {
             "refusal": fixtures.payload([fixtures.review(body=fixtures.QUOTA_REFUSED)]),
             "pending request": fixtures.payload([], pending=True),
@@ -845,7 +869,7 @@ class TestWaitUnderAnUngatedCopilot(fixtures.GqlCase):
         self.answer(pr)
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"])
         self.assertIn("covers this head with an attested local pass", out.getvalue())
@@ -854,7 +878,7 @@ class TestWaitUnderAnUngatedCopilot(fixtures.GqlCase):
 class TestWaitHoldsForChecks(fixtures.GqlCase):
     """An explicit Copilot policy waiting for green checks requests nothing on a red or running head."""
 
-    def run_wait(self, node: dict, *extra: str) -> tuple[int, str, mock.MagicMock]:
+    def run_wait(self, node: Node, *extra: str) -> tuple[int, str, mock.MagicMock]:
         rules = parsed(
             copilot={"trigger": "explicit", "bases": ["^develop$"], "when": "after-checks"}
         )
@@ -863,7 +887,7 @@ class TestWaitHoldsForChecks(fixtures.GqlCase):
         bot = {"__typename": "Bot", "login": rounds.REVIEWER, "id": "BOT_123"}
         history = [{"number": 1, "reviews": {"nodes": [{"author": bot}]}}]
 
-        def graphql(query: str, **variables: object) -> dict:
+        def graphql(query: str, **variables: object) -> Node:
             if "pullRequests(first:$prs" in query:
                 return {"repository": {"pullRequests": {"nodes": history}}}
             answered = fixtures.answer_request(query, variables, fixtures.RECORDED)
@@ -873,7 +897,7 @@ class TestWaitHoldsForChecks(fixtures.GqlCase):
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
             mock.patch.object(pr_review, "gh_graphql", sent),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             code = pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0", *extra])
         return code, out.getvalue(), sent
@@ -912,7 +936,7 @@ class TestWaitHoldsForChecks(fixtures.GqlCase):
 
 
 class TestWaitAsksSideReviewers(fixtures.GqlCase):
-    """A side reviewer is asked whatever Copilot's own round has done, since nothing waits on it."""
+    """A side reviewer is asked whatever Copilot's own round has done."""
 
     def test_an_explicit_qodo_is_asked_on_a_head_copilot_already_covered(self) -> None:
         rules = parsed(qodo={"trigger": "explicit", "bases": ["^develop$"]})
@@ -920,7 +944,7 @@ class TestWaitAsksSideReviewers(fixtures.GqlCase):
         committed(pr, fixtures.EARLY)
         self.answer(pr)
 
-        def graphql(query: str, **variables: object) -> dict:
+        def graphql(query: str, **variables: object) -> Node:
             if "addComment" in query:
                 return posted(str(variables["body"]))
             return {"repository": {"pullRequests": {"nodes": []}}}
@@ -930,7 +954,7 @@ class TestWaitAsksSideReviewers(fixtures.GqlCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
             mock.patch.object(pr_review, "gh_graphql", sent),
             mock.patch.object(pr_review, "gh_rest", logged(fixtures.EARLY)),
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"])
         asks = [c for c in sent.call_args_list if c.args and "addComment" in c.args[0]]
@@ -939,7 +963,7 @@ class TestWaitAsksSideReviewers(fixtures.GqlCase):
         self.assertIn("auto-request: asked qodo", out.getvalue())
 
 
-def bodiless(pr: dict) -> Callable[..., dict]:
+def bodiless(pr: Node) -> Callable[..., Node]:
     """A `gql` answering `pr`, with every review body dropped from the live read as `Q_LIVE` drops it.
 
     That read then takes a refusal on the head for a round, the shape `polled_past` exists for.
@@ -956,7 +980,7 @@ class TestLocalPassFixes(fixtures.GqlCase):
     def wait(self, *extra: str) -> tuple[int, str]:
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             code = pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0", *extra])
         return code, out.getvalue()
@@ -1017,7 +1041,7 @@ class TestLocalPassFixes(fixtures.GqlCase):
         self.answer(before)
         lives: list[int] = []
 
-        def read(query: str, *_args: object, **_kwargs: object) -> dict:
+        def read(query: str, *_args: object, **_kwargs: object) -> Node:
             if query is pr_review.Q_LIVE:
                 lives.append(1)
                 return before if len(lives) == 1 else after
@@ -1026,7 +1050,7 @@ class TestLocalPassFixes(fixtures.GqlCase):
         bot = {"__typename": "Bot", "login": rounds.REVIEWER, "id": "BOT_123"}
         history = [{"number": 1, "reviews": {"nodes": [{"author": bot}]}}]
 
-        def graphql(query: str, **variables: object) -> dict:
+        def graphql(query: str, **variables: object) -> Node:
             if "pullRequests(first:$prs" in query:
                 return {"repository": {"pullRequests": {"nodes": history}}}
             answered = fixtures.answer_request(query, variables, fixtures.RECORDED)
@@ -1087,7 +1111,7 @@ class TestSecondPassFixes(fixtures.GqlCase):
         self.answer(with_policy(fixtures.payload([], comments=[fixtures.comment()]), ungated))
         with (
             contextlib.redirect_stdout(io.StringIO()) as out,
-            mock.patch.object(pr_review.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             code = pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"])
         self.assertEqual(49, code, out.getvalue())
@@ -1114,7 +1138,7 @@ AFTER_CHECKS_QODO = {**EXPLICIT_QODO, "when": "after-checks"}
 class TestSideAskTiming(fixtures.GqlCase):
     """An after-checks ask outlasts the CI it follows, and an ask dates against its head by instant."""
 
-    def covered(self, check: dict) -> dict:
+    def covered(self, check: Node) -> Node:
         pr = with_policy(
             fixtures.payload([fixtures.review()], checks=[check]), parsed(qodo=AFTER_CHECKS_QODO)
         )
@@ -1131,11 +1155,11 @@ class TestSideAskTiming(fixtures.GqlCase):
         slept: list[float] = []
         reads: list[tuple[str, bool]] = []
 
-        def read(query: str, *_args: object, **_kwargs: object) -> dict:
+        def read(query: str, *_args: object, **_kwargs: object) -> Node:
             reads.append((query, bool(slept)))
             return green if slept else running
 
-        def graphql(query: str, **variables: object) -> dict:
+        def graphql(query: str, **variables: object) -> Node:
             if "addComment" in query:
                 return posted(str(variables["body"]))
             return {"repository": {"pullRequests": {"nodes": []}}}
@@ -1147,7 +1171,7 @@ class TestSideAskTiming(fixtures.GqlCase):
             mock.patch.object(pr_review, "gql", side_effect=read),
             mock.patch.object(pr_review, "gh_graphql", sent),
             mock.patch.object(pr_review, "gh_rest", logged(fixtures.EARLY)),
-            mock.patch.object(pr_review.time, "sleep", side_effect=slept.append),
+            mock.patch.object(time, "sleep", side_effect=slept.append),
         ):
             pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "60"])
         asks = [c.kwargs["body"] for c in sent.call_args_list if "addComment" in c.args[0]]
@@ -1171,7 +1195,7 @@ class TestSideAskTiming(fixtures.GqlCase):
                 spy = self.enterContext(mock.patch.object(side, "ask", wraps=side.ask))
                 with (
                     contextlib.redirect_stdout(io.StringIO()),
-                    mock.patch.object(pr_review.time, "sleep"),
+                    mock.patch.object(time, "sleep"),
                 ):
                     pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "0"])
                 after = [c for c in spy.call_args_list if "after-checks" in c.args]
@@ -1261,7 +1285,7 @@ class TestSideAskServerStamp(unittest.TestCase):
         """The posts `ask` makes for a head pushed at `PUSHED` and dated `commit`, asked at `ask`."""
         pr = fixtures.payload([], comments=[trusted("/review", ask)])
         pr = dated(committed(with_policy(pr, parsed(qodo=EXPLICIT_QODO)), PUSHED), commit)
-        del pr[side.PUSHED_KEY]
+        del pr[pr_review_hold.PUSHED_KEY]
         send = mock.MagicMock(side_effect=lambda body: posted(body))
         with contextlib.redirect_stdout(io.StringIO()):
             side.ask(lambda: pr, ARGS, send, pr_review.mutated, pr, logged(PUSHED), "on-open")
@@ -1281,7 +1305,7 @@ class TestSideAskServerStamp(unittest.TestCase):
         pr = committed(fixtures.payload([]), fixtures.EARLY)
         pr["headRepository"], pr["headRefName"] = {"nameWithOwner": "fork/r"}, "fix/a&b"
         rest = logged(fixtures.LATE)
-        self.assertEqual(fixtures.LATE, side.pushed(pr, rest)[side.PUSHED_KEY])
+        self.assertEqual(fixtures.LATE, side.pushed(pr, rest)[pr_review_hold.PUSHED_KEY])
         path, jq = rest.call_args.args
         self.assertEqual("repos/fork/r/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=100", path)
         self.assertIn(f'"{fixtures.HEAD}"', jq)
@@ -1295,11 +1319,15 @@ class TestSideAskServerStamp(unittest.TestCase):
 
     def test_a_push_that_cannot_be_read_reads_empty(self) -> None:
         pr = committed(fixtures.payload([]), fixtures.EARLY)
-        self.assertEqual("", side.pushed(pr, logged(fixtures.LATE, code=1))[side.PUSHED_KEY])
+        self.assertEqual(
+            "", side.pushed(pr, logged(fixtures.LATE, code=1))[pr_review_hold.PUSHED_KEY]
+        )
         for field, value in (("headRepository", None), ("headRefName", ""), ("headRefOid", "x")):
             with self.subTest(field):
                 rest = logged(fixtures.LATE)
-                self.assertEqual("", side.pushed({**pr, field: value}, rest)[side.PUSHED_KEY])
+                self.assertEqual(
+                    "", side.pushed({**pr, field: value}, rest)[pr_review_hold.PUSHED_KEY]
+                )
                 rest.assert_not_called()
 
     @unittest.skipUnless(shutil.which("jq"), "jq is not installed")

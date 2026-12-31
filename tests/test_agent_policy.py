@@ -22,6 +22,7 @@ import tomllib
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -562,7 +563,7 @@ class CarriedExclusionCase(unittest.TestCase):
         )
 
 
-def agent_policy_yaml_load(text: str) -> dict[str, dict[str, dict[str, object]]]:
+def agent_policy_yaml_load(text: str) -> Any:
     from ruamel.yaml import YAML
 
     return YAML(typ="safe").load(text)
@@ -907,11 +908,11 @@ class RulesetsCase(unittest.TestCase):
     def test_the_committed_payloads_compose_for_every_registry_entry(self) -> None:
         """A regenerated payload missing a rule fails here, on the pull request that commits it."""
         data = json.loads((ROOT / "registry" / "repos.json").read_text(encoding="utf-8"))
-        default = data.get("defaults", {}).get("workflowModel", "release")
         for entry in data["repos"]:
-            model = entry.get("workflowModel", default)
-            with self.subTest(name=entry["name"]):
-                agent_policy.rulesets(data, entry["name"], model)
+            models = [entry["workflowModel"]] if "workflowModel" in entry else agent_policy.MODELS
+            for model in models:
+                with self.subTest(name=entry["name"], model=model):
+                    agent_policy.rulesets(data, entry["name"], model)
         for model in agent_policy.MODELS:
             with self.subTest(model=model):
                 agent_policy.rulesets({"repos": []}, "Fixture", model)

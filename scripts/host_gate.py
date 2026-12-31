@@ -41,6 +41,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from run_deadline import run_with_deadline
 
@@ -100,7 +101,7 @@ def probe(argv: list[str], cwd: Path | None = None) -> str | None:
     return f"{p.stdout}\n{p.stderr}"
 
 
-def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str | None]:
+def read_tool(tool: dict[str, Any], cwd: Path | None = None) -> tuple[str, str | None, str | None]:
     """One tool's state as (status, version, detail).
 
     Status is `absent` where no probe ran and `unreadable` where a pattern does not compile or captures nothing.
@@ -114,7 +115,8 @@ def read_tool(tool: dict, cwd: Path | None = None) -> tuple[str, str | None, str
     # The pattern has to match one of these, so all of them are what the reader needs.
     # Picking the first or the last is a guess either way.
     answered: list[str] = []
-    for argv in tool["probes"]:
+    probes: list[list[str]] = tool["probes"]
+    for argv in probes:
         out = probe(argv, cwd)
         if out is None:
             continue
@@ -150,7 +152,7 @@ def pattern_problem(pattern: str) -> str | None:
     return None
 
 
-def field_problems(entry: dict) -> list[str]:
+def field_problems(entry: dict[str, Any]) -> list[str]:
     """Type problems among the fields an entry actually carries, named one per problem.
 
     The hub declaration is shape-checked by spec/validate.py. A repository's is checked by
@@ -183,7 +185,7 @@ def field_problems(entry: dict) -> list[str]:
     if "remedy" in entry and not isinstance(entry["remedy"], dict):
         problems.append("remedy must be an object")
     if "install" in entry:
-        installs = entry["install"]
+        installs: object = entry["install"]
         if not isinstance(installs, dict):
             problems.append("install must be an object")
         else:
@@ -207,7 +209,7 @@ def field_problems(entry: dict) -> list[str]:
                 elif not PACKAGE_PATTERNS[platform].fullmatch(value["package"]):
                     problems.append(f"install.{platform}.package contains unsupported characters")
     if "probes" in entry:
-        probes = entry["probes"]
+        probes: object = entry["probes"]
         if (
             not isinstance(probes, list)
             or not probes
@@ -218,7 +220,7 @@ def field_problems(entry: dict) -> list[str]:
         ):
             problems.append("probes must be a non-empty array of non-empty string arrays")
     if "pattern" in entry:
-        pattern = entry["pattern"]
+        pattern: object = entry["pattern"]
         if not isinstance(pattern, str) or not pattern:
             problems.append("pattern must be a non-empty string")
         else:
@@ -252,7 +254,7 @@ def platforms_problems(platforms: object) -> list[str]:
     return [f"platforms {stray}"] if stray else []
 
 
-def effective_platforms(tool: dict) -> set[str]:
+def effective_platforms(tool: dict[str, Any]) -> set[str]:
     """The platforms an entry applies on, as both the check and the merge read them.
 
     An absent `platforms` means every platform. A malformed one reads the same way and is reported
@@ -264,7 +266,7 @@ def effective_platforms(tool: dict) -> set[str]:
     return set(platforms)
 
 
-def read_declaration(path: Path, what: str) -> list[dict] | str:
+def read_declaration(path: Path, what: str) -> list[dict[str, Any]] | str:
     """The `tools` array from a declaration file, or a diagnostic string where it cannot be had.
 
     Both declarations come through here so a shape guard added to one cannot go missing from the
@@ -276,7 +278,7 @@ def read_declaration(path: Path, what: str) -> list[dict] | str:
     `str` is unambiguous against a `list` of entries.
     """
     try:
-        tools = json.loads(path.read_text(encoding="utf-8"))["tools"]
+        tools: object = json.loads(path.read_text(encoding="utf-8"))["tools"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f"{path}: cannot read the {what} ({e})"
     if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
@@ -291,7 +293,7 @@ PACKAGE_PATTERNS = {
 }
 
 
-def contract_problems(tools: list[dict]) -> list[str]:
+def contract_problems(tools: list[dict[str, Any]]) -> list[str]:
     """The declared-floor-carries-a-source contract, read on the merged set rather than per file.
 
     spec/validate.py and the schema both enforce it on the hub declaration, and neither can see the
@@ -311,7 +313,8 @@ def contract_problems(tools: list[dict]) -> list[str]:
             problems.extend(f"{t['name']} {p}" for p in platforms_problems(t["platforms"]))
         if t.get("minimum") is None:
             continue
-        name, src = t["name"], t.get("source")
+        name: str = t["name"]
+        src: object = t.get("source")
         if not isinstance(src, dict) or not src:
             problems.append(
                 f"{name} declares the {t['minimum']} floor with no source, so a host below it is told to upgrade and not where from"
@@ -327,7 +330,7 @@ def contract_problems(tools: list[dict]) -> list[str]:
                 )
         # The remedy is shape-checked and not required, so a repository floor without one degrades to the source line rather than failing the merge.
         # Requiring it fleet-wide is the hub declaration's contract, held by spec/validate.py and tests/test_bootstrap.py rather than here.
-        rem = t.get("remedy")
+        rem: object = t.get("remedy")
         if rem is not None and not isinstance(rem, dict):
             problems.append(
                 f"{name} remedy must be an object keyed by platform, so its command was not read"
@@ -344,7 +347,9 @@ def contract_problems(tools: list[dict]) -> list[str]:
     return problems
 
 
-def merge(base: list[dict], local: list[dict]) -> tuple[list[dict], list[str]]:
+def merge(
+    base: list[dict[str, Any]], local: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
     """The hub declaration with a repository's own layered over it, plus any rejected overrides.
 
     A repository states what the fleet cannot know:
@@ -379,10 +384,10 @@ def merge(base: list[dict], local: list[dict]) -> tuple[list[dict], list[str]]:
     misspelled override into an addition. That is the one outcome the author could not have
     intended and the gate would report as success.
     """
-    by_key = {t["name"].lower(): dict(t) for t in base}
+    by_key: dict[str, dict[str, Any]] = {t["name"].lower(): dict(t) for t in base}
     rejected = []
     for entry in local:
-        name = entry.get("name")
+        name: object = entry.get("name")
         if not isinstance(name, str) or not name:
             rejected.append("a local entry carries no name, so it was ignored")
             continue
@@ -445,7 +450,7 @@ def platform_key() -> str:
     return "macos" if sys.platform == "darwin" else "windows"
 
 
-def platform_field(tool: dict, field: str) -> str | None:
+def platform_field(tool: dict[str, Any], field: str) -> str | None:
     """The current platform's value under `field`, or None where the entry does not usably carry one.
 
     The shape checks report a malformed declaration, and this read stays crash-free beside them.
@@ -485,7 +490,7 @@ def resolve_remedy(command: str, root: Path | None = None) -> str:
     return f"{quoted} {rest}" if rest else quoted
 
 
-def package_remedy(tool: dict) -> str | None:
+def package_remedy(tool: dict[str, Any]) -> str | None:
     """The constrained installer command for this platform, or None where unsupported."""
     install = tool.get("install")
     if not isinstance(install, dict) or platform_key() not in install or REMEDY_REPO is None:
@@ -501,7 +506,7 @@ def package_remedy(tool: dict) -> str | None:
     return f"{resolve_remedy(script)} --install --repo {repo} {shlex.quote(tool['name'])}"
 
 
-def package_source(tool: dict) -> str | None:
+def package_source(tool: dict[str, Any]) -> str | None:
     """The constrained package source for this platform, or None where unsupported."""
     installs = tool.get("install")
     metadata = installs.get(platform_key()) if isinstance(installs, dict) else None
@@ -561,7 +566,7 @@ def enter_problem(root: Path) -> str | None:
     return None
 
 
-def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
+def check(tools: list[dict[str, Any]], cwd: Path | None = None) -> list[str]:
     """Every declared tool against its floor, returning one line per failure.
 
     An entry whose `platforms` leaves this platform out is noted rather than read. A reader here
@@ -569,13 +574,13 @@ def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
     """
     issues = []
     for tool in tools:
-        name = tool["name"]
+        name: str = tool["name"]
         if platform_key() not in effective_platforms(tool):
             NOTES.append(
                 f"{name} applies on {', '.join(tool['platforms'])} only, so nothing was read for it on {platform_key()}"
             )
             continue
-        required = tool.get("required", True)
+        required: bool = tool.get("required", True)
         status, version, how = read_tool(tool, cwd)
 
         if status == "absent":
@@ -619,7 +624,7 @@ def check(tools: list[dict], cwd: Path | None = None) -> list[str]:
             )
             continue
 
-        floor_text = tool["minimum"]
+        floor_text: str | None = tool["minimum"]
         if floor_text is None:
             NOTES.append(f"{name} {version} present, and no floor is declared for it")
             continue
@@ -672,7 +677,8 @@ def main(argv: list[str] | None = None) -> int:
         "--quiet", action="store_true", help="print failures only, dropping the per-tool notes"
     )
     a = ap.parse_args(argv)
-    REMEDY_REPO = Path(a.repo or ".").resolve()
+    repo: str | None = a.repo
+    REMEDY_REPO = Path(repo or ".").resolve()
     refusal = enter_problem(REMEDY_REPO)
     if refusal is not None:
         print(refusal, file=sys.stderr)
@@ -688,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
 
     NOTES.clear()
     rejected: list[str] = []
-    local_path = Path(a.repo or ".") / "host-tools.json"
+    local_path = Path(repo or ".") / "host-tools.json"
     # Every repository carries this file, an empty tools list where it adds nothing, so an absence is a conformance miss rather than the ordinary case.
     # It is still silent here, because this gate measures a host against floors.
     # It is silent also because spec/audit.py is what reports a baseline file a repository does not carry.
@@ -703,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
     # Only a bare run warns, since an explicit --repo and --no-local are each a choice the caller made.
     # The default sits at None rather than '.' so the two are tellable apart.
     skipped = None
-    if a.repo is None and not a.no_local and not local_path.is_file():
+    if repo is None and not a.no_local and not local_path.is_file():
         skipped = overlay_above(Path.cwd())
 
     # The contract is read after layering, since neither file can see what the other adds to it.

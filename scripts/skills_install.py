@@ -37,15 +37,20 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import build_dist
 from run_deadline import run_with_deadline
+
+if TYPE_CHECKING:
+    from typing import Any
 
 # A stalled child would hang a read-only report indefinitely, so every git and claude child the report runs gets a deadline.
 SUBPROCESS_TIMEOUT = 60
@@ -59,9 +64,18 @@ STAMP_VERSION = 1
 # The markers the bootstrap writes into the tree it keeps, which is where the marketplace points on a bootstrapped host.
 BOOTSTRAP_OWNED_MARKER = ".bootstrap-owned"
 BOOTSTRAP_COMMIT_MARKER = ".bootstrap-commit"
+# What in_wsl and windows_drives read.
+PROC_VERSION = Path("/proc/version")
+MOUNT_TABLE = Path("/proc/self/mountinfo")
+# The mount table lines of a Windows drive, in the two patterns host-setup/linux/install-agents.sh explains.
+NAMED_DRIVE = re.compile(
+    r"^[^ ]+ [^ ]+ [^ ]+ / ([^ ]+) .* - (drvfs [A-Za-z]:([\\/]|\\134)? "
+    r"|9p [^ ]+ ([^ ]*,)?aname=drvfs;path=[A-Za-z]:([\\/]|\\134)?([;, ]|$))"
+)
+UNNAMED_DRIVE = re.compile(r"^[^ ]+ [^ ]+ [^ ]+ /[0-9A-Fa-f-]* ([^ ]*/[a-z]) .* - virtiofs ")
 
 
-def agents_home():
+def agents_home() -> Path:
     """Where Codex/opencode look for globally-installed skills, overridable for testing."""
     override = os.environ.get("AGENTS_HOME")
     # .expanduser(): AGENTS_HOME=~/tmp is a real thing a caller would type.
@@ -69,7 +83,7 @@ def agents_home():
     return Path(override).expanduser() if override else Path.home() / ".agents"
 
 
-def report_run(argv):
+def report_run(argv: list[str]) -> subprocess.CompletedProcess[str]:
     """Run a report child under SUBPROCESS_TIMEOUT, its stdout decoded and its stderr discarded.
 
     No caller reads stderr, so a stalled child's descendant holds no stderr pipe either.
@@ -79,7 +93,7 @@ def report_run(argv):
     )
 
 
-def git_in(root, *args):
+def git_in(root: Path, *args: str) -> str | None:
     """Run git against `root`, returning stripped stdout, or None on a failure.
 
     Output that does not decode raises instead, since None could read as a clean tree.
@@ -93,7 +107,7 @@ def git_in(root, *args):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
-def is_bootstrap_tree(root):
+def is_bootstrap_tree(root: Path) -> bool:
     """Whether `root` is a tree the bootstrap extracted, which carries the marker it writes."""
     try:
         return (root / BOOTSTRAP_OWNED_MARKER).is_file()
@@ -101,7 +115,7 @@ def is_bootstrap_tree(root):
         return False
 
 
-def bootstrap_tree_commit(root):
+def bootstrap_tree_commit(root: Path) -> str | None:
     """The commit the bootstrap resolved for the tree at `root`, or None where it wrote none."""
     try:
         return (root / BOOTSTRAP_COMMIT_MARKER).read_text(encoding="utf-8").strip() or None
@@ -109,10 +123,10 @@ def bootstrap_tree_commit(root):
         return None
 
 
-def source_ref():
+def source_ref() -> dict[str, Any]:
     """The hub commit this installer is running from, and whether the tree is dirty."""
 
-    def git(*args):
+    def git(*args: str) -> str | None:
         return git_in(ROOT, *args)
 
     # A tree the bootstrap extracted is asked nothing of git, which would answer for whatever repository encloses it, as live_channel reads the same tree.
@@ -128,7 +142,7 @@ def source_ref():
         if is_bootstrap_tree(ROOT):
             return {"vcs": "archive", "commit": None, "dirty": False}
         return {"vcs": "none"}
-    ref = {"vcs": "git", "commit": sha}
+    ref: dict[str, Any] = {"vcs": "git", "commit": sha}
     # Watches both paths this installer actually reads.
     # .agents/skills/ is copied for Codex/opencode.
     # .claude-plugin/ is the marketplace.json and generated plugin Claude Code reads.
@@ -151,7 +165,7 @@ def source_ref():
 INSTALLED_MARKER = ".installed-by-projecttemplate-fleet"
 
 
-def skill_source_dirs():
+def skill_source_dirs() -> list[Path]:
     """Every .agents/skills/<name>/ directory that actually carries a SKILL.md.
 
     Matches build_dist.skill_names()'s own definition of a skill. So a stray non-skill directory
@@ -162,7 +176,7 @@ def skill_source_dirs():
     return [p for p in SKILLS_SRC.iterdir() if (p / "SKILL.md").is_file()]
 
 
-def materialize_global_skills(target):
+def materialize_global_skills(target: Path) -> None:
     """Overlay .agents/skills/ into `target`, one skill directory at a time.
 
     Only this fleet's own skill names are touched under `target`. `~/.agents/skills/` is a shared
@@ -212,30 +226,92 @@ def materialize_global_skills(target):
         (dest / INSTALLED_MARKER).write_text("", encoding="utf-8")
 
 
-def claude_available():
-    return shutil.which("claude") is not None
+def in_wsl() -> bool:
+    """Whether this is Linux under WSL, decided as host-setup/linux/install-agents.sh decides it."""
+    if os.name != "posix":
+        return False
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return b"microsoft" in PROC_VERSION.read_bytes().lower()
+    except OSError:
+        return False
 
 
-def claude_argv(*args):
-    """The argv running `claude <args>`, naming the path `which` found.
+def windows_drives() -> list[str]:
+    """Where the Windows drives are mounted under WSL, empty where the mount table cannot be read."""
+    try:
+        table = os.fsdecode(MOUNT_TABLE.read_bytes())
+    except OSError:
+        return []
+    drives = []
+    for line in table.split("\n"):
+        found = NAMED_DRIVE.match(line) or UNNAMED_DRIVE.match(line)
+        if found:
+            # The kernel writes a space or a backslash in a path as a backslash and three octal digits.
+            drives.append(
+                re.sub(r"\\([0-7]{3})", lambda octal: chr(int(octal.group(1), 8)), found.group(1))
+            )
+    return drives
+
+
+def is_windows_path(path: str, drives: list[str]) -> bool:
+    """Whether `path` is on a Windows drive, one of `drives` or a letter under `/mnt`.
+
+    The letter always counts, so an unreadable mount table hides no drive in the default place.
+    """
+    return re.match(r"/mnt/[a-z](/|\Z)", path) is not None or any(
+        path == drive or path.startswith(f"{drive}/") for drive in drives
+    )
+
+
+def find_claude() -> str | None:
+    """The `claude` on `PATH`, or None. Under WSL the Windows folders on `PATH` are passed over."""
+    if not in_wsl():
+        return shutil.which("claude")
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    drives = windows_drives()
+    linux = os.pathsep.join(entry for entry in entries if not is_windows_path(entry, drives))
+    return shutil.which("claude", path=linux)
+
+
+def claude_available() -> bool:
+    return find_claude() is not None
+
+
+def claude_missing() -> str:
+    """What to say where `find_claude` finds none."""
+    if in_wsl():
+        return "no Linux `claude` found on PATH, and a Windows copy is not counted"
+    return "`claude` not found on PATH"
+
+
+def claude_argv(*args: str) -> list[str]:
+    """The argv running `claude <args>`, naming the path `find_claude` found.
 
     `CreateProcess` searches for a bare name with `.exe` alone, so it misses the `claude.cmd` an
     npm install puts on `PATH`, which `which` finds through `PATHEXT`.
+
+    Under WSL, raises FileNotFoundError where none is found, since running the bare name would
+    search the whole `PATH` and reach a Windows copy.
     """
-    return [shutil.which("claude") or "claude", *args]
+    found = find_claude()
+    if found is None and in_wsl():
+        raise FileNotFoundError(claude_missing())
+    return [found or "claude", *args]
 
 
-def claude_json(*args):
+def claude_json(*args: str) -> list[object] | None:
     """The JSON list `claude <args>` prints, or None where it cannot be run or read as one."""
     try:
         listing = report_run(claude_argv(*args))
-        entries = json.loads(listing.stdout) if listing.returncode == 0 else None
+        entries: object = json.loads(listing.stdout) if listing.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     return entries if isinstance(entries, list) else None
 
 
-def marketplace_entry():
+def marketplace_entry() -> dict[str, Any] | None:
     """This marketplace's entry in the CLI's listing, {} when it is not registered, None when there is no listing."""
     entries = claude_json("plugin", "marketplace", "list", "--json")
     if entries is None:
@@ -245,7 +321,7 @@ def marketplace_entry():
     )
 
 
-def plugin_state():
+def plugin_state() -> dict[str, bool | None]:
     """Whether the fleet plugin is installed and enabled at user scope, each None where unreadable.
 
     A registered marketplace serves nothing until its plugin is installed. A plugin the user
@@ -269,13 +345,13 @@ def plugin_state():
     return {"installed": True, "enabled": entry.get("enabled") is True}
 
 
-def entry_location(entry):
+def entry_location(entry: dict[str, Any]) -> str | None:
     """The directory a listing entry names, or None where it names none."""
-    location = entry.get("installLocation") or entry.get("path")
+    location: object = entry.get("installLocation") or entry.get("path")
     return location if isinstance(location, str) and location else None
 
 
-def same_directory(a, b):
+def same_directory(a: str | Path, b: str | Path) -> bool:
     """Whether two paths name one directory, however each is spelled, False where either cannot be resolved."""
     try:
         return os.path.normcase(Path(a).resolve()) == os.path.normcase(Path(b).resolve())
@@ -283,7 +359,7 @@ def same_directory(a, b):
         return False
 
 
-def directory_gone(location):
+def directory_gone(location: str | Path) -> bool:
     """Whether nothing is at `location` to serve, judged by stat so an unreadable path is never gone."""
     try:
         return not stat.S_ISDIR(os.stat(location).st_mode)
@@ -293,7 +369,7 @@ def directory_gone(location):
         return False
 
 
-def existing_registration():
+def existing_registration() -> tuple[str, bool] | None:
     """This marketplace's current registration, as (where it is, whether an add may move it).
 
     `claude plugin marketplace add` re-points an existing registration at the new directory
@@ -315,7 +391,7 @@ def existing_registration():
     return location, directory_gone(location) or same_directory(location, ROOT)
 
 
-def register_claude_marketplace():
+def register_claude_marketplace() -> bool:
     """Add this repo's marketplace and install its plugin via the `claude` CLI.
 
     Shells out to `claude plugin marketplace add`/`install` rather than writing
@@ -367,7 +443,7 @@ def register_claude_marketplace():
     return install_claude_plugin()
 
 
-def install_claude_plugin():
+def install_claude_plugin() -> bool:
     """Install this marketplace's plugin at user scope, from wherever the marketplace is registered.
 
     A plugin the listing already shows installed is left as it is. A re-run reads that from
@@ -389,7 +465,7 @@ def install_claude_plugin():
     return True
 
 
-def build_stamp(claude_registered):
+def build_stamp(claude_registered: bool | None) -> dict[str, object]:
     return {
         "stampVersion": STAMP_VERSION,
         "hostname": socket.gethostname(),
@@ -398,7 +474,7 @@ def build_stamp(claude_registered):
     }
 
 
-def intended_commit(rev=None):
+def intended_commit(rev: str | None = None) -> tuple[str | None, str | None]:
     """The commit the snapshot is meant to hold, and the ref that named it.
 
     Step 7 of merge-and-release installs from the promoted `main`, so that is the default.
@@ -415,7 +491,8 @@ def intended_commit(rev=None):
                 if os.environ.get("SKILLS_SOURCE_COMMIT")
                 else BOOTSTRAP_COMMIT_MARKER
             )
-            return source["commit"], label
+            commit: str | None = source["commit"]
+            return commit, label
     candidates = [rev] if rev else ["refs/remotes/origin/main", "refs/heads/main"]
     for ref in candidates:
         sha = git_in(
@@ -426,7 +503,7 @@ def intended_commit(rev=None):
     return None, None
 
 
-def live_channel():
+def live_channel() -> dict[str, Any]:
     """What the Claude Code channel serves now, with whether its plugin is installed and enabled.
 
     A registered marketplace carries a `plugin` field, since the channel serves nothing otherwise.
@@ -437,14 +514,14 @@ def live_channel():
     return live
 
 
-def marketplace_channel():
+def marketplace_channel() -> dict[str, Any]:
     """What the registered marketplace serves now, read from the checkout the marketplace names.
 
     The checkout running this report is not necessarily the one registered. A worktree or a fresh
     clone is the ordinary case. So the registered path is read back from the CLI.
     """
     if not claude_available():
-        return {"registered": None, "reason": "`claude` not found on PATH"}
+        return {"registered": None, "reason": claude_missing()}
     entry = marketplace_entry()
     if entry is None:
         return {
@@ -495,7 +572,7 @@ def marketplace_channel():
     }
 
 
-def no_snapshot(reason, intended_rev=None):
+def no_snapshot(reason: str, intended_rev: str | None = None) -> int:
     """Report a copy that cannot be read, still answering the live channel, which needs no stamp.
 
     The snapshot carries the same keys as a judged one, null where the stamp would have said, so a
@@ -514,11 +591,11 @@ def no_snapshot(reason, intended_rev=None):
     return 1
 
 
-def report(stamp_path, intended_rev=None):
+def report(stamp_path: Path, intended_rev: str | None = None) -> int:
     if not stamp_path.is_file():
         return no_snapshot("Not installed on this machine (no stamp found).", intended_rev)
     try:
-        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+        stamp: object = json.loads(stamp_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return no_snapshot(
             f"Stamp at {stamp_path} is unreadable ({exc}). Re-run the installer.", intended_rev
@@ -533,14 +610,14 @@ def report(stamp_path, intended_rev=None):
         )
     # A dict-shaped stamp can still carry a non-dict "source" (a stray string, a number).
     # Calling .get("commit") on that would crash instead of reading as not current like every other unrecognized-shape case here does.
-    stamp_source = stamp.get("source")
-    stamp_commit = stamp_source.get("commit") if isinstance(stamp_source, dict) else None
-    stamp_dirty = stamp_source.get("dirty") if isinstance(stamp_source, dict) else None
+    stamp_source: object = stamp.get("source")
+    stamp_commit: object = stamp_source.get("commit") if isinstance(stamp_source, dict) else None
+    stamp_dirty: object = stamp_source.get("dirty") if isinstance(stamp_source, dict) else None
     intended, intended_ref = intended_commit(intended_rev)
     # A copy installed from a dirty checkout holds bytes no commit reproduces, so it is never current.
     # Wrapped in bool() so a missing commit on either side reads as False rather than as a falsy None.
     current = bool(intended and stamp_commit == intended and not stamp_dirty)
-    snapshot = {
+    snapshot: dict[str, object] = {
         "installedFrom": stamp_commit,
         "installedDirty": stamp_dirty,
         "intended": intended,
@@ -558,7 +635,7 @@ def report(stamp_path, intended_rev=None):
     return 0 if current else 1
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--report", action="store_true", help="read-only: what does each channel hold?"
@@ -574,11 +651,12 @@ def main():
         help="refresh only the Codex/opencode copy, leaving the Claude Code registration untouched",
     )
     args = parser.parse_args()
-    if args.intended and not args.report:
+    intended: str | None = args.intended
+    if intended and not args.report:
         parser.error("--intended only applies with --report")
     if args.snapshot_only and args.report:
         parser.error("--snapshot-only installs, and --report changes nothing")
-    if args.intended and is_bootstrap_tree(ROOT):
+    if intended and is_bootstrap_tree(ROOT):
         parser.error(
             "--intended needs a git checkout, and this is a bootstrap tree, which is judged against the commit its loader resolved"
         )
@@ -587,7 +665,7 @@ def main():
     stamp_path = home / "skills-install-stamp.json"
 
     if args.report:
-        return report(stamp_path, args.intended)
+        return report(stamp_path, intended)
 
     try:
         materialize_global_skills(home / "skills")
@@ -606,7 +684,7 @@ def main():
     claude_registered = register_claude_marketplace() if claude_present else False
     if not claude_present:
         print(
-            "`claude` not found on PATH, skipping Claude Code marketplace registration "
+            f"{claude_missing()}, skipping Claude Code marketplace registration "
             "(Codex/opencode global skills were still installed).",
             file=sys.stderr,
         )

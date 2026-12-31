@@ -22,6 +22,7 @@
     "./skills/git-commit-conventions",
     "./skills/local-strict-review",
     "./skills/merge-and-release",
+    "./skills/observed-data-exposure",
     "./skills/pr-review-conduct",
     "./skills/python-codestyle",
     "./skills/repo-worktree",

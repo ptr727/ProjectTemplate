@@ -14,8 +14,10 @@ import no_live_gh  # noqa: F401
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "spec"))
 import audit
-import audit_environments
 import audit_release_trigger
+import resolve_secrets
+import secret_names
+import validate
 
 SLUG = "owner/Fixture"
 ENTRY = {
@@ -38,7 +40,7 @@ class GhReadRetryCase(unittest.TestCase):
     """`gh()` is a GET, so a transport reset reads it again."""
 
     def test_a_reset_read_is_read_again(self) -> None:
-        transport = audit.validate.scripts_module("gh_graphql")
+        transport = validate.scripts_module("gh_graphql")
         run = mock.MagicMock(
             side_effect=[(1, "", "connection reset by peer"), (0, '{"login": "owner"}', "")]
         )
@@ -139,7 +141,7 @@ def run_audit(
     with (
         mock.patch.object(audit, "gh", fake),
         mock.patch.object(audit, "hub_tracked", lambda rev=None: hub),
-        mock.patch.object(audit_environments.resolve_secrets, "read_names", lambda *_: []),
+        mock.patch.object(resolve_secrets, "read_names", lambda *_: []),
     ):
         findings, _ = audit.audit_repo(ENTRY, spec)
     return findings, fake
@@ -461,7 +463,7 @@ class RepoTreeEmptyRootCase(unittest.TestCase):
                 raise AssertionError(f"a tree read must tolerate 404: {path}")
             return None
 
-        empty_head = {"commit": {"commit": {"tree": {"sha": audit.EMPTY_TREE_SHA}}}}
+        empty_head = {"commit": {"commit": {"tree": {"sha": secret_names.EMPTY_TREE_SHA}}}}
         with mock.patch.object(audit, "gh", gh):
             self.assertEqual(audit.repo_tree_blobs(SLUG, empty_head), {})
             self.assertEqual(audit.repo_tree(SLUG, empty_head), set())

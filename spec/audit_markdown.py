@@ -7,15 +7,23 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Collection, Container, Iterable
+from typing import Any
 
 import fidelity_text
 import markdown_it
 import validate
-from fidelity_text import extract_section, normalize, section_key, strip_sections
+from fidelity_text import extract_section, normalize, section_key, strip_sections, toc_core
+
+Finding = tuple[str, str]
+Json = dict[str, Any]
+TextReader = Callable[[str], str | None]
+Applies = Callable[[str | list[str], set[str]], bool]
+Link = tuple[str, str]
 
 VSCODE_FRAGMENTS = pathlib.Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "vscode"
 
-WORKSPACE_FRAGMENTS = (
+WORKSPACE_FRAGMENTS: tuple[tuple[str, str | list[str]], ...] = (
     ("base.jsonc", "*"),
     ("dotnet.jsonc", ["csharp"]),
     ("python.jsonc", ["python"]),
@@ -32,12 +40,7 @@ FRAGMENT_LEFTOVERS = {
 }
 
 
-def toc_core():
-    """The action-owned Table of Contents module, as `fidelity_text` loads it, so the audit holds one copy."""
-    return fidelity_text.toc_core()
-
-
-def toc_findings(text, levels):
+def toc_findings(text: str, levels: tuple[int, int]) -> list[tuple[int, str]]:
     """`(line, message)` for each Table of Contents finding in one Markdown file.
 
     A missing Table of Contents is not one: `readme.sections` reports it for the root README.
@@ -45,10 +48,12 @@ def toc_findings(text, levels):
     return [(f.line, f.message) for f in toc_core().check_text(text, levels)]
 
 
-def root_workspaces(run, gh):
+def root_workspaces(run: Any, gh: Callable[..., Any]) -> list[str]:
     """The root `*.code-workspace` file names on the ground-truth branch, sorted, listed once per run."""
     if not hasattr(run, "workspace_names"):
-        listing = gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
+        listing: Collection[object] = (
+            gh(f"repos/{run.slug}/contents/?ref={run.ref}", ok404=True) or []
+        )
         run.workspace_names = sorted(
             it["name"]
             for it in listing
@@ -56,23 +61,24 @@ def root_workspaces(run, gh):
             and it.get("type") == "file"
             and it.get("name", "").endswith(".code-workspace")
         )
-    return run.workspace_names
+    names: list[str] = run.workspace_names
+    return names
 
 
-def markdown_toc_findings(run, gh):
+def markdown_toc_findings(run: Any, gh: Callable[..., Any]) -> list[Finding]:
     """Each Markdown file's bare carriage returns, and its Table of Contents list and omit markers, outside a `trees[]` target the hub owns."""
     if run.tree is None:
         return []
     core = toc_core()
-    levels = core.DEFAULT_LEVELS
+    levels: tuple[int, int] = core.DEFAULT_LEVELS
     for name in root_workspaces(run, gh)[:1]:
         levels = core.levels_from_workspace(run.read_text(name))
-    trees = run.spec["files"].get("trees", [])
-    findings = []
+    trees: list[Json] = run.spec["files"].get("trees", [])
+    findings: list[Finding] = []
     for path in sorted(p for p in run.tree if p.endswith(".md")):
         if validate.tree_carrying(trees, path) is not None:
             continue
-        text = run.docs.get(path) or run.read_text(path)
+        text: str | None = run.docs.get(path) or run.read_text(path)
         if text is None:
             findings.append(run.unread("markdown", path, "check its Table of Contents"))
             continue
@@ -83,15 +89,15 @@ def markdown_toc_findings(run, gh):
     return findings
 
 
-def fragment_requirements(fragment_text):
+def fragment_requirements(fragment_text: str) -> tuple[Any, Any]:
     """`(settings, recommendations)` a parsed workspace fragment asks for, each empty where it asks for none."""
-    doc = toc_core().workspace_settings(fragment_text)
+    doc: Json | None = toc_core().workspace_settings(fragment_text)
     if doc is None:
         raise ValueError("a workspace fragment does not parse as JSON with comments")
     return doc.get("settings", {}), doc.get("extensions", {}).get("recommendations", [])
 
 
-def missing_settings(want, have, path=""):
+def missing_settings(want: object, have: object, path: str = "") -> list[tuple[str, object]]:
     """Each key path of `want` that `have` lacks or holds a different value for, nested objects compared as subsets."""
     if not isinstance(want, dict):
         return (
@@ -101,7 +107,7 @@ def missing_settings(want, have, path=""):
         )
     if not isinstance(have, dict):
         return [(path, want)]
-    out = []
+    out: list[tuple[str, object]] = []
     for key, value in want.items():
         sub = f"{path}[{json.dumps(key)}]"
         if key in have:
@@ -113,7 +119,7 @@ def missing_settings(want, have, path=""):
     return out
 
 
-def checkout_fragment(rel_path):
+def checkout_fragment(rel_path: str) -> str | None:
     """The text of one hub file in this checkout, or None where it is absent.
 
     The tests and selftest read through it in place of the hub's main.
@@ -122,25 +128,32 @@ def checkout_fragment(rel_path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def nested(doc, *keys):
+def nested(doc: object, *keys: str) -> Json:
     """The object at the nested key path `keys`, or an empty one where a step is absent or not an object."""
     for key in keys:
         doc = doc.get(key) if isinstance(doc, dict) else None
     return doc if isinstance(doc, dict) else {}
 
 
-def lower_strings(value):
+def lower_strings(value: object) -> set[str]:
     """The lowercased strings of a JSON list, or an empty set for anything else."""
     return {v.lower() for v in value if isinstance(v, str)} if isinstance(value, list) else set()
 
 
-def fragment_findings(names, settings, extensions, read_fragment, unreadable, ext_key):
+def fragment_findings(
+    names: Iterable[str],
+    settings: Json | None,
+    extensions: Container[str],
+    read_fragment: TextReader,
+    unreadable: list[str] | None,
+    ext_key: str,
+) -> list[str]:
     """What a parsed file lacks of each named fragment, as messages, its settings skipped where `settings` is None.
 
     A fragment the reader returns no text for, or whose text does not parse, is added to `unreadable` and skipped.
     Without that list it raises `ValueError` naming the fragment.
     """
-    out = []
+    out: list[str] = []
     for name in names:
         fragment = read_fragment(f"catalog/snippets/vscode/{name}")
         try:
@@ -170,13 +183,17 @@ def fragment_findings(names, settings, extensions, read_fragment, unreadable, ex
 
 
 def workspace_fragment_findings(
-    text, sel, applies, read_fragment=checkout_fragment, unreadable=None
-):
+    text: str,
+    sel: set[str],
+    applies: Applies,
+    read_fragment: TextReader = checkout_fragment,
+    unreadable: list[str] | None = None,
+) -> list[str]:
     """What a workspace file lacks of the base fragment and of each per-type fragment its selectors apply, as messages.
 
     A key path a fragment replaced is reported where the file still holds it. Unreadable fragments go as `fragment_findings` says.
     """
-    doc = toc_core().workspace_settings(text)
+    doc: Json | None = toc_core().workspace_settings(text)
     if doc is None:
         return ["the workspace file does not parse as JSON with comments"]
     return fragment_findings(
@@ -190,14 +207,19 @@ def workspace_fragment_findings(
 
 
 def devcontainer_findings(
-    path, text, sel, applies, read_fragment=checkout_fragment, unreadable=None
-):
+    path: str,
+    text: str,
+    sel: set[str],
+    applies: Applies,
+    read_fragment: TextReader = checkout_fragment,
+    unreadable: list[str] | None = None,
+) -> list[str]:
     """What a devcontainer file's extension list lacks of its fragments' recommendations, as messages.
 
     It takes the base fragment, and `docker.jsonc` where the selectors apply it. One under `.devcontainer/<language>/` takes
     that language's fragment alone, and any other each language fragment the selectors apply. Settings are not compared.
     """
-    doc = toc_core().workspace_settings(text)
+    doc: Json | None = toc_core().workspace_settings(text)
     if doc is None:
         return ["the devcontainer file does not parse as JSON with comments"]
     match = DEVCONTAINER_PATH.fullmatch(path)
@@ -223,7 +245,7 @@ MISSING_WORKSPACE = (
 )
 
 
-def root_workspace_in_tree(tree):
+def root_workspace_in_tree(tree: Iterable[str]) -> bool:
     """True if the read file tree holds a `*.code-workspace` file at the root.
 
     The contents listing can fail quietly, so a missing file is reported only where the tree agrees.
@@ -231,15 +253,21 @@ def root_workspace_in_tree(tree):
     return any("/" not in path and path.endswith(".code-workspace") for path in tree)
 
 
-def workspace_fragment_run_findings(run, gh, applies, read_fragment, devcontainer_paths=()):
+def workspace_fragment_run_findings(
+    run: Any,
+    gh: Callable[..., Any],
+    applies: Applies,
+    read_fragment: TextReader,
+    devcontainer_paths: Iterable[str] = (),
+) -> list[Finding]:
     """Each root workspace file, and each `devcontainer_paths` file, carries what its fragments ask of it."""
-    findings = []
-    unreadable = []
+    findings: list[Finding] = []
+    unreadable: list[str] = []
     workspaces = root_workspaces(run, gh)
     if not workspaces and run.tree is not None and not root_workspace_in_tree(run.tree):
         findings.append(("LETTER", MISSING_WORKSPACE))
     for ws_name in [*workspaces, *devcontainer_paths]:
-        ws_text = run.read_text(ws_name)
+        ws_text: str | None = run.read_text(ws_name)
         if ws_text is None:
             findings.append(
                 run.unread("markdown", ws_name, "check it against the workspace fragments")
@@ -262,13 +290,15 @@ def workspace_fragment_run_findings(run, gh, applies, read_fragment, devcontaine
     return findings
 
 
-def workspace_check_findings(run, gh, applies, canonical_current_text):
+def workspace_check_findings(
+    run: Any, gh: Callable[..., Any], applies: Applies, canonical_current_text: TextReader
+) -> list[Finding]:
     """The `workspace.fragments` check, over the root workspaces and each devcontainer file a readable tree holds."""
     paths = sorted(p for p in run.tree or () if DEVCONTAINER_PATH.fullmatch(p))
     return workspace_fragment_run_findings(run, gh, applies, canonical_current_text, paths)
 
 
-def toc_selftest_cases():
+def toc_selftest_cases() -> list[tuple[str, object, object]]:
     """Selftest cases for the Table of Contents checks, as `(label, got, want)` rows."""
     omit = "<!-- omit from toc -->"
     stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
@@ -276,14 +306,14 @@ def toc_selftest_cases():
     base_settings, base_recommendations = fragment_requirements(base_text)
     base = json.dumps(toc_core().workspace_settings(base_text))
 
-    def only_base(applies_to, sel):
+    def only_base(applies_to: str | list[str], sel: set[str]) -> bool:
         return applies_to == "*"
 
     return [
         (
             "a stale Table of Contents",
             toc_findings(stale, toc_core().DEFAULT_LEVELS),
-            [(3, "Table of Contents is stale, run toc_lint.py --fix")],
+            [(3, "Stale TOC, run scripts/toc_lint.py --fix FILE, downstream via hub_fetch_run.py")],
         ),
         (
             "a workspace missing the base fragment",
@@ -298,7 +328,7 @@ def toc_selftest_cases():
     ]
 
 
-def docker_hub_description(slug):
+def docker_hub_description(slug: str) -> str | None:
     """The Docker Hub short description for a repo, or None if the image is absent (HTTP 404).
 
     A transient failure raises, so the caller reports it as unverified rather than passing.
@@ -307,14 +337,16 @@ def docker_hub_description(slug):
     url = f"https://hub.docker.com/v2/repositories/{owner.lower()}/{repo.lower()}/"
     try:
         with urllib.request.urlopen(url, timeout=5) as r:
-            return json.loads(r.read().decode("utf-8")).get("description")
+            answer: Json = json.loads(r.read().decode("utf-8"))
+            description: str | None = answer.get("description")
+            return description
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
         raise
 
 
-def undeclared_h2_headings(text, declared):
+def undeclared_h2_headings(text: str, declared: Iterable[str]) -> list[str]:
     """Top-level `##` headings in `text` that `declared` does not name, folded and sorted."""
     h2s = {section_key(h) for level, h, _, _ in _atx_headings(text) if level == 2}
     return sorted(h2s - {section_key(d) for d in declared})
@@ -324,7 +356,7 @@ def undeclared_h2_headings(text, declared):
 _MD = markdown_it.MarkdownIt("commonmark").enable("table").disable("text_join")
 
 
-def _atx_headings(text):
+def _atx_headings(text: str) -> list[tuple[int, str, int, int]]:
     """`(level, text, first line, last line)` for each top-level `#` heading, read by the region reader itself.
 
     A setext heading is left out, and so is one inside a code block, a blockquote, or a list item.
@@ -332,14 +364,14 @@ def _atx_headings(text):
     return [(h.level, h.text, h.line, h.line + 1) for h in fidelity_text.headings(text)]
 
 
-def references(text):
+def references(text: str) -> Json:
     """The reference definitions markdown-it reads from a document, keyed the way it resolves a link."""
-    env = {}
+    env: dict[str, Json] = {}
     _MD.parse(text, env)
     return env.get("references", {})
 
 
-def heading_texts(markdown):
+def heading_texts(markdown: str) -> set[str]:
     """Lowercased texts of the headings `_atx_headings` reads, for case-insensitive section-presence matching."""
     return {section_key(h) for _, h, _, _ in _atx_headings(markdown)}
 
@@ -347,16 +379,18 @@ def heading_texts(markdown):
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
-def strip_md_links(text, references=None):
+def strip_md_links(text: str, references: Json | None = None) -> str:
     """`text` with each Markdown link reduced to its label and each image to its alt text.
 
     `references` is the document's reference table, so `[text][ref]` is a link only where `ref` is defined.
     A text carrying neither comes back unchanged.
     """
-    tokens = _MD.parseInline(text, {"references": dict(references or {})})[0].children or []
+    env = {"references": dict(references or {})}
+    tokens: list[Any] = _MD.parseInline(text, env)[0].children or []
     if not any(tok.type in ("link_open", "image") for tok in tokens):
         return text
-    out, pos = [], 0
+    out: list[str] = []
+    pos = 0
     for tok in tokens:
         if tok.type in ("text", "html_inline", "image"):
             out.append(tok.content)
@@ -373,7 +407,7 @@ def strip_md_links(text, references=None):
     return "".join(out)
 
 
-def title_and_intro(text):
+def title_and_intro(text: str) -> tuple[str | None, str]:
     """The H1 title text and the intro region between it and the first H2, HTML comments stripped."""
     lines = _HTML_COMMENT.sub("", normalize(text)).split("\n")
     heads = _atx_headings("\n".join(lines))
@@ -384,7 +418,7 @@ def title_and_intro(text):
     return first[1].strip(), "\n".join(ln.rstrip() for ln in lines[first[3] : end]).strip("\n")
 
 
-def tagline(intro):
+def tagline(intro: str) -> str:
     """The first line of a README/HISTORY intro region, the one canonical short description."""
     return intro.split("\n")[0]
 
@@ -398,29 +432,29 @@ _MD_IMAGE_INLINE = re.compile(r"!\[[^\]]*\]\((\S+?)\)")
 _URI_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]+:", re.IGNORECASE)
 
 
-def unfenced_text(text):
+def unfenced_text(text: str) -> str:
     """`text` normalized with every fenced code block's lines removed, since markup in a sample is shown rather than used."""
     base = normalize(text)
     fenced = fidelity_text.code_lines(base, fenced_only=True)
     return "\n".join(ln for i, ln in enumerate(base.split("\n")) if i not in fenced)
 
 
-def definitions(text):
+def definitions(text: str) -> list[fidelity_text.LinkDefinition]:
     """The reference definitions the document renders, as written and in order, read by the parser rather than by a line scan."""
     return fidelity_text.link_definitions(normalize(text))
 
 
-def reference_table(text):
+def reference_table(text: str) -> dict[str, str]:
     """Each definition's destination keyed the way a reference finds it, so `![x][Docs]` resolves to `[docs]`."""
     return {fidelity_text.reference_key(d.label): d.url for d in definitions(text)}
 
 
-def readme_region(text, heading):
+def readme_region(text: str, heading: str) -> str | None:
     """extract_section against a comment-stripped, unfenced copy of the document, or None where the heading is absent."""
     return extract_section(_HTML_COMMENT.sub("", unfenced_text(text)), heading)
 
 
-def shield_endpoints(region, defs):
+def shield_endpoints(region: str | None, defs: dict[str, str]) -> list[str]:
     """The image URLs a Markdown region renders, from its `![alt][ref]` and `![alt](url)` uses.
 
     `defs` is the document's reference_table.
@@ -431,7 +465,7 @@ def shield_endpoints(region, defs):
     return urls + [m.group(1) for m in _MD_IMAGE_INLINE.finditer(region)]
 
 
-def shield_matches(url, shield):
+def shield_matches(url: str, shield: Json) -> bool:
     """True where a rendered URL is the shield the model describes, by endpoint plus its query discriminators."""
     return (
         shield["match"] in url
@@ -440,7 +474,7 @@ def shield_matches(url, shield):
     )
 
 
-def addressed_region(text, address):
+def addressed_region(text: str, address: str) -> str | None:
     """The region a shield's `in` address names, as `Heading` or `Heading > Sub-heading`, or None if absent."""
     parts = [p.strip() for p in address.split(">")]
     body = readme_region(text, parts[0])
@@ -455,33 +489,30 @@ def addressed_region(text, address):
     return None
 
 
-def ordered_headings(markdown, level):
+def ordered_headings(markdown: str, level: int) -> list[str]:
     """Texts of the headings `_atx_headings` reads at `level`, in document order, HTML comments stripped."""
     return [
         _HTML_COMMENT.sub("", h).strip() for lv, h, _, _ in _atx_headings(markdown) if lv == level
     ]
 
 
-def readme_section_findings(text, model, sel, public):
+def readme_section_findings(text: str, model: Json, sel: set[str], public: bool) -> list[Finding]:
     """README section presence and order against spec/readme-sections.json."""
-    findings = []
-    by_name = {section_key(s["name"]): s for s in model["sections"]}
-    retired = {section_key(r): s for s in model["sections"] for r in s.get("retiredNames", [])}
+    findings: list[Finding] = []
+    sections: list[Json] = model["sections"]
+    by_name = {section_key(s["name"]): s for s in sections}
+    retired = {section_key(r): s for s in sections for r in s.get("retiredNames", [])}
     heads = ordered_headings(text, 2)
     lower = [section_key(h) for h in heads]
     present = set(lower)
 
     for h, hl in zip(heads, lower):
         if hl in retired:
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: section '{h}' uses a retired name - rename it to '{retired[hl]['name']}', which has no accepted aliases (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: section '{h}' uses a retired name - rename it to '{retired[hl]['name']}', which has no accepted aliases (spec/readme-structure.md)"
+            findings.append(("LETTER", msg))
 
-    for s in model["sections"]:
-        req = s["required"]
+    for s in sections:
+        req: str = s["required"]
         if req == "optional" or (req == "public" and not public):
             continue
         if {t.lower() for t in s.get("notApplicableTo", [])} & {t.lower() for t in sel}:
@@ -491,52 +522,36 @@ def readme_section_findings(text, model, sel, public):
         ):
             continue
         why = " (a public repo; optional while private)" if req == "public" else ""
-        findings.append(
-            (
-                "LETTER",
-                f"readme: no `## {s['name']}` section{why} - it is a required section (spec/readme-structure.md)",
-            )
-        )
+        msg = f"readme: no `## {s['name']}` section{why} - it is a required section (spec/readme-structure.md)"
+        findings.append(("LETTER", msg))
 
     seq = [
-        (by_name.get(hl) or retired.get(hl), h)
+        (by_name[hl] if hl in by_name else retired[hl], h)
         for h, hl in zip(heads, lower)
         if hl in by_name or hl in retired
     ]
     for (prev, prev_h), (cur, cur_h) in itertools.pairwise(seq):
         if cur["ordinal"] < prev["ordinal"]:
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: section '{cur_h}' follows '{prev_h}' but is ordered before it - the declared sections keep their relative order (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: section '{cur_h}' follows '{prev_h}' but is ordered before it - the declared sections keep their relative order (spec/readme-structure.md)"
+            findings.append(("LETTER", msg))
 
-    last = next((s for s in model["sections"] if s.get("last")), None)
+    last = next((s for s in sections if s.get("last")), None)
     if last and section_key(last["name"]) in present and lower[-1] != section_key(last["name"]):
-        findings.append(
-            (
-                "LETTER",
-                f"readme: `## {last['name']}` is not the last section, '{heads[-1]}' follows it - it closes the file, immediately before the link definitions (spec/readme-structure.md)",
-            )
-        )
+        msg = f"readme: `## {last['name']}` is not the last section, '{heads[-1]}' follows it - it closes the file, immediately before the link definitions (spec/readme-structure.md)"
+        findings.append(("LETTER", msg))
 
-    for s in model["sections"]:
+    for s in sections:
         if section_key(s["name"]) not in present or not s.get("subsections"):
             continue
         have = {section_key(h) for h in ordered_headings(readme_region(text, s["name"]) or "", 3)}
         for sub in s["subsections"]:
             if section_key(sub) not in have:
-                findings.append(
-                    (
-                        "LETTER",
-                        f"readme: `## {s['name']}` carries no `### {sub}` sub-section (spec/readme-structure.md)",
-                    )
-                )
+                msg = f"readme: `## {s['name']}` carries no `### {sub}` sub-section (spec/readme-structure.md)"
+                findings.append(("LETTER", msg))
     return findings
 
 
-def distribution_prefixes(model, slug):
+def distribution_prefixes(model: Json, slug: str) -> tuple[str, ...]:
     """The URL prefixes that make a link this repo's own, from the model's single declaration of ownership."""
     owner = slug.split("/")[0]
     return tuple(
@@ -545,7 +560,9 @@ def distribution_prefixes(model, slug):
     )
 
 
-def link_kind(url, slug, is_rendered=False, prefixes=()):
+def link_kind(
+    url: str, slug: str, is_rendered: bool = False, prefixes: tuple[str, ...] = ()
+) -> str:
     """Which linkGroups kind a reference definition points at, for the repo at `slug`."""
     if url.startswith("#"):
         return "anchor"
@@ -556,11 +573,12 @@ def link_kind(url, slug, is_rendered=False, prefixes=()):
     return "shield" if is_rendered else "external"
 
 
-def canonical_link_entry(url, model, slug):
+def canonical_link_entry(url: str, model: Json, slug: str) -> Json | None:
     """The canonicalLinks entry `url` is a destination for, or None where the model fixes no name for it."""
     base = f"https://github.com/{slug}"
     bare = url.rstrip("/")
-    for c in model.get("canonicalLinks", []):
+    entries: list[Json] = model.get("canonicalLinks", [])
+    for c in entries:
         if "match" in c:
             if re.search(c["match"], url):
                 return c
@@ -580,9 +598,16 @@ def canonical_link_entry(url, model, slug):
     return None
 
 
-def canonical_name_findings(defs, model, slug, rendered=(), prefixes=()):
+def canonical_name_findings(
+    defs: Iterable[Link],
+    model: Json,
+    slug: str,
+    rendered: Container[str] = (),
+    prefixes: tuple[str, ...] = (),
+) -> list[Finding]:
     """Reference names against canonicalLinks, resolved over the whole definition set rather than one at a time."""
-    findings, hits = [], {}
+    findings: list[Finding] = []
+    hits: dict[str, tuple[Json, list[Link]]] = {}
     for ref, url in defs:
         if link_kind(url, slug, ref in rendered, prefixes) != "distribution":
             continue
@@ -593,40 +618,36 @@ def canonical_name_findings(defs, model, slug, rendered=(), prefixes=()):
         if c.get("perTarget") and len(group) > 1:
             for ref, url in group:
                 if not (ref.endswith(f"-{name}") and len(ref) > len(name) + 1):
-                    findings.append(
-                        (
-                            "LETTER",
-                            f"readme: the reference `[{ref}]` points at {url} - this repo publishes {len(group)} of these, so each is named `<target>-{name}` (spec/readme-structure.md)",
-                        )
-                    )
+                    msg = f"readme: the reference `[{ref}]` points at {url} - this repo publishes {len(group)} of these, so each is named `<target>-{name}` (spec/readme-structure.md)"
+                    findings.append(("LETTER", msg))
         else:
             for ref, url in group:
                 if ref != name:
-                    findings.append(
-                        (
-                            "LETTER",
-                            f"readme: the reference `[{ref}]` points at {url} and is named `{name}` in every repo - a shared destination carries a shared name (spec/readme-structure.md)",
-                        )
-                    )
+                    msg = f"readme: the reference `[{ref}]` points at {url} and is named `{name}` in every repo - a shared destination carries a shared name (spec/readme-structure.md)"
+                    findings.append(("LETTER", msg))
     return findings
 
 
-def readme_link_findings(run, _readme):
+def readme_link_findings(run: Any, _readme: Callable[[Any], str | None]) -> list[Finding]:
     """Reference-definition naming and grouping, per the linkGroups, linkNaming and canonicalLinks model."""
-    text, findings = _readme(run), []
+    text = _readme(run)
+    findings: list[Finding] = []
     if text is None:
         return []
-    model, slug = run.spec["readme"], run.slug
-    suffixes = {n["kind"]: n["suffix"] for n in model["linkNaming"]}
+    model: Json = run.spec["readme"]
+    slug: str = run.slug
+    suffixes: dict[str, str] = {n["kind"]: n["suffix"] for n in model["linkNaming"]}
     prefixes = distribution_prefixes(model, slug)
-    groups = model["linkGroups"]
-    declared = [g["name"] for g in groups]
-    holds = {g["name"].lower(): g["holds"] for g in groups}
+    groups: list[Json] = model["linkGroups"]
+    declared: list[str] = [g["name"] for g in groups]
+    holds: dict[str, str] = {g["name"].lower(): g["holds"] for g in groups}
 
     base = normalize(text)
     fenced = fidelity_text.code_lines(base, fenced_only=True)
     starts = {d.line: d for d in fidelity_text.link_definitions(base)}
-    seen_headers, current, in_group = [], None, {}
+    seen_headers: list[str] = []
+    current: str | None = None
+    in_group: dict[str | None, list[Link]] = {}
     for i, ln in enumerate(base.split("\n")):
         if i in fenced:
             continue
@@ -656,69 +677,41 @@ def readme_link_findings(run, _readme):
         got = "-shield" if ref.endswith("-shield") else "-link" if ref.endswith("-link") else ""
         if got != want:
             shown = f"`{want}`" if want else "a bare name with no suffix"
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: the reference `[{ref}]` points at {described.get(kind, 'a URI')} and should end in {shown} (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: the reference `[{ref}]` points at {described.get(kind, 'a URI')} and should end in {shown} (spec/readme-structure.md)"
+            findings.append(("LETTER", msg))
     findings += canonical_name_findings(all_defs, model, slug, rendered, prefixes)
 
     unknown = [h for h in seen_headers if h not in declared]
     if unknown:
-        findings.append(
-            (
-                "DRIFT",
-                f"readme: link-group header(s) outside the declared set: {', '.join(sorted(set(unknown)))} - the groups are {', '.join(declared)} (spec/readme-structure.md)",
-            )
-        )
+        msg = f"readme: link-group header(s) outside the declared set: {', '.join(sorted(set(unknown)))} - the groups are {', '.join(declared)} (spec/readme-structure.md)"
+        findings.append(("DRIFT", msg))
     ordered = [h for h in seen_headers if h in declared]
     if ordered != sorted(ordered, key=declared.index):
-        findings.append(
-            (
-                "DRIFT",
-                f"readme: the link groups run {', '.join(ordered)} rather than the declared order (spec/readme-structure.md)",
-            )
-        )
+        msg = f"readme: the link groups run {', '.join(ordered)} rather than the declared order (spec/readme-structure.md)"
+        findings.append(("DRIFT", msg))
     if in_group.get(None):
         if not seen_headers:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"readme: the {len(in_group[None])} reference definitions carry no group headers - they are grouped under {', '.join(declared)} (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: the {len(in_group[None])} reference definitions carry no group headers - they are grouped under {', '.join(declared)} (spec/readme-structure.md)"
+            findings.append(("DRIFT", msg))
         else:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"readme: {len(in_group[None])} reference definition(s) sit above the first group header (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: {len(in_group[None])} reference definition(s) sit above the first group header (spec/readme-structure.md)"
+            findings.append(("DRIFT", msg))
     for header, defs in in_group.items():
         if header is None or not defs:
             continue
         names = [r for r, _ in defs]
         if names != sorted(names):
-            findings.append(
-                (
-                    "DRIFT",
-                    f"readme: the `{header}` group is not sorted by reference name (spec/readme-structure.md)",
-                )
-            )
-        want_kind = holds.get(header.lower())
+            msg = f"readme: the `{header}` group is not sorted by reference name (spec/readme-structure.md)"
+            findings.append(("DRIFT", msg))
+        want_kind: str | None = holds.get(header.lower())
         strays = (
             {link_kind(u, slug, r in rendered, prefixes) for r, u in defs} - {want_kind}
             if want_kind
             else set()
         )
         if strays:
-            findings.append(
-                (
-                    "DRIFT",
-                    f"readme: the `{header}` group holds {', '.join(sorted(strays))} reference(s) where it holds {want_kind} (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: the `{header}` group holds {', '.join(sorted(strays))} reference(s) where it holds {want_kind} (spec/readme-structure.md)"
+            findings.append(("DRIFT", msg))
     return findings
 
 
@@ -727,23 +720,19 @@ _TOOL_ENTRY = re.compile(r"^- \[([^\]]+)\]\[([^\]]+)\]: (\S.*)$")
 _TOOL_LINK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([^\]]+)\][\[(]")
 
 
-def third_party_tool_findings(text, catalog):
+def third_party_tool_findings(text: str, catalog: Json) -> list[Finding]:
     """A repo's 3rd Party Tools entries against the fleet bullet form and the shared catalog in spec/third-party-tools.json."""
     body = readme_region(text, "3rd Party Tools")
     if body is None:
         return []  # the absent section is already one finding from readme_section_findings
-    tokens = _MD.parse(body)
+    tokens: list[Any] = _MD.parse(body)
     if any(tok.type == "table_open" for tok in tokens):
-        return [
-            (
-                "LETTER",
-                "readme: 3rd Party Tools is a table where the fleet form is a bullet list, `- [Name][name-link]: Description.` - one shape everywhere lets a reader and a copy between repos skip translating (spec/readme-structure.md)",
-            )
-        ]
-    declared = {t["name"].lower(): t for t in catalog["tools"]}
+        msg = "readme: 3rd Party Tools is a table where the fleet form is a bullet list, `- [Name][name-link]: Description.` - one shape everywhere lets a reader and a copy between repos skip translating (spec/readme-structure.md)"
+        return [("LETTER", msg)]
+    declared: dict[str, Json] = {t["name"].lower(): t for t in catalog["tools"]}
     defs = reference_table(text)
-    findings = []
-    listed = []
+    findings: list[Finding] = []
+    listed: list[str] = []
     lines = body.split("\n")
     items = [tok for tok in tokens if tok.type == "list_item_open"]
     for tok in items:
@@ -767,12 +756,8 @@ def third_party_tool_findings(text, catalog):
             link = _TOOL_LINK.match(ln)
             if link and not nested:
                 listed.append(link.group(1))
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: 3rd Party Tools entry `{ln.rstrip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)",
-                )
-            )
+            msg = f"readme: 3rd Party Tools entry `{ln.rstrip()}` {why}, where the fleet shape is one line `- [Name][name-link]: Description.` (spec/readme-structure.md)"
+            findings.append(("LETTER", msg))
             continue
         name, ref, desc = m.group(1), m.group(2), m.group(3)
         listed.append(name)
@@ -781,53 +766,40 @@ def third_party_tool_findings(text, catalog):
             continue
         url = defs.get(fidelity_text.reference_key(ref))
         if url is not None and url.rstrip("/") != want["link"].rstrip("/"):
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: 3rd Party Tools links {name} as {url} where the fleet links it as {want['link']} - a shared tool carries one link (spec/third-party-tools.json)",
-                )
-            )
+            msg = f"readme: 3rd Party Tools links {name} as {url} where the fleet links it as {want['link']} - a shared tool carries one link (spec/third-party-tools.json)"
+            findings.append(("LETTER", msg))
         if desc != want["description"]:
-            findings.append(
-                (
-                    "LETTER",
-                    f"readme: 3rd Party Tools describes {name} as '{desc}' where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)",
-                )
-            )
+            msg = f"readme: 3rd Party Tools describes {name} as '{desc}' where the fleet describes it as '{want['description']}' - a shared tool carries one description (spec/third-party-tools.json)"
+            findings.append(("LETTER", msg))
     if not listed and not findings:
-        return [
-            (
-                "LETTER",
-                "readme: 3rd Party Tools holds no entries - the section is a bullet list of tools, `- [Name][name-link]: Description.`, not prose about them (spec/readme-structure.md)",
-            )
-        ]
+        msg = "readme: 3rd Party Tools holds no entries - the section is a bullet list of tools, `- [Name][name-link]: Description.`, not prose about them (spec/readme-structure.md)"
+        return [("LETTER", msg)]
     # Ordering covers every tool listed, not only the cataloged ones, since a reader scans the whole list.
     if listed != sorted(listed, key=str.lower):
         first = next(
             f"{a} before {b}" for a, b in itertools.pairwise(listed) if a.lower() > b.lower()
         )
-        findings.append(
-            (
-                "LETTER",
-                f"readme: 3rd Party Tools is not alphabetized ({first}) - the list is scanned rather than read (spec/readme-structure.md)",
-            )
-        )
+        msg = f"readme: 3rd Party Tools is not alphabetized ({first}) - the list is scanned rather than read (spec/readme-structure.md)"
+        findings.append(("LETTER", msg))
     return findings
 
 
-def readme_shield_findings(text, model, entry, coverage_types):
+def readme_shield_findings(
+    text: str, model: Json, entry: Json, coverage_types: Collection[str]
+) -> list[Finding]:
     """Shield presence, by the additive classes in spec/readme-sections.json.
 
     `coverage_types` is the audit's coverage_types() for this repo, which the `coverage` trigger reads.
     """
-    findings = []
+    findings: list[Finding] = []
     unfenced = unfenced_text(text)
     defs = reference_table(text)
     # A retired badge service is scanned across the whole document rather than per section, since a dead badge is wrong wherever it sits.
     rendered_urls = set(shield_endpoints(unfenced, defs))
     used_refs = {fidelity_text.reference_key(m.group(1)) for m in _MD_IMAGE_REF.finditer(unfenced)}
-    for dep in model.get("deprecatedShields", []):
-        defined_urls = set()
+    deprecated: list[Json] = model.get("deprecatedShields", [])
+    for dep in deprecated:
+        defined_urls: set[str] = set()
         for ref, url in sorted((d.label, d.url) for d in definitions(text)):
             if dep["match"] in url:
                 defined_urls.add(url)
@@ -851,10 +823,10 @@ def readme_shield_findings(text, model, entry, coverage_types):
                 )
             )
     targets = {(p.get("target") if isinstance(p, dict) else p) for p in entry.get("publish", [])}
-    secrets = set(entry.get("requiredSecrets", []))
-    want = []
+    secrets: set[str] = set(entry.get("requiredSecrets", []))
+    want: list[tuple[str, Json]] = []
     for cls in model["shieldClasses"]:
-        t = cls["trigger"]
+        t: Json = cls["trigger"]
         if (
             t["kind"] == "always"
             or (t["kind"] == "publish" and t.get("target") in targets)
@@ -892,10 +864,14 @@ def readme_shield_findings(text, model, entry, coverage_types):
     return findings
 
 
-def description_findings(run):
+def description_findings(run: Any) -> list[Finding]:
     """The README title/tagline, the GitHub About description, and the Docker Hub short description, checked as one mirror set."""
-    doc_texts, entry, live, slug, findings = run.docs, run.entry, run.live, run.slug, []
-    declared = None
+    doc_texts: dict[str, str] = run.docs
+    entry: Json = run.entry
+    live: Json = run.live
+    slug: str = run.slug
+    findings: list[Finding] = []
+    declared: str | None = None
     if "description" in entry:
         # Delegates to validate.py's own contract rather than a second copy of it.
         shape_errors = validate.description_errors(slug, entry["description"])
@@ -915,7 +891,7 @@ def description_findings(run):
         intro_line = tagline(intro)
         refs = references(doc_texts["README.md"])
         # The H1 is the repository name, and a hyphenated name may render its hyphens as spaces.
-        repo_name = live.get("name") or slug.split("/")[-1]
+        repo_name: str = live.get("name") or slug.split("/")[-1]
         if not title:
             findings.append(
                 (
@@ -965,7 +941,7 @@ def description_findings(run):
                 f"readme: the tagline ('{readme_want}') does not match the declared description ('{declared}') - registry/repos.json's description is canonical once declared, so the README follows it (GOVERNANCE.md Repository Details)",
             )
         )
-    desc = (live.get("description") or "").strip()
+    desc: str = (live.get("description") or "").strip()
     if desc != want:
         findings.append(
             (

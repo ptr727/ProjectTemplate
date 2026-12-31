@@ -39,7 +39,7 @@ def stub(
     )
 
 
-def drift(text: str, root: str | None = "3.13", is_hub: bool = False) -> list:
+def drift(text: str, root: str | None = "3.13", is_hub: bool = False) -> list[tuple[str, str]]:
     return audit_python_lines.findings(PUBLISHER, text, root, HELPERS, HUB_SLUG, is_hub)
 
 

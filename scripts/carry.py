@@ -21,7 +21,11 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Any, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from fidelity_text import CodeBlock, Heading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -193,22 +197,27 @@ def apply_tree(
         f"create {directory.relative_to(repository_root).as_posix()}"
         for directory in reversed(created_roots)
     )
-    for relative in result["missingDirectories"]:
+    missing_directories: list[str] = result["missingDirectories"]
+    missing: list[str] = result["missing"]
+    modified: list[str] = result["modified"]
+    extra: list[str] = result["extra"]
+    extra_directories: list[str] = result["extraDirectories"]
+    for relative in missing_directories:
         destination = target_root / relative
         destination.mkdir(parents=True, exist_ok=True)
         changes.append(f"create {destination.relative_to(repository_root).as_posix()}")
-    for relative in [*result["missing"], *result["modified"]]:
+    for relative in [*missing, *modified]:
         destination = target_root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(source.files[relative])
         changes.append(f"write {destination.relative_to(repository_root).as_posix()}")
-    for relative in result["extra"]:
+    for relative in extra:
         destination = target_root / relative
         destination.unlink()
         changes.append(f"remove {destination.relative_to(repository_root).as_posix()}")
         remove_empty_ancestors(destination.parent)
     for relative in sorted(
-        result["extraDirectories"],
+        extra_directories,
         key=lambda value: len(pathlib.PurePosixPath(value).parts),
         reverse=True,
     ):
@@ -251,14 +260,12 @@ def git_is_ancestor(root: pathlib.Path, ancestor: str, descendant: str) -> bool:
     return result.returncode == 0
 
 
-def git_status_records(root: pathlib.Path, *, ignored: bool = False) -> list[tuple[str, str]]:
-    """Each changed or untracked path, and each ignored one when asked, with its status code.
+def git_status_records(root: pathlib.Path) -> list[tuple[str, str]]:
+    """Each changed or untracked path, with its status code.
 
     A rename or copy yields its destination and then its source, each with the record's status.
     """
     command = ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
-    if ignored:
-        command.append("--ignored")
     result = subprocess.run(command, cwd=root, capture_output=True, check=False)
     if result.returncode != 0:
         raise CarryError(os.fsdecode(result.stderr).strip() or "git status failed")
@@ -296,7 +303,8 @@ def normalized_origin(value: str) -> str:
 
 
 def registry_at(hub: pathlib.Path, ref: str) -> dict[str, Any]:
-    return cast("dict[str, Any]", json.loads(git(hub, "show", f"{ref}:registry/repos.json")))
+    registry: dict[str, Any] = json.loads(git(hub, "show", f"{ref}:registry/repos.json"))
+    return registry
 
 
 def verify_hub(hub: pathlib.Path, registry: dict[str, Any], name: str) -> str:
@@ -449,7 +457,7 @@ def verify_target(
 
 
 @functools.cache
-def fidelity_text_module() -> Any:
+def fidelity_text_module() -> ModuleType:
     """`spec/fidelity_text.py`, imported on first use rather than at module import, then held.
 
     It is a script-directory module rather than a package one, so the spec directory has to be
@@ -485,7 +493,8 @@ def split_lines(text: str, rel: str | None = None) -> list[str]:
             f"{rel} carries a bare carriage return, which the fidelity comparison reads as a line"
             " break and this tool does not, so the two would disagree about where a section stops"
         )
-    return _LINE.findall(text)
+    lines: list[str] = _LINE.findall(text)
+    return lines
 
 
 def terminator(line: str) -> str:
@@ -528,9 +537,10 @@ def h2_spans(lines: list[str]) -> list[tuple[str, tuple[int, int]]]:
 
     One parse of the document, with the extents `section_span` reads.
     """
+    found: list[tuple[Heading, int | None]] = fidelity_text_module().sections("".join(lines))
     return [
         (fold(heading.text), (heading.line, len(lines) if end is None else end))
-        for heading, end in fidelity_text_module().sections("".join(lines))
+        for heading, end in found
     ]
 
 
@@ -544,7 +554,9 @@ def section_span(lines: list[str], heading: str) -> tuple[int, int] | None:
     rather than the text itself. That lets the caller replace the region without also replacing an
     identical passage quoted elsewhere in the document.
     """
-    span = fidelity_text_module().section_span("".join(lines), heading)
+    span: tuple[int, int | None] | None = fidelity_text_module().section_span(
+        "".join(lines), heading
+    )
     if span is None:
         return None
     return span[0], len(lines) if span[1] is None else span[1]
@@ -557,7 +569,8 @@ def section_body(lines: list[str], span: tuple[int, int]) -> str:
 
 def fold(name: str) -> str:
     """A section name as `section_span` and `verbatim_section_names` key it."""
-    return fidelity_text_module().section_key(name)
+    key: str = fidelity_text_module().section_key(name)
+    return key
 
 
 def strip_terminator(line: str) -> str:
@@ -820,7 +833,8 @@ def unparsed_insertion(lines: list[str], at: int, section: str, path: str) -> Ca
     So a heading appended after it reads as code, and the refusal names the fence rather than the section it hid.
     The fence is read from the text ahead of the insertion, since a fence in the inserted region can close it.
     """
-    for block in fidelity_text_module().code_blocks("".join(lines[:at])):
+    blocks: list[CodeBlock] = fidelity_text_module().code_blocks("".join(lines[:at]))
+    for block in blocks:
         if block.fenced and not block.closed and block.end == at:
             return CarryError(
                 f"{path} section '{section}' would be inserted inside the code fence the target"
@@ -885,16 +899,15 @@ def entry_types(entry: dict[str, Any]) -> list[str]:
     return [t for t in types if isinstance(t, str)] if isinstance(types, list) else []
 
 
-def selector_set(entry: dict[str, Any], defaults: dict[str, Any]) -> set[str]:
+def selector_set(entry: dict[str, Any]) -> set[str]:
     """The repository's applicability selectors: its types, workflow model, release trigger, consumer model, and public interaction."""
     selectors = set(entry_types(entry))
-    selectors.add(entry.get("workflowModel") or defaults.get("workflowModel") or "release")
-    fields = ("releaseTrigger", "consumerModel", "publicInteraction")
+    fields = ("workflowModel", "releaseTrigger", "consumerModel", "publicInteraction")
     selectors.update(v for v in (entry.get(field) for field in fields) if v)
     return selectors
 
 
-def audit_markdown_module() -> Any:
+def audit_markdown_module() -> ModuleType:
     """`spec/audit_markdown.py`, imported on first use, since it owns the workspace fragment table and parser the audit checks against.
 
     Lazily for the same reason `fidelity_text_module` is.
@@ -922,10 +935,13 @@ def workspace_text(hub: pathlib.Path, selectors: set[str]) -> str:
     audit = audit_markdown_module()
     settings: dict[str, Any] = {}
     recommendations: list[str] = []
-    for name, applies_to in audit.WORKSPACE_FRAGMENTS:
+    fragments: tuple[tuple[str, str | list[str]], ...] = audit.WORKSPACE_FRAGMENTS
+    for name, applies_to in fragments:
         if not applicable(applies_to, selectors):
             continue
         fragment = (hub / "catalog/snippets/vscode" / name).read_text(encoding="utf-8")
+        want_settings: dict[str, Any]
+        want_recommendations: list[str]
         want_settings, want_recommendations = audit.fragment_requirements(fragment)
         merge_settings(settings, want_settings)
         recommendations.extend(r for r in want_recommendations if r not in recommendations)
@@ -948,17 +964,19 @@ def carry_workspace(mode: str, target: pathlib.Path, plan: dict[str, Any]) -> bo
     if not plan["missing"]:
         return True
     if mode == "apply":
+        workspace: str = plan["workspace"]
+        text: str = plan["text"]
+        path = target / workspace
         try:
-            with (target / plan["workspace"]).open("xb") as handle:
-                handle.write(plan["text"].encode("utf-8"))
+            with path.open("xb") as handle:
+                handle.write(text.encode("utf-8"))
         except (FileExistsError, PermissionError):
-            path = target / plan["workspace"]
             if path.is_file():
                 return True
             if path.exists():
-                raise CarryError(f"{plan['workspace']} exists and is not a regular file") from None
+                raise CarryError(f"{workspace} exists and is not a regular file") from None
             raise
-        print(f"created {plan['workspace']}")
+        print(f"created {workspace}")
     return False
 
 
@@ -1013,9 +1031,10 @@ def owned_workspaces(target: pathlib.Path, plan: dict[str, Any]) -> list[pathlib
         return []
     unmerged = {path for status, path in git_status_records(target) if status in UNMERGED_STATUSES}
     committed = head_root_names(target)
+    existing: list[str] = plan["existing"]
     return [
         (target / name).resolve()
-        for name in plan["existing"]
+        for name in existing
         if name not in committed and name not in unmerged and not (target / name).is_symlink()
     ]
 
@@ -1177,11 +1196,11 @@ def run_sections(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path =
     # It is also ahead because reporting a stale hub for an argument that could never be valid names the wrong problem.
     if name == HUB_NAME:
         raise CarryError("the hub's own copy is the canonical, so it is never a re-vendor target")
-    registry = load_json(hub / "registry/repos.json")
-    manifest = load_json(hub / "spec/files.json")
+    registry: dict[str, Any] = load_json(hub / "registry/repos.json")
+    manifest: dict[str, Any] = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
-    selectors = selector_set(entry, registry.get("defaults", {}))
+    selectors = selector_set(entry)
     units = section_units(manifest, selectors)
     # No owned root, unlike a tree carry.
     # A tree's root holds nothing but hub-owned content, so exempting it from the unrelated-changes check gives up nothing.
@@ -1217,12 +1236,12 @@ def refuse_hub_tree_target(name: str, declarations: list[dict[str, Any]]) -> Non
 
 
 def run(mode: str, name: str, target: pathlib.Path, hub: pathlib.Path = ROOT) -> int:
-    registry = load_json(hub / "registry/repos.json")
-    manifest = load_json(hub / "spec/files.json")
+    registry: dict[str, Any] = load_json(hub / "registry/repos.json")
+    manifest: dict[str, Any] = load_json(hub / "spec/files.json")
     hub_commit = verify_hub(hub, registry, name)
     entry = resolve_repo(name, registry)
-    selectors = selector_set(entry, registry.get("defaults", {}))
-    all_declarations = manifest.get("trees")
+    selectors = selector_set(entry)
+    all_declarations: object = manifest.get("trees")
     if not isinstance(all_declarations, list):
         raise CarryError("manifest trees must be an array")
     validate_declarations(all_declarations, hub)
@@ -1312,9 +1331,11 @@ def main() -> int:
     args = parser.parse_args()
     # The section modes are their own vocabulary rather than a scope flag on the tree modes.
     # So an existing invocation keeps meaning exactly what it did, and a caller names which of the two it wants.
-    dispatch = run_sections if args.mode.endswith("-sections") else run
+    mode: str = args.mode
+    target: pathlib.Path = args.target
+    dispatch = run_sections if mode.endswith("-sections") else run
     try:
-        return dispatch(args.mode, args.repository, args.target.resolve())
+        return dispatch(mode, args.repository, target.resolve())
     except CarryError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

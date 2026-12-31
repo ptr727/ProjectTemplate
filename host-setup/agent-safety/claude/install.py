@@ -49,8 +49,8 @@ import stat
 import subprocess
 import sys
 import types
-from collections.abc import Callable
-from typing import NoReturn
+from collections.abc import Callable, Mapping
+from typing import Any, NoReturn, TypedDict, overload
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -132,12 +132,12 @@ PAYLOAD_FILES = (
 MISSING = object()
 
 
-def payload_source(name):
+def payload_source(name: str) -> pathlib.Path:
     """Where a payload file is read from, the kit directory unless it is a data file kept in spec/."""
     return DEPLOYED_DATA.get(name, HERE / name)
 
 
-def hook_command(launcher, path):
+def hook_command(launcher: str, path: pathlib.Path) -> dict[str, Any]:
     """The exec-form `command` and `args` a registered hook carries, spelled once for writer and reader alike.
 
     Exec form spawns `command` directly with `args` as its argument vector, and no shell is involved.
@@ -151,22 +151,22 @@ def hook_command(launcher, path):
     return {"command": str(launcher), "args": [str(path)]}
 
 
-def exec_form(hook):
+def exec_form(hook: Mapping[str, Any]) -> bool:
     """Whether registration entry `hook` is exec form, which Claude Code selects by the presence of `args`."""
     return "args" in hook
 
 
-def file_name(word):
+def file_name(word: object) -> str:
     """The last path segment of `word`, read with either slash as the separator."""
     return os.path.basename(str(word).replace("\\", "/"))
 
 
-def literal_path(word, path):
+def literal_path(word: object, path: pathlib.Path) -> bool:
     """Whether `word`, one argument passed with no shell, is `path` itself, in either slash."""
     return isinstance(word, str) and word.replace("\\", "/") == str(path).replace("\\", "/")
 
 
-def runs_hook(hook, path):
+def runs_hook(hook: Mapping[str, Any], path: pathlib.Path) -> bool:
     """Whether registration entry `hook` runs the hook deployed at `path`.
 
     An exec-form entry is read from its `command` and `args` directly.
@@ -189,13 +189,13 @@ PATH_SEPARATOR = re.compile(r"[/\\]")
 SHELL_NAMES = re.compile(r"bash|sh|dash|zsh|ash|ksh|fish|csh|tcsh|pwsh|powershell")
 
 
-def is_program(command, names):
+def is_program(command: str, names: re.Pattern[str]) -> bool:
     """Whether `command`, an exec-form executable, is a program whose own name (minus `.exe`) matches `names`."""
     base = file_name(command).lower()
     return bool(names.fullmatch(base.removesuffix(".exe")))
 
 
-def names_hook(hook, name):
+def names_hook(hook: Mapping[str, Any], name: str) -> bool:
     """Whether registration entry `hook` runs a file whose own name is exactly `name`, at any path.
 
     It is the ownership test a re-run strips by, so it reads both forms.
@@ -223,7 +223,7 @@ def names_hook(hook, name):
     )
 
 
-def shell_runs_hook(command, path):
+def shell_runs_hook(command: object, path: pathlib.Path) -> bool:
     """Whether shell-form `command` names the hook deployed at `path`, as its own argument.
 
     The path is compared and the launcher is not.
@@ -255,7 +255,7 @@ def shell_runs_hook(command, path):
     )
 
 
-def shell_names_hook(command, name):
+def shell_names_hook(command: object, name: str) -> bool:
     """Whether shell-form `command` runs a file whose own name is exactly `name` (e.g. GUARD_NAME), at any path.
 
     Matched with `shell_runs_hook`'s own boundary characters rather than by tokenizing the command.
@@ -290,7 +290,7 @@ def shell_names_hook(command, name):
     return re.search(quoted, text) is not None or re.search(bare, text) is not None
 
 
-def matcher_sees_tool(matcher, tool):
+def matcher_sees_tool(matcher: object, tool: str) -> bool:
     """Whether a PreToolUse matcher group receives a call to `tool`.
 
     An absent or empty matcher runs on every tool and `*` is the all-tools spelling, so neither is
@@ -307,7 +307,7 @@ def matcher_sees_tool(matcher, tool):
         return False
 
 
-def matcher_covers_every_exit_reason(matcher):
+def matcher_covers_every_exit_reason(matcher: object) -> bool:
     """Whether a SessionEnd matcher has a shape known to run on every exit reason, absent, empty, or `*`.
 
     A SessionEnd matcher filters by exit reason the way a PreToolUse matcher filters by tool.
@@ -319,7 +319,13 @@ def matcher_covers_every_exit_reason(matcher):
     return matcher is None or matcher in ("", "*")
 
 
-def register_hook(groups, name, entry, selects, matcher=None):
+def register_hook(
+    groups: list[dict[str, Any]],
+    name: str,
+    entry: dict[str, Any],
+    selects: Callable[[dict[str, Any]], bool],
+    matcher: str | None = None,
+) -> None:
     """Leave `entry` as the only registration of hook `name` across an event's matcher `groups`.
 
     Every entry naming the hook is stripped first, so a re-run leaves no duplicate behind even
@@ -337,7 +343,7 @@ def register_hook(groups, name, entry, selects, matcher=None):
     group.setdefault("hooks", []).append(entry)
 
 
-def owns(entry, prefix):
+def owns(entry: str, prefix: str) -> bool:
     """Whether an allow rule names the script the prefix identifies, rather than a longer path.
 
     The prefix ends at the script name, so a bare `startswith` also claims `pr_review.py-custom`.
@@ -349,7 +355,9 @@ def owns(entry, prefix):
     return entry.startswith(prefix) and entry[len(prefix) : len(prefix) + 1] in (":", " ", ")")
 
 
-def replace_owned(held, owned, current):
+def replace_owned(
+    held: list[object], owned: Callable[[object], bool], current: list[str]
+) -> list[object]:
     """Drop every entry `owned` claims from `held` in place, append `current`, and return the dropped.
 
     The permission rules and the autoMode entries share it, so their two strips cannot drift apart.
@@ -359,7 +367,7 @@ def replace_owned(held, owned, current):
     return dropped
 
 
-def at(data, path):
+def at(data: object, path: str) -> object:
     """The value at a slash-separated key path, or MISSING where any step of it is absent."""
     node = data
     for part in path.split("/"):
@@ -407,13 +415,13 @@ INSTRUCTION_FILES_SHAPE = (
 SESSION_URL_PATH = "attribution/sessionUrl"
 
 
-def session_url_state(data):
+def session_url_state(data: Mapping[str, Any]) -> tuple[str, str]:
     """How settings.json leaves the session link, as `absent`, `off`, or `foreign`, with the held value in words.
 
     One reader for the install's write and the report's verdict, so the two cannot class a value differently.
     Claude Code reads `attribution: false` as every attribution hidden, and `attribution: true` as the key left out.
     """
-    attribution = data.get("attribution", MISSING)
+    attribution: object = data.get("attribution", MISSING)
     if attribution is False:
         return (
             "off",
@@ -439,10 +447,29 @@ def session_url_state(data):
 AUTO_MODE_TAG = "[agent-safety] "
 AUTO_MODE_LISTS = ("environment", "allow", "soft_deny", "hard_deny")
 AUTO_MODE_DEFAULTS = "$defaults"
+FLEET_OWNER = "ptr727"
 
-# The rules state what each command checks, since CLAUDE.md and the running skill say who authorizes a write.
 AUTO_MODE_RULES = {
     "environment": (
+        (
+            "Besides the repository a session starts in, trusted source control includes the GitHub "
+            f"repositories under the owner `{FLEET_OWNER}` that the fleet hub's "
+            "`registry/repos.json` lists, so a session in one may have work in another. Some of "
+            "them are public, and this trust clears no secret or sensitive data into any "
+            "repository, and no private content into one it does not already belong to. An outside "
+            "contributor's code stays untrusted in any of them. That a repository is listed "
+            "authorizes no write to it, and that it is not the one the session started in refuses "
+            "none. The session's CLAUDE.md rules decide that, their \"Repository Boundaries and "
+            'Write Safety" section included.'
+        ),
+        (
+            "Rulesets protect `develop` and `main` in each fleet repository the hub's "
+            "`registry/repos.json` lists as `cataloged`, and any other may have none. They may "
+            "require no approving review, so they never stand in for one. Passing a ruleset never "
+            "authorizes a merge into `develop` or `main`, `--auto` included, or a force-push, "
+            "publish, release, delete, or branch protection change. The session's CLAUDE.md rules "
+            "decide that."
+        ),
         (
             "`scripts/pr_review.py merge` squash-merges a feature pull request into develop only "
             "once it reads the Merge Gate's mechanically readable items as met, and it refuses a "
@@ -497,12 +524,12 @@ AUTO_MODE_RULES = {
 }
 
 
-def tagged(entry):
+def tagged(entry: object) -> bool:
     """Whether an autoMode entry is this kit's own."""
     return isinstance(entry, str) and entry.startswith(AUTO_MODE_TAG)
 
 
-def owned_auto_mode():
+def owned_auto_mode() -> dict[str, list[str]]:
     """The entries this kit writes into each managed autoMode list, in list order."""
     return {
         name: [AUTO_MODE_TAG + rule for rule in AUTO_MODE_RULES.get(name, ())]
@@ -510,7 +537,7 @@ def owned_auto_mode():
     }
 
 
-def tagged_auto_mode(data):
+def tagged_auto_mode(data: object) -> dict[str, list[str]]:
     """The tagged entries each managed autoMode list in `data` holds, reading a bad shape as none."""
     auto = data.get("autoMode") if isinstance(data, dict) else None
     out = {}
@@ -520,12 +547,12 @@ def tagged_auto_mode(data):
     return out
 
 
-def defaults_first(held):
+def defaults_first(held: list[object]) -> bool:
     """Whether `held` starts with the built-in splice and carries it exactly once."""
     return held[:1] == [AUTO_MODE_DEFAULTS] and held.count(AUTO_MODE_DEFAULTS) == 1
 
 
-def defaults_reason(held):
+def defaults_reason(held: list[object]) -> str:
     """Why a list failing `defaults_first` fails, worded for what it is.
 
     Claude Code splices its built-ins in wherever `$defaults` sits, so only a list with none replaces them.
@@ -536,7 +563,7 @@ def defaults_reason(held):
     return f"has {AUTO_MODE_DEFAULTS} but not first, exactly once, as this kit requires"
 
 
-def put_defaults_first(held):
+def put_defaults_first(held: list[object]) -> str:
     """Make `$defaults` the first entry of `held` in place, once, and say what changed (or "" where nothing did).
 
     A list without the splice replaces Claude Code's built-in rules, which for a deny list drops its built-in denials.
@@ -553,17 +580,69 @@ def put_defaults_first(held):
     return f"kept once, first, with {count - 1} duplicate{'s' if count > 2 else ''} removed"
 
 
-def auto_mode_bytes(lists):
+BOUNDARY_LABEL = re.compile(
+    r"[\s*_]*(?:source\s+control|trusted\s+repo(?:s|sitory|sitories)?)[\s*_]*:", re.IGNORECASE
+)
+REPOSITORY = re.compile(
+    r"(?:(?<![\w.-])(?:www\.)?github\.com[/:](?P<owner>[\w-]+)"
+    rf"|(?<![\w./@-])(?P<fleet>{FLEET_OWNER})(?=/))(?:/(?P<name>[\w.-]*\w))?",
+    re.IGNORECASE,
+)
+
+
+def lone_repository(entry: object) -> str | None:
+    """The one GitHub repository an entry with a trust-boundary label names, or None where it names none, several, or a whole owner.
+
+    The labels are those Claude Code's auto-mode setup writes.
+    A bare `owner/name` counts under the fleet owner alone, since text such as `develop/main` has the same shape.
+    """
+    if not isinstance(entry, str):
+        return None
+    label = BOUNDARY_LABEL.match(entry)
+    if label is None:
+        return None
+    named: dict[str, str] = {}
+    for match in REPOSITORY.finditer(entry, label.end()):
+        owner: str = match["owner"] or match["fleet"]
+        if match["name"] is None or owner.lower() == "orgs":
+            return None
+        repository = f"{owner}/{match['name'].removesuffix('.git')}"
+        named.setdefault(repository.lower(), repository)
+    return next(iter(named.values())) if len(named) == 1 else None
+
+
+def boundary_warnings(data: object) -> list[str]:
+    """A WARNING line for each environment entry that names one repository under a trust-boundary label.
+
+    One reader for the install and the report, so the two cannot class an entry differently.
+    The entry is the machine's own, so it is quoted and never changed.
+    """
+    held = at(data, "autoMode/environment")
+    named = [(e, lone_repository(e)) for e in held] if isinstance(held, list) else []
+    return [
+        f"WARNING: autoMode.environment holds {json.dumps(entry)}, which opens as a source control "
+        f"entry and names one repository, {repository}. This list applies to every session on the "
+        "host, whichever repository it runs in. The host set the entry, so a re-run leaves it "
+        "alone. If it limits trust to that repository, auto mode can refuse work in every other "
+        "fleet repository, so remove or reword it in settings.json, since this kit's own entries "
+        "state the fleet's boundary. If it only points at that repository or adds it, leave it. "
+        "Do not post this line, since the entry may name a private repository."
+        for entry, repository in named
+        if repository is not None
+    ]
+
+
+def auto_mode_bytes(lists: Mapping[str, list[str]]) -> bytes:
     """The digest input for a set of autoMode lists, identical on the payload and installed sides."""
     return json.dumps([lists.get(name, []) for name in AUTO_MODE_LISTS]).encode("utf-8")
 
 
-def auto_mode_misshape(data):
+def auto_mode_misshape(data: Mapping[str, Any]) -> tuple[str, object, type] | None:
     """The first autoMode key the merge cannot read, as (where, held, want), or None.
 
     One reader for the install's refusal and the report's verdict, so the two name the same key.
     """
-    auto = data.get("autoMode", MISSING)
+    auto: object = data.get("autoMode", MISSING)
     if auto is MISSING:
         return None
     if not isinstance(auto, dict):
@@ -577,7 +656,7 @@ def auto_mode_misshape(data):
     return None
 
 
-def read_settings(claude_home):
+def read_settings(claude_home: pathlib.Path) -> object:
     """settings.json parsed, or None where it is absent, not a regular file, or not readable JSON."""
     try:
         raw = read_regular_file(claude_home / "settings.json")
@@ -586,7 +665,13 @@ def read_settings(claude_home):
         return None
 
 
-def containment_capable(prefix, env=None, system=None, uid=None, controllers=None):
+def containment_capable(
+    prefix: pathlib.Path,
+    env: Mapping[str, str] | None = None,
+    system: str | None = None,
+    uid: int | None = None,
+    controllers: str | None = None,
+) -> tuple[bool, str]:
     """(capable, reason): whether this host can run the deployed `prefix` and start a scope for a command.
 
     Judged at install and at report time alike.
@@ -628,7 +713,7 @@ def containment_capable(prefix, env=None, system=None, uid=None, controllers=Non
     return True, "a systemd user manager is running and the prefix runs"
 
 
-def prefix_runs_directly(prefix):
+def prefix_runs_directly(prefix: pathlib.Path) -> str:
     """Why `prefix --selftest` fails when executed the way Claude Code executes it, or "" where it passes.
 
     Claude Code runs the file itself, through its `env python3` shebang, for every Bash tool call and
@@ -655,7 +740,7 @@ def prefix_runs_directly(prefix):
     return ""
 
 
-def prefix_value(path):
+def prefix_value(path: pathlib.Path) -> str:
     """The `CLAUDE_CODE_SHELL_PREFIX` value naming the deployed prefix, spelled once for writer and reader.
 
     A bare path, since Claude Code quotes the whole value as one word.
@@ -664,12 +749,12 @@ def prefix_value(path):
     return str(path)
 
 
-def names_prefix(held, path):
+def names_prefix(held: object, path: pathlib.Path) -> bool:
     """Whether a `CLAUDE_CODE_SHELL_PREFIX` value names the deployed prefix."""
     return held == prefix_value(path)
 
 
-def kit_prefix(held):
+def kit_prefix(held: object) -> bool:
     """Whether a `CLAUDE_CODE_SHELL_PREFIX` value names this kit's prefix, deployed here or at another path.
 
     Judged on the file name exactly, since a substring match claims someone else's wrapper whose name
@@ -678,14 +763,14 @@ def kit_prefix(held):
     return file_name(held) == CONTAIN_NAME
 
 
-def foreign_prefix(data):
+def foreign_prefix(data: object) -> object:
     """The `CLAUDE_CODE_SHELL_PREFIX` value when it names something other than this kit's prefix, else None."""
     env = data.get("env") if isinstance(data, dict) else None
     held = env.get(PREFIX_VAR) if isinstance(env, dict) else None
     return held if held is not None and not kit_prefix(held) else None
 
 
-def launcher_problem(launcher):
+def launcher_problem(launcher: str) -> str | None:
     """Why `launcher` cannot run a hook, or None when running it prints Python 3.11 or newer.
 
     The candidate is run and its output read, with its stderr kept for the reason.
@@ -721,7 +806,7 @@ def launcher_problem(launcher):
     return None
 
 
-def base_interpreters(path):
+def base_interpreters(path: str) -> list[str]:
     """The interpreters the virtual environment holding `path` was made from, or `[path]` where it is not in one.
 
     A venv's interpreter goes when the venv does, and a worktree removed with its venv takes it along.
@@ -755,7 +840,7 @@ def base_interpreters(path):
     return [path]
 
 
-def shim_path(launcher):
+def shim_path(launcher: str) -> str | None:
     """The path of `launcher` where it is a version-manager shim, else None.
 
     A shim, such as pyenv's, asdf's, or mise's, sits in a directory named `shims`.
@@ -780,7 +865,7 @@ def shim_path(launcher):
     return None
 
 
-def shim_problem(launcher):
+def shim_problem(launcher: str) -> str | None:
     """Why `launcher` is a version-manager shim, or None where it is not.
 
     A shim picks its interpreter when the hook runs, from the session's directory.
@@ -793,7 +878,7 @@ def shim_problem(launcher):
     return f"{path!r} is a version-manager shim, which picks its interpreter per directory when the hook runs"
 
 
-def shim_target(launcher):
+def shim_target(launcher: str) -> str | None:
     """The interpreter shim `launcher` runs here, or None where it names no usable other one.
 
     The shim is asked for its `sys.executable`.
@@ -823,7 +908,7 @@ def shim_target(launcher):
     return real
 
 
-def exec_spawn_problem(launcher, windows=None):
+def exec_spawn_problem(launcher: str, windows: bool | None = None) -> str | None:
     """Why exec form cannot spawn `launcher`, or None where it can.
 
     On Windows exec form needs `command` to resolve to a real `.exe`.
@@ -838,7 +923,7 @@ def exec_spawn_problem(launcher, windows=None):
     return None
 
 
-def hook_launcher():
+def hook_launcher() -> tuple[str | None, list[str]]:
     """The interpreter path the settings.json entries carry as `command`, or None, and why each other candidate failed.
 
     The path is absolute, so the hook does not depend on the session's own PATH.
@@ -856,9 +941,9 @@ def hook_launcher():
     The install picks it before writing anything and runs each hook's self-test under it, so a pass
     also proves the launcher runs the hook.
     """
-    rejected = []
-    shims = []
-    seen = set()
+    rejected: list[str] = []
+    shims: list[str] = []
+    seen: set[str] = set()
     for found in (shutil.which("python3"), sys.executable):
         if not found:
             continue
@@ -883,7 +968,7 @@ def hook_launcher():
     return None, rejected
 
 
-def registered_launcher(hook, path):
+def registered_launcher(hook: Mapping[str, Any], path: pathlib.Path) -> str | None:
     """The interpreter registration entry `hook` names in front of the hook at `path`, or None where it names none.
 
     An exec-form entry is read from `command` and `args` directly, with no split, since no shell
@@ -905,14 +990,23 @@ def registered_launcher(hook, path):
     return os.path.expandvars(os.path.expanduser(words[0]))
 
 
-def host_facts():
+class SourceRef(TypedDict, total=False):
+    """What `source_ref` returns, with only the keys its kind of source tree has."""
+
+    vcs: str
+    commit: str | None
+    branch: str
+    dirty: bool
+
+
+def host_facts() -> dict[str, str | bool]:
     """Name and kind of this machine, enough to tell one host in the fleet from another.
 
     The distro is read from /etc/os-release rather than from `platform`, which reports the kernel
     and cannot tell Debian from Ubuntu. WSL is named because it is a distinct rollout target that
     otherwise reports as the Linux it runs.
     """
-    facts = {
+    facts: dict[str, str | bool] = {
         "hostname": socket.gethostname(),
         "system": platform.system(),
         "release": platform.release(),
@@ -931,7 +1025,7 @@ def host_facts():
     return facts
 
 
-def source_ref():
+def source_ref() -> SourceRef:
     """The hub commit this installer is running from, and whether the tree is dirty.
 
     A dirty tree is reported rather than hidden.
@@ -953,7 +1047,7 @@ def source_ref():
     changes what a real, unset-env install reports.
     """
 
-    def git(*args):
+    def git(*args: str) -> str | None:
         # A host with no git is the normal case for a tarball install, and it is not an error here.
         # Letting FileNotFoundError escape would crash both the install and the read-only report.
         try:
@@ -988,7 +1082,7 @@ def source_ref():
         if extracted:
             return {"vcs": "archive", "commit": None, "dirty": False}
         return {"vcs": "none"}
-    ref = {"vcs": "git", "commit": sha}
+    ref: SourceRef = {"vcs": "git", "commit": sha}
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
     if branch and branch != "HEAD":
         ref["branch"] = branch
@@ -1015,7 +1109,11 @@ def source_ref():
     return ref
 
 
-def normalized(data):
+@overload
+def normalized(data: str) -> str: ...
+@overload
+def normalized(data: bytes) -> bytes: ...
+def normalized(data: str | bytes) -> str | bytes:
     """Line endings reduced to newlines, covering CRLF and a bare CR.
 
     One helper rather than a replace at each site. Both digests have to normalize identically or a
@@ -1029,7 +1127,7 @@ def normalized(data):
     return data.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def local_instructions_path():
+def local_instructions_path() -> pathlib.Path:
     """The host-local instruction file, under the XDG config root unless the override names one."""
     override = os.environ.get(LOCAL_INSTRUCTIONS_ENV)
     if override:
@@ -1041,7 +1139,7 @@ def local_instructions_path():
     return base / "agent-fleet" / "local.md"
 
 
-def read_regular_file(path):
+def read_regular_file(path: str | os.PathLike[str]) -> bytes | None:
     """The bytes of `path` where it is a regular file, or None where it is anything else.
 
     Raises OSError where the open itself fails, FileNotFoundError included for a dangling link.
@@ -1059,7 +1157,7 @@ def read_regular_file(path):
         os.close(fd)
 
 
-def _open_regular_file(path, access):
+def _open_regular_file(path: str | os.PathLike[str], access: int) -> int | None:
     """A descriptor open on `path` with `access`, or None, closed, where it is not a regular file.
 
     Opened without blocking and judged on the open descriptor, so a FIFO or a device returns None.
@@ -1146,7 +1244,7 @@ def write_regular_file(
         raise
 
 
-def _writable_mode(path, target):
+def _writable_mode(path: str | os.PathLike[str], target: pathlib.Path) -> int | None:
     """The permission bits of `target` where it is a regular file this run can write, or None where it is absent."""
     try:
         fd = _open_regular_file(target, os.O_WRONLY)
@@ -1160,7 +1258,7 @@ def _writable_mode(path, target):
         os.close(fd)
 
 
-def _remove_if_same_file(path, made):
+def _remove_if_same_file(path: pathlib.Path, made: os.stat_result | None) -> None:
     """Remove `path` where it is still the file `made` describes, and raise OSError where it is not.
 
     Compared rather than removed by name, since something else may have put its own file at the
@@ -1179,14 +1277,14 @@ def _remove_if_same_file(path, made):
     os.unlink(path)
 
 
-def _write_all(fd, data):
+def _write_all(fd: int, data: bytes) -> None:
     """Write all of `data` to the open file, since one write may take only part of it."""
     view = memoryview(data)
     while view:
         view = view[os.write(fd, view) :]
 
 
-def read_local_instructions(local_path):
+def read_local_instructions(local_path: pathlib.Path) -> tuple[str, str | None]:
     """The host-local text, stripped, and why it cannot be used, or None where it can.
 
     Checked before anything is installed, so an unusable file stops the run with nothing changed.
@@ -1237,7 +1335,9 @@ def read_local_instructions(local_path):
     return text, None
 
 
-def render_instructions(local_path, local_text, header=None):
+def render_instructions(
+    local_path: pathlib.Path, local_text: str, header: str | None = None
+) -> str:
     """The whole global instruction file in newline form: a header, each block, then the local file.
 
     A caller writing the same content for another agent passes its own header, which is the only part that differs.
@@ -1260,27 +1360,28 @@ def render_instructions(local_path, local_text, header=None):
     return normalized("\n\n".join(parts)) + "\n"
 
 
-def text_digest(text):
+def text_digest(text: str) -> str:
     """A digest over text with its line endings normalized, so CRLF and LF copies agree."""
     return hashlib.sha256(normalized(text).encode("utf-8")).hexdigest()[:16]
 
 
-def trusted_stamp(claude_home):
+def trusted_stamp(claude_home: pathlib.Path) -> dict[str, Any] | None:
     """The stamp as an object, or None where it is missing, unreadable, or fails its shape check.
 
     A stamp failing its own shape check vouches for nothing, so no field of it is trusted either.
     """
     try:
         raw = read_regular_file(claude_home / "agent-safety-stamp.json")
-        stamp = None if raw is None else json.loads(raw.decode("utf-8"))
+        stamp: Any = None if raw is None else json.loads(raw.decode("utf-8"))
     except (ValueError, OSError):
         return None
     if stamp is None or stamp_problems(stamp):
         return None
-    return stamp
+    sound: dict[str, Any] = stamp
+    return sound
 
 
-def stamped_instructions_digest(claude_home):
+def stamped_instructions_digest(claude_home: pathlib.Path) -> str | None:
     """The digest of the instruction file the installer last wrote or left, or None where none is.
 
     None covers a missing or unreadable stamp and one written before the field existed. Each of
@@ -1291,7 +1392,7 @@ def stamped_instructions_digest(claude_home):
     return value if isinstance(value, str) else None
 
 
-def stamped_subagent_model(claude_home):
+def stamped_subagent_model(claude_home: pathlib.Path) -> str | None:
     """The default subagent model this kit last recorded writing, or None where it recorded none.
 
     None covers a stamp written before the field existed, so a value already on such a host is the host's own.
@@ -1301,7 +1402,16 @@ def stamped_subagent_model(claude_home):
     return value if isinstance(value, str) else None
 
 
-def tier_defaults():
+class TierDefaults(TypedDict):
+    """What `tier_defaults` returns. A tier's name is `Any`, since the guard's reader does not check it."""
+
+    default_tier: Any
+    default: str
+    reserved_tier: Any
+    reserved: str
+
+
+def tier_defaults() -> TierDefaults | None:
     """The default tier and its model, and the maintainer-only tier and its model, or None where unreadable.
 
     Read from the mapping this checkout deploys, through the tier guard's own reader.
@@ -1323,7 +1433,7 @@ def tier_defaults():
     }
 
 
-def subagent_force(env_block, environ=None):
+def subagent_force(env_block: object, environ: Mapping[str, str] | None = None) -> str | None:
     """Where `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set, said in words, or None where it is not."""
     environ = os.environ if environ is None else environ
     held = env_block.get(SUBAGENT_FORCE_VAR) if isinstance(env_block, dict) else None
@@ -1336,7 +1446,7 @@ def subagent_force(env_block, environ=None):
     return None
 
 
-def subagent_model_state(held, recorded, default):
+def subagent_model_state(held: object, recorded: object, default: str) -> str:
     """How the kit treats a held `CLAUDE_CODE_SUBAGENT_MODEL`, as one of four states.
 
     "absent" is no key, `held` being MISSING, or an empty or null value, which sets no default either.
@@ -1353,7 +1463,7 @@ def subagent_model_state(held, recorded, default):
     return "foreign"
 
 
-def foreign_subagent_note(held, tiers):
+def foreign_subagent_note(held: object, tiers: TierDefaults) -> str:
     """What a host's own `CLAUDE_CODE_SUBAGENT_MODEL` means, naming the maintainer-only tier where it is that one."""
     note = (
         f"{SUBAGENT_VAR} is {held!r}, which this kit does not own, so a dispatch naming no model "
@@ -1367,7 +1477,9 @@ def foreign_subagent_note(held, tiers):
     return note
 
 
-def subagent_model_findings(env_block, claude_home):
+def subagent_model_findings(
+    env_block: object, claude_home: pathlib.Path
+) -> tuple[list[str], list[str]]:
     """(problems, notes) about the default subagent model, a problem being what a re-run of the installer clears."""
     tiers = tier_defaults()
     if tiers is None:
@@ -1403,7 +1515,7 @@ def subagent_model_findings(env_block, claude_home):
     return [], []
 
 
-def write_backup(claude_md, raw):
+def write_backup(claude_md: pathlib.Path, raw: bytes) -> pathlib.Path:
     """Write `raw` to a new backup beside CLAUDE.md and return its path, never replacing an earlier one.
 
     Created exclusively rather than checked and then written.
@@ -1422,7 +1534,7 @@ def write_backup(claude_md, raw):
             n += 1
 
 
-def payload_digest():
+def payload_digest() -> str:
     """One digest over the content this kit installs, normalized the way the installer writes it.
 
     Over raw bytes this reported drift a reinstall could not clear.
@@ -1448,7 +1560,7 @@ def payload_digest():
     return h.hexdigest()[:16]
 
 
-def read_claude_md(claude_md):
+def read_claude_md(claude_md: pathlib.Path) -> str | None:
     """CLAUDE.md's text, or None where it is absent, not a regular file, or unreadable.
 
     One reader for every caller.
@@ -1462,7 +1574,7 @@ def read_claude_md(claude_md):
     return None if raw is None else raw.decode("utf-8", errors="replace")
 
 
-def blocks_present(claude_md):
+def blocks_present(claude_md: pathlib.Path) -> dict[str, str]:
     """The marker version of each block actually in CLAUDE.md, by name.
 
     Read from the file rather than from what the installer meant to write, since the question the
@@ -1476,14 +1588,14 @@ def blocks_present(claude_md):
         # A start marker alone is a half-written block, which a presence check reads as installed.
         # Exactly one pair, since the installer writes one and a duplicate is a corrupted file.
         # Two blocks mean the second silently governs, and reporting the first as current hides that.
-        starts = re.findall(rf"<!-- {marker} (v\d+) start -->", text)
-        ends = re.findall(rf"<!-- {marker} (v\d+) end -->", text)
+        starts: list[str] = re.findall(rf"<!-- {marker} (v\d+) start -->", text)
+        ends: list[str] = re.findall(rf"<!-- {marker} (v\d+) end -->", text)
         if len(starts) == 1 and starts == ends:
             found[marker] = starts[0]
     return found
 
 
-def marker_corruption(claude_md):
+def marker_corruption(claude_md: pathlib.Path) -> list[str]:
     """Markers present in the file that yield no valid block, meaning duplicated or half-written.
 
     Judged against the file alone, never against the stamp. An install onto an already-corrupted
@@ -1502,7 +1614,7 @@ def marker_corruption(claude_md):
     return out
 
 
-def installed_digest(claude_home):
+def installed_digest(claude_home: pathlib.Path) -> str | None:
     """A digest over the bytes actually on this machine, or None where the kit is not fully there.
 
     Markers and versions answer whether a block is present, and nothing about its content.
@@ -1518,10 +1630,11 @@ def installed_digest(claude_home):
     claude_md = claude_home / "CLAUDE.md"
     claude_text = read_claude_md(claude_md)
     try:
-        hooks = [read_regular_file(f) for f in deployed]
+        read = [read_regular_file(f) for f in deployed]
     except OSError:
         return None
-    if None in hooks or claude_text is None:
+    hooks = [raw for raw in read if raw is not None]
+    if len(hooks) < len(read) or claude_text is None:
         return None
     h = hashlib.sha256()
     for raw in hooks:
@@ -1538,7 +1651,12 @@ def installed_digest(claude_home):
     return h.hexdigest()[:16]
 
 
-def build_stamp(claude_home, installed, instructions_digest=None, subagent_model=None):
+def build_stamp(
+    claude_home: pathlib.Path,
+    installed: str,
+    instructions_digest: str | None = None,
+    subagent_model: str | None = None,
+) -> dict[str, Any]:
     """The record written to the machine after an install, or computed live for a report.
 
     An install passes the digest of what it rendered rather than re-reading the file. A write by
@@ -1567,7 +1685,7 @@ def build_stamp(claude_home, installed, instructions_digest=None, subagent_model
 # Checked before a stamp is read, so a hand-edited or older-format file gives a verdict rather than a traceback.
 # Shape rather than presence: a partial write leaves keys missing, and a hand edit leaves a key holding the wrong type.
 # A key check alone passes `"source": "git"` and then raises inside the line that formats it, which is the crash it was added to prevent.
-STAMP_SHAPE = {
+STAMP_SHAPE: dict[str, type] = {
     "stampVersion": int,
     "host": dict,
     "source": dict,
@@ -1577,7 +1695,7 @@ STAMP_SHAPE = {
 }
 
 
-def stamp_problems(stamp):
+def stamp_problems(stamp: object) -> list[str]:
     """What makes this stamp unusable, in reading order, or an empty list where it is fine."""
     if not isinstance(stamp, dict):
         return [f"its root is {type(stamp).__name__} where an object is required"]
@@ -1599,7 +1717,7 @@ def stamp_problems(stamp):
     return out
 
 
-def registration_problems(claude_home):
+def registration_problems(claude_home: pathlib.Path) -> list[str]:
     """Whether settings.json still wires the kit in, which decides if any of it actually runs.
 
     The hook's bytes being correct says nothing about whether Claude Code invokes it. An entry
@@ -1615,7 +1733,7 @@ def registration_problems(claude_home):
     if raw is None:
         return ["settings.json is not a regular file, so the hooks are not registered"]
     try:
-        data = json.loads(raw.decode("utf-8") or "{}")
+        data: object = json.loads(raw.decode("utf-8") or "{}")
     # ValueError rather than JSONDecodeError, since it also covers UnicodeDecodeError.
     # A partially written or non-UTF-8 file raises that before the JSON parser is ever reached.
     except ValueError as e:
@@ -1623,14 +1741,14 @@ def registration_problems(claude_home):
     if not isinstance(data, dict):
         return ["settings.json does not hold an object at its root"]
     out = []
-    probed = {}
+    probed: dict[tuple[str | None, bool], str | None] = {}
 
-    def report(note):
+    def report(note: str) -> None:
         """Append `note` once, since one defect a group carries is not two defects when it holds two entries."""
         if note not in out:
             out.append(note)
 
-    def event_groups(event):
+    def event_groups(event: str) -> list[Any] | None:
         """The matcher groups under `event`, or None when the settings shape cannot be read.
 
         A wrong shape is reported as itself rather than counted as zero. Iterating a dict yields
@@ -1659,7 +1777,15 @@ def registration_problems(claude_home):
             return None
         return groups
 
-    def check_hook(event, groups, name, label, subject, absent_effect, judge):
+    def check_hook(
+        event: str,
+        groups: list[Any] | None,
+        name: str,
+        label: str,
+        subject: str,
+        absent_effect: str,
+        judge: Callable[[dict[str, Any], dict[str, Any]], bool],
+    ) -> None:
         """Report each way the `event` `groups` fail to run hook `name` exactly once.
 
         `label` names the hook in an entry defect, and `subject` names it in the count lines, with
@@ -1695,16 +1821,17 @@ def registration_problems(claude_home):
                 if launcher is not None and key not in probed:
                     spawn = exec_spawn_problem(launcher) if key[1] else None
                     probed[key] = spawn or launcher_problem(launcher) or shim_problem(launcher)
-                if launcher is not None and probed[key]:
-                    if "version-manager shim" in probed[key]:
+                problem = None if launcher is None else probed[key]
+                if problem:
+                    if "version-manager shim" in problem:
                         out.append(
                             f"a {event} entry names a launcher that can fail to run the {label} "
-                            f"({probed[key]})"
+                            f"({problem})"
                         )
                     else:
                         out.append(
                             f"a {event} entry names a launcher that cannot run the {label} "
-                            f"({probed[key]}), so the {label} never runs"
+                            f"({problem}), so the {label} never runs"
                         )
                     continue
                 if judge(group, hook):
@@ -1714,14 +1841,22 @@ def registration_problems(claude_home):
         elif registered > 1:
             out.append(f"{subject} is registered {registered} times, so it runs more than once")
 
-    def check_pre_tool_hook(groups, name, tools, label, subject, unseen_effect, absent_effect):
+    def check_pre_tool_hook(
+        groups: list[Any] | None,
+        name: str,
+        tools: tuple[str, ...],
+        label: str,
+        subject: str,
+        unseen_effect: str,
+        absent_effect: str,
+    ) -> None:
         """Report each way the PreToolUse `groups` fail to run hook `name` once on every one of `tools`.
 
         `label` names the hook in an entry or group defect, and `subject` names it in the count
         lines. `unseen_effect` and `absent_effect` say what a blind matcher and a missing entry cost.
         """
 
-        def judge(group, hook):
+        def judge(group: dict[str, Any], hook: dict[str, Any]) -> bool:
             # Every tool is checked, since a matcher seeing only some leaves the others' calls unguarded.
             unseen = [t for t in tools if not matcher_sees_tool(group.get("matcher"), t)]
             if unseen:
@@ -1735,11 +1870,11 @@ def registration_problems(claude_home):
 
         check_hook("PreToolUse", groups, name, label, subject, absent_effect, judge)
 
-    def judge_sweep(group, hook):
+    def judge_sweep(group: dict[str, Any], hook: dict[str, Any]) -> bool:
         """Report a SessionEnd sweep entry's timeout and matcher, counting it unless its timeout is too short."""
         # A longer budget than this installer writes is not a defect, so only a shorter one is reported.
         # The event's own default is 1.5s, which is what the sweep needs more than.
-        timeout = hook.get("timeout")
+        timeout: Any = hook.get("timeout")
         too_short = isinstance(timeout, bool) or not isinstance(timeout, (int, float))
         if not too_short:
             too_short = timeout < SWEEP_TIMEOUT_SECONDS
@@ -1815,7 +1950,7 @@ def registration_problems(claude_home):
     for _, rule in MANAGED_PERMISSIONS:
         if not isinstance(allow, list) or rule not in allow:
             out.append(f"the permission rule {rule} is absent from settings.json")
-    misshapen = [
+    misshapen: list[tuple[str, object, type]] = [
         (path, held, want)
         for path, want in INSTRUCTION_FILES_SHAPE
         if (held := at(data, path)) is not MISSING and not isinstance(held, want)
@@ -1865,7 +2000,7 @@ def registration_problems(claude_home):
     return out
 
 
-def stamp_line(stamp):
+def stamp_line(stamp: Mapping[str, Any]) -> str:
     """One line naming the machine and what it carries, short enough to paste into a checklist.
 
     Every read is total. The caller validates the shape first, and this stays printable anyway.
@@ -1892,7 +2027,7 @@ def stamp_line(stamp):
     )
 
 
-def report(claude_home):
+def report(claude_home: pathlib.Path) -> int:
     """Answer whether this machine matches this checkout, reading only.
 
     Compared on the payload digest rather than on the commit.
@@ -1908,7 +2043,7 @@ def report(claude_home):
         raw = read_regular_file(path)
         if raw is None:
             raise NotRegularFile(f"{path} is not a regular file")
-        stamp = json.loads(raw.decode("utf-8"))
+        stamp: Any = json.loads(raw.decode("utf-8"))
     except FileNotFoundError:
         print(f"NOT INSTALLED: no stamp at {path}")
         print("  Run the installer with no arguments to install and stamp this machine.")
@@ -2007,6 +2142,8 @@ def report(claude_home):
                 "attribution itself to false also works, but it hides every attribution, the "
                 "commit and pull request ones included."
             )
+    for line in boundary_warnings(settings_data):
+        print(line)
     # Read from the file rather than compared against the stamp.
     # An install onto a corrupted file writes the corruption into the stamp, and the two then agree.
     problems.extend(marker_corruption(claude_home / "CLAUDE.md"))
@@ -2145,7 +2282,7 @@ def run() -> int:
         return 1
     newline = "\r\n" if raw is not None and b"\r\n" in raw else "\n"
     existing = None if raw is None else normalized(raw.decode("utf-8", errors="replace"))
-    backups = []
+    backups: list[pathlib.Path] = []
     if existing == rendered:
         action = "already current"
     else:
@@ -2159,7 +2296,7 @@ def run() -> int:
                 claude_md,
                 encoded,
                 before=(lambda: backups.append(write_backup(claude_md, raw)))
-                if needs_backup
+                if needs_backup and raw is not None
                 else None,
             )
         except OSError as e:
@@ -2187,7 +2324,7 @@ def run() -> int:
     # The existing registration still pointed at it, so an install that refused to register disabled the guard.
     # Named per process, since two installs sharing one staged path clobber each other's copy.
     # A SIGKILL between staging and the replace still leaves one behind.
-    staged = []
+    staged: list[tuple[str, pathlib.Path]] = []
     try:
         for src_name in DEPLOYED_HOOKS:
             tmp = hooks_dir / f"{src_name}.{os.getpid()}.staged"
@@ -2258,7 +2395,7 @@ def run() -> int:
     hook_cmd = hook_command(launcher, hook_dst)
     # Read into a variable rather than twice off disk, once to test for content and once to parse.
     # Two reads can also disagree, since another process may write between them.
-    data = {}
+    data: object = {}
     try:
         settings_raw = read_regular_file(settings)
         if settings_raw is None:
@@ -2291,7 +2428,7 @@ def run() -> int:
     # A key holding an unexpected type would otherwise raise a traceback mid-edit.
     # That reads as a crash rather than as the settings problem it is.
     # The invalid-JSON refusal above is the shape this file already answers a malformed file with.
-    def reject(where, held, want):
+    def reject(where: str, held: object, want: type) -> None:
         sys.stderr.write(
             f"{settings} has `{where}` as {type(held).__name__} where {want.__name__} is required. "
             "Fix or remove that key, then re-run. This file is unchanged, so the hooks are deployed "
@@ -2317,7 +2454,7 @@ def run() -> int:
     # A list of the right type can still hold the wrong elements.
     # The registration below reads each group as an object, and each group's `hooks` as a list it appends to.
     for event in ("PreToolUse", "SessionEnd"):
-        groups = at(data, f"hooks/{event}")
+        groups: Any = at(data, f"hooks/{event}")
         if groups is MISSING:
             continue
         for i, g in enumerate(groups):
@@ -2420,9 +2557,11 @@ def run() -> int:
     # Written in the same pass as the hook, so the file is read once and written once.
     allow = data.setdefault("permissions", {}).setdefault("allow", [])
     for prefix, rule in MANAGED_PERMISSIONS:
-        matched = replace_owned(
-            allow, lambda a, p=prefix: isinstance(a, str) and owns(a, p), [rule]
-        )
+
+        def owned(entry: object, prefix: str = prefix) -> bool:
+            return isinstance(entry, str) and owns(entry, prefix)
+
+        matched = replace_owned(allow, owned, [rule])
         # Counted over what the write removes rather than over what the prefix matched.
         # The current rule matches its own prefix, so a match-set count reports it as superseded.
         # A duplicate of it is removed too, and both can happen at once, so both are named.
@@ -2514,6 +2653,8 @@ def run() -> int:
         return 1
     for line in done:
         print(f"  settings -> {settings} ({line})")
+    for line in boundary_warnings(data):
+        print(line)
 
     # 5. Stamp the machine, written last so it records a completed install rather than an attempted one.
     # The blocks are read back off disk here, so the stamp reports what CLAUDE.md holds rather than what was intended.

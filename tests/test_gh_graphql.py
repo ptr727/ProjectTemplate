@@ -9,8 +9,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +24,7 @@ import gh_graphql
 from test_pre_commit_hook import WAIT_SECONDS, assert_group_ended
 
 
-def answering(code: int, payload: object, stderr: str = ""):
+def answering(code: int, payload: object, stderr: str = "") -> gh_graphql.Runner:
     """A runner standing in for `gh`, answering `payload` as JSON."""
     return lambda argv: (code, json.dumps(payload), stderr)
 
@@ -95,11 +97,13 @@ class ArgvCase(unittest.TestCase):
         )
 
 
-def pages(*cursors: tuple[bool, str | None]):
+def pages(
+    *cursors: tuple[bool, str | None],
+) -> tuple[Callable[[str | None], dict[str, Any]], list[str | None]]:
     """A fetch returning one page per call under `a.b`, each page shaped by `cursors`."""
     calls: list[str | None] = []
 
-    def fetch(after: str | None) -> dict:
+    def fetch(after: str | None) -> dict[str, Any]:
         calls.append(after)
         more, cursor = cursors[len(calls) - 1]
         return {
@@ -122,7 +126,7 @@ class WalkCase(unittest.TestCase):
         self.assertEqual(calls, ["start"])
 
     def test_the_path_is_a_parameter_at_any_depth(self) -> None:
-        def fetch(after):
+        def fetch(after: str | None) -> dict[str, Any]:
             return {"x": {"page": {"pageInfo": {"hasNextPage": False}}}}
 
         self.assertEqual(len(list(gh_graphql.walk(fetch, ("x", "page")))), 1)
@@ -146,7 +150,7 @@ class WalkCase(unittest.TestCase):
             with self.subTest(page=page):
                 data = {"a": {"b": {"pageInfo": page}}}
 
-                def fetch(after, data=data):
+                def fetch(after: str | None, data: Any = data) -> Any:
                     return data
 
                 self.assertEqual(len(list(gh_graphql.walk(fetch, ("a", "b")))), 1)
@@ -178,7 +182,7 @@ class TransportRetryCase(unittest.TestCase):
 
     RESET = "stream error: stream ID 1; CANCEL; received from peer"
 
-    def scripted(self, *answers: tuple[int, str, str]):
+    def scripted(self, *answers: tuple[int, str, str]) -> tuple[gh_graphql.Runner, list[list[str]]]:
         calls: list[list[str]] = []
         queue = list(answers)
 
@@ -249,7 +253,7 @@ class TransportRetryCase(unittest.TestCase):
                 unittest.mock.patch.object(
                     gh_graphql, "run_with_deadline", side_effect=[failed, answered]
                 ) as run,
-                unittest.mock.patch.object(gh_graphql.time, "sleep") as sleep,
+                unittest.mock.patch.object(time, "sleep") as sleep,
             ):
                 try:
                     gh_graphql.request(query, {})

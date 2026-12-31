@@ -30,6 +30,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 PROG = "enable_hooks"
 HUSKY_DIR = ".husky"
@@ -135,7 +136,7 @@ def declares_husky_net(top: Path) -> bool:
         if not manifest.is_file():
             continue
         try:
-            data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            data: dict[str, Any] = json.loads(manifest.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
             raise Refusal(f"could not read {relative}: {exc}") from exc
         if any(name.lower() == "husky" for name in data.get("tools", {})):
@@ -208,7 +209,7 @@ def hold_signals() -> Iterator[None]:
             put_back()
 
 
-def stop(child: subprocess.Popen, timeout: float) -> None:
+def stop(child: subprocess.Popen[str] | subprocess.Popen[bytes], timeout: float) -> None:
     """Stop `child` with SIGTERM, kill it if it outlasts `timeout` seconds, and reap it.
 
     The stop runs inside `hold_signals`, so a first signal landing in it skips neither the kill nor

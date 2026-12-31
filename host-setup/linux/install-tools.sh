@@ -17,6 +17,8 @@ set -Eeuo pipefail
 readonly KEYRING_DIR="/etc/apt/keyrings"
 readonly SOURCES_DIR="/etc/apt/sources.list.d"
 readonly BIN_DIR="/usr/local/bin"
+# Where Microsoft's package and its direct download both put PowerShell.
+readonly POWERSHELL_DIR="/opt/microsoft/powershell/7"
 
 # The sudo credential cache drop-in, named for the tooling that writes it, and numbered to sort after a drop-in that arrived with a package.
 readonly SUDOERS_FILE="/etc/sudoers.d/90-host-setup-sudo-timestamp"
@@ -490,7 +492,7 @@ dpkg_owns_path() {
 }
 
 # Return true when no dpkg package owns a path.
-# A failed ownership query dies rather than reading as unowned, since a caller removes what this calls unowned.
+# A failed ownership query dies rather than reading as unowned, since a caller tells the operator to remove what this calls unowned.
 path_is_unowned() {
     local path="$1" status=0
     dpkg_owns_path "$path" || status=$?
@@ -511,27 +513,12 @@ unowned_command_path() {
     fi
 }
 
-# Remove each downloaded copy of a command that answers ahead of the apt package, after a prompt.
-# A fourth argument limits removal to that one path, and an unowned copy anywhere else is left with a warning.
-remove_unowned_command() {
-    local tool="$1" command="$2" label="$3" only="${4:-}" resolved
-    while true; do
-        # The ownership test's own die ends only this substitution, so the run is ended here.
-        resolved=$(unowned_command_path "$command") || exit 1
-        [[ -n $resolved ]] || break
-        if [[ -n $only && $resolved != "$only" ]]; then
-            warn "$tool: $resolved belongs to no package and is not $only, so it stays and keeps answering ahead of the package"
-            break
-        fi
-        log "$tool: removing downloaded copy at $resolved, which answers ahead of the package"
-        confirm "  Remove $resolved?" || die "Declined, downloaded $label left as it is"
-        run_root rm -f "$resolved" || {
-            warn "$tool: failed to remove $resolved, it keeps answering ahead of the package"
-            break
-        }
-        [[ $DRY_RUN == true ]] && break
-        hash -r
-    done
+# The command that removes a path by hand, with sudo where this user cannot write its directory.
+removal_command() {
+    local path="$1" elevate="" recurse=""
+    [[ -w ${path%/*} ]] || elevate="sudo "
+    [[ ! -d $path || -L $path ]] || recurse=" -r"
+    printf '%srm%s %s' "$elevate" "$recurse" "$(hide_home "$(printf '%q' "$path")")"
 }
 
 # Install a package that displaces distro packages, asking apt what it would remove and putting that in front of the operator first.
@@ -602,7 +589,7 @@ install_keyring() {
         return 1
     fi
 
-    # Its caller can go on to remove the old source with errexit off, so a failed write ends the run here.
+    # Its callers run with errexit off and go on to install from this repository, so a failed write ends the run here.
     run_root install -d -m 0755 "$KEYRING_DIR" || die "Cannot create $KEYRING_DIR"
     run_root install -m 0644 "$staged" "$path" || die "Cannot install the keyring at $path"
     return 0
@@ -626,26 +613,29 @@ write_sources() {
         return 0
     fi
 
-    # Its caller can go on to remove the old source with errexit off, so a failed write ends the run here.
+    # Its callers run with errexit off and go on to install from this repository, so a failed write ends the run here.
     printf '%s' "$content" | "${SUDO[@]}" tee "$path" >/dev/null || die "Cannot write $path"
     return 0
 }
 
-# Drop a superseded repository file, so apt does not read the same repository twice.
-remove_stale() {
-    local path
-    for path in "$@"; do
-        [[ -e $path ]] || continue
-        run_root rm -f "$path"
-        APT_DIRTY=true
-    done
+# What to do about a vendor's one-line source for a repository this script writes as a deb822 file, or empty without one.
+# Apt refuses two entries for one repository that name different keyrings, and that refusal stops every apt call on the host.
+one_line_source_finding() {
+    local path="$SOURCES_DIR/$1.list"
+    [[ -e $path ]] || return 0
+    printf '%s is a one-line source for the repository this script configures in %s.sources, and apt refuses two entries for one repository that name different keyrings, so an install or upgrade writes nothing while it is there. Remove it by hand with: %s' \
+        "$path" "$1" "$(removal_command "$path")"
 }
 
-# Register an upstream apt repository, then remove the predecessor files named after its first eight arguments.
-# Predecessors go only once the replacement is written, so a key that fails its proof leaves the old source working.
+# Register an upstream apt repository, unless a vendor's one-line source for it is still there.
 register_apt_source() {
     local name="$1" key_url="$2" keyring="$3" release_url="$4" armored="$5" uris="$6" suites="$7" components="$8"
-    shift 8
+    local finding
+    finding=$(one_line_source_finding "$name")
+    if [[ -n $finding ]]; then
+        warn "$finding"
+        return 1
+    fi
     local keyring_status=0
     install_keyring "$key_url" "$keyring" "$release_url" "$armored" || keyring_status=$?
     case "$keyring_status" in
@@ -656,7 +646,7 @@ register_apt_source() {
     if write_sources "$name" "$uris" "$suites" "$components" "$keyring"; then
         APT_DIRTY=true
     fi
-    [[ $# -eq 0 ]] || remove_stale "$@"
+    return 0
 }
 
 ensure_prerequisites() {
@@ -704,11 +694,9 @@ gh_install() {
     ensure_prerequisites
 
     local uri="https://cli.github.com/packages"
-    # The keyring moved to /etc/apt/keyrings and the sources file to deb822, so both predecessors are cleared.
     register_apt_source "github-cli" "$uri/githubcli-archive-keyring.gpg" \
         "$KEYRING_DIR/githubcli-archive-keyring.gpg" "$uri/dists/stable/InRelease" false \
-        "$uri" "stable" "main" \
-        "$SOURCES_DIR/github-cli.list" "/usr/share/keyrings/githubcli-archive-keyring.gpg" || return 1
+        "$uri" "stable" "main" || return 1
 
     apt_install --from "$uri" gh
 }
@@ -862,10 +850,7 @@ ripgrep_source() { printf 'distro'; }
 ripgrep_version() { apt_installed_version ripgrep; }
 ripgrep_target() { apt_candidate_version ripgrep; }
 
-ripgrep_install() {
-    remove_unowned_command ripgrep rg Ripgrep
-    apt_install ripgrep
-}
+ripgrep_install() { apt_install ripgrep; }
 
 # --- uv ---
 
@@ -992,8 +977,7 @@ docker_install() {
     local uri="https://download.docker.com/linux/$DISTRO_ID"
     register_apt_source "docker" "$uri/gpg" \
         "$KEYRING_DIR/docker.gpg" "$uri/dists/$CODENAME/InRelease" true \
-        "$uri" "$CODENAME" "stable" \
-        "$SOURCES_DIR/docker.list" || return 1
+        "$uri" "$CODENAME" "stable" || return 1
 
     if [[ ${#present[@]} -gt 0 ]]; then
         # Checked before the removal, so an unread repository leaves the distro's packages in place.
@@ -1127,8 +1111,8 @@ microsoft_feed() {
         warn "Microsoft publishes no feed for $DISTRO_ID $DISTRO_VERSION, or the download failed"
         return 1
     fi
-    # Both callers run with errexit off and stop on a failed feed before they remove anything.
-    # A failed install ends the run here instead, rather than failing only the tool as the missing feed above does.
+    # Both callers run with errexit off, so a failed install ends the run here.
+    # The missing feed above fails only the tool.
     run_root dpkg -i "$deb" || die "Cannot install Microsoft's feed from $deb"
     APT_DIRTY=true
     apt_refresh
@@ -1262,65 +1246,7 @@ powershell_install() {
 
     local uri
     uri=$(microsoft_feed_uri)
-
-    # A pwsh path that no dpkg package owns is a non-apt install.
-    # The portable tar.gz build and the apt package share /opt/microsoft/powershell/7.
-    # Remove the direct-download copy before installing the apt package.
-    # This is the reverse of docker_install removing conflicting apt packages before a native install.
-    powershell_remove_non_apt "$uri" || return 1
-
     apt_install --from "$uri" powershell
-}
-
-# The direct-download layout installs /opt/microsoft/powershell/7 and a /usr/local/bin/pwsh symlink.
-# The apt package owns /usr/bin/pwsh instead.
-powershell_non_apt_paths() {
-    local -a paths=()
-
-    # Remove the direct-download symlink when no package owns it.
-    # Remove the whole direct-download tree when no package owns its binary.
-    # The tree check uses the binary because dpkg-query -S answers about files.
-    # Removing the tree also clears files that the apt package does not carry.
-    if [[ -e /usr/local/bin/pwsh || -L /usr/local/bin/pwsh ]] && path_is_unowned /usr/local/bin/pwsh; then
-        paths+=(/usr/local/bin/pwsh)
-    fi
-    if [[ -d /opt/microsoft/powershell/7 ]] && path_is_unowned /opt/microsoft/powershell/7/pwsh; then
-        paths+=(/opt/microsoft/powershell/7)
-    fi
-
-    # A pwsh resolved elsewhere on PATH may belong to another package manager.
-    # Dpkg ownership does not identify the manager for an unowned path.
-    # Refuse to remove an unknown path and ask the operator to remove or reprioritize it.
-    # A relative PATH entry such as "." or "./bin" is never trusted.
-    # This is the same guard used by tool_shadow_path.
-    local resolved
-    resolved=$(unowned_command_path pwsh) || exit 1
-    if [[ -n $resolved ]]; then
-        case "$resolved" in
-        /usr/local/bin/pwsh | /opt/microsoft/powershell/7/pwsh) ;;
-        *) die "Non-apt pwsh at $resolved is outside the known cleanup paths, remove it before installing powershell" ;;
-        esac
-    fi
-
-    [[ ${#paths[@]} -eq 0 ]] && return 0
-    printf '%s\n' "${paths[@]}" | sort -u
-}
-
-powershell_remove_non_apt() {
-    local -a paths=()
-    # A process substitution drops its function's exit status, so the refusal inside it would print and be ignored.
-    # Reading into a variable first keeps the status, and a refusal ends the run.
-    local listing
-    listing=$(powershell_non_apt_paths) || exit 1
-    [[ -z $listing ]] && return 0
-    readarray -t paths <<<"$listing"
-
-    # Checked before the removal, so an unread feed leaves the standalone install in place.
-    apt_refresh
-    apt_lists_hold "$1" powershell || return 1
-    log "  Removing ${#paths[@]} non-apt pwsh install(s): ${paths[*]}"
-    confirm "  Remove these paths?" || die "Declined, PowerShell install left as it is"
-    run_root rm -rf "${paths[@]}"
 }
 
 # --- op ---
@@ -1337,12 +1263,6 @@ op_arch_supported() {
     esac
 }
 
-# 1Password's manual install puts op in /usr/local/bin, ahead of the package's /usr/bin on PATH.
-# Only that copy is removed, since an unowned op elsewhere can be a wrapper or a version manager's shim.
-op_remove_download() {
-    remove_unowned_command op op "1Password CLI" "$BIN_DIR/op"
-}
-
 # The vendor's optional debsig step is skipped, since apt already checks the package against the signed InRelease.
 # The 1Password desktop app's package writes this same sources file naming its own keyring, and a later install or upgrade of op writes it back.
 op_install() {
@@ -1351,24 +1271,15 @@ op_install() {
         return 0
     fi
 
-    local had
-    had=$(op_version)
     ensure_prerequisites
 
     local uri="https://downloads.1password.com/linux/debian/$ARCH"
-    # The vendor's one-line file names another keyring, and apt refuses two Signed-By values for one repository.
     register_apt_source "1password" "https://downloads.1password.com/linux/keys/1password.asc" \
         "$KEYRING_DIR/1password-archive-keyring.gpg" \
         "$uri/dists/stable/InRelease" true \
-        "$uri" "stable" "main" \
-        "$SOURCES_DIR/1password.list" "/usr/share/keyrings/1password-archive-keyring.gpg" || return 1
+        "$uri" "stable" "main" || return 1
 
-    apt_install --from "$uri" 1password-cli || return 1
-    # Removed only once the package is in place, and under --install only where this run added it.
-    # So a failed install leaves the working copy, and --install never removes a newer one beside an existing package.
-    if [[ -z $had || $MODE == "upgrade" ]]; then
-        op_remove_download
-    fi
+    apt_install --from "$uri" 1password-cli
 }
 
 # --- mc ---
@@ -1385,10 +1296,20 @@ tool_function() {
     printf '%s_%s' "${tool//-/_}" "$suffix"
 }
 
+tool_command() {
+    case "$1" in
+    ripgrep) printf 'rg' ;;
+    powershell) printf 'pwsh' ;;
+    *) printf '%s' "$1" ;;
+    esac
+}
+
 tool_sources_stem() {
     case "$1" in
     gh) printf 'github-cli' ;;
     node) printf 'nodesource' ;;
+    docker) printf 'docker' ;;
+    op) printf '1password' ;;
     *) return 1 ;;
     esac
 }
@@ -1398,9 +1319,8 @@ tool_sources_stem() {
 # That is the one thing the report must not say, so it reads as unmanaged instead.
 tool_configured() {
     case "$1" in
-    gh | node) [[ -f "$SOURCES_DIR/$(tool_sources_stem "$1").sources" ]] ;;
-    # No distro carries 1password-cli, so the cases this guards are the vendor's one-line source and a .deb installed by hand.
-    op) [[ -f "$SOURCES_DIR/1password.sources" ]] ;;
+    # No distro carries 1password-cli, so the cases this guards for op are the vendor's one-line source and a .deb installed by hand.
+    gh | node | op) [[ -f "$SOURCES_DIR/$(tool_sources_stem "$1").sources" ]] ;;
     powershell) microsoft_feed_configured || ! microsoft_feed_arch ;;
     *) return 0 ;;
     esac
@@ -1462,7 +1382,6 @@ ensure_bin_dir_on_path() {
 }
 
 # Where PATH currently resolves $1 to, when that directory precedes $BIN_DIR, or empty otherwise.
-# Shared by the report, which only names the shadow, and --install/--upgrade, which act on it (apply_tool decides when it is safe to remove).
 # Walks PATH itself, since "type -P" answers with the same path whether that directory is ahead of $BIN_DIR or behind it.
 tool_shadow_path() {
     local name="$1" dir candidate is_absolute
@@ -1479,7 +1398,7 @@ tool_shadow_path() {
         # Absolute only, so a relative entry can never short-circuit the walk past a real shadow.
         [[ $is_absolute == true && $dir -ef $BIN_DIR ]] && return 0
         # A relative PATH entry (".", "./bin") makes this relative to the caller's current directory, not a real shadow.
-        # What this returns gets removed by tool_unshadow, so only an absolute path is ever trusted as one.
+        # What this returns is named for removal by hand, so only an absolute path is ever trusted as one.
         candidate="${dir:-.}/$name"
         if [[ -x $candidate && -f $candidate ]]; then
             [[ $is_absolute == true ]] && printf '%s' "$candidate"
@@ -1489,10 +1408,174 @@ tool_shadow_path() {
     return 0
 }
 
+# What to do about a copy that stands ahead of the one this script manages, one finding to a line, or empty without one.
+# The copy stays, since removing it here could take the only copy before a replacement is in place.
+tool_ahead_findings() {
+    local tool="$1" name resolved
+    case "$tool" in
+    jq | uv | git-restore-mtime)
+        local -a names=("$tool")
+        [[ $tool != "uv" ]] || names+=(uvx)
+        for name in "${names[@]}"; do
+            resolved=$(tool_shadow_path "$name")
+            [[ -z $resolved ]] || managed_ahead_finding "$tool" "$name" "$resolved"
+        done
+        ;;
+    op)
+        resolved=$(unowned_command_path op) || exit 1
+        if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
+            if copy_runs "$resolved"; then
+                printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
+            elif op_wrapper_waits; then
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper that needs the 1password-cli package, so this copy fails op only if it still does not run once that package is installed\n' "$(hide_home "$resolved")"
+            else
+                printf '%s belongs to no apt package, comes first on the PATH, and does not run. It can be a wrapper or a shim, so repair or remove it by hand\n' "$(hide_home "$resolved")"
+            fi
+        fi
+        unpackaged_copy_finding op
+        ;;
+    *) unpackaged_copy_finding "$tool" ;;
+    esac
+}
+
+# Whether a copy, named by path or by command, runs.
+# A git-restore-mtime from before 2022.07 refuses --version, so that one is asked for its help.
+copy_runs() {
+    local flag="--version"
+    [[ ${1##*/} != "git-restore-mtime" ]] || flag="--help"
+    "$1" "$flag" >/dev/null 2>&1 </dev/null
+}
+
+# An op elsewhere can be a wrapper around the package's own, so one that does not run is judged only once the package is installed.
+op_wrapper_waits() {
+    [[ $(type -P op || true) != "$BIN_DIR/op" && -z $(op_version) ]]
+}
+
+# Whether every command of a tool that a copy answers ahead of the managed one runs, for a tool with a finding.
+copies_ahead_run() {
+    local tool="$1" name path
+    local -a names
+    [[ $tool != "op" ]] || ! op_wrapper_waits || return 0
+    names=("$(tool_command "$tool")")
+    [[ $tool != "uv" ]] || names+=(uvx)
+    for name in "${names[@]}"; do
+        path="$name"
+        if [[ $(tool_mechanism "$tool") == "binary" ]]; then
+            path=$(tool_shadow_path "$name")
+            [[ -n $path ]] || continue
+        fi
+        copy_runs "$path" || return 1
+    done
+}
+
+# How to remove one copy by hand.
+# A direct download lands in one of two directories here, and a copy anywhere else can belong to a package manager dpkg knows nothing of.
+# A plain removal would leave that manager's record behind, and its next upgrade could put the copy back.
+removal_advice() {
+    local command
+    command=$(removal_command "$1")
+    if [[ $1 == "$BIN_DIR/"* || $1 == "$POWERSHELL_DIR" || $1 -ef "$POWERSHELL_DIR/pwsh" ]]; then
+        printf 'with "%s"' "$command"
+    else
+        printf 'through the package manager that did the install, or with "%s" where none did' "$command"
+    fi
+}
+
+# The version of one copy of a binary tool, read with that copy first on PATH.
+copy_version() {
+    local tool="$1" path="$2"
+    if [[ ${path##*/} == "uvx" ]]; then
+        "$path" --version 2>/dev/null | awk '{ print $2 }' || true
+        return 0
+    fi
+    local PATH="${path%/*}:$PATH"
+    "$(tool_function "$tool" version)" 2>/dev/null || true
+}
+
+# A downloaded tool is installed beside the other copy, so both are named, and the correction only once the managed one is in place.
+managed_ahead_finding() {
+    local tool="$1" name="$2" path="$3" managed="$BIN_DIR/$2" version correction=""
+    version=$(copy_version "$tool" "$path")
+    printf '%s (%s) comes first on the PATH, so a call to %s reaches it. ' "$(hide_home "$path")" "${version:-version not readable}" "$name"
+    copy_runs "$path" || printf 'It does not run. '
+    # Removing a distro package's own file would desync dpkg's database from the filesystem, so the fix there is the PATH order.
+    if ! path_is_unowned "$path"; then
+        correction="The other one belongs to a distro package, so to call the managed copy directly, put $BIN_DIR ahead of ${path%/*} on the PATH"
+    fi
+    if ! managed_copy_stands_alone "$name" "$path"; then
+        printf '%s holds no copy of its own, and this script leaves the other one alone\n' "$managed"
+        return 0
+    fi
+    version=$(copy_version "$tool" "$managed")
+    printf 'The managed copy is %s (%s). %s\n' "$managed" "${version:-version not readable}" \
+        "${correction:-To call it directly, remove the other one by hand $(removal_advice "$path")}"
+}
+
+# What stops the apt package of a tool, a copy no package owns that answers ahead of it, or empty without one.
+# The package is not installed beside such a copy, since the copy would keep answering.
+# PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
+unpackaged_copy_finding() {
+    local tool="$1" command package="$1" resolved version broken="" path shown places="" steps=""
+    local -a paths=()
+    case "$tool" in
+    ripgrep) ;;
+    op)
+        op_arch_supported || return 0
+        package=1password-cli
+        ;;
+    powershell) microsoft_feed_arch || return 0 ;;
+    *) return 0 ;;
+    esac
+    command=$(tool_command "$tool")
+
+    resolved=$(unowned_command_path "$command") || exit 1
+    # An op elsewhere can be a wrapper around the package's own.
+    [[ $tool != "op" || $resolved == "$BIN_DIR/op" ]] || resolved=""
+    [[ -z $resolved ]] || paths+=("$resolved")
+    # The binary is what is asked about, since dpkg-query -S answers about files.
+    if [[ $tool == "powershell" && -e $POWERSHELL_DIR/pwsh ]] && path_is_unowned "$POWERSHELL_DIR/pwsh"; then
+        [[ $resolved != "$POWERSHELL_DIR/pwsh" ]] || paths=()
+        paths+=("$POWERSHELL_DIR")
+    fi
+    [[ ${#paths[@]} -gt 0 ]] || return 0
+
+    if [[ -n $resolved ]]; then
+        version=$(answering_version "$command") || broken="It does not run. "
+        printf 'A call to %s reaches %s (%s), which no apt package owns. %s' "$command" "$(hide_home "$resolved")" "${version:-version not readable}" "$broken"
+    else
+        printf '%s holds a %s that no apt package owns. ' "${paths[0]}" "$command"
+        copy_runs "$command" || printf 'A call to %s reaches none that runs. ' "$command"
+    fi
+    for path in "${paths[@]}"; do
+        shown=$(hide_home "$path")
+        places+="${places:+ or }$shown"
+        steps+="${steps:+, and }$shown $(removal_advice "$path")"
+    done
+    printf 'While %s is there, this script skips the %s package. ' "$places" "$package"
+    if [[ -n $("$(tool_function "$tool" version)") ]]; then
+        printf 'To use the installed package alone, remove by hand %s\n' "$steps"
+    else
+        printf 'To switch to the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
+        printf 'This host can be without a working %s until that install succeeds\n' "$command"
+    fi
+}
+
+# The version the command on PATH gives, failing where it does not run.
+answering_version() {
+    local banner
+    banner=$("$1" --version 2>/dev/null </dev/null) || return 1
+    [[ ! $banner =~ [0-9]+(\.[0-9]+)+ ]] || printf '%s' "${BASH_REMATCH[0]}"
+}
+
 # Per-tool detail worth a line under the report: a package set that is part installed, or a feed that is not configured yet.
 tool_note() {
-    local tool="$1"
+    local tool="$1" finding findings
     local -a missing=()
+
+    findings=$(tool_ahead_findings "$tool") || exit 1
+    while IFS= read -r finding; do
+        [[ -z $finding ]] || note "$tool" "$finding"
+    done <<<"$findings"
 
     case "$tool" in
     python)
@@ -1504,13 +1587,6 @@ tool_note() {
         fi
         if [[ $WITH_OPTIONAL == false ]]; then
             note "python" "optional set not selected: ${PYTHON_OPTIONAL[*]}"
-        fi
-        ;;
-    ripgrep)
-        local resolved
-        resolved=$(unowned_command_path rg) || exit 1
-        if [[ -n $resolved ]]; then
-            note "ripgrep" "$(hide_home "$resolved") is an unowned downloaded copy and an install or upgrade removes it before apt installs Ripgrep"
         fi
         ;;
     dotnet)
@@ -1547,44 +1623,32 @@ tool_note() {
             fi
         fi
         ;;
-    jq | uv | git-restore-mtime)
-        # A copy earlier on the PATH keeps answering after this script installs a newer one, which reads as an upgrade that did not take.
-        # --upgrade removes it. --install removes it only when nothing managed exists yet, and warns instead when it leaves one in place.
-        local resolved
-        resolved=$(tool_shadow_path "$tool")
-        if [[ -n $resolved ]]; then
-            if [[ -x "$BIN_DIR/$tool" ]]; then
-                note "$tool" "$(hide_home "$resolved") comes first on the PATH and shadows the managed copy at $BIN_DIR/$tool"
-            else
-                note "$tool" "$(hide_home "$resolved") is installed outside $BIN_DIR and keeps answering once the managed copy is installed"
-            fi
-        fi
-        ;;
     gh | node)
-        local name
-        name=$(tool_sources_stem "$tool")
-        if tool_configured "$tool"; then
-            :
-        elif [[ -f "$SOURCES_DIR/$name.list" ]]; then
-            if [[ $tool == "gh" ]]; then
-                note "$tool" "the upstream repository is configured by the one-line $name.list, a file this script does not manage, and an install or upgrade replaces it"
-            else
-                note "$tool" "the upstream repository is configured by the one-line $name.list, a file this script does not manage, and an install or upgrade writes $name.sources beside it and leaves it"
-            fi
-        else
-            note "$tool" "upstream repository not configured, the available version is the distro's"
+        finding=$(one_line_source_finding "$(tool_sources_stem "$tool")")
+        if [[ -n $finding ]]; then
+            note "$tool" "$finding"
+        elif ! tool_configured "$tool"; then
+            # A source saved under any other name is not looked for, so the note claims no more than the names it read.
+            local name
+            name=$(tool_sources_stem "$tool")
+            note "$tool" "$SOURCES_DIR holds no $name.sources or $name.list, so unless another file there names the upstream repository, the available version is the distro's"
         fi
         ;;
     docker)
         if [[ $IS_WSL == true ]]; then
             note "docker" "this is a WSL distribution, docker here comes only from Docker Desktop's own WSL integration, never from installing docker-ce directly, so --install/--upgrade skip it"
+            return 0
         fi
+        finding=$(one_line_source_finding "$(tool_sources_stem docker)")
+        [[ -z $finding ]] || note "docker" "$finding"
         ;;
     powershell)
         # Without the feed apt reads no powershell candidate, since the distro never carries the package, so the note says why no version is available.
         if ! microsoft_feed_arch; then
             note "powershell" "Microsoft's feed carries amd64 only, so no package is available on $ARCH"
-        elif ! microsoft_feed_configured; then
+            return 0
+        fi
+        if ! microsoft_feed_configured; then
             note "powershell" "Microsoft's repository is not configured, so apt reads no upstream version yet"
         fi
         ;;
@@ -1593,17 +1657,11 @@ tool_note() {
             note "op" "1Password's repository carries no $ARCH build, so --install/--upgrade skip it and leave any copy in place"
             return 0
         fi
-        if [[ -f "$SOURCES_DIR/1password.list" ]] && ! tool_configured op; then
-            note "op" "1Password's one-line 1password.list is configured instead of 1password.sources, and an install or upgrade replaces it"
+        finding=$(one_line_source_finding "$(tool_sources_stem op)")
+        if [[ -n $finding ]]; then
+            note "op" "$finding"
         elif ! tool_configured op; then
             note "op" "1Password's repository is not configured, so apt reads no upstream version yet"
-        fi
-        local resolved
-        resolved=$(unowned_command_path op) || exit 1
-        if [[ $resolved == "$BIN_DIR/op" ]]; then
-            note "op" "$resolved is an unowned downloaded copy, which an install that adds the package or any upgrade removes"
-        elif [[ -n $resolved ]]; then
-            note "op" "$(hide_home "$resolved") belongs to no package, and an install or upgrade leaves it in place in case it is a wrapper or a shim"
         fi
         ;;
     *) ;;
@@ -1689,59 +1747,27 @@ report() {
     done
 }
 
-# Remove a copy of a managed tool found earlier on PATH than its managed destination, so the managed copy is what PATH resolves to afterward.
-# Ripgrep and op migrate an unowned download to apt, while jq, uv, and git-restore-mtime install as loose binaries in $BIN_DIR.
-tool_unshadow() {
-    local tool="$1"
-    local -a names=()
-    case "$tool" in
-    jq | git-restore-mtime) names=("$tool") ;;
-    ripgrep)
-        remove_unowned_command ripgrep rg Ripgrep
-        return 0
-        ;;
-    op)
-        # Only beside an installed package, so the copy is never removed before anything replaces it.
-        # Under --install, apply_tool reaches this only while $BIN_DIR/op is absent, so --install never removes a newer download.
-        if [[ -n $(op_version) ]]; then
-            op_remove_download
+# Whether $BIN_DIR holds a copy of its own beside the one ahead on PATH.
+# A link there to that same file is not one, since removing the file would leave the link dangling and the host without the tool.
+managed_copy_stands_alone() {
+    local managed="$BIN_DIR/$1" ahead="$2"
+    [[ -x $managed ]] || return 1
+    [[ ! -L $managed || ! $managed -ef $ahead ]]
+}
+
+# The version an install or upgrade works from, which is the managed copy's own where another copy stands ahead of it on PATH.
+# So the managed copy is installed and kept current beside that copy, and removing the other by hand never leaves the host without the tool.
+tool_applied_version() {
+    local tool="$1" shadow
+    if [[ $(tool_mechanism "$tool") == "binary" ]]; then
+        shadow=$(tool_shadow_path "$tool")
+        if [[ -n $shadow ]]; then
+            managed_copy_stands_alone "$tool" "$shadow" || return 0
+            copy_version "$tool" "$BIN_DIR/$tool"
+            return 0
         fi
-        return 0
-        ;;
-    uv) names=(uv uvx) ;;
-    *) return 0 ;;
-    esac
-
-    # A loop, not one check, since PATH can stack more than one shadow ahead of $BIN_DIR.
-    # Removing only the nearest would still leave $BIN_DIR shadowed by the next one.
-    local name resolved
-    for name in "${names[@]}"; do
-        while true; do
-            resolved=$(tool_shadow_path "$name")
-            [[ -n $resolved ]] || break
-
-            # A distro package's own file, found only when PATH puts it ahead of $BIN_DIR, which this script does not set up.
-            # Removing it directly would desync dpkg's database from the filesystem, so it stays, and the fix is the PATH order.
-            if ! path_is_unowned "$resolved"; then
-                warn "$tool: $resolved belongs to a distro package and stays, put $BIN_DIR ahead of it on PATH instead"
-                break
-            fi
-
-            log "$tool: $resolved shadows $BIN_DIR/$name, removing it"
-            if ! confirm "  Remove $resolved?"; then
-                warn "$tool: left $resolved in place, it will keep shadowing $BIN_DIR/$name"
-                break
-            fi
-            # A guarded call, not a bare one, so a real removal failure (a read-only filesystem) does not take set -e's whole run down with it.
-            # Leaves this one tool shadowed and moves on instead.
-            run_root rm -f "$resolved" || {
-                warn "$tool: failed to remove $resolved, it will keep shadowing $BIN_DIR/$name"
-                break
-            }
-            # Under --dry-run nothing is actually removed, so the same path would resolve again forever.
-            [[ $DRY_RUN == true ]] && break
-        done
-    done
+    fi
+    "$(tool_function "$tool" version)" 2>/dev/null || true
 }
 
 # Install or upgrade one tool.
@@ -1749,7 +1775,7 @@ tool_unshadow() {
 # A refusal is not a failure and does end the run.
 # An unverifiable keyring, a checksum mismatch, or a declined prompt stops everything rather than being collected.
 # This is because continuing past one would install something nobody vouched for.
-# A failed keyring, sources, or Microsoft feed write stops everything too, since the next step removes a working source or copy.
+# A failed keyring, sources, or Microsoft feed write stops everything too, since the next step installs from what it configures.
 apply_tool() {
     local tool="$1" installed target status
 
@@ -1781,17 +1807,7 @@ apply_tool() {
         fi
     fi
 
-    # Unshadowing first is safe only when nothing at $BIN_DIR could be made worse by it.
-    # --upgrade brings $BIN_DIR current regardless, and --install with nothing there yet has nothing to protect.
-    # --install with a managed copy already in place leaves it at its version by design.
-    # So removing a newer shadow first would downgrade what PATH resolves to.
-    if [[ $MODE == "upgrade" || ! -x "$BIN_DIR/$tool" ]]; then
-        tool_unshadow "$tool"
-    elif [[ $(tool_mechanism "$tool") == "binary" && -n $(tool_shadow_path "$tool") ]]; then
-        log "$tool: still shadowed on PATH, --upgrade removes it, --install leaves it to avoid downgrading what's shadowing it"
-    fi
-
-    installed=$("$(tool_function "$tool" version)" 2>/dev/null || true)
+    installed=$(tool_applied_version "$tool")
     status=$(tool_effective_status "$tool" "$installed" "$target")
 
     # A package set can be part installed while the tool that names it reads as current.
@@ -1807,7 +1823,7 @@ apply_tool() {
             return 0
         fi
         if [[ $MODE == "install" && $status == "outdated" ]]; then
-            log "$tool: at ${installed}, upstream carries ${target}, --upgrade moves it"
+            log "$tool: at ${installed}, upstream carries ${target}, leaving it alone"
             return 0
         fi
     fi
@@ -1817,18 +1833,31 @@ apply_tool() {
     elif [[ $status == "unmanaged" && -z $installed && $tool == "dotnet" ]]; then
         log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install refreshes apt and adds the feed only where the refreshed lists show no distro SDK"
     elif [[ $status == "unmanaged" && -z $installed ]]; then
-        log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install adds it where Microsoft publishes one for this release"
+        log "$tool: no apt package is installed and Microsoft's feed is not configured, so this install adds it where Microsoft publishes one for this release, unless a warning below names what stops it"
     elif [[ $status == "unmanaged" ]]; then
         # The available version is whatever apt already has until the managed source is written, so quoting it here could name the wrong upstream.
         if [[ $tool == "node" || $MODE == "upgrade" ]]; then
-            log "$tool: installed without the sources file this script manages, moving it to $("$(tool_function "$tool" source)")"
+            log "$tool: installed without the sources file this script manages, so this run moves it to $("$(tool_function "$tool" source)"), unless a warning below names what stops it"
         else
             # An install leaves an installed package at its version, so the move waits for an upgrade.
-            log "$tool: installed without the sources file this script manages, the repository at $("$(tool_function "$tool" source)") is configured by this install and --upgrade moves it"
+            log "$tool: installed without the sources file this script manages, so this install configures the repository at $("$(tool_function "$tool" source)") and --upgrade moves it, unless a warning below names what stops it"
         fi
     else
         log "$tool: ${status}${target:+, upstream carries $target}"
     fi
+
+    # Once this returns, apply names the copy, and fails the tool where that copy does not run.
+    local kept
+    kept=$(unpackaged_copy_finding "$tool") || exit 1
+    if [[ -n $kept ]]; then
+        # The install is what refuses a vendor's one-line source, so one is named here, or it would show up only after the removal.
+        if [[ $tool == "op" ]]; then
+            kept=$(one_line_source_finding "$(tool_sources_stem op)")
+            [[ -z $kept ]] || warn "op: $kept"
+        fi
+        return 0
+    fi
+
     if ! "$(tool_function "$tool" install)"; then
         warn "$tool failed"
         FAILED+=("$tool")
@@ -1836,7 +1865,7 @@ apply_tool() {
     fi
 
     local now
-    now=$("$(tool_function "$tool" version)" 2>/dev/null || true)
+    now=$(tool_applied_version "$tool")
     if [[ $now != "$installed" ]]; then
         CHANGED+=("$tool ${installed:--} -> ${now:--}")
     fi
@@ -1856,9 +1885,17 @@ apply() {
     # Every tool reads an upstream over https, and a minimal image carries none of this.
     ensure_prerequisites
 
-    local tool
+    local tool finding findings
     for tool in "${SELECTED[@]}"; do
         apply_tool "$tool"
+        findings=$(tool_ahead_findings "$tool") || exit 1
+        while IFS= read -r finding; do
+            [[ -z $finding ]] || warn "$tool: $finding"
+        done <<<"$findings"
+        # Checked here rather than in apply_tool, so a tool left alone as current fails too.
+        if [[ -n $findings && " ${FAILED[*]} " != *" $tool "* ]] && ! copies_ahead_run "$tool"; then
+            FAILED+=("$tool")
+        fi
     done
 
     log ""
@@ -2082,23 +2119,6 @@ sudo_timestamp_user_re() {
     printf '%s' "$out"
 }
 
-# Whether a drop-in holds nothing but this user's timestamp Defaults, aside from a blank line or a full-line comment.
-# That purity is what makes deleting the whole file safe.
-# This is because a mixed file would lose whatever else it sets, and picking lines back out of one is guessing, not reading.
-# The allowlist is anchored at both ends.
-# A line carrying a timestamp assignment plus anything else (a trailing ",requiretty") therefore fails it rather than passing as a prefix match.
-sudo_timestamp_file_is_pure() {
-    local user="$1" file="$2" user_re allow status
-    user_re=$(sudo_timestamp_user_re "$user")
-    # $ here is bash's own end-of-string, and the double quotes strip a backslash before it.
-    # So grep receives a plain $ (ERE's end-of-line anchor), never a literal one.
-    allow="^[[:space:]]*(#.*)?$|^[[:space:]]*Defaults:${user_re}[[:space:]]+timestamp_(type|timeout)=[^,[:space:]]+(,[[:space:]]*timestamp_(type|timeout)=[^,[:space:]]+)*[[:space:]]*$"
-    "${SUDO[@]}" grep -vE "$allow" "$file" >/dev/null 2>&1 && status=0 || status=$?
-    # Exit 1 means every line matched the allowlist (pure), and 0 means one did not (impure).
-    # Anything else is a read failure this cannot tell apart from either, so it is never treated as pure.
-    [[ $status -eq 1 ]]
-}
-
 # Share one sudo credential cache across a user's terminals, rather than sudo's default of one per terminal.
 configure_sudo_timestamp() {
     local user staged
@@ -2160,29 +2180,18 @@ configure_sudo_timestamp() {
         die "Scanning /etc/sudoers and /etc/sudoers.d for other timestamp_type/timestamp_timeout entries failed: $elsewhere"
     fi
 
-    # Only this user's own entry is ever a delete candidate.
-    # A different user's entry, or one with no user named at all, changes something beyond what this run was asked to change.
-    # Such an entry is therefore reported and left alone.
-    local -a delete_files=() unsafe_files=()
+    # Only this user's own entry conflicts with what this run writes.
+    # A different user's entry, or one with no user named at all, is reported below and stops nothing.
+    local -a conflicts=()
     if [[ -n $elsewhere ]]; then
-        local candidate user_re
+        local user_re
         user_re=$(sudo_timestamp_user_re "$user")
-        while read -r candidate; do
-            [[ -n $candidate ]] || continue
-            # The main sudoers file is never auto-edited.
-            # A drop-in that sets something else besides is never guessed at line by line.
-            # This is because either mistake risks removing a rule unrelated to this.
-            if [[ $candidate == "${SUDOERS_FILE%/*}"/* ]] && sudo_timestamp_file_is_pure "$user" "$candidate"; then
-                delete_files+=("$candidate")
-            else
-                unsafe_files+=("$candidate")
-            fi
-        done < <(grep -E "Defaults:${user_re}[[:space:]]+.*timestamp_(type|timeout)=" <<<"$elsewhere" | awk -F: '{print $1}' | sort -u)
+        readarray -t conflicts < <(grep -E "Defaults:${user_re}[[:space:]]+.*timestamp_(type|timeout)=" <<<"$elsewhere" | awk -F: '{print $1}' | sort -u)
     fi
 
-    # A standing unsafe file still reaches the die below even when this run's own file needs no change.
-    # This is because silently returning here would report success over a same-user conflict this cannot resolve on its own.
-    if [[ $own_current == true && ${#delete_files[@]} -eq 0 && ${#unsafe_files[@]} -eq 0 ]]; then
+    # A conflict still reaches the die below even when this run's own file needs no change.
+    # This is because silently returning here would report success over a same-user conflict.
+    if [[ $own_current == true && ${#conflicts[@]} -eq 0 ]]; then
         log "$SUDOERS_FILE already carries exactly this, leaving it alone"
         sudo_timestamp_report "$user"
         return 0
@@ -2196,12 +2205,17 @@ configure_sudo_timestamp() {
         done <<<"$elsewhere"
     fi
 
-    if [[ ${#unsafe_files[@]} -gt 0 ]]; then
-        die "${unsafe_files[*]} sets $user's timestamp option but also carries something unrelated (or is the main sudoers file itself), so this will not guess which lines are safe to remove. Resolve it by hand with visudo, then run this again."
-    fi
-
-    if [[ ${#delete_files[@]} -gt 0 ]]; then
-        info "Continuing deletes: ${delete_files[*]} (nothing in it but $user's timestamp Defaults), leaving $SUDOERS_FILE as the one place setting this"
+    if [[ ${#conflicts[@]} -gt 0 ]]; then
+        local file
+        for file in "${conflicts[@]}"; do
+            if [[ $file == "${SUDOERS_FILE%/*}"/* ]]; then
+                info "Take $user's timestamp option out of $file with: sudo visudo -f $(printf '%q' "$file")"
+                info "Where that file sets nothing else, remove it instead with: sudo rm $(printf '%q' "$file")"
+            else
+                info "Take $user's timestamp option out of $file with: sudo visudo"
+            fi
+        done
+        die "${conflicts[*]} already sets $user's timestamp option, so this run changed nothing. Correct it by hand as named above, then run this again."
     fi
 
     if [[ -n $switch_to ]]; then
@@ -2217,27 +2231,18 @@ configure_sudo_timestamp() {
         info "The cached credential does not carry across the switch, so the next step may ask for a password"
     fi
 
-    if [[ $own_current == false ]]; then
-        # A drop-in whose name holds a dot is one sudo skips.
-        # So the content lands under such a name, is proved where it will be read, and only then is renamed over.
-        # Renaming is atomic, which a copy into place is not, and a half-written file in that directory locks every user out of sudo.
-        local pending="${SUDOERS_FILE%/*}/.${SUDOERS_FILE##*/}.pending"
-        run_root install -m 0440 -o root -g root "$staged" "$pending"
-        if [[ $DRY_RUN == false ]]; then
-            "${SUDO[@]}" visudo -cqf "$pending" >/dev/null 2>&1 || {
-                run_root rm -f "$pending"
-                die "The staged drop-in does not parse where sudo would read it, so this host is unchanged"
-            }
-        fi
-        run_root mv "$pending" "$SUDOERS_FILE"
+    # A drop-in whose name holds a dot is one sudo skips.
+    # So the content lands under such a name, is proved where it will be read, and only then is renamed over.
+    # Renaming is atomic, which a copy into place is not, and a half-written file in that directory locks every user out of sudo.
+    local pending="${SUDOERS_FILE%/*}/.${SUDOERS_FILE##*/}.pending"
+    run_root install -m 0440 -o root -g root "$staged" "$pending"
+    if [[ $DRY_RUN == false ]]; then
+        "${SUDO[@]}" visudo -cqf "$pending" >/dev/null 2>&1 || {
+            run_root rm -f "$pending"
+            die "The staged drop-in does not parse where sudo would read it, so this host is unchanged"
+        }
     fi
-
-    # A superseded file is removed only once $SUDOERS_FILE is proved in place, so a failure above never leaves this user's cache unset.
-    local old
-    for old in "${delete_files[@]}"; do
-        run_root rm -f "$old"
-        [[ $DRY_RUN == true ]] || log "Removed $old, superseded by $SUDOERS_FILE"
-    done
+    run_root mv "$pending" "$SUDOERS_FILE"
 
     if [[ $DRY_RUN == true ]]; then
         sudo_timestamp_report "$user"
@@ -2245,9 +2250,9 @@ configure_sudo_timestamp() {
     fi
 
     "${SUDO[@]}" visudo -cq >/dev/null 2>&1 ||
-        die "sudoers stopped parsing once this run's changes landed. Remove $SUDOERS_FILE from a root shell to restore sudo, and recreate ${delete_files[*]:-any file this run deleted} if it turns out to have been needed."
+        die "sudoers stopped parsing once this run's changes landed. Remove $SUDOERS_FILE from a root shell to restore sudo."
 
-    [[ $own_current == false ]] && log "Wrote $SUDOERS_FILE"
+    log "Wrote $SUDOERS_FILE"
     sudo_timestamp_report "$user"
 }
 

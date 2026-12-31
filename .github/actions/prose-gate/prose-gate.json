@@ -15,7 +15,7 @@
     "home-path": { "default": true, "summary": "an absolute home path naming a real account", "file_exemption": "home_path_exempt" },
     "dead-path": { "default": true, "summary": "a mention of a path git once tracked and the tree no longer holds" },
     "issue-ref": { "default": true, "summary": "an issue or pull request reference in a leading comment, a Python docstring, or instruction text" },
-    "toc": { "default": false, "summary": "a Table of Contents that is stale, or a heading whose omit-from-toc marker is missing or misplaced" },
+    "toc": { "default": true, "summary": "a Table of Contents that is stale, or a heading whose omit-from-toc marker is missing or misplaced" },
     "paste-safe": { "default": true, "summary": "a bare <placeholder>, a [Placeholder] or [--flag] glob, or an a|b alternation in a Markdown command a reader copies and runs, or in a string that command hands a second shell" }
   },
   "messages": {
@@ -75,7 +75,7 @@
     },
     "--diff": {
       "metavar": "BASE",
-      "help": "only report violations on lines changed vs BASE (matches the repo policy: fix as each file is next edited, not swept)"
+      "help": "scope the run to the change vs BASE (matches the repo policy: fix as each file is next edited, not swept)"
     },
     "--diff-commit": {
       "action": "store_true",

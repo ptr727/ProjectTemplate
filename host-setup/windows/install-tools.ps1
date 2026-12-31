@@ -121,7 +121,8 @@ marks optional, which join it under -Optional.
 Actions, name one, default -Report:
   -r, -Report       Report installed and available versions, change nothing
   -i, -Install      Install what is missing, leave an installed tool at its version
-  -u, -Upgrade      Install what is missing and upgrade what is behind
+  -u, -Upgrade      Install what is missing, upgrade what is behind where it can, and name
+                    each tool it leaves alone
       -Reinstall    Remove the installed copy, then install it again
   -l, -List         List the managed tools and their winget package ids
   -h, -Help         Show this help
@@ -131,7 +132,7 @@ Options:
   -n, -DryRun       Print the commands instead of running them
   -y, -Yes          Do not prompt before changing the host
   -o, -Optional     Include the optional tools and the optional package sets, where a tool has one,
-                    the older dotnet majors only where dotnet is also named
+                    the other dotnet majors only where dotnet is also named
       -Scope        Name a scope, either user or machine, for the copy to act on
       -Repo PATH    Include winget packages declared by PATH\host-tools.json
 
@@ -144,7 +145,7 @@ that did not resolve to one, is null.
 Run this without elevation. No scope is passed unless -Scope names one, so winget acts on the copy
 it finds and an installer that needs administrator asks for it itself. Naming a scope that
 disagrees with the installed copy would add a second copy beside the first rather than replacing
-it, so an upgrade refuses that case and names -Reinstall, which removes the old copy first.
+it, so an upgrade refuses that case and names how to remove the old copy first.
 
 An install, upgrade or reinstall first turns on Developer Mode where it is off, behind one administrator
 prompt that a child process raises, since this script never elevates. Without it winget cannot link a
@@ -286,6 +287,14 @@ function Get-WingetInstalled {
     return , (Read-WingetTable -Text $text -Id $Id)
 }
 
+# Whether winget lists a package as installed, or null where it did not answer.
+function Test-WingetListed {
+    param([Parameter(Mandatory)][string]$Id)
+    $rows = Get-WingetInstalled -Id $Id
+    if ($null -eq $rows) { return $null }
+    return $rows.Count -gt 0
+}
+
 # Whether a Version column token is a version, rather than the Unknown winget prints for an entry recording none.
 # A bare < or > left by winget's range forms is likewise not a version.
 function Test-WingetVersion {
@@ -328,6 +337,14 @@ function Get-WingetAvailable {
         return $Matches[1]
     }
     return $null
+}
+
+# Whether the source answered that it carries no such package.
+# Get-WingetAvailable reads nothing on every failure, so only the exit code tells an uncarried package from an unread one.
+function Test-WingetUncarried {
+    param([Parameter(Mandatory)][string]$Id)
+    & winget show --id $Id --exact --source winget --disable-interactivity 2>&1 | Out-Null
+    return $LASTEXITCODE -eq $script:NOT_FOUND
 }
 
 # Which scopes carry a copy, as a sorted list.
@@ -693,7 +710,7 @@ $TOOLS = @(
     @{ Name = 'uv'; Package = 'astral-sh.uv'; Probe = 'uv'; Optional = @(); Family = '' }
     @{ Name = 'docker'; Package = 'Docker.DockerDesktop'; Probe = 'docker'; Optional = @(); Family = '' }
     @{ Name = 'node'; Package = 'OpenJS.NodeJS.LTS'; Probe = 'node'; Optional = @(); Family = 'OpenJS.NodeJS' }
-    @{ Name = 'dotnet'; Package = "Microsoft.DotNet.SDK.$DOTNET_MAJOR"; Probe = 'dotnet'; Optional = @("Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 2)"); Family = '' }
+    @{ Name = 'dotnet'; Package = "Microsoft.DotNet.SDK.$DOTNET_MAJOR"; Probe = 'dotnet'; Optional = @("Microsoft.DotNet.SDK.$($DOTNET_MAJOR + 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 1)", "Microsoft.DotNet.SDK.$($DOTNET_MAJOR - 2)"); Family = '' }
     @{ Name = 'op'; Package = 'AgileBits.1Password.CLI'; Probe = 'op'; Optional = @(); Family = '' }
 )
 
@@ -817,7 +834,11 @@ function Get-ToolStatus {
     if (-not $State.Readable) { return 'unreadable' }
     if ($State.Rows.Count -eq 0) {
         # A tool answering on PATH that winget knows no package for is one winget cannot manage at all.
-        if (Get-Command $Tool.Probe -ErrorAction SilentlyContinue) { return 'unmanaged' }
+        # One that an optional package put there is not that case, so its own package reads as not installed.
+        if (Get-Command $Tool.Probe -ErrorAction SilentlyContinue) {
+            $listed = @($Tool.Optional | ForEach-Object { Test-WingetListed -Id $_ })
+            if ($listed -notcontains $true) { return $(if ($listed -contains $null) { 'unreadable' } else { 'unmanaged' }) }
+        }
         if (-not $State.Available) { return 'unavailable' }
         return 'missing'
     }
@@ -834,22 +855,7 @@ function Get-ToolStatus {
 function Add-ToolNote {
     param([Parameter(Mandatory)][hashtable]$Tool, [Parameter(Mandatory)][hashtable]$State)
     if ($Tool.Name -eq 'python') {
-        # The note reads the alias's own target package rather than describing every alias as the placeholder.
-        # This is because a report that promises an action the apply then refuses is worse than no report at all.
-        # A Microsoft Store Python registers aliases under these same two names carrying the same tag, and Repair-PythonName deliberately leaves those alone.
-        # So the two have to be told apart here as well.
-        foreach ($name in $script:PYTHON_ALIAS_NAMES) {
-            $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
-            if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
-            $package = Get-AppExecutionAliasPackage -Path $stub
-            if (-not $package) {
-                note 'python' "$name in the app execution alias directory is an app execution alias whose target package cannot be read, so an apply of python leaves it alone rather than removing it on a guess"
-            } elseif ($package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
-                note 'python' "$name in the app execution alias directory is the Microsoft Store placeholder, which only offers to open the Store and answers ahead of the installed interpreter wherever that directory sits earlier on PATH. Any apply of python removes it, whether -Install, -Upgrade or -Reinstall"
-            } else {
-                note 'python' "$name in the app execution alias directory belongs to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose and no apply of python removes it. Turn it off under Settings, Apps, Advanced app settings, App execution aliases if the managed interpreter should answer instead"
-            }
-        }
+        foreach ($finding in (Get-PythonAliasFinding)) { note 'python' $finding }
         # The fleet contract uses python3 as the interpreter name on every platform, so what that name actually reaches here is the fact worth reporting.
         # A foreign python3 earlier on PATH, from MSYS2, Cygwin or Scoop, is the state nothing else surfaces.
         # It is a real interpreter and answers cleanly.
@@ -899,9 +905,9 @@ function Add-ToolNote {
         note 'dotnet' "optional set not selected: $($Tool.Optional -join ', ')"
     }
     if ($Tool.Name -eq 'dotnet') {
-        $untracked = Get-UntrackedDotnetSdk -Installed $State.Installed -Sdk (Get-DotnetSdk)
+        $untracked = Get-UntrackedDotnetSdk -Installed $State.Installed -Sdk (Get-DotnetSdk) -Optional $Tool.Optional
         if ($untracked) {
-            note 'dotnet' "dotnet --list-sdks holds $untracked, newer than the $($State.Installed) winget installed, so something other than $($State.Package), such as Visual Studio, put it there. dotnet runs it wherever no global.json pins another, and the status compares $($State.Package) alone"
+            note 'dotnet' "dotnet --list-sdks holds $untracked, newer than the $($State.Installed) winget installed, so something other than $($State.Package), such as Visual Studio, put it there. dotnet runs the newest SDK it holds wherever no global.json pins another, and the status compares $($State.Package) alone"
         }
     }
     if ($Tool.Name -eq 'docker') {
@@ -926,15 +932,21 @@ function Get-DotnetSdk {
     return Read-DotnetSdkList -Line $lines
 }
 
-# The newest SDK above the version winget installed, which is the one a caller runs wherever no global.json pins another.
+# The newest SDK above the version winget installed, leaving out each major winget lists under an optional id.
 # A prerelease compares equal to its own release, so on an equal key the release wins.
 # Between two prereleases the later one wins, since dotnet lists in ascending order.
 function Get-UntrackedDotnetSdk {
-    param([string]$Installed, [string[]]$Sdk)
+    param([string]$Installed, [string[]]$Sdk, [string[]]$Optional)
     if (-not $Installed) { return $null }
+    $newer = @($Sdk | Where-Object { (Compare-HostVersion $_ $Installed) -gt 0 })
+    $majors = @($newer | ForEach-Object { (Get-VersionKey $_)[0] } | Sort-Object -Unique)
+    $tracked = @(foreach ($major in $majors) {
+            $package = $Optional | Where-Object { $_ -like "*.$major" } | Select-Object -First 1
+            if ($package -and (Test-WingetListed -Id $package)) { $major }
+        })
     $newest = $null
-    foreach ($version in $Sdk) {
-        if ((Compare-HostVersion $version $Installed) -le 0) { continue }
+    foreach ($version in $newer) {
+        if ($tracked -contains (Get-VersionKey $version)[0]) { continue }
         $order = if ($newest) { Compare-HostVersion $version $newest } else { 1 }
         if ($order -gt 0 -or ($order -eq 0 -and ($version -notmatch '-' -or $newest -match '-'))) { $newest = $version }
     }
@@ -955,17 +967,14 @@ $PYTHON_ALIAS_DIR = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
 # The name python.exe is stubbed the same way and lies identically the moment PATH order puts the alias directory ahead of a real interpreter.
 $PYTHON_ALIAS_NAMES = @('python.exe', 'python3.exe')
 
-# The one package whose python aliases this script will remove, which is the App Installer placeholder that offers to open the Microsoft Store.
+# The one package whose python aliases are a placeholder, which is App Installer, whose stubs only offer to open the Microsoft Store.
 # The tag alone does not identify it.
 # A Microsoft Store Python installs aliases under these same two names carrying this same tag, and those reach a real interpreter the operator chose.
-# So removing one on the tag alone would delete a working setup rather than a placeholder.
+# So advising the operator to turn one off on the tag alone could break a working setup.
 $PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
 
 # Whether a file is one of Windows' app execution alias stubs rather than a real executable someone put there.
-# All the conditions below are required together, for these reasons:
-#   - the deletion this gates cannot be undone
-#   - the alias directory is one a person may legitimately have put a program in
-# The conditions are:
+# All the conditions below are required together, since the alias directory is one a person may legitimately have put a program in:
 #   - the file exists
 #   - it is empty
 #   - it is a reparse point
@@ -973,7 +982,6 @@ $PYTHON_ALIAS_PACKAGE = 'Microsoft.DesktopAppInstaller_'
 # Reading the tag at all is what fsutil is here for, and no other reader answers with it.
 # PowerShell surfaces the ReparsePoint attribute but leaves LinkType empty for this tag.
 # So the attribute alone cannot tell an alias stub from a symlink or a junction.
-# Deleting on the attribute alone would delete either.
 function Test-AppExecutionAlias {
     param([Parameter(Mandatory)][string]$Path)
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -982,7 +990,7 @@ function Test-AppExecutionAlias {
     # Checked before it is called, the same way Stop-DockerDesktop checks for the docker CLI.
     # An absent command is a PowerShell exception rather than a native exit code.
     # So calling it blind would crash a report rather than answer one.
-    # Answering false where the tag cannot be read is the safe direction, since every caller only ever deletes on a true.
+    # Answering false where the tag cannot be read leaves such a file unreported rather than calling it an alias on a guess.
     if (-not (Get-Command fsutil.exe -ErrorAction SilentlyContinue)) { return $false }
     $text = (& fsutil.exe reparsepoint query $Path 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { return $false }
@@ -1125,77 +1133,53 @@ function Test-PythonVirtualEnv {
     return (Test-Path -LiteralPath (Join-Path $root 'pyvenv.cfg') -PathType Leaf)
 }
 
-# On Windows the name python3 lies twice over, and this is the one place both lies are fixed.
-# Windows ships app execution alias stubs called python.exe and python3.exe that only ever offer to open the Microsoft Store.
+# What to do about each app execution alias that holds a python name, one finding for each alias.
+# Windows ships stubs called python.exe and python3.exe that only ever offer to open the Microsoft Store.
 # They fail loudly rather than quietly, writing to stderr and exiting 9009 as measured on a fleet host.
 # So a chained command does stop on one, and the harm is not a false pass.
 # What they do is occupy the name.
 # The alias directory is on PATH by default.
 # So wherever it sits ahead of the install directory, the stub answers and the installed interpreter cannot be reached under that name at all.
-# Removing the stub file is the only mechanism here, and it frees the name immediately, which is verified rather than assumed.
-# It is not the same act as the Settings toggle, though, and the difference is measured.
-# The toggle keeps reading On afterwards.
-# This is because whatever store it reads is not this file, and no documented interface writes that store.
+# Turning the alias off in Settings is the correction named, since that is what keeps it off.
+# Deleting the stub file frees the name too, but the toggle keeps reading On.
 # So the alias can return when App Installer is next serviced.
-# So this removal runs again on the next apply rather than assuming a host stays fixed.
-# Turning the toggle off in Settings is what stops the alias coming back at all.
-# The package's own copy under the App Installer subdirectory is deliberately untouched.
-# This is because winget.exe and the package manager server sit beside it, and removing one would break winget itself.
-# And the interpreter winget installs registers python.exe but no python3.exe of its own.
-# So removing the stub alone would leave the name simply absent on a host that does have Python.
-# Both halves therefore run together.
-# The stub goes, and a real python3.exe is put beside the interpreter this script manages.
-# That is what makes python3 the one interpreter name the fleet uses on every platform, rather than a name that means something different here.
+function Get-PythonAliasFinding {
+    $settings = 'under Settings, Apps, Advanced app settings, App execution aliases'
+    $findings = @()
+    foreach ($name in $script:PYTHON_ALIAS_NAMES) {
+        $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
+        if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
+        # Which package the alias points at decides the advice, because the tag alone cannot tell a placeholder from a working setup.
+        $package = Get-AppExecutionAliasPackage -Path $stub
+        if (-not $package) {
+            $findings += "$name in the app execution alias directory is an app execution alias whose target package cannot be read. Where it only offers to open the Microsoft Store, turn it off by hand $settings"
+        } elseif ($package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
+            $findings += "$name in the app execution alias directory is the Microsoft Store placeholder, which only offers to open the Store and answers ahead of the installed interpreter wherever that directory sits earlier on PATH. Turn it off by hand $settings"
+        } else {
+            $findings += "$name in the app execution alias directory belongs to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose. Turn it off $settings only if the managed interpreter should answer instead"
+        }
+    }
+    return , $findings
+}
+
+# Puts a real python3.exe beside the interpreter this script manages.
+# The interpreter winget installs registers python.exe but no python3.exe of its own.
+# The copy is what makes python3 the one interpreter name the fleet uses on every platform, rather than a name that means something different here.
 # Nothing below names a version.
 # The line comes from whatever winget reports installed for the managed id.
 # So this keeps working unchanged when that id moves to a later line.
 function Repair-PythonName {
     param([string]$Installed)
 
-    # The replacement is resolved before anything is removed, and a failure to resolve one ends the run here with both aliases still in place.
-    # The other order frees the name and then discovers it has nothing to put there.
-    # That is worse than either half alone.
-    # In the other order, an unmanaged or unreadable python leaves a host with:
-    #   - the Store alias deleted
-    #   - no python3 created
-    #   - not even the Store offer it started with
     $line = Get-PythonLine -Version $Installed
     if (-not $line) {
-        note 'python' 'winget reports no version installed for the managed package, so there is no interpreter here for python3 to sit beside, and the app execution aliases are left alone rather than removed with nothing to replace them'
+        note 'python' 'winget reports no version installed for the managed package, so there is no interpreter here for python3 to sit beside'
         return
     }
     $interpreter = Get-PythonLineInterpreter -Line $line
     if (-not $interpreter) {
-        note 'python' "winget reports $line installed and no interpreter is registered under that line, so python3 was not created and the app execution aliases are left alone. Run this again once the installer has finished writing its registry entries"
+        note 'python' "winget reports $line installed and no interpreter is registered under that line, so python3 was not created. Run this again once the installer has finished writing its registry entries"
         return
-    }
-
-    foreach ($name in $script:PYTHON_ALIAS_NAMES) {
-        $stub = Join-Path $script:PYTHON_ALIAS_DIR $name
-        if (-not (Test-AppExecutionAlias -Path $stub)) { continue }
-        # Which package the alias points at decides whether it goes, because the tag alone cannot tell a placeholder from a working setup.
-        # An unreadable family is left alone on the same rule.
-        # This is because not knowing what an alias reaches is a reason to keep it rather than a reason to delete it.
-        $package = Get-AppExecutionAliasPackage -Path $stub
-        if (-not $package) {
-            warn "$name is an app execution alias whose target package could not be read, so it is left alone rather than removed on a guess"
-            continue
-        }
-        if (-not $package.StartsWith($script:PYTHON_ALIAS_PACKAGE, [StringComparison]::OrdinalIgnoreCase)) {
-            warn "$name is an app execution alias belonging to $package rather than the Microsoft Store placeholder, so it reaches an interpreter somebody chose and is left alone. Turn it off under Settings, Apps, Advanced app settings, App execution aliases if the managed interpreter should answer instead"
-            continue
-        }
-        info "Removing the $name app execution alias stub from $(Hide-Home $script:PYTHON_ALIAS_DIR)"
-        if ($script:DRY_RUN) {
-            Write-Host "  [dry run] Remove-Item $(Hide-Home $stub)"
-            continue
-        }
-        Remove-Item -LiteralPath $stub -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $stub) {
-            warn "could not remove the $name app execution alias stub, so it still answers ahead of a real interpreter. Turn it off by hand under Settings, Apps, Advanced app settings, App execution aliases"
-        } else {
-            $script:CHANGED += "python removed the $name app execution alias stub"
-        }
     }
 
     # Beside the interpreter rather than anywhere else on PATH, and a copy rather than a launcher script.
@@ -1674,6 +1658,14 @@ function Show-Report {
     foreach ($entry in $script:NOTES) { info $entry }
 }
 
+# Refuses a -Scope the installed copy does not sit in, since acting on it would add a second copy beside that one.
+function Assert-ScopeMatch {
+    param([Parameter(Mandatory)][string]$Label, [Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Remedy)
+    if ($script:WANT_SCOPE -and $State.Rows.Count -gt 0 -and $State.Scope.Count -gt 0 -and $State.Scope -notcontains $script:WANT_SCOPE) {
+        die "${Label}: installed $($State.Scope -join ' and ') wide at $(if ($State.Installed) { $State.Installed } else { $State.Rows -join ', ' }), and -Scope $($script:WANT_SCOPE) was given. Installing would add a second copy beside it. $Remedy"
+    }
+}
+
 # Install, upgrade or reinstall one tool.
 # A tool whose install returns non-zero is collected rather than fatal, so one failure does not strand the rest of the run.
 # A refusal is not a failure and does end the run.
@@ -1689,14 +1681,16 @@ function Invoke-ToolApply {
     # So the default is the only id capable of fixing it.
     $target = if ($state.Status -eq 'outdated' -and $state.Package -ne $record.Package) { $record.Package } else { $state.Package }
 
-    if ($state.Status -eq 'unmanaged') {
-        log "${ToolName}: answers on PATH and winget knows no package for it, leaving it alone"
-        return
-    }
-
     $optional = @()
     if ($script:WITH_OPTIONAL -and ($record.Name -ne 'dotnet' -or $script:WANT_TOOLS -contains 'dotnet')) { $optional = @($record.Optional) }
+    # Set where the tool's own package is left alone while its optional packages still take their turn.
     $leaveTool = $false
+
+    if ($state.Status -eq 'unmanaged') {
+        log "${ToolName}: answers on PATH and winget knows no package for it, leaving it alone"
+        if ($optional.Count -eq 0 -or $script:MODE -eq 'reinstall') { return }
+        $leaveTool = $true
+    }
 
     # Collected rather than fatal, on the same rule as a failed install, and never installed past.
     # Installing against a state nobody could read is how a second copy lands beside a first one that was there all along.
@@ -1706,11 +1700,9 @@ function Invoke-ToolApply {
         return
     }
 
-    # Naming a scope the installed copy does not sit in would add a second copy beside it.
-    # So the removal is asked for rather than done on the way past.
-    if ($script:WANT_SCOPE -and $state.Rows.Count -gt 0 -and $state.Scope.Count -gt 0 -and
-        $state.Scope -notcontains $script:WANT_SCOPE -and $script:MODE -ne 'reinstall') {
-        die "${ToolName}: installed $($state.Scope -join ' and ') wide at $(if ($state.Installed) { $state.Installed } else { $state.Rows -join ', ' }), and -Scope $($script:WANT_SCOPE) was given. Installing would add a second copy beside it. Remove the existing copy first with: install-tools.ps1 -Reinstall $ToolName -Scope $($script:WANT_SCOPE)"
+    # The removal is asked for rather than done on the way past.
+    if ($script:MODE -ne 'reinstall') {
+        Assert-ScopeMatch -Label $ToolName -State $state -Remedy "Remove the existing copy first with: install-tools.ps1 -Reinstall $ToolName -Scope $($script:WANT_SCOPE)"
     }
 
     if ($script:MODE -eq 'reinstall') {
@@ -1742,39 +1734,54 @@ function Invoke-ToolApply {
         $leaveTool = $true
     } elseif ($state.Status -eq 'self-updating') {
         log "${ToolName}: updates itself, and winget does not move it"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif ($state.Status -eq 'multiple') {
         log "${ToolName}: winget lists $($state.Rows -join ', ') under one id, so -Reinstall is the action that resolves it"
-        return
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     } elseif (($script:MODE -eq 'upgrade' -or $script:MODE -eq 'install') -and $state.Status -eq 'outdated' -and $target -ne $state.Package) {
-        # Named ahead of the plain install-mode branch below, since -Upgrade would hit this same fixed-release wall.
-        # So pointing -Install at -Upgrade here would only trade one dead end for another.
+        # Ahead of the plain install-mode branch, whose line never names -Reinstall, the one action that moves this tool.
         log "${ToolName}: $($state.Package) at $($state.Installed) is a fixed release and cannot advance under that id, -Reinstall $ToolName replaces it with $target"
         return
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'outdated') {
-        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), -Upgrade moves it"
+        log "${ToolName}: at $($state.Installed), the source carries $($state.Available), leaving it alone"
         if ($optional.Count -eq 0) { return }
         $leaveTool = $true
     } elseif ($script:MODE -eq 'install' -and $state.Status -eq 'unknown' -and $state.Rows.Count -gt 0) {
-        log "${ToolName}: winget lists $($state.Rows -join ', ') and no version comparison is possible, -Upgrade or -Reinstall acts on it"
-        return
+        log "${ToolName}: winget lists $($state.Rows -join ', '), leaving it alone, since no version comparison is possible"
+        if ($optional.Count -eq 0) { return }
+        $leaveTool = $true
     }
 
-    # A tool left alone above still gets the optional packages it is missing, as a Linux package set does.
-    $packages = @($target) + $optional
-    if ($leaveTool) {
-        $packages = @()
-        foreach ($package in $optional) {
-            $rows = Get-WingetInstalled -Id $package
-            if ($null -eq $rows) {
-                warn "$ToolName skipped $package, winget did not answer whether it is installed"
-                $script:FAILED += $ToolName
-                return
-            }
-            if ($rows.Count -eq 0) { $packages += $package }
-        }
-        if ($packages.Count -eq 0) { return }
+    # Each optional package is read on its own, as a Linux package set is.
+    $queue = @()
+    if (-not $leaveTool) {
+        $queue += @{ Id = $target; Upgrade = ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade'); Before = $state.Installed; Absent = ($state.Rows.Count -eq 0) }
     }
+    foreach ($package in $optional) {
+        $extra = Get-ToolState -Tool @{ Name = $ToolName; Package = $package; Probe = $record.Probe; Optional = @(); Family = '' }
+        if (-not $extra.Readable) {
+            warn "$ToolName skipped $package, winget did not answer whether it is installed"
+            if ($script:FAILED -notcontains $ToolName) { $script:FAILED += $ToolName }
+            continue
+        }
+        # No rows is asked rather than the status, which reads unmanaged for an absent package while the tool answers on PATH.
+        $absent = $extra.Rows.Count -eq 0
+        if ($absent -and -not $extra.Available -and (Test-WingetUncarried -Id $package)) {
+            log "${ToolName}: winget carries no $package, skipping it"
+        } elseif ($absent) {
+            $queue += @{ Id = $package; Upgrade = $false; Before = $extra.Installed; Absent = $absent }
+        } elseif ($script:MODE -eq 'upgrade' -and $extra.Status -in 'outdated', 'unknown') {
+            Assert-ScopeMatch -Label $package -State $extra -Remedy "Remove the existing copy first with: winget uninstall --id $package --exact"
+            $queue += @{ Id = $package; Upgrade = $true; Before = $extra.Installed; Absent = $false }
+        } else {
+            $listed = if ($extra.Installed) { $extra.Installed } else { $extra.Rows -join ', ' }
+            $why = if ($extra.Status -eq 'current') { "current at $listed" } else { "at $listed" }
+            log "${ToolName}: $package $why, leaving it alone"
+        }
+    }
+    if ($queue.Count -eq 0) { return }
 
     # A reinstall asked for this above, before it removed anything.
     if ($script:MODE -ne 'reinstall' -and (Test-ToolHeldBack -ToolName $ToolName -Probe $record.Probe)) { return }
@@ -1807,9 +1814,10 @@ function Invoke-ToolApply {
         log "${ToolName}: $($state.Status)$(if ($state.Available) { ", the source carries $($state.Available)" })"
     }
 
-    foreach ($package in $packages) {
+    foreach ($item in $queue) {
+        $package = $item.Id
         $started = Get-Date
-        $code = if ($state.Rows.Count -gt 0 -and $script:MODE -eq 'upgrade' -and $package -eq $target) {
+        $code = if ($item.Upgrade) {
             Invoke-WingetUpgrade -Id $package
         } else {
             Invoke-WingetInstall -Id $package
@@ -1821,27 +1829,22 @@ function Invoke-ToolApply {
                 if ($line) { $executable = Get-PythonLineInterpreter -Line $line }
             }
             Write-InstallFailure -ToolName $ToolName -Package $package -Code $code -Since $started -Probe $record.Probe -Executable $executable
-            $script:FAILED += $ToolName
-            # Owed regardless of how this returns: Enter-DockerMaintenance stopped Docker Desktop for this attempt, and a failed install is not a reason to leave it down.
-            if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
-            return
+            if ($script:FAILED -notcontains $ToolName) { $script:FAILED += $ToolName }
+            # A failed optional package leaves the rest to be tried, and a failed default ends the tool's turn, as on Linux.
+            if ($package -ne $target) { continue }
+            break
+        }
+        # Recorded as each one lands, so a later failure does not drop what already moved.
+        $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
+        if ($now -ne $item.Before -or ($item.Absent -and -not $script:DRY_RUN)) {
+            $name = if ($package -eq $target) { $ToolName } else { $package }
+            $before = if ($item.Before) { $item.Before } else { '-' }
+            $after = if ($now) { $now } else { '-' }
+            $script:CHANGED += "$name $before -> $after"
         }
     }
 
-    if ($leaveTool) {
-        foreach ($package in $packages) {
-            $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $package)
-            $script:CHANGED += "$package - -> $(if ($now) { $now } else { '-' })"
-        }
-        return
-    }
-
-    $now = Resolve-InstalledVersion -Version (Get-WingetInstalled -Id $target)
-    if ($now -ne $state.Installed) {
-        $before = if ($state.Installed) { $state.Installed } else { '-' }
-        $after = if ($now) { $now } else { '-' }
-        $script:CHANGED += "$ToolName $before -> $after"
-    }
+    # Owed after a failed install too, since Enter-DockerMaintenance stopped Docker Desktop for this attempt.
     if ($dockerMaintenance) { Exit-DockerMaintenance -Stopped $dockerMaintenance.Stopped }
 }
 
@@ -1862,13 +1865,14 @@ function Invoke-Apply {
         # That is where this deviates from the docker branch inside that function.
         # Docker Desktop only needs stopping when the package is about to move.
         # So its window belongs past the statuses that leave a tool alone.
-        # An app execution alias stub returns on a host whose python has been current for months.
         # A reinstall removes the interpreter this puts python3 beside.
         # So this belongs after all of those statuses instead.
-        # A failed tool is the one case this does skip, and it is the case that matters most.
-        # A reinstall whose install half failed has already removed the interpreter.
-        # So removing the Store alias on top of it would leave the host with no python, no python3, and no way to get one.
+        # A failed tool is the one case this does skip, since a reinstall whose install half failed has no interpreter to put python3 beside.
         # The version is re-read here rather than taken from inside that function, so the line it acts on is the one the host carries now.
+        # The aliases are reported either way, since an alias holds the name whatever became of the package.
+        if ($tool -eq 'python') {
+            foreach ($finding in (Get-PythonAliasFinding)) { warn "python: $finding" }
+        }
         if ($tool -eq 'python' -and $script:FAILED -notcontains $tool) {
             Repair-PythonName -Installed (Resolve-InstalledVersion -Version (Get-WingetInstalled -Id (Get-Tool $tool).Package))
         }

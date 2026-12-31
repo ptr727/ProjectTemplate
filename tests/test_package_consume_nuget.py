@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,7 @@ from unittest import mock
 
 import no_live_gh  # noqa: F401
 import yaml
+from workflow_steps import run_step_script, step_script
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".github/actions/package-consume-nuget")
@@ -307,11 +310,56 @@ class InterruptTests(unittest.TestCase):
 
         with (
             mock.patch.object(pcn, "main", interrupt),
-            mock.patch.object(pcn.signal, "signal"),
+            mock.patch.object(signal, "signal"),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(pcn.entry([]), 15)
         self.assertIn("interrupted by SIGTERM", err.getvalue())
+
+
+@unittest.skipUnless(os.name == "posix", "the step runs a stand-in python3 on PATH")
+class WorkFolderTests(unittest.TestCase):
+    """The step that makes the work folder removes it, and exits with the check's own status."""
+
+    STEPS = (
+        ("package-consume-nuget", "Consume the package step"),
+        ("package-consume-pypi", "Consume the PyPI package step"),
+    )
+
+    def consume(self, action: str, step: str, stub: str) -> tuple[int, str, list[Path]]:
+        """Run `step` over a python3 holding `stub`, returning its status, stderr, and RUNNER_TEMP's entries."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("bin", "temp"):
+            (root / name).mkdir()
+        python = root / "bin/python3"
+        python.write_text(f'#!/bin/sh\n: > "$WORK_DIR/file"\n{stub}\n', encoding="utf-8")
+        python.chmod(0o755)
+        definition = WiringTests.ROOT / ".github/actions" / action / "action.yml"
+        code, _, stderr, _ = run_step_script(
+            step_script(definition, step),
+            root,
+            {
+                "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_ACTION_PATH": str(definition.parent),
+                "RUNNER_TEMP": str(root / "temp"),
+            },
+        )
+        return code, stderr, list((root / "temp").iterdir())
+
+    def test_the_work_folder_is_removed_whether_the_check_passes_or_fails(self) -> None:
+        for action, step in self.STEPS:
+            for status in (0, 3):
+                with self.subTest(action=action, status=status):
+                    code, stderr, left = self.consume(action, step, f"exit {status}")
+                    self.assertEqual((status, []), (code, left), stderr)
+
+    def test_a_folder_that_cannot_be_removed_keeps_the_checks_status(self) -> None:
+        """A caller's own tests run in the folder, and one can leave a read-only directory there."""
+        lock = 'mkdir "$WORK_DIR/d" && : > "$WORK_DIR/d/f" && chmod 555 "$WORK_DIR/d"'
+        for action, step in self.STEPS:
+            with self.subTest(action=action):
+                code, stderr, _ = self.consume(action, step, lock)
+                self.assertEqual(0, code, stderr)
 
 
 class WiringTests(unittest.TestCase):

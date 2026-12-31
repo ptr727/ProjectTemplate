@@ -17,7 +17,9 @@ the same question in every mode.
 - `auto`: the bot starts on its own. For Copilot, which the gate waits on, `wait` still requests
   it where nothing is pending. So a missed automatic trigger is filled rather than waited out. For
   CodeRabbit and Qodo `wait` requests nothing.
-- `off`: the bot is never requested and never waited on.
+- `off`: the bot is never requested and no review of its is expected. A CodeRabbit or Qodo check
+  running on the head can still hold the merge under any trigger, `off` included, per
+  `pr_review_checks.hosted_reviews_running`.
 
 The policy is read from the pull request's base branch rather than its head. So a pull request
 cannot change the policy its own review runs under. A payload carries its policy under
@@ -98,7 +100,7 @@ class BotPolicy:
         return self.max_rounds is None or done < self.max_rounds
 
     def never_waited_on(self) -> bool:
-        """Whether the merge never waits on this bot, so no round of its is coming to settle on."""
+        """Whether the merge requires no review of this bot's, so none is coming to settle on."""
         return self.trigger == "off" or not self.gate
 
     def waits_for_checks(self) -> bool:
@@ -209,7 +211,7 @@ def parse(data: object, source: str, fallback: bool = True) -> Policy:
 def load_default(path: Path = DEFAULT_PATH) -> Policy:
     """The hub's default policy, read from this checkout."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise _fail(str(path), f"unreadable ({exc})") from exc
     return Policy(parse(data, f"hub default {path.name}", fallback=False).bots, from_default=True)
@@ -219,7 +221,7 @@ def decode_contents(content: str, source: str) -> Policy:
     """The policy in a contents API `content` field, which is base64 with line breaks."""
     try:
         text = base64.b64decode(content, validate=False).decode("utf-8")
-        data = json.loads(text)
+        data: object = json.loads(text)
     except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _fail(source, f"does not decode as JSON ({exc})") from exc
     return parse(data, source)
@@ -242,8 +244,8 @@ def fetch(owner: str, repo: str, ref: str, read: Reader) -> Policy:
 
 
 def contents_reader(
-    rest: Callable[[str, str], subprocess.CompletedProcess],
-    absent: Callable[[subprocess.CompletedProcess], bool],
+    rest: Callable[[str, str], subprocess.CompletedProcess[str]],
+    absent: Callable[[subprocess.CompletedProcess[str]], bool],
 ) -> Reader:
     """A policy reader over `rest`, one retried REST read with a jq projection, and `absent`.
 
@@ -261,7 +263,7 @@ def contents_reader(
         if proc.returncode != 0 and absent(proc):
             return None
         try:
-            content = json.loads(out) if proc.returncode == 0 else None
+            content: object = json.loads(out) if proc.returncode == 0 else None
         except json.JSONDecodeError:
             content = None
         if isinstance(content, str) and content:
@@ -277,8 +279,8 @@ def policy_for(
     owner: str,
     repo: str,
     base: str,
-    rest: Callable[[str, str], subprocess.CompletedProcess],
-    absent: Callable[[subprocess.CompletedProcess], bool],
+    rest: Callable[[str, str], subprocess.CompletedProcess[str]],
+    absent: Callable[[subprocess.CompletedProcess[str]], bool],
 ) -> Policy:
     """The review policy a pull request into `base` runs under, read once per run.
 

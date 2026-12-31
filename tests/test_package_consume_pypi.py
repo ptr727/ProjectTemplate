@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -409,7 +410,7 @@ class InterruptTests(unittest.TestCase):
 
         with (
             mock.patch.object(pcp, "main", interrupt),
-            mock.patch.object(pcp.signal, "signal"),
+            mock.patch.object(signal, "signal"),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
             self.assertEqual(pcp.entry([]), 15)
@@ -418,7 +419,7 @@ class InterruptTests(unittest.TestCase):
     def run_child(self, child: FakeChild) -> None:
         """Run one command through `pcp.run`, with `child` as what `Popen` returns."""
         with (
-            mock.patch.object(pcp.subprocess, "Popen", return_value=child),
+            mock.patch.object(subprocess, "Popen", return_value=child),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             pcp.run(["uv", "venv"], Path.cwd(), {})
@@ -440,7 +441,7 @@ class InterruptTests(unittest.TestCase):
             return child
 
         with (
-            mock.patch.object(pcp.subprocess, "Popen", side_effect=start),
+            mock.patch.object(subprocess, "Popen", side_effect=start),
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaises(KeyboardInterrupt),
         ):
@@ -525,7 +526,7 @@ class WiringTests(unittest.TestCase):
 
     ROOT = Path(__file__).resolve().parents[1]
 
-    def workflow(self) -> dict:
+    def workflow(self) -> Any:
         text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
         return yaml.safe_load(text)
 

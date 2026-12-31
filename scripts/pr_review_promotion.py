@@ -18,7 +18,7 @@ workflow or a Dockerfile is also bumped, and is left out on purpose, since eithe
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import NamedTuple
 
 import pr_review_closing as closing
@@ -26,7 +26,8 @@ import pr_review_findings as findings
 import pr_review_rounds as rounds
 import pr_review_tables as tables
 from pr_review_checks import head_commit
-from pr_review_closing import DEVELOP, landing, promotes, walk
+from pr_review_payload import Node
+from pr_review_range import DEVELOP, Follow, landing, promotes, walk
 
 BUMPS_KEY = "_dependabotBumps"
 OMITTED_KEY = "_omittedReads"
@@ -71,7 +72,7 @@ def is_manifest(path: str) -> bool:
     return MANIFEST.fullmatch(path.rsplit("/", 1)[-1]) is not None
 
 
-def green_bump(landed: dict, paths: set[str]) -> bool:
+def green_bump(landed: Node, paths: set[str]) -> bool:
     """Whether a merged pull request is Dependabot's, manifests and lockfiles only, and green.
 
     Dependabot is GraphQL's Bot login, which REST spells `dependabot[bot]`. Green is the head's
@@ -88,7 +89,7 @@ def green_bump(landed: dict, paths: set[str]) -> bool:
     )
 
 
-def read_bumps(commits: list[dict]) -> Bumps:
+def read_bumps(commits: list[Node]) -> Bumps:
     """The paths only green bumps changed across `commits`, each read to its landing pull request.
 
     A path any other pull request changed stays out, since that change needs its own evidence.
@@ -109,10 +110,11 @@ def read_bumps(commits: list[dict]) -> Bumps:
         if cut:
             return Bumps(why=f"pull request #{landed.get('number')}'s file list runs past a page")
         paths = set(changed)
-        last |= dict.fromkeys(changed, landed["number"])
+        number: int = landed["number"]
+        last |= dict.fromkeys(changed, number)
         if green_bump(landed, paths):
             bumped |= paths
-            bumps[landed["number"]] = paths
+            bumps[number] = paths
         else:
             other |= paths
     only = bumped - other
@@ -120,7 +122,7 @@ def read_bumps(commits: list[dict]) -> Bumps:
     return Bumps(frozenset(only), numbers, last=tuple(last.items()))
 
 
-def eligible(pr: dict) -> bool:
+def eligible(pr: Node) -> bool:
     """Whether this head is a promotion a round covers, reading `none`, its whole list in view."""
     return (
         promotes(pr)
@@ -132,30 +134,29 @@ def eligible(pr: dict) -> bool:
     )
 
 
-def constituents(
-    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
-) -> Bumps:
-    """The bumps a promotion's commits show, or why none can be counted, per `closing.walk`."""
+def constituents(pr: Node, owner: str, repo: str, num: int, follow: Follow) -> Bumps:
+    """The bumps a promotion's commits show, or why none can be counted, per `pr_review_range.walk`."""
     commits, _, why = walk(pr, follow, Q_CONSTITUENTS, owner, repo, num)
     return Bumps(why=why) if why else read_bumps(commits)
 
 
 def attach(
-    pr: dict, owner: str, repo: str, num: int, follow: Callable[..., Iterator[dict]]
-) -> dict:
+    pr: Node, owner: str, repo: str, num: int, follow: Follow, carries: Callable[[Node], bool]
+) -> Node:
     """Attach a promotion's bumps under `BUMPS_KEY` and its closing set beside them, and return `pr`.
 
     Only a head otherwise reading `none` costs the bumps' walk. Every open promotion costs the
-    closing set's, which `pr_review_closing.attach` states, and `develop_reads` says what it costs.
+    closing set's. `pr_review_closing.attach` states that, and when it asks `carries` whether a head
+    is one. `develop_reads` says what it costs.
     """
     if eligible(pr):
         bumps = pr[BUMPS_KEY] = constituents(pr, owner, repo, num, follow)
         if not bumps.why and (left := omitted(pr, bumps.paths)):
             pr[OMITTED_KEY] = develop_reads(left, dict(bumps.last), owner, repo, follow)
-    return closing.attach(pr, owner, repo, num, follow)
+    return closing.attach(pr, owner, repo, num, follow, carries)
 
 
-def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
+def omitted(pr: Node, gone: frozenset[str]) -> tuple[str, ...]:
     """The changed files outside `gone` that the newest head round's own table leaves out.
 
     Empty where the head has no attestation, a refusal, no table, or a row naming no changed path."""
@@ -167,7 +168,7 @@ def omitted(pr: dict, gone: frozenset[str]) -> tuple[str, ...]:
     return tables.omitted(found, (pr.get("files") or {}).get("nodes") or [], gone)
 
 
-def read_on(dev: dict, path: str) -> bool:
+def read_on(dev: Node, path: str) -> bool:
     """Whether `dev`'s merged head is attested, or a round there tables `path` and names no finding."""
     return rounds.attested(dev) or (
         not rounds.partial_on_record(dev)
@@ -182,7 +183,7 @@ def read_on(dev: dict, path: str) -> bool:
 
 
 def develop_reads(
-    left: tuple[str, ...], last: dict[str, int], owner: str, repo: str, follow: Callable
+    left: tuple[str, ...], last: dict[str, int], owner: str, repo: str, follow: Follow
 ) -> tuple[bool, str]:
     """Whether the pull request last changing each file in `left` read it, one read each, and why."""
     by: dict[int, list[str]] = {}
@@ -203,12 +204,12 @@ def develop_reads(
     return True, f"the {len(left)} file(s) it leaves out were read where last changed ({numbers})"
 
 
-def verdict(pr: dict, code: int) -> int:
+def verdict(pr: Node, code: int) -> int:
     """The exit `status` and `wait` return: `code`, with the closing-set and findings holds beside it."""
     return findings.report(pr, closing.report(pr, code))
 
 
-def coverage(pr: dict) -> tuple[str, str]:
+def coverage(pr: Node) -> tuple[str, str]:
     """`pr_review_rounds.coverage`, with a promotion's green Dependabot bumps counted as covered.
 
     A `none` becomes `dependabot` where only such bumps changed every changed file. It does
@@ -240,7 +241,7 @@ def coverage(pr: dict) -> tuple[str, str]:
     return local(pr, reason, note)
 
 
-def local(pr: dict, why: str, note: str = "") -> tuple[str, str]:
+def local(pr: Node, why: str, note: str = "") -> tuple[str, str]:
     """`local` where `OMITTED_KEY` shows each file the head's table leaves out read, else `none`."""
     read, said = pr.get(OMITTED_KEY) or (False, "")
     why += (f", with {note} left out" if note else "") + (f", and {said}" if said else "")

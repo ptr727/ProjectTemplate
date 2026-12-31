@@ -7,7 +7,7 @@
 #
 # A tool installed through a package manager is never given its own updater, which would fight the manager for the same files.
 # An upgrade runs that manager's own upgrade for that one package instead: Homebrew and mise.
-# Nix is declarative and apt is upgraded by upgrade-host.sh, so each is reported and nothing is run.
+# Nix is declarative, apt is upgraded by upgrade-host.sh, and snapd refreshes a snap, so each is reported and nothing is run.
 # Nothing here elevates, so an npm prefix this user cannot write to is reported with its removal command and left.
 # The package name is a per-tool record in this file (npm_package), because a manager's files do not always carry it.
 # An npm or bun package must own the tool's files, so a fork providing the same command is reported and not removed.
@@ -15,6 +15,7 @@
 # A mise shim is followed through mise which to the file it stands for.
 # A Node runtime is never upgraded for an agent inside it, since the new Node would not hold the agent.
 # A tool recording a managed copy is managed through that copy, and another copy ahead of it is reported for a fix by hand.
+# A claude copy behind the managed one is reported the same way, and stops nothing.
 # The Homebrew name is read from where brew put the files, and the mise key from mise's own listing.
 # The npm on PATH must confirm it owns the files it removes, by their sitting under the global root it reports.
 # Every step is idempotent, and a tool that fails is reported while the rest still run.
@@ -200,7 +201,7 @@ A tool reads as "self" when no package manager owns it, so this script runs the 
 updater, or for the managed opencode its installer, and as the name of a package manager when one owns it. --upgrade then runs that
 manager's upgrade for that one package: Homebrew upgrades the formula or cask, and mise upgrades
 the tool. npm and bun are not run, since no tool's managed copy comes from them. apt is upgraded
-by upgrade-host.sh, and Nix is declarative, so neither is run. Nothing here ever uses sudo. herdr's agent integrations are reinstalled after an upgrade wherever herdr reports
+by upgrade-host.sh, snapd refreshes a snap itself, and Nix is declarative, so none is run. Nothing here ever uses sudo. herdr's agent integrations are reinstalled after an upgrade wherever herdr reports
 one outdated, and a herdr server still running the previous binary is left running and reported
 as needing a restart, since stopping it would end every pane inside it.
 
@@ -208,9 +209,16 @@ claude, codex, and opencode each have a managed copy from their own installer, s
 several sources: ~/.local/bin/claude, codex in CODEX_INSTALL_DIR or else ~/.local/bin, and
 ~/.opencode/bin/opencode. Running the tool's updater, or for opencode its installer again, is how
 --upgrade keeps it current. A copy from any other source that PATH reaches first, an npm package or
-a Homebrew formula among them, is reported with the command that removes it and then --install, and
+a Homebrew formula among them, is reported with how to remove it and then --install, and
 is never removed here, nor upgraded, even where no managed copy exists. --upgrade and --install
-leave the tool alone while one is first on PATH, and act on the managed copy once none is.
+leave the tool alone while one is first on PATH, and act on the managed copy once none is. A claude
+copy behind the managed one is reported too, with the copy this run's PATH reaches and how to remove
+the other, and it stops nothing.
+
+Under WSL the script passes over every PATH entry on a Windows drive, under /mnt or wherever the
+[automount] root in wsl.conf puts it, so a Windows copy is never managed, upgraded, or removed here.
+Where a Linux copy is installed and a Windows one comes first on PATH, the script says so, and that
+putting the Linux folder ahead of the Windows ones on PATH fixes it.
 
 claude carries a fleet floor, recorded once in this script. --report notes a copy below it, and --upgrade or --install
 fails that tool where the updater, package manager, or installer it runs leaves it below.
@@ -412,8 +420,27 @@ tool_real_path() {
     printf '%s' "$real"
 }
 
+# The snap a command runs, read from the last link under a snap/bin directory on the way to snapd's own binary.
+# It is read before the links are resolved, since every snap's command ends at that one binary, which snapd's package owns.
+snap_name() {
+    local hop="$1" target name="" i
+    for ((i = 0; i < 20; i++)); do
+        [[ $hop != */snap/bin/* ]] || name="${hop##*/}"
+        [[ -L $hop ]] || break
+        target=$(readlink -- "$hop") || break
+        [[ $target == /* ]] || target="${hop%/*}/$target"
+        hop="$target"
+    done
+    [[ -n $name ]] || return 1
+    printf '%s' "${name%%.*}"
+}
+
 tool_manager() {
     local path="$1" real
+    if snap_name "$path" >/dev/null; then
+        printf 'snap'
+        return 0
+    fi
     # A mise shim that mise cannot resolve is still mise's, and its plan reports that nothing runs.
     real=$(tool_real_path "$path") || {
         printf 'mise'
@@ -473,19 +500,28 @@ tool_manager_by_path() {
 
 # The key mise lists the tool under, such as npm:opencode-ai, for the entry whose install path holds the given real path.
 # Prints nothing where mise, jq, or a matching entry is missing, so nothing is upgraded on a guess.
+# The last answer, an empty one included, is kept in a file, since every caller runs this inside $(...).
+# One tool is asked about more than once.
 mise_key() {
-    local real="$1" out key install
+    local real="$1" out="" found="" key install memo="$TMP_DIR/mise-key"
+    local -a kept=()
+    [[ ! -f $memo ]] || mapfile -t kept <"$memo"
+    if [[ ${kept[0]:-} == "$real" ]]; then
+        printf '%s' "${kept[1]}"
+        return 0
+    fi
     command -v mise >/dev/null && command -v jq >/dev/null || return 0
-    out=$(timeout 30 mise ls --json 2>/dev/null </dev/null) || return 0
+    out=$(timeout 30 mise ls --json 2>/dev/null </dev/null) || out=""
     while IFS=$'\t' read -r key install; do
         [[ -n $install ]] || continue
         install=$(readlink -f -- "$install" 2>/dev/null) || continue
         if [[ $real == "$install"/* ]]; then
-            printf '%s' "$key"
-            return 0
+            found="$key"
+            break
         fi
     done < <(jq -r 'to_entries[] | .key as $k | .value[]? | select(.install_path != null) | [$k, .install_path] | @tsv' <<<"$out" 2>/dev/null)
-    return 0
+    printf '%s\n%s\n' "$real" "$found" >"$memo"
+    printf '%s' "$found"
 }
 
 # The npm or bun command that removes the package owning a real path, as PKG_CMD, or PKG_WHY where none runs.
@@ -496,46 +532,38 @@ PKG_CMD=()
 PKG_WHY=""
 
 package_step() {
-    local tool="$1" real="$2" manager="$3" recorded pkg="" named candidate dir
+    local tool="$1" real="$2" manager="$3" recorded pkg="" candidate dir modules
     local -a command=()
     PKG_CMD=()
     PKG_WHY=""
     recorded=$(npm_package "$tool")
     # The path shape only suggests npm, so the npm on PATH is asked where it installs and must own the files.
     if [[ $manager == "bun" ]]; then dir="$(bun_global_dir)/node_modules"; else dir=$(npm_root); fi
+    # Where npm cannot say, the path itself must show a global root, which npm keeps at lib/node_modules under its prefix.
+    # Its first package is the one npm installed, so the tool's package nested inside a fork does not count.
+    modules="$dir"
+    if [[ -z $modules && ${real%%/node_modules/*} == */lib ]]; then modules="${real%%/node_modules/*}/node_modules"; fi
     while IFS= read -r candidate; do
-        if [[ -n $candidate && -n $dir && $real == "$dir/$candidate"/* ]]; then
+        if [[ -n $candidate && -n $modules && $real == "$modules/$candidate"/* ]]; then
             pkg="$candidate"
             break
         fi
     done < <(npm_packages "$tool")
-    # Where npm or bun cannot say which package owns the files, a removal names the one the path itself shows.
-    named="$pkg"
-    if [[ -z $named ]]; then
-        while IFS= read -r candidate; do
-            if [[ -n $candidate && $real == */node_modules/"$candidate"/* ]]; then
-                named="$candidate"
-                break
-            fi
-        done < <(npm_packages "$tool")
-    fi
-    if [[ $manager == "bun" ]]; then
-        command=(bun remove -g "${named:-$recorded}")
-    else
-        command=(npm uninstall -g "${named:-$recorded}")
-    fi
-    if ! command -v "$manager" >/dev/null; then
-        PKG_WHY="$manager is not on PATH, so run: ${command[*]}"
-    elif [[ $manager == "bun" && -z $pkg ]]; then
+    if [[ $manager == "bun" ]]; then command=(bun remove -g "$pkg"); else command=(npm uninstall -g "$pkg"); fi
+    if [[ $manager == "bun" && -z $pkg ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under bun's global package $recorded, so that package does not own it, remove it where it was installed"
-    elif [[ -z $dir ]]; then
-        PKG_WHY="the $manager on PATH did not report where it installs, so run: ${command[*]}"
-    elif [[ $real != "$dir"/* ]]; then
+    elif [[ -n $dir && $real != "$dir"/* ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under the global root of the npm on PATH, so that npm does not own it, remove it where it was installed"
-    elif [[ -z $pkg ]]; then
+    elif [[ -n $dir && -z $pkg ]]; then
         PKG_WHY="its files at $(hide_home "$real") are not under the npm package $recorded, so that package does not own it, remove it where it was installed"
+    elif [[ -z $pkg ]]; then
+        PKG_WHY="its files at $(hide_home "$real") could not be read as a global npm package of $tool, so remove it where it was installed"
+    elif ! command -v "$manager" >/dev/null; then
+        PKG_WHY=$(shown_command "$real" "$manager is not on PATH, so run: " "${command[@]}")
+    elif [[ -z $dir ]]; then
+        PKG_WHY=$(shown_command "$real" "the $manager on PATH did not report where it installs, so run: " "${command[@]}")
     elif [[ $manager == "npm" && ! -w $dir ]]; then
-        PKG_WHY="the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: ${command[*]}"
+        PKG_WHY=$(shown_command "$real" "the npm global directory $(hide_home "$dir") is not writable by this user, so run as its owner: " "${command[@]}")
     else
         PKG_CMD=("${command[@]}")
     fi
@@ -594,7 +622,7 @@ brew_step() {
         return 0
     fi
     command -v brew >/dev/null || {
-        BREW_WHY="brew is not on PATH, so run: ${BREW_CMD[*]}"
+        BREW_WHY=$(shown_command "$real" "brew is not on PATH, so run: " "${BREW_CMD[@]}")
         BREW_CMD=()
     }
 }
@@ -616,6 +644,9 @@ manager_plan() {
     case "$manager" in
     apt)
         PLAN_WHY="apt owns it and upgrade-host.sh upgrades it"
+        ;;
+    snap)
+        PLAN_WHY="snap owns it and snapd refreshes it itself"
         ;;
     nix)
         PLAN_WHY="Nix is declarative, so update it where it is declared, for example with nix profile upgrade or in your flake or home configuration"
@@ -640,6 +671,7 @@ manager_plan() {
 
 # A tool can record one managed copy, the one this script installs and upgrades.
 # Another copy PATH reaches first is reported with the commands that fix it, and never removed here, since the fix is a one-off.
+# A claude copy behind the managed one is reported with how to remove it, and stops nothing.
 # A tool recording none keeps whatever copy it has and is upgraded through whatever owns it.
 tool_managed() {
     if declare -F "$(tool_function "$1" managed)" >/dev/null; then
@@ -665,6 +697,134 @@ is_stray_copy() {
     ! is_managed_copy "$tool" "$path"
 }
 
+# Whether a package a manager names is the tool's own, so removing it removes nothing else.
+# A removal command names a package only where this holds.
+own_package() {
+    case "$1:$2" in
+    claude:claude-code | claude:claude-code@latest | codex:codex | opencode:opencode | opencode:opencode-v2) return 0 ;;
+    esac
+    return 1
+}
+
+# The same for a key in mise's listing, which names a tool by its backend as well.
+own_mise_key() {
+    case "$1:$2" in
+    claude:claude | claude:claude-code | claude:http:claude | claude:aqua:anthropics/claude-code | claude:npm:@anthropic-ai/claude-code) return 0 ;;
+    codex:codex | codex:aqua:openai/codex | codex:npm:@openai/codex) return 0 ;;
+    opencode:opencode | opencode:github:anomalyco/opencode | opencode:aqua:anomalyco/opencode) return 0 ;;
+    opencode:npm:@opencode/cli | opencode:npm:opencode-ai) return 0 ;;
+    esac
+    return 1
+}
+
+# --- WSL ---
+
+# WSL puts the Windows PATH on its own, and a copy of a tool in one of those folders belongs to Windows.
+# This run drops those directories, so it resolves, installs, and upgrades as a plain Linux host does.
+# The PATH it was started with is kept, to say where a Windows copy still runs ahead of the Linux one.
+ORIGINAL_PATH=""
+# How a note names the PATH its order is read from, since the one this run was started with can put another copy first.
+PATH_NAME="this run's PATH"
+
+in_wsl() {
+    grep -qi microsoft /proc/version 2>/dev/null || [[ -n ${WSL_DISTRO_NAME:-} ]]
+}
+
+# The folders the Windows drives are mounted on, since wsl.conf or a mount by hand can put one outside /mnt.
+# WSL 1 mounts a drive as drvfs.
+# WSL 2 uses 9p, where the share name tells a drive from a mount such as /usr/lib/wsl/drivers.
+# A virtiofs mount names no drive, so one on a folder of a single letter counts.
+# The same two patterns are in install-safety-kit.sh and scripts/skills_install.py.
+WINDOWS_DRIVES=()
+read_windows_drives() {
+    local line point
+    local named='^[^ ]+ [^ ]+ [^ ]+ / ([^ ]+) .* - (drvfs [A-Za-z]:([\\/]|\\134)? |9p [^ ]+ ([^ ]*,)?aname=drvfs;path=[A-Za-z]:([\\/]|\\134)?([;, ]|$))'
+    local unnamed='^[^ ]+ [^ ]+ [^ ]+ /[0-9A-Fa-f-]* ([^ ]*/[a-z]) .* - virtiofs '
+    while IFS= read -r line; do
+        [[ $line =~ $named || $line =~ $unnamed ]] || continue
+        # The kernel writes a space or a backslash in a path as a backslash and three octal digits.
+        printf -v point '%b' "${BASH_REMATCH[1]//\\/\\0}"
+        WINDOWS_DRIVES+=("$point")
+    done 2>/dev/null </proc/self/mountinfo || return 0
+}
+
+# A drive letter under /mnt always counts, so a mount table that cannot be read hides no drive in the default place.
+is_windows_path() {
+    [[ $1 != /mnt/[a-z] && $1 != /mnt/[a-z]/* ]] || return 0
+    local drive
+    for drive in "${WINDOWS_DRIVES[@]}"; do
+        [[ $1 != "$drive" && $1 != "$drive"/* ]] || return 0
+    done
+    return 1
+}
+
+drop_windows_path() {
+    ORIGINAL_PATH="$PATH"
+    in_wsl || return 0
+    read_windows_drives
+    local dir
+    local -a parts=() kept=()
+    IFS=: read -r -a parts <<<"$PATH"
+    for dir in "${parts[@]}"; do
+        if is_windows_path "$dir"; then PATH_NAME="this run's PATH without its Windows folders"; else kept+=("$dir"); fi
+    done
+    PATH=$(
+        IFS=:
+        printf '%s' "${kept[*]}"
+    )
+    export PATH
+}
+
+# What to say where a Windows copy comes ahead of a Linux one on the PATH this run was started with, or nothing.
+windows_copy_note() {
+    local tool="$1" first
+    in_wsl || return 0
+    # With no Linux copy, no order of the PATH would change what runs.
+    [[ -n $(tool_path "$tool") ]] || return 0
+    first=$(PATH="$ORIGINAL_PATH" type -P "$tool") || return 0
+    is_windows_path "$first" || return 0
+    printf "the Windows copy at %s comes first on the PATH this run was started with, so %s runs that copy, and putting the Linux folder ahead of the Windows ones on PATH fixes it" \
+        "$first" "$tool"
+}
+
+warn_windows_copy() {
+    local text
+    text=$(windows_copy_note "$1")
+    [[ -z $text ]] || warn "$1: $text"
+}
+
+# A path as a word a shell takes back, with the home directory still shown as a tilde.
+quoted_path() {
+    local shown
+    shown=$(hide_home "$1")
+    # shellcheck disable=SC2088  # The tilde is printed for the reader's shell to expand.
+    if [[ $shown == "~/"* ]]; then printf '~/%q' "${shown:2}"; else printf '%q' "$shown"; fi
+}
+
+# A manager's command for the person to run, after a lead, or the reason to give none where it would reach a Windows manager.
+# Under WSL their shell still has the Windows folders this run dropped, so a Linux manager behind one is named by its full path.
+shown_command() {
+    local file="$1" lead="$2" manager="$3" action="remove" first
+    shift 3
+    [[ $1 != "upgrade" ]] || action="upgrade"
+    first=$(PATH="$ORIGINAL_PATH" type -P "$manager") || first=""
+    if in_wsl && is_windows_path "$first"; then
+        first=$(type -P "$manager") || {
+            printf 'the only %s on PATH is a Windows one, which does not own %s, so %s it where it was installed' \
+                "$manager" "$(hide_home "$file")" "$action"
+            return 0
+        }
+        manager=$(quoted_path "$first")
+    fi
+    printf '%s%s %s' "$lead" "$manager" "$*"
+}
+
+# Why a file in another package gets no removal command, naming the file and the package.
+foreign_package() {
+    printf 'its file %s belongs to the package %s, which is not the package of %s, so remove it where it was installed' \
+        "$(hide_home "$1")" "${2:-that could not be named}" "$3"
+}
+
 # The command that removes a stray copy through whatever owns it, or what to do where no one command does.
 stray_removal() {
     local tool="$1" path="$2" manager="$3" real name
@@ -675,26 +835,56 @@ stray_removal() {
     case "$manager" in
     npm | bun)
         package_step "$tool" "$real" "$manager"
-        if ((${#PKG_CMD[@]} > 0)); then printf '%s' "${PKG_CMD[*]}"; else printf '%s' "$PKG_WHY"; fi
+        if ((${#PKG_CMD[@]} > 0)); then shown_command "$real" "" "${PKG_CMD[@]}"; else printf '%s' "$PKG_WHY"; fi
         ;;
     brew)
+        name=""
+        [[ $real =~ /(Caskroom|Cellar)/([^/]+) ]] && name="${BASH_REMATCH[2]}"
+        if [[ -z $name ]]; then
+            printf "Homebrew's name for the package holding %s could not be read, so remove it where it was installed" "$(hide_home "$real")"
+            return 0
+        fi
+        # Homebrew's Node keeps the reason brew_step gives it.
+        if [[ $name != node && $name != node@* ]] && ! own_package "$tool" "$name"; then
+            foreign_package "$real" "$name" "$tool"
+            return 0
+        fi
         brew_step uninstall "$tool" "$real"
-        if ((${#BREW_CMD[@]} > 0)); then printf '%s' "${BREW_CMD[*]}"; else printf '%s' "$BREW_WHY"; fi
+        if ((${#BREW_CMD[@]} > 0)); then shown_command "$real" "" "${BREW_CMD[@]}"; else printf '%s' "$BREW_WHY"; fi
         ;;
     apt)
         name=$(dpkg -S "$real" 2>/dev/null) || name=""
         name="${name%%:*}"
-        printf 'as root, apt remove %s' "${name:-<package>}"
+        if own_package "$tool" "$name"; then
+            shown_command "$real" "as root, " apt remove "$name"
+        else
+            foreign_package "$real" "$name" "$tool"
+        fi
+        ;;
+    snap)
+        name=$(snap_name "$path")
+        # A parallel install carries an instance suffix after the snap's name.
+        if own_package "$tool" "${name%%_*}"; then
+            shown_command "$path" "as root, " snap remove "$name"
+        else
+            foreign_package "$path" "$name" "$tool"
+        fi
         ;;
     mise)
+        name=$(mise_key "$real")
+        # Mise's Node keeps the reason mise_step gives it.
+        if [[ -n $name && $name != node && $name != core:node && $name != nodejs ]] && ! own_mise_key "$tool" "$name"; then
+            foreign_package "$real" "$name" "$tool"
+            return 0
+        fi
         mise_step remove "$real"
-        if ((${#MISE_CMD[@]} > 0)); then printf '%s' "${MISE_CMD[*]}"; else printf '%s' "$MISE_WHY"; fi
+        if ((${#MISE_CMD[@]} > 0)); then shown_command "$real" "" "${MISE_CMD[@]}"; else printf '%s' "$MISE_WHY"; fi
         ;;
     nix)
         printf 'remove it where Nix declares it, for example with nix profile remove'
         ;;
     self)
-        printf 'rm %s' "$(hide_home "$path")"
+        printf 'rm %s' "$(quoted_path "$path")"
         ;;
     esac
 }
@@ -703,8 +893,42 @@ stray_removal() {
 # The install leaves a managed copy in place alone and names any stray still ahead of it.
 stray_fixup() {
     local tool="$1" path="$2" manager="$3"
-    printf '%s is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s' \
-        "$(hide_home "$path")" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+    printf "%s, first on %s, is the %s copy rather than the managed %s, so remove it by hand: %s, and then run: install-agents.sh --install %s" \
+        "$(hide_home "$path")" "$PATH_NAME" "$manager" "$(hide_home "$(tool_managed "$tool")")" "$(stray_removal "$tool" "$path" "$manager")" "$tool"
+}
+
+# One line for each other claude on PATH behind the managed copy.
+# A link to a copy already seen, or a repeated PATH entry, is that same copy.
+copies_behind_notes() {
+    local tool="$1" first="$2" path real other manager snap
+    [[ $tool == "claude" ]] || return 0
+    is_stray_copy "$tool" "$first" && return 0
+    local -a seen=("$(tool_real_path "$first" || printf '%s' "$first")") snaps=() paths
+    # Read whole first, so no command in the loop can consume the list from stdin.
+    mapfile -t paths < <(type -aP "$tool")
+    for path in "${paths[@]}"; do
+        # Every snap's command resolves to one binary, so a snap is told from another by its name.
+        if snap=$(snap_name "$path"); then
+            [[ " ${snaps[*]} " != *" $snap "* ]] || continue
+            snaps+=("$snap")
+        else
+            real=$(tool_real_path "$path") || real="$path"
+            for other in "${seen[@]}"; do
+                [[ $real -ef $other ]] && continue 2
+            done
+            seen+=("$real")
+        fi
+        manager=$(tool_manager "$path")
+        printf "%s reaches %s at %s, and a second copy sits behind it at %s, the %s copy, so remove it by hand: %s\n" \
+            "$PATH_NAME" "$tool" "$(hide_home "$first")" "$(hide_home "$path")" "$manager" "$(stray_removal "$tool" "$path" "$manager")"
+    done
+}
+
+warn_copies_behind() {
+    local tool="$1" text
+    while IFS= read -r text; do
+        warn "$tool: $text"
+    done < <(copies_behind_notes "$tool" "$2")
 }
 
 # --- claude ---
@@ -842,6 +1066,9 @@ report() {
         first=${#NOTES[@]}
         path=$(tool_path "$tool")
         installed="" manager="" status="absent" restart="null"
+        local windows
+        windows=$(windows_copy_note "$tool")
+        [[ -z $windows ]] || note "$tool" "$windows"
         if [[ -n $path ]]; then
             installed=$(tool_version "$path")
             manager=$(tool_manager "$path")
@@ -852,6 +1079,10 @@ report() {
                 stray=true
                 upgrades=false
             fi
+            local behind
+            while IFS= read -r behind; do
+                note "$tool" "$behind"
+            done < <(copies_behind_notes "$tool" "$path")
             if [[ $stray == false && $manager != "self" ]]; then
                 manager_plan "$tool" "$path" "$manager"
                 if ((${#PLAN_CMD[@]} > 0)); then
@@ -914,6 +1145,7 @@ record_change() {
 
 upgrade_tool() {
     local tool="$1" path installed manager
+    warn_windows_copy "$tool"
     path=$(tool_path "$tool")
     if [[ -z $path ]]; then
         log "$tool: not installed, leaving it absent"
@@ -923,6 +1155,7 @@ upgrade_tool() {
         warn "$tool: $(stray_fixup "$tool" "$path" "$(tool_manager "$path")")"
         return 0
     fi
+    warn_copies_behind "$tool" "$path"
     manager=$(tool_manager "$path")
     installed=$(tool_version "$path")
     if [[ $manager != "self" ]]; then
@@ -988,13 +1221,15 @@ manager_upgrade() {
 
 install_tool() {
     local tool="$1" path now
+    warn_windows_copy "$tool"
     path=$(tool_path "$tool")
     if [[ -n $path ]] && is_stray_copy "$tool" "$path"; then
         warn "$tool: $(stray_fixup "$tool" "$path" "$(tool_manager "$path")")"
         return 0
     fi
     if [[ -n $path ]]; then
-        log "$tool: already installed at $(hide_home "$path"), leaving it alone, --upgrade updates it"
+        warn_copies_behind "$tool" "$path"
+        log "$tool: already installed at $(hide_home "$path"), leaving it alone"
         return 0
     fi
     log "$tool: installing from $("$(tool_function "$tool" source)")"
@@ -1014,6 +1249,7 @@ install_tool() {
     now=$(tool_version "$path")
     CHANGED+=("$tool - -> ${now:--}")
     check_floor "$tool" "$now"
+    warn_windows_copy "$tool"
 }
 
 apply() {
@@ -1141,6 +1377,7 @@ main() {
     [[ $EUID -ne 0 ]] ||
         die "Agent tools live in a user's home, so this runs as that user, for example: runuser -u <user> -- install-agents.sh $*"
     [[ -n ${HOME:-} && -d $HOME ]] || die "HOME is not set to a directory, so there is no user's home to read the tools from"
+    drop_windows_path
     extend_path
 
     case "$MODE" in

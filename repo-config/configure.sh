@@ -53,7 +53,7 @@
 # A cataloged repo whose ground branch does not exist yet is skipped with a note, and the other groups still apply.
 # The run then ends non-zero, so it never reads as fully provisioned.
 # The --dry-run option runs the whole pre-flight and prints what the secrets group would set, writing nothing, and the other groups have no dry run.
-# Every group except secrets is idempotent, so applying the same configuration twice changes nothing there.
+# Every group except secrets is idempotent, so applying the same configuration twice changes nothing there but the interaction limit's expiry.
 # The secrets group rewrites every owed secret on every run, since a stored value cannot be read back to compare.
 #
 # The check mode is the read-only inverse, and it verifies the same groups apply writes.
@@ -335,8 +335,8 @@ if [ -z "$model" ]; then
         # Fail fast on a jq or parse error (a malformed registry) rather than silently applying the release default.
         # Silently defaulting would hide a lookup that actually broke.
         # A repo simply absent from the registry is not an error.
-        # The expression falls back through defaults.workflowModel to "release", so jq still exits 0 with a value.
-        if ! model="$(jq -r --arg n "$name" '(.repos[] | select(.name==$n) | .workflowModel) // .defaults.workflowModel // "release"' "$registry" | sed $'s/\r$//')"; then
+        # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
+        if ! model="$(jqr --arg n "$name" '(.repos[] | select(.name==$n) | .workflowModel) // "release"' "$registry")"; then
             echo "Failed to read workflowModel from $registry (invalid JSON?). Pass the model explicitly (release|operational)." >&2
             exit 1
         fi
@@ -436,7 +436,7 @@ if [ -e "$interaction_record" ]; then
         '.[0] | type == "object"@@is not a JSON object' \
         '.[0] | keys == ["bots", "date", "pilot"]@@does not hold exactly the keys pilot, date, and bots' \
         '.[0] | (.pilot | type == "string" and length > 0) and (.date | type == "string" and length > 0)@@does not name the pilot repository and the date as non-empty strings' \
-        '.[0] | (.bots | type == "array") and (.bots | sort) == ["CodeRabbit", "Copilot", "Dependabot", "Qodo"]@@does not name exactly the four bots Copilot, CodeRabbit, Qodo, and Dependabot')"; then
+        '.[0] | (.bots | type == "array") and (.bots | sort) == ["CodeRabbit", "Copilot", "Dependabot"]@@does not name exactly the bots Copilot, CodeRabbit, and Dependabot')"; then
         echo "The interaction verification record $interaction_record $record_problem, per repo-config/README.md \"Public Interaction\". Fix or remove it. Stopping before any write." >&2
         exit 1
     fi

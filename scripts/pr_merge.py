@@ -1,6 +1,7 @@
 """Squash-merge a feature pull request into `develop` once the Merge Gate's readable items are met.
 
 Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA] [--cleanup [--checkout DIR]]
+       pr_review.py merge NUMBER --repo OWNER/NAME --open-promotions
 
 `pr_review.py merge` forwards here, since the installer's allow rule names `pr_review.py` and
 approves any arguments, so every check lives here. Whether the merge is authorized stays with the
@@ -13,6 +14,9 @@ reads back open, or a pull request another hand already merged, which still owes
 a read did not answer, or a usage error. It is also a merge call that timed out, never ran, or reads
 back unsettled, which may have happened on the server. Exit 64 = the owner check. Any other code is
 the gate's, nothing merged.
+
+`--open-promotions` merges nothing. It names each open promotion the merge would move or leave
+stale, exit 0, or exits 2 where a read did not answer. `pr_merge_promotions.py` holds that read.
 """
 
 from __future__ import annotations
@@ -25,11 +29,14 @@ from datetime import UTC, datetime
 from typing import TextIO
 
 import pr_cleanup
+import pr_merge_promotions
 import pr_merge_send
 import pr_review as core
 import pr_review_answers as answers
-from pr_review_checks import UNFINISHED, check_nodes, checks_settling
-from pr_review_digest import one_line
+import pr_review_routes as routes
+from pr_cleanup_rest import CleanupUnread
+from pr_review_checks import CHECK_GRACE, CHECK_STALL, UNFINISHED, check_nodes, checks_settling
+from pr_review_payload import Node
 
 GATE_TIMEOUT = 60
 
@@ -48,7 +55,7 @@ class Tee(io.TextIOBase):
         self.out.flush()
 
 
-def ready(owner: str, repo: str, num: int) -> dict | None:
+def ready(owner: str, repo: str, num: int) -> Node | None:
     """The pull request where this merges it, else None once the refusal is printed."""
     pr = pr_cleanup.pr_target(owner, repo, num)
     branch, base, refusals = pr["headRefName"], pr.get("baseRefName"), []
@@ -77,7 +84,7 @@ def ready(owner: str, repo: str, num: int) -> dict | None:
 def gate(owner: str, repo: str, num: int) -> int:
     """`wait`'s exit on the pull request, reading the gate as it stands and requesting nothing."""
     a = argparse.Namespace(number=num, timeout=GATE_TIMEOUT, min_rounds=0, request=False)
-    a.check_grace, a.check_stall, a.ignore_quota_signal = core.CHECK_GRACE, core.CHECK_STALL, False
+    a.check_grace, a.check_stall, a.ignore_quota_signal = CHECK_GRACE, CHECK_STALL, False
     return core.run_wait(owner, repo, a, may_request=False)
 
 
@@ -101,8 +108,10 @@ def pending(owner: str, repo: str, num: int) -> str:
     except SystemExit as exc:
         return f"pending=UNREAD the checks read did not answer: {exc}"
     now = datetime.now(UTC)
-    found = checks_settling(nodes, now, core.CHECK_GRACE, core.CHECK_STALL, UNFINISHED)
-    return one_line(f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}")
+    found = checks_settling(nodes, now, CHECK_GRACE, CHECK_STALL, UNFINISHED)
+    return answers.one_line(
+        f"pending={', '.join(n.get('name') or 'unnamed' for n in found) or 'none'}"
+    )
 
 
 def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
@@ -116,7 +125,7 @@ def merge(owner: str, repo: str, a: argparse.Namespace) -> int:
         refused = pr_cleanup.cleanup_scope(owner, repo, "merged")
         code = gated_merge(owner, repo, a, decided) if refused is None else refused
     text = tee.text.getvalue()
-    route = answers.route(code, a.cleanup, decided[0] if decided else text)
+    route = routes.route(code, a.cleanup, decided[0] if decided else text)
     merged = any(ln.startswith("status=MERGED ") for ln in text.splitlines())
     if refused is None and route in ("redrive", "maintainer") and not merged:
         print(pending(owner, repo, a.number))
@@ -135,14 +144,14 @@ def expected_still(
     """
     try:
         now = pr_cleanup.pr_target(owner, repo, num)["headRefOid"]
-    except (SystemExit, pr_cleanup.CleanupUnread) as exc:
+    except (SystemExit, CleanupUnread) as exc:
         code, why = 2, f"reading the head after the gate refused did not answer: {exc}"
     else:
         if now == expect:
             return code
         code, why = 1, f"#{num} on {owner}/{repo} is at {now}, not {expect}, after the gate refused"
     line = f"status={'UNREAD' if code == 2 else 'HEAD_NOT_EXPECTED'} nothing was merged: {why}"
-    decided.append(one_line(line))
+    decided.append(answers.one_line(line))
     print(decided[-1])
     return code
 
@@ -154,7 +163,9 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
     on a head an attested local pass covers. A failed read inside
     the gate ends `wait` with a message, which reads as unread here rather than refused.
     """
-    target, num, expect = f"{owner}/{repo}", a.number, a.expect_head
+    target = f"{owner}/{repo}"
+    num: int = a.number
+    expect: str | None = a.expect_head
     try:
         if a.cleanup and a.checkout is not None:
             pr_cleanup.cleanup_primary(a.checkout, target)
@@ -162,7 +173,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
     except pr_cleanup.CleanupRefused as exc:
         print(f"status={exc.status} nothing was merged: {exc}")
         return 1
-    except pr_cleanup.CleanupUnread as exc:
+    except CleanupUnread as exc:
         print(f"status=UNREAD nothing was merged: {exc}")
         return 2
     if pr is None:
@@ -176,7 +187,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
         code = gate(owner, repo, num)
         after = ready(owner, repo, num) if code == 0 else None
         read_head, unmet = unmet_items(owner, repo, num) if after is not None else (head, [])
-    except (SystemExit, pr_cleanup.CleanupUnread) as exc:
+    except (SystemExit, CleanupUnread) as exc:
         print(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
         return 2
     if code != 0:
@@ -191,7 +202,7 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
         )
         return 1
     for status, why in unmet:
-        print(one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
+        print(answers.one_line(f"status={status} nothing was merged into {target} #{num}: {why}"))
     if unmet:
         return 1
     return pr_merge_send.send(owner, repo, a, head, moved)
@@ -208,10 +219,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cleanup", action="store_true", help="run `cleanup` once merge confirms")
     ap.add_argument("--checkout", metavar="DIR", help="--cleanup: the primary clone it cleans")
     ap.add_argument("--expect-head", metavar="SHA", help="refuse unless the head is this full SHA")
+    ap.add_argument("--open-promotions", action="store_true", help="name them, merging nothing")
     a = ap.parse_args(argv)
+    if a.open_promotions and (a.cleanup or a.expect_head is not None):
+        ap.error("--open-promotions merges nothing, so it takes no --cleanup or --expect-head")
     if a.checkout is not None and not a.cleanup:
         ap.error("--checkout belongs to --cleanup, which this command line does not pass")
-    owner, _, repo = a.repo.partition("/")
+    target: str = a.repo
+    owner, _, repo = target.partition("/")
     if not owner or not repo or "/" in repo:
-        ap.error(f"--repo takes OWNER/NAME, not {a.repo!r}")
+        ap.error(f"--repo takes OWNER/NAME, not {target!r}")
+    if a.open_promotions:
+        return pr_merge_promotions.report(owner, repo, a.number)
     return merge(owner, repo, a)

@@ -25,7 +25,7 @@ CONFIGURE = Path(__file__).resolve().parents[1] / "repo-config" / "configure.sh"
 def lift(pattern: str) -> str:
     """The one region of configure.sh matching `pattern`, or a failure naming what was missing."""
     text = CONFIGURE.read_text(encoding="utf-8")
-    found = re.findall(pattern, text, re.MULTILINE | re.DOTALL)
+    found: list[str] = re.findall(pattern, text, re.MULTILINE | re.DOTALL)
     if len(found) != 1:
         raise AssertionError(
             f"expected one match in {CONFIGURE.name} for {pattern!r}, found {len(found)}"

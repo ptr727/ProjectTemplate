@@ -86,7 +86,7 @@ class RegistryEntryCase(unittest.TestCase):
         ]
         for label, registry in cases:
             with self.subTest(label), self.assertRaises(resolve_description.ResolveError):
-                resolve_description.registry_entry(registry, "Fixture")  # type: ignore[arg-type]
+                resolve_description.registry_entry(registry, "Fixture")
 
 
 if __name__ == "__main__":

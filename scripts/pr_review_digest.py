@@ -13,9 +13,12 @@ from datetime import datetime
 
 import pr_review_answers as answers
 import pr_review_copilot as adapter
+from pr_review_bot import covering_bot
 from pr_review_check_lines import check_lines
 from pr_review_checks import checks_stuck, checks_tally
-from pr_review_payload import covering_bot
+from pr_review_copilot import first_comment
+from pr_review_excerpt import thread_words
+from pr_review_payload import Node
 from pr_review_promotion import coverage
 from pr_review_rounds import (
     CODERABBIT_LOGIN,
@@ -26,7 +29,6 @@ from pr_review_rounds import (
     answered_outside_review,
     collected,
     excluded_refusal,
-    first_comment,
     head_nodes,
     head_reviews,
     is_open,
@@ -67,7 +69,7 @@ THREADS_TRUNCATED = (
 )
 
 
-def digest_refusal(pr: dict) -> dict | None:
+def digest_refusal(pr: Node) -> Node | None:
     """The refusal the digest reports: a stopping one, else one standing in for a missing head round."""
     return stopping_refusal(pr) or (None if head_reviews(pr) else refusing_review(pr))
 
@@ -85,19 +87,13 @@ def run_log_reading(state: str, line: str) -> str:
     return f"  RUN LOG READING: {readings[state]}: {line}" if state else ""
 
 
-def state_fields(pr: dict) -> list[tuple[str, object]]:
+def state_fields(pr: Node) -> list[tuple[str, object]]:
     """`state=` and when it changed, where the pull request is no longer open, else nothing."""
     if is_open(pr):
         return []
     merged, commit = pr.get("mergedAt"), (pr.get("mergeCommit") or {}).get("oid")
     stamp = ("merged_at", merged) if merged else ("closed_at", pr.get("closedAt"))
     return [("state", pr["state"]), stamp, ("merge_commit", commit[:8] if commit else None)]
-
-
-def one_line(line: str) -> str:
-    """`line`, or past its indent on one line, so an API string's break opens no `status=` line."""
-    indent = line[: len(line) - len(line.lstrip(" "))]
-    return line if line.splitlines() == [line] else indent + " ".join(line.split())
 
 
 def header(fields: list[tuple[str, object]]) -> str:
@@ -109,8 +105,8 @@ def render(
     owner: str,
     repo: str,
     num: int,
-    pr: dict,
-    checks: list[dict],
+    pr: Node,
+    checks: list[Node],
     now: datetime,
     grace: float,
     stall: float,
@@ -141,9 +137,7 @@ def render(
     threads = pr["reviewThreads"]["nodes"]
     truncated = threads_truncated(pr)
     unresolved = open_threads(threads)
-    by_login = {
-        login: sum(1 for t in unresolved if thread_author(t) == login) for login in KNOWN_REVIEWERS
-    }
+    by_login = {login: len(adapter.raised(unresolved, login)) for login in KNOWN_REVIEWERS}
     by_login["other"] = sum(1 for t in unresolved if thread_author(t) not in KNOWN_REVIEWERS)
     contributors = {login: n for login, n in by_login.items() if n}
     breakdown = (
@@ -280,8 +274,8 @@ def render(
     if owed:
         lines.append(
             f"  {NO_THREAD} ({owed}){keyed.get(NO_THREAD, '')}: the round covering the head names more findings "
-            "than its open entries link to threads on this pull request, or lists one no thread "
-            f"sits on, so {owed} {'is' if owed == 1 else 'are'} raised where polling "
+            "than its open entries link to threads on this pull request, or lists one "
+            f"matching no Copilot thread, so {owed} {'is' if owed == 1 else 'are'} raised where polling "
             "threads cannot see them. Read the review body and give each the triage a suppressed "
             "finding gets. A thread past the hundred read here counts too, and `threads=` "
             "carries a trailing `+` where that page was cut"
@@ -337,8 +331,7 @@ def render(
     mark = "NEW " if seen is not None else ""
     for t in shown:
         c = first_comment(t)
-        body = " ".join((c.get("body") or "").split())
-        lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {body[:160]}")
+        lines.append(f"  {mark}{t['id']} {c.get('path')}:{c.get('line')} {thread_words(t)[:160]}")
     # Printed whole, since a finding with no thread appears nowhere but here.
     lines += answers.unthreaded_lines(pr, owner, repo, num)
-    return "\n".join(map(one_line, lines)), len(unresolved)
+    return "\n".join(map(answers.one_line, lines)), len(unresolved)
