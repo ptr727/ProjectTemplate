@@ -38,7 +38,7 @@ Judged at `main@3d089fd`.
 | csharp | N/A | N/A | N/A | type not declared, no C# tracked |
 | nuget | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_nuget: false |
 | pypi | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_pypi: false |
-| python | miss | pass | conformant | Letter miss python.typecheck-platform, under Drift Findings. .pre-commit-config.yaml:35 and .vscode/tasks.json:44-51 run mypy as `uv run --no-project --isolated --with mypy mypy`, as python.scripts.uvx asks. mypy is strict over `scripts` and `tests` (`pyproject.toml:13,15`). .github/workflows/test-pull-request.yml:23-27 declares `.` and passes CODECOV_TOKEN. The pull request run on the promotion head `5cff28c` succeeded. .python-version (3.14) matches pyproject.toml. lint-only, so uvlock is N/A |
+| python | miss | pass | conformant | Letter miss: the type-check hook covers one platform, under Drift Findings. .pre-commit-config.yaml:35 and .vscode/tasks.json:44-51 run mypy as `uv run --no-project --isolated --with mypy mypy`, as python.scripts.uvx asks. mypy is strict over `scripts` and `tests` (`pyproject.toml:13,15`). .github/workflows/test-pull-request.yml:23-27 declares `.` and passes CODECOV_TOKEN. The pull request run on the promotion head `5cff28c` succeeded. .python-version (3.14) matches pyproject.toml. lint-only, so uvlock is N/A |
 | dotnet-publish | N/A | N/A | N/A | type not declared. .github/workflows/publish-release.yml passes enable_dotnet_publish: false |
 | hugo | N/A | N/A | N/A | type not declared, no Hugo config tracked |
 | docker | N/A | N/A | N/A | type not declared, no image built or published |
@@ -68,7 +68,7 @@ None.
 - `.github/workflows/publish-release.yml:8`: the `concurrency:` key has no comment at all, so nothing cites exception (2).
 - readme-structure: the README `3rd Party Tools` list (`README.md:62-72`) omits uv, pre-commit, ruff and mypy, which `.pre-commit-config.yaml` runs.
 - readme-structure: the `3rd Party Tools` list also omits actionlint, shellcheck, shfmt, PSScriptAnalyzer and Docker, which `.vscode/tasks.json` lint tasks run. It omits coverage.py, which the `Python Test` task runs, and pyright, which `pyproject.toml` configures.
-- python.typecheck-platform: `pyproject.toml:12-16` names no mypy platform, since the tool runs on Linux and Windows. An unset platform owes a hook check for each one, and `.pre-commit-config.yaml:33-37` runs mypy once, for the host's platform.
+- python: `pyproject.toml:12-16` names no mypy platform, since the tool runs on Linux and Windows. The registry note accepts that for python.typecheck-platform. The `python-codestyle` Skill then has the hook check each platform, and `.pre-commit-config.yaml:33-37` runs mypy once, for the host's platform.
 
 ## Pending Adoption
 
