@@ -9,7 +9,7 @@
         {
             "host": "host-setup/agent-safety/claude/claude-md-safety.md > Data in Agent-Authored Text (Any Project, Every Session)",
             "section": "GOVERNANCE.md > Representative Data in Agent-Authored Text",
-            "digest": "sha256:6ba45f6ebd93950bbc51924df58c1e196ed2ee614e660dc5022225e360c487cf"
+            "digest": "sha256:dc970c15dcedd80532b5a2f4f8cd6080b6fc4ea046e619636249a79a88de96d0"
         },
         {
             "host": "host-setup/agent-safety/claude/claude-md-safety.md > Past Decisions and Questions (Any Project, Every Session)",
