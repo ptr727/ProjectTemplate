@@ -904,6 +904,7 @@ class ControlCase(unittest.TestCase):
                 ran = subprocess.run(
                     [sys.executable, "-c", driver, str(int(signum))],
                     cwd=Path(__file__).resolve().parent,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
