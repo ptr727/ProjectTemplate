@@ -151,7 +151,7 @@ Adoptable since `2.0.338`. Each repo replaces the whole of its `.github/workflow
 - [x] EspDinIoT: adopted on `develop` in ptr727/EspDinIoT#36 at `f416260`, merged 2026-12-31 and carried on `main`, its ground-truth branch, where `merge-bot-pull-request.yml` calls `merge-bot-task.yml` by pin.
 - [x] Financial-Modeling: adopted on `develop` in ptr727/Financial-Modeling#116 at `66a550a`, merged 2026-08-20 and carried on `main`, its ground-truth branch, where `merge-bot-pull-request.yml` calls `merge-bot-task.yml` by pin.
 - [x] HolidayLights: adopted on `develop` in ptr727/HolidayLights#15 at `28a714c`, merged 2026-10-24 and carried on `main`, its ground-truth branch, where `merge-bot-pull-request.yml` calls `merge-bot-task.yml` by pin.
-- [ ] `reports/workflow-reuse.md` regenerated with `merge-bot-pull-request.yml` showing callers equal to copies.
+- [x] `reports/workflow-reuse.md` regenerated with `merge-bot-pull-request.yml` showing callers equal to copies, on 2026-12-31 in #5545.
 
 ### Stage 2: The Gates
 
@@ -172,7 +172,7 @@ Other repos are one checkbox each below. A Python adopter owes one precondition 
 - [x] homeassistant-purpleair: adopted on `develop` in ptr727/homeassistant-purpleair#441 at `9cae4e1`. The pull request was merged 2026-10-11 and promoted to `main`, its ground-truth branch, in ptr727/homeassistant-purpleair#444 at `c92a9b8`, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] Financial-Modeling: adopted on `develop` in ptr727/Financial-Modeling#115 at `f6882cf`, merged 2026-08-20 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] PlexCleaner: adopted on `develop` in ptr727/PlexCleaner#1064 at `84fd00e`. The pull request was merged 2026-10-29 and promoted to `main`, its ground-truth branch, in ptr727/PlexCleaner#1098 at `1876563`, where `test-pull-request.yml` calls `validate-task.yml` by pin. The same change added a `RegressionTests/tests/` suite, and both validator callers name `RegressionTests` in `python-directories`.
-- [ ] ESPHome-NonRoot: Its `test-pull-request.yml` calls a local `validate-task.yml` copy rather than the hub's.
+- [x] ESPHome-NonRoot: adopted on `develop` in ptr727/ESPHome-NonRoot#326 at `54cde69`, merged 2026-10-21 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] VSCode-Server-DotNetCore: adopted on `develop` in ptr727/VSCode-Server-DotNetCore#129 at `ca46db7`, merged 2026-09-26 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] NxWitness: adopted on `develop` in ptr727/NxWitness#592 at `3c0ea13`, merged 2026-09-26 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] KiCadLibrary: adopted in ptr727/KiCadLibrary#59, promoted to `main` in ptr727/KiCadLibrary#65, where the `main` audit run 2026-10-04T01:15:54Z reports no `interface` finding.
@@ -184,7 +184,7 @@ Other repos are one checkbox each below. A Python adopter owes one precondition 
 - [x] Vantage-Config: adopted on `develop` in ptr727/Vantage-Config#19 at `e4fd8e2`, merged 2026-09-27 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] HolidayLights: adopted on `develop` in ptr727/HolidayLights#15 at `28a714c`, merged 2026-10-24 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
 - [x] Blog: adopted on `develop` in ptr727/Blog#99 at `fa4b364`, merged 2026-08-23 and carried on `main`, its ground-truth branch, where `test-pull-request.yml` calls `validate-task.yml` by pin.
-- [ ] `reports/workflow-reuse.md` regenerated with `validate-task.yml` at 0 copies (a hub-only file no repo carries) and `test-pull-request.yml` showing callers equal to copies.
+- [x] `reports/workflow-reuse.md` regenerated with `validate-task.yml` at 0 copies (a hub-only file no repo carries) and `test-pull-request.yml` showing callers equal to copies, on 2026-12-31 in #5545.
 
 ### Stage 3: The Pure Functions
 
@@ -203,7 +203,7 @@ Hub: `get-version-task.yml` and `publish-plan-task.yml` hosted, and the downstre
   - [ ] aiopurpleair (`get-version-task.yml`)
   - [x] homeassistant-purpleair (`get-version-task.yml`): adopted on `develop` in ptr727/homeassistant-purpleair#372 at `2725f91`, which deleted its copy and pointed its local `build-release-task.yml` at the hub's. It is promoted to `main` in ptr727/homeassistant-purpleair#373 at `32a33d1`. Since the Stage 4 adoption below, the call runs through the hub's `build-release-task.yml`, and `main` carries no `get-version-task.yml`.
   - [ ] Utilities (`publish-plan-task.yml`)
-- [ ] `reports/workflow-reuse.md` regenerated with `get-version-task.yml` and `publish-plan-task.yml` at 0 copies, since both are hub-only files no repo carries.
+- [x] `reports/workflow-reuse.md` regenerated with `get-version-task.yml` and `publish-plan-task.yml` at 0 copies, since both are hub-only files no repo carries, on 2026-12-31 in #5545.
 
 ### Stage 4: The Release Chain and the Docker Core
 
@@ -227,7 +227,7 @@ Hub: `build-release-task.yml` provides the `dotnet-publish`, `build-nuget`, and 
 - [x] The first real (non-smoke) NuGet publish through the chain, from ptr727/Utilities at `f3b4cc9` (`2.0.526`), failed the NuGet.org token exchange `HTTP 401`. That is because the OIDC `job_workflow_ref` claim named this hub's `build-release-task.yml` rather than the publishing repository's own workflow. The build itself passed and every later job skipped, so the run published nothing and left no partial release. PhotoCleaner, the pilot, sets `enable_nuget: false`, so the NuGet leg had never run for real. Fixed by moving the push to the caller stub's own `publish-nuget` job, the shape `build-pypi` already used, per [Adopting the Release Chain][adopting-the-release-chain]. A smoke build never reaches either push, so no pull request can catch this class and each adopter's first real release is where it surfaces. Each NuGet adopter owes a stub edit with its next pin bump. The edit drops `nuget: true`, the `NUGET_USERNAME` secret mapping and `id-token: write` from its `publish` job, and adds the `publish-nuget` job. It is owed because those two names are no longer declared on the task and a pin bump without the edit startup-fails. Every NuGet and PyPI adopter also owes its publish job the artifact-delete condition `if: ${{ !cancelled() && steps.download.outcome == 'success' }}`, per D5.2. The condition goes with `id: download` on the download step, per D5.2. That is because a step left without one skips on exactly the failed push it exists for. The same adopter also confirms its nuget.org trusted-publishing policy names its own `publish-release.yml`. It repoints the policy where the pre-fix workaround for this same failure, pointing the policy at the hub task, left it naming `build-release-task.yml`. Both steps are owed because the `job_workflow_ref` claim moves back to the publishing repository with the push. ptr727/Utilities proved both halves on one commit. A first release run failed the token exchange on the stale policy, and the next succeeded after the policy was repointed.
 - [x] The catalog caller snippet `catalog/snippets/workflows/publish-release.yml`, pinned to `6c88850128629bb449fd73c7fbf82968c6cd1557 # 2.0.587`, settling #1473. It landed once the release chain's renamed .NET publish interface had shipped and the package push had moved to the caller's own job.
 - [ ] Proof: the next PhotoCleaner release names its .NET publish asset `PhotoCleaner.7z`, which the asset-name fix in this repository derives from the project file. Tick with the release.
-- [ ] `reports/workflow-reuse.md` regenerated with `build-release-task.yml` and `build-docker-task.yml` at 0 copies (hub-only files) and `publish-release.yml` showing callers equal to copies.
+- [x] `reports/workflow-reuse.md` regenerated with `build-release-task.yml` and `build-docker-task.yml` at 0 copies (hub-only files) and `publish-release.yml` showing callers equal to copies, on 2026-12-31 in #5545.
 
 ### Stage 5: The Type-Specific Tasks
 

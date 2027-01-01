@@ -85,7 +85,7 @@ Judged at `main@1ac37f9`.
 - S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch. The caller's `actions: write` lets it do both.
 - S11, S12, S13, S15, S16 and S17: N/A, no upstream tracker, no deploy workflow, no NuGet or PyPI job, and no main-only job.
 
-**5C.** Read-only. The newest publish is a main dispatch at `8dc974e`, before the audited commit and on the 2.0.1980 pins. It cut 0.3.151 as a stable release whose tag is that full commit, with LICENSE and README attached. Docker Hub serves `latest`, `0.3.151` and `develop` for amd64 and arm64. The run left no `release-asset-*` artifact, only the build record the Docker action emits itself. No publish from `1ac37f9` exists yet, so the 2.0.2048 publisher pins are untested in a real publish. On ptr727/ImmichMerge#667, which holds the audited tree, validate, frontend, the smoke build and the required check all passed on the 2.0.2048 pins. No writing probe was run.
+**5C.** Read-only. The newest publish is a main dispatch at `8dc974e`, before the audited commit and on the 2.0.1980 pins. It cut stable release 0.3.151, which targets that full commit, with LICENSE and README attached. Docker Hub serves `latest`, `0.3.151` and `develop` for amd64 and arm64. The run left no `release-asset-*` artifact, only the build record the Docker action emits itself. No publish from `1ac37f9` exists yet, so the 2.0.2048 publisher pins are untested in a real publish. On ptr727/ImmichMerge#667, which holds the audited tree, validate, frontend, the smoke build and the required check all passed on the 2.0.2048 pins. No writing probe was run.
 
 ## Defects (most severe first)
 

@@ -105,7 +105,7 @@ Judged at `main@a35ae91`.
 
 ## Defects (most severe first)
 
-1. **No branch requires the pull request check (WORKFLOW.md D1.5).** Input: a pull request whose ERC or DRC failed, into `develop` or `main`. Observed: neither ruleset holds a `required_status_checks` rule, so a person can merge it. Expected: both rulesets require `Check pull request workflow status job`, which `.github/workflows/test-pull-request.yml:33` already posts. The registry's `pullRequestCheck: false` keeps the rule out. The maintainer approved requiring the check on both branches on 2026-12-31. The fix is the registry edit on this report's branch, then `configure.sh apply` once it merges.
+1. **No branch requires the pull request check (WORKFLOW.md D1.5).** Input: a pull request whose ERC or DRC failed, into `develop` or `main`. Observed: neither ruleset holds a `required_status_checks` rule, so a person can merge it. Expected: both rulesets require `Check pull request workflow status job`, which `.github/workflows/test-pull-request.yml:33` already posts. The registry's `pullRequestCheck: false` keeps the rule out. The maintainer approved requiring the check on both branches on 2026-12-31. The fix is the registry edit on this report's branch, then `repo-config/configure.sh apply ptr727/EspDinIoT release` once it merges.
 2. **The first-party Python has no gate (the python dimension).** Input: a pull request changing `scripts/gen_schematic.py` or `scripts/_schematic_common.py`. Observed: no ruff, no type checker and no test reads either file, and the validator only warns. Expected: ruff, a strict type checker and tests over all first-party code (.github/skills/python-codestyle/SKILL.md:66-67, references/profiles.md:77-85 beside it). A root `.python-version` is also owed (CODESTYLE.md:17). ERC checks the schematic the generator wrote and not the code. Nothing in CI compares the committed sheets with the generator either, which ptr727/EspDinIoT#20 tracks. ptr727/EspDinIoT#41 tracks the work, and the registry note on this report's branch names it. That note records why the type is not declared. It accepts no exception from the gate.
 
 ## Drift Findings
@@ -141,6 +141,6 @@ The branch that carries this report edits the registry entry. Read against this 
 
 - **Cleared by the edit:** the `pullRequestCheck` field, the empty `publish` list, the `Planned:` note, and the undeclared Python files. The new `github-release` target matches `.github/workflows/publish-release.yml`.
 - **Left open by the edit:** the unclaimed `CODECOV_TOKEN` in both stores.
-- **After the merge:** run `configure.sh apply`, then `check`. Until the apply, the config check will report both rulesets as missing the required check.
+- **After the merge:** from a hub checkout holding the registry edit, run `repo-config/configure.sh apply ptr727/EspDinIoT release`, then the same with `check`. Until the apply, the config check will report both rulesets as missing the required check.
 
 The remaining fields match the tree: `eda`, the release model, `dispatch-only`, `hasDevelop` and `KICADLIBRARY_READ_TOKEN`. Spec updates: none.
