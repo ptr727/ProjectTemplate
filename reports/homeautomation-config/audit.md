@@ -3,7 +3,7 @@
 - **Audited branch:** main (`37c0a3a`)
 - **Run stamp:** `audit run 2027-01-01T01:34:59Z | hub 7454f11d`
 - **Types:** source-only, python, host-secrets (from registry), release workflow model
-- **Verdict:** conformant
+- **Verdict:** not conformant
 - **Date:** 2027-01-01
 
 Re-audit after the fleet resync to hub release 2.0.2048, measuring `main` at `37c0a3a`. A hub file a caller pins was read at `7454f11d`, the 2.0.2048 release commit. The type checker defects of the previous report are fixed, per the python row.
@@ -54,7 +54,7 @@ Judged at `main@37c0a3a`.
 | readme-structure | miss | pass | conformant | The mechanical run reports no section, shield, link or contents finding. Release sentence README.md:18 matches the dispatch-only model. Letter miss: tools absent from `3rd Party Tools`, under Drift Findings |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | Every applicable 5A item and 5B scenario passes. See 5A and 5B |
 | source-only | pass | pass | conformant | The publisher sets `github: true`, every `enable_*` input false and `expect_release_assets: false` (.github/workflows/publish-release.yml:70-77). version.json is retained, and the hub task runs NBGV |
-| host-secrets | miss | pass | conformant | `scripts/paths.sh:16-26` sources the carried library. Its `read_secret_value` and `load_env_file` check a file with `require_secret` before the read (scripts/paths.sh:136,378). A pattern search of the shell scripts found one read that skips the library, under Drift Findings. PowerShell scripts were not checked |
+| host-secrets | miss | miss | not conformant | `scripts/paths.sh:16-26` sources the carried library. Its `read_secret_value` and `load_env_file` check a file with `require_secret` before the read (scripts/paths.sh:136,378). A pattern search of the shell scripts found one read that skips the library, under Defects. PowerShell scripts were not checked |
 
 **Python Evidence.**
 
@@ -88,17 +88,17 @@ test-homelab-runner.yml is the repository's own diagnostic. It is dispatch only,
 
 - S2 (docs only) and S3 (workflows only): validate runs and the aggregator passes. No smoke build exists.
 - S1 and S4: N/A, no build target. S5, S6 and S9: N/A, no push or schedule trigger (publish-release.yml:5-6).
-- S7: a main dispatch publishes a stable release with the source archive, `LICENSE` and `README.md`. A develop dispatch cuts a prerelease. No transfer artifact exists to clean up.
+- S7 (dispatch): the plan runs, then validate, then the release job. No image or package job runs, since every `enable_*` input is false. From main the version is `2.0.Z` with prerelease false, and from develop `2.0.Z-g<sha>` with prerelease true. Each release holds the source archive, `LICENSE` and `README.md`. No transfer artifact exists to clean up.
 - S8 (dispatch from another ref): the plan job fails, and nothing else runs.
 - S10 (branch and version disagree): the validate-release job fails, and the release is skipped.
-- S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch.
+- S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where any update was not a push or merge by `ptr727-codegen[bot]` or `dependabot[bot]`.
 - S11, S12, S13, S15, S16 and S17: N/A, no upstream tracker, no deploy workflow, no NuGet or PyPI job, and no main-only job.
 
 **5C.** Read-only. No publish ran from `37c0a3a` itself. The newest one is a main dispatch at `3a39a93d`, two pull requests after the audited commit and on the same 2.0.2048 pins. It cut stable release 2.0.1132, which targets that full commit, holds the Latest flag, and has `LICENSE` and `README.md` attached. The run left no artifact. On ptr727/HomeAutomation-Config#2605, which promoted the audited tree, validate and the required check passed on the 2.0.2048 pins. No writing probe was run.
 
 ## Defects (most severe first)
 
-None.
+1. hostsecrets.library.reader: `host-install/prepare/layers/proxmox.sh:246-265,294-297` reads two settings from the host's env file under `~/.secrets/` with a parser of its own. That file also holds credentials, so the rule counts it as one, and it says a single inline read counts (`GOVERNANCE.md` "Repo-Scoped Secrets"). The script tests only that the file is readable. So a file the shared check would refuse is read with no warning. It never sources the file, and neither value is a credential. Tracked at ptr727/HomeAutomation-Config#2609.
 
 ## Drift Findings
 
@@ -107,13 +107,12 @@ None.
 - python: 15 of the 17 lines carrying a `# type: ignore` or `# pyright: ignore` name the rule but give no reason on the line. An example is `PhotoCleaner/tests/test_photo_regression.py:336`. Five `# noqa` lines have none either, such as `PhotoCleaner/tests/test_regression_corpus.py:45`. The rule asks for both (.github/skills/python-codestyle/references/code-style.md:11-12,102-104). All but `CloudInit/src/cloudinit/cli.py:19` are in tests, and that one has its reason on the line above.
 - python: a parsed JSON value is assigned with no annotation in about 40 places, 12 or so of them outside the tests. Examples are `Cloudflare/cloudflare_zones.py:1027`, `Notify/render_report.py:32`, `scripts/photo_set.py:68` and `Trackers/trackers.py:119`. Values from the untyped libraries do the same at `Docker/stacks/immich/rotation/immich_rotation.py:107` and `Docker/stacks/search/api/search_api.py:511`. The rule asks for one (.github/skills/python-codestyle/references/code-style.md:61-64,114), and no checker reports it.
 - python: about 44 text-mode `subprocess` calls name no encoding, 8 of them outside the tests. Examples are `CloudInit/src/cloudinit/common.py:56`, `scripts/fleet_attention.py:276` and `scripts/host_secret.py:50`. The rule asks for one (.github/skills/python-codestyle/references/code-style.md:154-156), and no checker reports it.
-- hostsecrets.library.reader: `host-install/prepare/layers/proxmox.sh:246-265,294-297` reads two settings from the host's env file under `~/.secrets/` with a parser of its own. That file also holds credentials, and the rule asks for the carried library on any read of it (`GOVERNANCE.md` "Repo-Scoped Secrets"). The intent holds for three reasons. The file is read as text and never sourced, neither value is a credential, and the result only words a report line.
 - readme-structure: `3rd Party Tools` (`README.md:1592-1634`) omits tools the tree uses. NumPy, ONNX Runtime, Pillow and scikit-learn are direct dependencies (`Docker/stacks/immich/rotation/pyproject.toml:9`), and so is tnefparse (`Docker/stacks/search/api/requirements.txt:2`). CI runs Pester (`.github/actions/validate/action.yml:20-21`). Scripts run rsync (`scripts/appdata-migrate.sh:386`) and one log report tool.
 - recurring.charset: older documents hold characters outside ASCII or a spaced hyphen as a dash. The prose gate lists 50 characters, in files such as `.secrets/README.md`, `Docker/README.md`, `Duplicacy/README.md` and `Docker/stacks/immich/immich-heic-decode-failures.md`. The dashes are at `README.md:89-91`.
 - recurring.spelling: British spellings stand in comments and docstrings, which the prose gate did not report. They are at `USBDev/src/usbdev/nrf52.py:3,73`, `host-install/prepare/layers/common.sh:111` and line 1 of one template under `.secrets/`.
 - recurring.comments: some comments narrate at length, such as the 12 lines above one helper at `scripts/paths.sh:34-45`. This and the rest of the whole-tree prose backlog are fixed as each file is next edited.
 
-The secrets, Python and README findings above are on that repository's findings ledger, ptr727/HomeAutomation-Config#2295.
+The Python and README findings above are on that repository's findings ledger, ptr727/HomeAutomation-Config#2295.
 
 Observation, not a finding: the prose gate's two home-path hits, at `README.md:1773-1774`, are false. Each is part of a vendor's public web address.
 

@@ -86,10 +86,10 @@ Judged at `5526d7a9`.
 
 - S2 (docs only) and S3 (workflows only): validate runs and the aggregator passes. No smoke build exists.
 - S1 and S4: N/A, no build target. S5, S6 and S9: N/A, no push or schedule trigger (publish-release.yml:9-10).
-- S7: a main dispatch publishes a stable release with the source archive, `LICENSE` and `README.md`. A develop dispatch cuts a prerelease. No transfer artifact exists to clean up.
+- S7 (dispatch): the ref assertion and the plan run, then validate, then the release job. No image or package job runs, since every `enable_*` input is false. From main the version is `0.1.Z` with prerelease false, and from develop `0.1.Z-g<sha>` with prerelease true. Each release holds the source archive, `LICENSE` and `README.md`. No transfer artifact exists to clean up.
 - S8 (dispatch from another ref): the assertion job fails, and nothing else runs.
 - S10 (branch and version disagree): the validate-release job fails, and the release is skipped.
-- S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where any update was not a release bot's push or merge.
+- S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where any update was not a push or merge by `ptr727-codegen[bot]` or `dependabot[bot]`.
 - S11, S12, S13, S15, S16 and S17: N/A, no upstream tracker, no deploy workflow, no NuGet or PyPI job, and no main-only job.
 
 **5C.** Read-only. The newest release is stable 0.1.1226, from a main dispatch of 2026-12-06 at `a65e24b5` on the 2.0.1655 pins. Its tag is on that commit, it holds the Latest flag, and it has `LICENSE` and `README.md` attached. The run left no artifact. A later dispatch of 2026-12-07 ended cancelled. No publish has run on the 2.0.2048 pins, so they are untested in a real publish. On ptr727/Financial-Modeling#3544 at `906125b8`, whose tree is the audited one, validate and the required check passed on those pins. No retained release is a prerelease, so the develop leg of S7 rests on the trace alone. No writing probe was run.
