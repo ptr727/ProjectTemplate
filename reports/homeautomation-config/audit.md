@@ -54,7 +54,7 @@ Judged at `main@37c0a3a`.
 | readme-structure | miss | pass | conformant | The mechanical run reports no section, shield, link or contents finding. Release sentence README.md:18 matches the dispatch-only model. Letter miss: tools absent from `3rd Party Tools`, under Drift Findings |
 | workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | Every applicable 5A item and 5B scenario passes. See 5A and 5B |
 | source-only | pass | pass | conformant | The publisher sets `github: true`, every `enable_*` input false and `expect_release_assets: false` (.github/workflows/publish-release.yml:70-77). version.json is retained, and the hub task runs NBGV |
-| host-secrets | miss | miss | not conformant | `scripts/paths.sh:16-26` sources the carried library. Its `read_secret_value` and `load_env_file` check a file with `require_secret` before the read (scripts/paths.sh:136,378). A pattern search of the shell scripts found one read that skips the library, under Defects. PowerShell scripts were not checked |
+| host-secrets | miss | miss | not-conformant | `scripts/paths.sh:16-26` sources the carried library. Its `read_secret_value` and `load_env_file` check a file with `require_secret` before the read (scripts/paths.sh:136,378). A pattern search of the shell scripts found one read that skips the library, under Defects. PowerShell scripts were not checked |
 
 **Python Evidence.**
 
