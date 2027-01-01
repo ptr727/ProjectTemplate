@@ -24,7 +24,7 @@ run stamp above in any issue derived from it (AUDIT.md section 8).
 ```
 
 - `repo-config/configure.sh check` (release), run on 2026-12-31, reports that the configuration matches. It asks for a manual check of the description, which matches the README tagline (README.md:3).
-- The hub repo gate, run on 2026-12-31 on the audited tree, reports 0 issues on every check. It resolved the hub pins. The setup-uv tag was read back by hand, and it resolves to its pin.
+- The hub repo gate, run on 2026-12-31 on the judged commit, reports 0 issues on every check. It resolved the hub pins. The setup-uv tag was read back by hand, and it resolves to its pin.
 - The prose gate, run on 2026-12-31, reports 6127 violations across 326 files. It read `src`, `tests`, `analysis`, `docs`, `.github`, `.secrets` and the root files. The fleet rule fixes each as its file is next edited.
 - Dependabot: github-actions and uv present. Each targets `main` and `develop` (.github/dependabot.yml:9-47). The repository is private, and the newest update jobs ran on GitHub-hosted runners. Two uv jobs of 2027-01-01 UTC failed. The `main` one stopped at the XlsxWriter update, which ptr727/Financial-Modeling#3450 tracks.
 
@@ -54,7 +54,7 @@ Judged at `5526d7a9`.
 | linter-parity | pass | pass | conformant | One root config per linter: .markdownlint-cli2.jsonc, cspell.json, .editorconfig, and pyproject.toml for ruff and mypy. CI reaches them through the hub validator (.github/workflows/test-pull-request.yml:19). The prose and eol calls match the hub snippet: .pre-commit-config.yaml:23,28. The hook runs ruff and no type checker, which the check allows until the whole Python corpus passes one |
 | recurring-violations | miss | pass | conformant | cspell.json:3 en-US. .editorconfig:21,44-45 and .gitattributes:5,8-9 both default to LF with the Windows exceptions, and the eol gate passes. CODESTYLE.md, WORKFLOW.md and AUDIT.md name neither the template nor a sibling repository in prose. The mechanical run covers the other carried files. Letter misses: spelling, character set and comments, under Drift Findings |
 | readme-structure | miss | pass | conformant | The mechanical run reports no section, shield, link or contents finding. Letter misses: the release sentence, the Release Notes text and four tools, under Drift Findings |
-| workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | Every applicable 5A item and 5B scenario passes. See 5A and 5B |
+| workflow (WORKFLOW.md 5A/5B) | pass | pass | conformant | Every applicable 5A item and 5B scenario passes. See 5A and 5B. Two gaps in what `WORKFLOW.md` records are in Drift Findings |
 | source-only | pass | pass | conformant | The publisher sets `github: true`, every `enable_*` input false and `expect_release_assets: false` (.github/workflows/publish-release.yml:76-82). version.json is retained, and the hub task runs NBGV (`ptr727/ProjectTemplate@7454f11d:.github/workflows/get-version-task.yml:75`) |
 
 **Python Evidence.** A bare line number is in `pyproject.toml`.
@@ -92,7 +92,7 @@ Judged at `5526d7a9`.
 - S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where any update was not a release bot's push or merge.
 - S11, S12, S13, S15, S16 and S17: N/A, no upstream tracker, no deploy workflow, no NuGet or PyPI job, and no main-only job.
 
-**5C.** Read-only. The newest release is stable 0.1.1226, from a main dispatch of 2026-12-06 at `a65e24b5` on the 2.0.1655 pins. Its tag is on that commit, it holds the Latest flag, and it has `LICENSE` and `README.md` attached. The run left no artifact. A later dispatch of 2026-12-07 ended cancelled. No publish has run on the 2.0.2048 pins, so they are untested in a real publish. On ptr727/Financial-Modeling#3545, which landed the audited tree, validate and the required check passed on those pins. No retained release is a prerelease, so the develop leg of S7 rests on the trace alone. No writing probe was run.
+**5C.** Read-only. The newest release is stable 0.1.1226, from a main dispatch of 2026-12-06 at `a65e24b5` on the 2.0.1655 pins. Its tag is on that commit, it holds the Latest flag, and it has `LICENSE` and `README.md` attached. The run left no artifact. A later dispatch of 2026-12-07 ended cancelled. No publish has run on the 2.0.2048 pins, so they are untested in a real publish. On ptr727/Financial-Modeling#3544 at `906125b8`, whose tree is the audited one, validate and the required check passed on those pins. No retained release is a prerelease, so the develop leg of S7 rests on the trace alone. No writing probe was run.
 
 ## Defects (most severe first)
 

@@ -4,7 +4,7 @@
 - **Run stamp:** `audit run 2027-01-01T01:34:59Z | hub 7454f11d`
 - **Types:** source-only, python, host-secrets (from registry), release workflow model
 - **Verdict:** conformant
-- **Date:** 2026-12-31
+- **Date:** 2027-01-01
 
 Re-audit after the fleet resync to hub release 2.0.2048, measuring `main` at `37c0a3a`. A hub file a caller pins was read at `7454f11d`, the 2.0.2048 release commit. The type checker defects of the previous report are fixed, per the python row.
 
@@ -94,7 +94,7 @@ test-homelab-runner.yml is the repository's own diagnostic. It is dispatch only,
 - S14 (workflow files moved during a publish that creates a new tag): the pinned hub task dispatches the publisher and cancels this run. It fails instead where a person's push moved the branch.
 - S11, S12, S13, S15, S16 and S17: N/A, no upstream tracker, no deploy workflow, no NuGet or PyPI job, and no main-only job.
 
-**5C.** Read-only. The newest publish is a main dispatch at `ca723be9`, before the audited commit and on the 2.0.1980 pins. It cut stable release 2.0.1127, which targets that full commit, holds the Latest flag, and has `LICENSE` and `README.md` attached. The run left no artifact. No publish from `37c0a3a` exists yet, so the 2.0.2048 publisher pins are untested in a real publish. On ptr727/HomeAutomation-Config#2605, which promoted the audited tree, validate and the required check passed on the 2.0.2048 pins. No writing probe was run.
+**5C.** Read-only. No publish ran from `37c0a3a` itself. The newest one is a main dispatch at `3a39a93d`, two pull requests after the audited commit and on the same 2.0.2048 pins. It cut stable release 2.0.1132, which targets that full commit, holds the Latest flag, and has `LICENSE` and `README.md` attached. The run left no artifact. On ptr727/HomeAutomation-Config#2605, which promoted the audited tree, validate and the required check passed on the 2.0.2048 pins. No writing probe was run.
 
 ## Defects (most severe first)
 
