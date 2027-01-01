@@ -316,7 +316,6 @@
             "types": ["eda"],
             "workflowModel": "release",
             "hasDevelop": true,
-            "pullRequestCheck": false,
             "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["KICADLIBRARY_READ_TOKEN"],
             "consumerModel": "pull",
@@ -329,7 +328,7 @@
                     }
                 }
             },
-            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: the python type, once the schematic scripts have tests. CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
+            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "(python.directories.declared) The schematic scripts under `scripts/` have no gate or test, so the python type is not declared. ptr727/EspDinIoT#41 tracks both. CODECOV_TOKEN stays in both stores for those tests."]
         },
         {
             "name": "ESPHome-Config",

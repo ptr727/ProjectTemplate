@@ -122,14 +122,12 @@ the row is checked without a conversion pull request of its own.
       `operational`, `lineEndings: lf`): defaults in place
 - [x] **KiCadLibrary** (`release`): converted in ptr727/KiCadLibrary#57, with its vendor STEP,
       DXF, and SVG files pinned `-text` beside a matching `.editorconfig` `unset` section. PDF and PNG are pinned `binary`
-- [ ] **EspDinIoT** (`release`): `develop` still sets `[*] end_of_line = crlf` and `* -text`,
-      and `main` carries neither file
+- [x] **EspDinIoT** (`release`): converted in ptr727/EspDinIoT#19, promoted in ptr727/EspDinIoT#28
 - [x] **ESPHome-Config** (`operational`, `lineEndings: lf`): defaults in place
 - [x] **HomeAssistant-Config** (`operational`, `lineEndings: lf`): defaults in place
 - [x] **PhotoCleaner** (`release`): defaults in place
 - [x] **MediaTools** (`release`): defaults in place
-- [ ] **AudioCleaner** (`release`): `.editorconfig` sets no `[*]` `end_of_line`, and
-      `.gitattributes` still sets `* -text`
+- [x] **AudioCleaner** (`release`): converted in ptr727/AudioCleaner#38, promoted in ptr727/AudioCleaner#25
 - [x] **Vantage-Config** (`operational`, `lineEndings: lf` since its ptr727/Vantage-Config#28
       conversion): converted outside this rollout, with only its Design Center `.dc` exports
       pinned CRLF. It is not the "not applicable" case above
