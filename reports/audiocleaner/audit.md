@@ -61,7 +61,7 @@ Judged at `main@3ac7416`.
 
 - D1.1, D1.3 and D1.4: N/A, no build target, so there is no smoke build and no path filter. D1.2: `validate` runs on every pull request with no condition (test-pull-request.yml:16-23), and the publisher gates on the same task (publish-release.yml:44-59).
 - D1.5: the aggregator runs under `always()` and needs the one other job (test-pull-request.yml:28-40). It takes the ruleset name only on a pull request (:29).
-- D1.6: the .NET tests run with coverage and fail without a report (hub validate-task.yml:1188-1202). The upload is best-effort (:1205-1209). The token is mapped at test-pull-request.yml:19-20, and both statuses are informational (.codecov.yml:6-13).
+- D1.6: the .NET tests run with coverage and fail without a report (hub validate-task.yml:1188-1202). The upload is best-effort (:1205-1210). The token is mapped at test-pull-request.yml:19-20, and both statuses are informational (.codecov.yml:6-13).
 - D1.7 and D1.8: N/A, no NuGet or PyPI target. D1.9: one .NET line, which the hub task takes from global.json:3.
 - D2.1: the ref check and the plan run first, and the later jobs gate on them (publish-release.yml:21-59). D2.2 and D2.5: hub build-release-task.yml:142-175. D2.3: hub publish-plan-task.yml:67-73. D2.4: N/A, no conflicting inputs.
 - D3.1: one branch per run, at `github.sha` (publish-release.yml:65-66). D3.2 and D3.3: version.json:3-6 sets the floor and names `main` as public. D3.4 and D3.5: N/A, no package registry and no upstream wrapper.
@@ -107,10 +107,9 @@ ptr727/AudioCleaner#28 tracks the interrupt rule, and ptr727/ProjectTemplate#554
 
 Observations, not findings:
 
-- Open bugs that predate the standup are tracked at ptr727/AudioCleaner#41 to ptr727/AudioCleaner#45. None is a conformance check.
-- `AudioCleaner/FfMpeg.cs:104` writes a quoted path to a list file with no escape for an apostrophe. A test with a made-up name showed ffmpeg cutting such a path short. ptr727/AudioCleaner#56 tracks it.
+- Open bugs that predate the standup are tracked at ptr727/AudioCleaner#41 to ptr727/AudioCleaner#45, and at ptr727/AudioCleaner#56. None is a conformance check.
 - ptr727/AudioCleaner#49 and ptr727/AudioCleaner#53 update CSharpier to 1.4.3, and both fail lint. The new version formats several files differently, so each needs a reformat before it can merge.
-- The time and text helper tests reach private methods through reflection (`AudioCleanerTests/JsonToSrtConverterTests.cs:409-490`). CODESTYLE.md:225 records that they predate the repository's own rule.
+- The time and text helper tests reach private methods through reflection (`AudioCleanerTests/JsonToSrtConverterTests.cs:409-511`). CODESTYLE.md:225 records that they predate the repository's own rule.
 
 ## Pending Adoption
 

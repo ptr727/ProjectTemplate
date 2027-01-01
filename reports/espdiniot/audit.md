@@ -129,7 +129,7 @@ Observations, not findings:
 
 - `OPERATIONS.md:45` and `.github/dependabot.yml:40` say a submodule bump proposes the library's highest version tag. The bumps of 2026-12-31 propose 2.1.40, and the highest tag is 2.1.104. The update log says 4 versions were filtered out by a cooldown, which `.github/dependabot.yml` does not set. GitHub lists 2.1.40 as a prerelease, and `CODESTYLE.md` "KiCad Board" says the pin is a release tag. ptr727/EspDinIoT#42 tracks it.
 - No Dependabot ecosystem reads the KiCad image digest at `.github/actions/validate/action.yml:8`, so it moves only by hand.
-- Design work that no dimension judges is tracked in the repository. The datasheets still to archive are in ptr727/EspDinIoT#20, and the conflicting mechanical notes in ptr727/EspDinIoT#14. ptr727/EspDinIoT#17 holds the schematic that lags the README's selections.
+- Design work that no dimension judges is tracked in the repository's issues.
 
 ## Pending Adoption
 
