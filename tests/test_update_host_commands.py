@@ -156,6 +156,7 @@ class TestTheCommandsRun(unittest.TestCase):
                 stdout=stream,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
                 env={
                     **self.env,
                     "STUB_STARTED": str(started),
