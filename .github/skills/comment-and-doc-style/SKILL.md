@@ -145,6 +145,8 @@ Applies to code and workflow (`#`) comments alike.
   Self-evident code needs no comment.
 - State only the non-obvious *why*, for the human reading *this* project's code now. No
   cross-project references, no historic or design narrative, and no rule restated inline.
+  The one exception is the comment naming a copy's source repository, which `GOVERNANCE.md`
+  "Design Before Code" requires.
   Governance lives in the fleet's own instruction set. A comment may name the instruction-set
   section holding its why, such as `D5.2`, and never echoes or paraphrases that section's text.
   An id unique across that set, such as a `WORKFLOW.md` D-id, may stand alone, and any other
