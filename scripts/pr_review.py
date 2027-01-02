@@ -1808,8 +1808,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         ):
             print(
                 "status=CHECKS_MISSING an attested local pass covers this head and nothing holds "
-                f"the poll, but {unrun}. The merge reads {final.get('mergeStateStatus')}, so it is "
-                "not ready to merge"
+                f"the poll, but {one_line(unrun)}. The merge reads "
+                f"{final.get('mergeStateStatus')}, so it is not ready to merge"
             )
             return 45
         if note := grace_note(final, checks, now):
