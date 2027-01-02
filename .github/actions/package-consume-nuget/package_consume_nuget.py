@@ -490,6 +490,7 @@ def consume(
             # No build server or node outlives the step, which would otherwise hold the runner's temp folder.
             "MSBUILDDISABLENODEREUSE": "1",
             "DOTNET_CLI_HOME": str(work / framework / "home"),
+            "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false",
         }
         restore = run(
             ["dotnet", "restore", "--configfile", "nuget.config", "-nologo"], directory, env

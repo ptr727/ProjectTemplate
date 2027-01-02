@@ -3559,6 +3559,7 @@ def dotnet_fixture_env(scratch: Path) -> tuple[dict[str, str], int]:
         **os.environ,
         "TMPDIR": str(scratch),
         "DOTNET_CLI_HOME": str(scratch / "home"),
+        "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false",
         "NUGET_PACKAGES": str(scratch / "packages"),
         "DOTNET_NOLOGO": "1",
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
