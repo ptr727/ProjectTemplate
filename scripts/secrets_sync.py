@@ -57,6 +57,7 @@ SYNC_SECTION = "sync"
 MODE_FIELD = "mode"
 CONTENT_FIELD = "mtime"
 MODE_TEXT = re.compile(r"[0-7]{3,4}")
+NAME_PREFIX = re.compile(r"[^_-]+(?=[_-])")
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 MICROSECOND = datetime.timedelta(microseconds=1)
 SESSION_LINE = re.compile(
@@ -859,6 +860,11 @@ def cmd_status(a: argparse.Namespace, op: Op) -> int:
         print(f"Files under ~/{SECRETS_DIR} that no bucket holds (informational):")
         for title in unheld:
             print(f"  {title}")
+    print(f"{len(unheld)} file(s) found under ~/{SECRETS_DIR} with no backup.")
+    if unheld:
+        account = f" --account {shlex.quote(a.account)}" if a.account else ""
+        mode = " --mode 0600" if IS_WINDOWS else ""
+        print(f"To back them up, run: python3 scripts/secrets_sync.py push{account}{mode}")
     return 0
 
 
@@ -1162,7 +1168,130 @@ def push_one(op: Op, vault: Vault, plan: Plan, fresh: bool) -> None:
         verify(op, vault, plan, plan.item.id)
 
 
+def every_bucket(op: Op, vaults: Sequence[Vault]) -> list[tuple[Vault, dict[str, Item]]]:
+    """Every bucket's vault and items, in name order."""
+    found: list[tuple[Vault, dict[str, Item]]] = []
+    for bucket in sorted({b for v in vaults if (b := bucket_of(v.name)) is not None}):
+        vault = find_vault(vaults, bucket)
+        assert vault is not None
+        found.append((vault, members(op, vault)))
+    return found
+
+
+def name_prefix(title: str) -> str | None:
+    """The file name's part before its first `_` or `-`, folded for case, or None without one."""
+    match = NAME_PREFIX.match(title.rpartition("/")[2])
+    return match.group().casefold() if match else None
+
+
+def bucket_for(title: str, buckets: Sequence[tuple[Vault, dict[str, Item]]]) -> Vault:
+    """The one bucket whose files share a new file's name prefix, refusing any doubtful match.
+
+    At least two files in the new file's own directory must carry the prefix, since one name shows
+    nothing shared. A file with the prefix in any second bucket, in any directory, is a rival. A
+    host bucket is never the answer, since a name does not say which host a file belongs to.
+    """
+    for vault, items in buckets:
+        for existing in items:
+            if existing.casefold() == title.casefold():
+                raise Refusal(f"{title}: {vault.name} already holds {existing!r}")
+    prefix = name_prefix(title)
+    if prefix is None:
+        raise Refusal(f"{title}: its name has no prefix ending in '_' or '-'")
+    holders = [
+        (vault, alike)
+        for vault, items in buckets
+        if (alike := [t for t in items if name_prefix(t) == prefix])
+    ]
+    if not holders:
+        raise Refusal(f"{title}: no bucket holds a file with the prefix {prefix!r}")
+    if len(holders) > 1:
+        names = ", ".join(vault.name for vault, _ in holders)
+        raise Refusal(f"{title}: more than one bucket holds the prefix {prefix!r}: {names}")
+    vault, alike = holders[0]
+    bucket = bucket_of(vault.name)
+    if bucket is not None and is_host(bucket):
+        raise Refusal(
+            f"{title}: only {vault.name} holds the prefix {prefix!r}, and a host bucket is chosen"
+            " only by name"
+        )
+    directory = title.rpartition("/")[0]
+    if sum(t.rpartition("/")[0] == directory for t in alike) < 2:
+        raise Refusal(
+            f"{title}: {vault.name} holds fewer than two files with the prefix {prefix!r}"
+            f" in {directory}"
+        )
+    return vault
+
+
+def write_plans(op: Op, writes: Sequence[tuple[Vault, Plan]], fresh: bool) -> None:
+    """Write each plan to its vault, in order."""
+    for index, (vault, plan) in enumerate(writes, 1):
+        sys.stderr.write(f"[{index}/{len(writes)}] {plan.action} {plan.title}\n")
+        push_one(op, vault, plan, fresh)
+    if not op.dry_run:
+        print(f"Pushed and read back {len(writes)} item(s).")
+
+
+def push_new(a: argparse.Namespace, op: Op) -> int:
+    """Push each file under `.secrets` that no bucket holds to the bucket its name prefix picks.
+
+    A file with no clear bucket, or one that cannot be pushed, is listed and left alone.
+    """
+    home = home_dir()
+    override = int(a.mode, 8) if a.mode is not None else None
+    buckets = every_bucket(op, list_vaults(op))
+    held = {title for _, items in buckets for title in items}
+    writes: list[tuple[Vault, Plan]] = []
+    left: list[str] = []
+    new = [t for t in secrets_files(home) if t not in held]
+    folded = [t.casefold() for t in new]
+    for title in new:
+        path = local_path(home, title)
+        try:
+            vault = bucket_for(validate_title(title), buckets)
+            if folded.count(title.casefold()) > 1:
+                raise Refusal(f"{title}: another new file's name differs from it only in case")
+            refuse_symlinks(home, title)
+            local = read_local(path)
+            if local.data is None:
+                raise Refusal(f"{title}: it no longer exists")
+            if not local.data and not a.allow_empty:
+                raise Refusal(f"{title}: it is empty, so pass --allow-empty to push it")
+        except Refusal as exc:
+            left.append(str(exc))
+            continue
+        warn_carriage_return(title, local.data)
+        mode = push_mode(local, None, override)
+        writes.append((vault, Plan("create", title, path, local, None, mode, content=local.mtime)))
+    if left:
+        print("Left alone, to push by name with --bucket:")
+        for reason in left:
+            print(f"  {reason}")
+    if not writes:
+        print("Nothing to push.")
+        return 0
+    targets = [vault for vault, _ in buckets if any(vault == v for v, _ in writes)]
+    for target in targets:
+        print(f"Plan for {target.name}, chosen by name prefix:")
+        for vault, plan in writes:
+            if vault == target:
+                print(plan_line(plan, None))
+    if not op.dry_run:
+        names = ", ".join(target.name for target in targets)
+        confirm(op, a.yes, f"Push {len(writes)} new file(s) to {names}?")
+        if not a.yes:
+            now = every_bucket(op, list_vaults(op))
+            for vault, plan in writes:
+                if bucket_for(plan.title, now) != vault:
+                    raise Refusal(f"{plan.title}: its bucket changed after the plan was printed")
+    write_plans(op, writes, False)
+    return 0
+
+
 def cmd_push(a: argparse.Namespace, op: Op) -> int:
+    if a.bucket is None:
+        return push_new(a, op)
     home = home_dir()
     vaults = list_vaults(op)
     vault = find_vault(vaults, a.bucket)
@@ -1183,11 +1312,7 @@ def cmd_push(a: argparse.Namespace, op: Op) -> int:
     fresh = vault is None
     if vault is None:
         vault = create_vault(op, a.bucket)
-    for index, plan in enumerate(plans, 1):
-        sys.stderr.write(f"[{index}/{len(plans)}] {plan.action} {plan.title}\n")
-        push_one(op, vault, plan, fresh)
-    if not op.dry_run:
-        print(f"Pushed and read back {len(plans)} item(s).")
+    write_plans(op, [(vault, plan) for plan in plans], fresh)
     return 0
 
 
@@ -1585,24 +1710,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="compare this bucket's content, repeatable",
     )
 
-    p = sub.add_parser("push", help="create or update a bucket's items from local files")
+    p = sub.add_parser("push", help="create or update bucket items from local files")
     add_account(p)
     add_writes(p)
-    p.add_argument("--bucket", required=True, metavar="BUCKET")
+    p.add_argument(
+        "--bucket",
+        metavar="BUCKET",
+        help=f"the bucket to push to, default one chosen by name prefix for each file under"
+        f" ~/{SECRETS_DIR} that no bucket holds",
+    )
     p.add_argument(
         "paths",
         nargs="*",
         metavar="PATH",
-        help="files to add or update, default every member that differs",
+        help="files to add or update in --bucket, default every member that differs",
     )
     p.add_argument(
         "--overwrite-newer",
         action="store_true",
-        help="push over a remote copy newer than the local file",
+        help="push over a remote copy newer than the local file, with --bucket",
     )
     p.add_argument("--allow-empty", action="store_true", help="push an empty file")
     p.add_argument(
-        "--mode", metavar="OCTAL", help="the mode field to set, required on Windows for a new item"
+        "--mode",
+        metavar="OCTAL",
+        help="the mode field to set on each file named, or without --bucket on each new file,"
+        " required on Windows for a new item",
     )
 
     p = sub.add_parser("pull", help="write a bucket's items under the home directory")
@@ -1645,6 +1778,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for bucket in named if isinstance(named, list) else [] if named is None else [named]:
         if not BUCKET.fullmatch(bucket):
             ap.error(f"--bucket takes lowercase letters, digits, and hyphens, not {bucket!r}")
+    if a.cmd == "push" and a.bucket is None and (a.paths or a.overwrite_newer):
+        ap.error("push takes a PATH or --overwrite-newer only with --bucket")
     if a.account == "":
         ap.error("--account takes an account, not an empty string")
     if getattr(a, "home", None) == "":
