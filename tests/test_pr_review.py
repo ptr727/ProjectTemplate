@@ -3082,7 +3082,7 @@ class TestReadingsThroughTheAdapter(GqlCase):
         one = key(lead, "", rename)
         for copies in (2, 3, 5):
             with self.subTest(copies=copies):
-                self.assertEqual(one, key(*[lead] * copies, "", rename))
+                self.assertEqual(one, key(*[lead, ""] * copies, rename))
         for label, prompt in (
             ("other advice", (lead, lead, "", "Delete the function.")),
             ("no lead-in", ("", rename)),

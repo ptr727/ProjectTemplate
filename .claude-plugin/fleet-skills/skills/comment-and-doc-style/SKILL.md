@@ -336,7 +336,8 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
   to carry one, and an agent may write one only where it is mirroring a callout a developer typed.
 - **Unicode a developer deliberately typed** stays regardless of tier, such as emoji used for
   emphasis. Never strip a developer's own characters, this is developer authored text and not a
-  license for the agent to add its own. Among emoji the gate admits only the tier-4 markers, so
+  license for the agent to add its own. The one exception is test data in another script in a code
+  string, per its bullet below. Among emoji the gate admits only the tier-4 markers, so
   another developer-typed emoji is classified here before it passes.
 - **A letter in a recorded name keeps its actual spelling.** A person's or a place's name that a
   document records as data is written with its own letters and the marks they carry.
