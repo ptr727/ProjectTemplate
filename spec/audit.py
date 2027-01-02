@@ -1992,7 +1992,9 @@ def check_function(check: Json) -> functools.partial[list[Finding]]:
     A module or function that does not resolve raises here, and spec/validate.py refuses that registry first.
     """
     module, name = validate.check_callable(check)
-    function = (globals() if module == "audit" else vars(importlib.import_module(module)))[name]
+    function: Callable[..., list[Finding]] = (
+        globals() if module == "audit" else vars(importlib.import_module(module))
+    )[name]
     return functools.partial(
         function, **{helper: globals()[helper] for helper in check.get("helpers", ())}
     )
@@ -2893,7 +2895,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     for entry in repos:
         model = entry.get("workflowModel")
-        ground = ground_branch_of(entry, a.branch, reg_defaults)
+        ground: str = ground_branch_of(entry, a.branch, reg_defaults)
         try:
             findings, audited_sha = audit_repo(entry, spec, a.branch)
         # A gh/JSON failure mid-audit must not abort the sweep.

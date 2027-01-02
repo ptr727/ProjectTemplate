@@ -258,7 +258,7 @@ def _is_parameter(key: str, scope: ast.AST) -> bool:
 
 def _node_writes(key: str, nodes: list[ast.AST]) -> Iterator[Write]:
     for node in nodes:
-        line = getattr(node, "lineno", 0)
+        line: int = getattr(node, "lineno", 0)
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if _target_key(target) == key:

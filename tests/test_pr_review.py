@@ -5580,7 +5580,7 @@ class TestCli(GqlCase):
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
-        queries = [c.args[0] for c in gql.call_args_list]
+        queries: list[str] = [c.args[0] for c in gql.call_args_list]
         self.assertEqual(
             [pr_review.Q_LIVE, pr_review.Q_FULL, pr_review.Q_HELD, pr_review.Q_FULL],
             queries,
@@ -8519,7 +8519,7 @@ class TestScopeRefusalNamesTheDirectoryItProbed(unittest.TestCase):
         with mock.patch.object(pr_review, "run_with_deadline") as run:
             run.return_value = mock.Mock(stdout="https://github.com/o/r.git\n")
             self.assertEqual("o", pr_review.origin_owner())
-        argv = run.call_args.args[0]
+        argv: list[str] = run.call_args.args[0]
         self.assertEqual(str(self.ANCHOR), argv[argv.index("-C") + 1])
 
     def test_an_unreadable_origin_names_that_directory_and_a_remedy(self) -> None:
@@ -8993,7 +8993,7 @@ class TestRequiredContexts(unittest.TestCase):
         proc = subprocess.CompletedProcess([], 0, '{"n": 0, "c": []}', "")
         with mock.patch.object(pr_review, "gh_rest", return_value=proc) as rest:
             pr_review.required_contexts("o", "r", "develop")
-        jq = rest.call_args.args[1]
+        jq: str = rest.call_args.args[1]
         self.assertIn(".context", jq)
         self.assertIn(".integration_id", jq)
 

@@ -1005,7 +1005,7 @@ class ControlCase(unittest.TestCase):
         # The interrupted method, and whether the thread is started when the interrupt lands.
         for method, started in (("start", True), ("start", False), ("join", True)):
             with self.subTest(method=method, started=started):
-                real = getattr(threading.Thread, method)
+                real: Callable[..., None] = getattr(threading.Thread, method)
                 threads: list[threading.Thread] = []
 
                 def interrupted(

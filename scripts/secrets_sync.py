@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 import typing
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import interrupt
@@ -711,7 +711,7 @@ def carries(item: Item, mode: int, content: datetime.datetime) -> list[str]:
 
 
 def running_uid() -> int | None:
-    geteuid = getattr(os, "geteuid", None)
+    geteuid: Callable[[], int] | None = getattr(os, "geteuid", None)
     return None if geteuid is None else geteuid()
 
 
@@ -975,7 +975,7 @@ def push_plans(
             continue
         remote = download(op, vault, item)
         if remote == local.data:
-            forced = bool(a.paths) and a.overwrite_newer
+            forced: bool = bool(a.paths) and a.overwrite_newer
             if mode_or_none(item) == mode and not malformed_content_field(item) and not forced:
                 print(f"  same      {title}")
             else:
@@ -1785,7 +1785,7 @@ HANDLERS: dict[str, typing.Callable[[argparse.Namespace, Op], int]] = {
 def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     a = ap.parse_args(argv)
-    named = getattr(a, "bucket", None)
+    named: list[str] | str | None = getattr(a, "bucket", None)
     for bucket in named if isinstance(named, list) else [] if named is None else [named]:
         if not BUCKET.fullmatch(bucket):
             ap.error(f"--bucket takes lowercase letters, digits, and hyphens, not {bucket!r}")

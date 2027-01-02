@@ -824,7 +824,7 @@ class TestWorkspaceFragments(unittest.TestCase):
             (REPO / "registry" / "repos.json").read_text(encoding="utf-8")
         )
         entry = next(e for e in registry["repos"] if e["name"] == "ProjectTemplate")
-        sel = self.audit.repo_selectors(entry)
+        sel: set[str] = self.audit.repo_selectors(entry)
         text = (REPO / "ProjectTemplate.code-workspace").read_text(encoding="utf-8")
         self.assertEqual([], self.md.workspace_fragment_findings(text, sel, self.audit.applies))
 
@@ -1291,7 +1291,9 @@ class TestMissingTocReportedOnce(unittest.TestCase):
         toc_owned: list[tuple[str, str]] = audit_markdown.markdown_toc_findings(
             run, lambda *_a, **_k: []
         )
-        section_owned = audit_markdown.readme_section_findings(text, model, set(), True)
+        section_owned: list[tuple[str, str]] = audit_markdown.readme_section_findings(
+            text, model, set(), True
+        )
         missing = [
             message for _, message in [*toc_owned, *section_owned] if "Table of Contents" in message
         ]

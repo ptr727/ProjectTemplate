@@ -21,6 +21,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -300,7 +301,7 @@ class ConsumerEnvironmentTests(unittest.TestCase):
                 work,
                 pcn.Report(),
             )
-        env = restore.call_args.args[2]
+        env: dict[str, str] = restore.call_args.args[2]
         self.assertEqual(env["DOTNET_CLI_HOME"], str(work / "net10.0" / "home"))
         self.assertEqual(env["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"], "false")
 
@@ -402,7 +403,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_build_nuget_job_plans_installs_and_consumes_in_order(self) -> None:
         text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
-        job = yaml.safe_load(text)["jobs"]["build-nuget"]
+        job: dict[str, Any] = yaml.safe_load(text)["jobs"]["build-nuget"]
         steps = {step["name"]: (index, step) for index, step in enumerate(job["steps"])}
         build = steps["Run hub build-nuget default step"]
         plan = steps["Plan package consume step"]

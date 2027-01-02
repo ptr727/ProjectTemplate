@@ -1827,7 +1827,7 @@ gh() {
         config = (REPO / ".github/dependabot.yml").read_text(encoding="utf-8")
         watched = set()
         for entry in re.split(r"(?m)^  - ", config)[1:]:
-            fields = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
+            fields: dict[str, str] = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
             if fields.get("package-ecosystem") == "pip" and fields.get("directory") == (
                 "/.github/actions/python-tool-pins"
             ):
@@ -2040,7 +2040,7 @@ gh() {
         config = (REPO / ".github/dependabot.yml").read_text(encoding="utf-8")
         watched = set()
         for entry in re.split(r"(?m)^  - ", config)[1:]:
-            fields = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
+            fields: dict[str, str] = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
             if (
                 fields.get("package-ecosystem") == "docker"
                 and fields.get("directory") == manifest_dir

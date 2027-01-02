@@ -1526,7 +1526,7 @@ def check_claims(owner: str, repo: str, num: int) -> int:
 def utf8_console() -> None:
     """Write the console streams as UTF-8, whatever the host code page is."""
     for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure: Callable[..., object] | None = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
@@ -2188,12 +2188,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(owner, repo, a)
 
     if a.cmd == "reply":
-        only: tuple[str | None, bool, bool, bool] = (
-            a.path,
-            a.resolve,
-            a.all_identical,
-            a.late_reply,
-        )
+        only: tuple[str | None, bool, bool, bool]
+        only = (a.path, a.resolve, a.all_identical, a.late_reply)
         return reply_to_thread(owner, repo, a.number, a.match, a.body, *only)
 
     return run_wait(owner, repo, a)

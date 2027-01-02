@@ -548,7 +548,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_default_build_exports_the_version_it_wrote(self) -> None:
         text = (self.ROOT / ".github/actions/pypi-build-default/action.yml").read_text("utf-8")
-        outputs = yaml.safe_load(text)["outputs"]
+        outputs: dict[str, Any] = yaml.safe_load(text)["outputs"]
         self.assertEqual(outputs["version"]["value"], "${{ steps.pypiver.outputs.version }}")
 
     def test_the_input_is_validated_like_the_unit_test_input(self) -> None:

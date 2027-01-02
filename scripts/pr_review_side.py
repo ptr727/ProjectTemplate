@@ -266,7 +266,7 @@ def await_green(
     Empty once they pass. Otherwise what `checks_hold` reads, PENDING where `args.timeout` ran out
     first. So a failed build is never reviewed before it is fixed.
     """
-    windows = (args.check_grace, args.check_stall)
+    windows: tuple[float, float] = (args.check_grace, args.check_stall)
 
     def holding(p: Node) -> bool:
         return checks_hold(p, datetime.now(UTC), *windows) == "PENDING"

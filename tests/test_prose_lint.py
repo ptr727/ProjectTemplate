@@ -5110,7 +5110,7 @@ class TestIssueRefRule(unittest.TestCase):
         # Asserting only that each name appears somewhere in the section was satisfiable elsewhere.
         # A name the surfaces sentence had dropped passed on the carve-out paragraph mentioning it.
         opening = body.strip().split("\n\n")[0]
-        named = set(re.findall(r"`([^`]+\.md)`", opening))
+        named: set[str] = set(re.findall(r"`([^`]+\.md)`", opening))
         self.assertEqual(set(prose_lint.INSTRUCTION_DOCS), named)
 
 

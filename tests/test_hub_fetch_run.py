@@ -87,7 +87,7 @@ class FakeResponse:
 
 
 SHA_BODY = SHA.encode()
-PROSE_PATH = hub.PROSE_GATE_PATH
+PROSE_PATH: str = hub.PROSE_GATE_PATH
 RESOLVED = f"ptr727/ProjectTemplate@{SHA} (hub_fetch_run.py main)"
 UNRESOLVED = "ptr727/ProjectTemplate@main (hub_fetch_run.py, commit unresolved)"
 RECORD = (
@@ -322,7 +322,7 @@ class ProvenanceTests(unittest.TestCase):
             contextlib.redirect_stderr(self.stderr),
         ):
             self.assertEqual(3, hub.main([".github/actions/repo-gate/repo_gate.py", "--x"]))
-        cmd = popen.call_args.args[0]
+        cmd: list[str] = popen.call_args.args[0]
         self.assertEqual(["run", "--no-project", "--script"], cmd[1:4])
         self.assertEqual(["--x"], cmd[5:])
 
@@ -689,6 +689,8 @@ class GitLookupTests(unittest.TestCase):
         done = subprocess.CompletedProcess([], 0, f"{GIT_SHA}\trefs/heads/main\n", "")
         run = mock.Mock(return_value=done)
         self.assertEqual(self.lookup(run), (GIT_SHA, ""))
+        args: tuple[list[str], ...]
+        kwargs: dict[str, Any]
         args, kwargs = run.call_args
         self.assertEqual(args[0], ["git", "ls-remote", hub.HUB_GIT_URL, "refs/heads/main"])
         self.assertEqual(kwargs["timeout"], hub.LOOKUP_TIMEOUT)
@@ -737,7 +739,8 @@ def snippet_tasks(name: str) -> dict[str, dict[str, Any]]:
     """The named snippet's tasks by label. Its only JSONC is a comment on a line of its own."""
     text = (ROOT / "catalog" / "snippets" / "configs" / name).read_text(encoding="utf-8")
     plain = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
-    return {task["label"]: task for task in json.loads(plain)["tasks"]}
+    tasks: list[dict[str, Any]] = json.loads(plain)["tasks"]
+    return {task["label"]: task for task in tasks}
 
 
 class LintTaskTests(unittest.TestCase):
@@ -801,9 +804,9 @@ class LintTaskTests(unittest.TestCase):
 
     def test_ruff_tasks_take_the_tool_s_own_casing(self) -> None:
         """A carrying repository copies these labels, so a capitalized one is a finding there."""
-        hub_tasks = json.loads((ROOT / ".vscode" / "tasks.json").read_text(encoding="utf-8"))[
-            "tasks"
-        ]
+        hub_tasks: list[dict[str, Any]] = json.loads(
+            (ROOT / ".vscode" / "tasks.json").read_text(encoding="utf-8")
+        )["tasks"]
         sources = {
             "vscode-tasks-python.json": list(snippet_tasks("vscode-tasks-python.json").values()),
             ".vscode/tasks.json": hub_tasks,
@@ -929,7 +932,8 @@ class FetchedWrapperTests(unittest.TestCase):
 
     def test_every_companion_is_a_hub_file(self) -> None:
         """A companion path naming no file fails every caller's fetch rather than one test."""
-        for script, companions in hub.COMPANIONS.items():
+        table: dict[str, tuple[str, ...]] = hub.COMPANIONS
+        for script, companions in table.items():
             for path in (script, *companions):
                 with self.subTest(path=path):
                     self.assertTrue((ROOT / path).is_file())

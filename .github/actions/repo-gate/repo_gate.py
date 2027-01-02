@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -995,7 +996,7 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
                 for relative in owned
                 if (root / target / relative).is_file()
             }
-            source = carry.inventory(hub / tree["source"], tree["include"])
+            source: object = carry.inventory(hub / tree["source"], tree["include"])
             result: dict[str, Any] = carry.compare_declaration(
                 tree, source, carry.Inventory(copy, frozenset(), "")
             )
@@ -1297,7 +1298,7 @@ def report_paths_that_are_not_utf8() -> None:
     unreadable byte in one name.
     """
     for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure: Callable[..., object] | None = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(errors="backslashreplace")
 

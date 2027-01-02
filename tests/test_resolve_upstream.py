@@ -188,7 +188,9 @@ class HookStepTests(unittest.TestCase):
         curl.chmod(0o755)
         self.output = self.root / "github-output"
         self.output.write_text("", encoding="utf-8")
-        step = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]
+        step: dict[str, Any] = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][
+            0
+        ]
         self.step_env: dict[str, str] = step["env"]
         self.env = os.environ | self.step_env
         self.env |= {
@@ -262,7 +264,7 @@ class TrackerShapeTests(unittest.TestCase):
     """The caller and its state file, read for what the reusable task diffs and opens."""
 
     def setUp(self) -> None:
-        self.job = yaml.safe_load(CALLER.read_text(encoding="utf-8"))["jobs"][
+        self.job: dict[str, Any] = yaml.safe_load(CALLER.read_text(encoding="utf-8"))["jobs"][
             "check-host-tool-lines"
         ]
 
