@@ -22,3 +22,12 @@ def failure_message(harness: str, shell: str, result: subprocess.CompletedProces
         f"stdout before it died: {result.stdout}\n"
         f"stderr before it died: {result.stderr}"
     )
+
+
+def unless_crashed(
+    harness: str, shell: str, result: subprocess.CompletedProcess[str]
+) -> subprocess.CompletedProcess[str]:
+    """Return `result`, raising where a signal ended `shell`, so no case reads a crash as a refusal."""
+    if result.returncode < 0:
+        raise AssertionError(failure_message(harness, shell, result))
+    return result

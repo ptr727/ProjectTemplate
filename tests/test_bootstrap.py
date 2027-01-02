@@ -48,7 +48,7 @@ from unittest import mock
 import no_live_gh
 import test_download_retry
 from host_capability import bash_or_skip, requires_unprivileged_root
-from pwsh_status import failure_message
+from pwsh_status import failure_message, unless_crashed
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / "host-setup" / "bootstrap.sh"
@@ -1500,14 +1500,18 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         """Runs `body` in the harness, `env` reaching it as environment so a path is never quoted into the script."""
         with tempfile.TemporaryDirectory() as directory:
-            return subprocess.run(
-                self.loader_command(Path(directory), body),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-                timeout=120,
-                env={**os.environ, **(env or {})},
+            return unless_crashed(
+                "harness",
+                "pwsh",
+                subprocess.run(
+                    self.loader_command(Path(directory), body),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=120,
+                    env={**os.environ, **(env or {})},
+                ),
             )
 
     def hold_lock(self) -> subprocess.Popen[str]:
@@ -1886,6 +1890,7 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
                 check=False,
                 timeout=120,
             )
+        unless_crashed("harness", "pwsh", result)
         self.assertIn("the download failed", result.stderr)
         self.assertIn("first exited 1", result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2923,21 +2928,25 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         body = f"$script:TREE = $env:FIXTURE_TREE\n{stand_in}{call}\n"
         harness = self.work / "harness"
         harness.mkdir(exist_ok=True)
-        return subprocess.run(
-            powershell_harness_command(harness, self.work, body),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=120,
-            env={
-                **os.environ,
-                "FIXTURE_TREE": str(self.tree),
-                "FIXTURE_ELEVATED": "1" if elevated else "0",
-                "STEP_LOG": str(self.log),
-                "FAIL_STEP": fail_step,
-                "FAIL_CODE": fail_code,
-            },
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                powershell_harness_command(harness, self.work, body),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=120,
+                env={
+                    **os.environ,
+                    "FIXTURE_TREE": str(self.tree),
+                    "FIXTURE_ELEVATED": "1" if elevated else "0",
+                    "STEP_LOG": str(self.log),
+                    "FAIL_STEP": fail_step,
+                    "FAIL_CODE": fail_code,
+                },
+            ),
         )
 
     def steps(self) -> list[str]:
@@ -3935,25 +3944,29 @@ class TestPowerShellMenuHubCleanup(HubCleanupCases, unittest.TestCase):
     def run_body(self, body: str) -> subprocess.CompletedProcess[str]:
         body_file = self.scripts / "body.ps1"
         body_file.write_text(body, encoding="utf-8")
-        return subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.scripts / "harness.ps1"),
-                "-Menu",
-                str(MENU_PS),
-                "-Dir",
-                str(self.dir),
-                "-BodyFile",
-                str(body_file),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=60,
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(self.scripts / "harness.ps1"),
+                    "-Menu",
+                    str(MENU_PS),
+                    "-Dir",
+                    str(self.dir),
+                    "-BodyFile",
+                    str(body_file),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            ),
         )
 
 
@@ -4148,26 +4161,30 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
     def run_body(self, body: str) -> subprocess.CompletedProcess[str]:
         body_file = self.scripts / "body.ps1"
         body_file.write_text(body, encoding="utf-8")
-        return subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.scripts / "harness.ps1"),
-                "-Menu",
-                str(MENU_PS),
-                "-Dir",
-                str(self.dir),
-                "-BodyFile",
-                str(body_file),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            env=self.env,
-            timeout=60,
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(self.scripts / "harness.ps1"),
+                    "-Menu",
+                    str(MENU_PS),
+                    "-Dir",
+                    str(self.dir),
+                    "-BodyFile",
+                    str(body_file),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                env=self.env,
+                timeout=60,
+            ),
         )
 
 
@@ -4573,13 +4590,13 @@ class TestPowerShellCrashIsNamed(unittest.TestCase):
         real_run = subprocess.run
 
         def killed(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
-            child = "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"
+            child = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
             return real_run([sys.executable, "-c", child], **options)
 
         with (
             tempfile.TemporaryDirectory() as directory,
             mock.patch.object(subprocess, "run", killed),
-            self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGSEGV \(-11\)"),
+            self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"),
         ):
             run_powershell_functions(Path(directory), BOOTSTRAP_PS, [], "")
 
