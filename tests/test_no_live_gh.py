@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The suite never reaches the live `gh`, per `no_live_gh`."""
+"""The suite never reaches the live `gh` or writes the account's PowerShell cache, per `no_live_gh`."""
 
 from __future__ import annotations
 
@@ -56,36 +56,37 @@ class EveryModuleTests(unittest.TestCase):
         )
 
 
+def run_text(
+    command: list[str], env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        capture_output=True,
+        check=False,
+        text=True,
+        encoding="utf-8",
+        timeout=180,
+        env={**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8"},
+    )
+
+
 class RefusalTests(unittest.TestCase):
     def assert_refused(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(no_live_gh.EXIT_STATUS, result.returncode, result.stderr)
         self.assertIn("refused a live call: gh api repos/example/widget", result.stderr)
 
-    def run_text(
-        self, command: list[str], env: dict[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            command,
-            capture_output=True,
-            check=False,
-            text=True,
-            encoding="utf-8",
-            timeout=180,
-            env={**(os.environ if env is None else env), "PYTHONIOENCODING": "utf-8"},
-        )
-
     def test_a_direct_call_is_refused_and_names_its_arguments(self) -> None:
-        self.assert_refused(self.run_text(["gh", "api", "repos/example/widget"]))
+        self.assert_refused(run_text(["gh", "api", "repos/example/widget"]))
 
     def test_a_script_started_as_a_subprocess_is_refused(self) -> None:
         script = (
             "import subprocess, sys;"
             "sys.exit(subprocess.run(['gh', 'api', 'repos/example/widget']).returncode)"
         )
-        self.assert_refused(self.run_text([sys.executable, "-c", script]))
+        self.assert_refused(run_text([sys.executable, "-c", script]))
 
     def test_a_shell_is_refused(self) -> None:
-        self.assert_refused(self.run_text([bash_or_skip(), "-c", "gh api repos/example/widget"]))
+        self.assert_refused(run_text([bash_or_skip(), "-c", "gh api repos/example/widget"]))
 
     def test_a_process_started_without_the_guard_installs_it(self) -> None:
         """One module run alone starts from the caller's own `PATH` and login."""
@@ -102,7 +103,7 @@ class RefusalTests(unittest.TestCase):
             "print(os.environ['GH_TOKEN'], file=sys.stderr);"
             "sys.exit(subprocess.run(['gh', 'api', 'repos/example/widget']).returncode)"
         )
-        result = self.run_text([sys.executable, "-c", script], env)
+        result = run_text([sys.executable, "-c", script], env)
         self.assert_refused(result)
         self.assertIn(no_live_gh.TOKEN, result.stderr)
 
@@ -116,7 +117,7 @@ class RefusalTests(unittest.TestCase):
                 f"import sys; sys.path.insert(0, {str(TESTS)!r}); import no_live_gh, os;"
                 "print(os.environ['PATH'])"
             )
-            result = self.run_text([sys.executable, "-c", script], {**os.environ, "PATH": path})
+            result = run_text([sys.executable, "-c", script], {**os.environ, "PATH": path})
         self.assertEqual(path, result.stdout.strip(), result.stderr)
 
     def test_the_login_is_withheld_from_a_real_gh(self) -> None:
@@ -125,6 +126,76 @@ class RefusalTests(unittest.TestCase):
         found = shutil.which("gh")
         assert found is not None
         self.assertTrue(os.path.samefile(Path(found).parent, no_live_gh.STUB_DIR), found)
+
+
+class PowerShellCacheTests(unittest.TestCase):
+    """Each case starts from a stand-in account, as one module run alone does from the real one."""
+
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        isolation = (
+            no_live_gh.CACHE_MARKER,
+            "XDG_CACHE_HOME",
+            "UV_CACHE_DIR",
+            "DOTNET_MultiCoreJitNoProfileGather",
+        )
+        self.account = {key: value for key, value in os.environ.items() if key not in isolation}
+        self.account.update(
+            HOME=str(self.home),
+            USERPROFILE=str(self.home),
+            LOCALAPPDATA=str(self.home / "AppData" / "Local"),
+        )
+
+    def run_guarded(self, body: str, **env: str) -> list[str]:
+        """The lines `body` prints in a new interpreter that imported the guard."""
+        script = (
+            f"import sys; sys.path.insert(0, {str(TESTS)!r}); import no_live_gh, os, subprocess\n"
+        )
+        result = run_text([sys.executable, "-c", script + body], {**self.account, **env})
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.splitlines()
+
+    def startup_profiles(self) -> list[str]:
+        return [path.name for path in self.home.rglob("StartupProfileData-*")]
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to write its cache")
+    def test_a_pwsh_run_leaves_the_accounts_own_cache_unwritten(self) -> None:
+        """The same run without the guard does write there, which shows the check can fail."""
+        command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "'started'"]
+        printed = self.run_guarded(f"subprocess.run({command!r}, check=True)")
+        self.assertEqual(["started"], printed)
+        self.assertEqual([], self.startup_profiles())
+        self.assertFalse((self.home / ".cache").exists())
+        bare = run_text(command, self.account)
+        self.assertEqual(0, bare.returncode, bare.stderr)
+        self.assertEqual(["StartupProfileData-NonInteractive"], self.startup_profiles())
+
+    @unittest.skipIf(os.name == "nt", "the cache directory moves only off Windows")
+    def test_a_child_reuses_the_cache_directory_and_the_run_removes_it(self) -> None:
+        show = "print(os.environ['XDG_CACHE_HOME'], flush=True)"
+        child = f"import sys; sys.path.insert(0, {str(TESTS)!r}); import no_live_gh, os; {show}"
+        own, childs, kept = self.run_guarded(
+            f"{show}\n"
+            f"subprocess.run([sys.executable, '-c', {child!r}], check=True)\n"
+            "print(os.path.isdir(os.environ['XDG_CACHE_HOME']))"
+        )
+        self.assertEqual((own, "True"), (childs, kept))
+        self.assertNotEqual(os.environ["XDG_CACHE_HOME"], own)
+        self.assertFalse(Path(own).exists(), own)
+
+    @unittest.skipIf(os.name == "nt", "the cache directory moves only off Windows")
+    def test_uv_keeps_the_cache_it_had(self) -> None:
+        default = str(self.home / ".cache" / "uv")
+        cases: list[tuple[dict[str, str], str]] = [
+            ({}, default),
+            ({"XDG_CACHE_HOME": "/example/cache"}, "/example/cache/uv"),
+            ({"XDG_CACHE_HOME": "/example/cache", "UV_CACHE_DIR": "/example/uv"}, "/example/uv"),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.assertEqual(
+                    [expected], self.run_guarded("print(os.environ['UV_CACHE_DIR'])", **env)
+                )
 
 
 if __name__ == "__main__":

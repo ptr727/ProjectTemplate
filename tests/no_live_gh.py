@@ -1,9 +1,10 @@
-"""Keep the test suite away from the live `gh` and the login it holds.
+"""Keep the test suite away from the live `gh`, the login it holds, and the account's PowerShell cache.
 
 Every test module imports this, so it holds however the suite is started. Importing it puts a `gh`
-that only refuses first on `PATH`, and withholds the login from any real `gh` still reached. Both
-travel through the environment, so a script a test starts as a subprocess inherits them. A test's
-own fake `gh`, put ahead on `PATH`, still wins.
+that only refuses first on `PATH`, and withholds the login from any real `gh` still reached. It also
+keeps `pwsh` off the account's cache, per `_isolate_powershell_cache`. All of it travels through the
+environment, so a script a test starts as a subprocess inherits it. A test's own fake `gh`, put ahead
+on `PATH`, still wins.
 
 A test that builds a `PATH` from scratch puts `STUB_DIR` ahead of the system directories.
 """
@@ -21,6 +22,7 @@ EXIT_STATUS = 97
 TOKEN = "no-live-gh"
 # Names the stub directory to a child process, which then neither builds one nor moves it ahead of a fake.
 MARKER = "NO_LIVE_GH_DIR"
+CACHE_MARKER = "NO_LIVE_GH_CACHE_DIR"
 
 # Windows finds only `gh.exe` when a program starts `gh` without a shell, so a script cannot stand in there.
 WINDOWS_SOURCE = f"""
@@ -35,12 +37,11 @@ class GhStub
 """
 
 
-# The stub directories this process built, which is none off Windows.
 _built: list[str] = []
 
 
 def remove_stub() -> None:
-    """Remove each stub directory this process built.
+    """Remove each directory this process built, the Windows stub's and the PowerShell cache's.
 
     It runs at exit. A caller whose exit skips `atexit`, as a re-raised interrupt does, calls it first.
     """
@@ -87,4 +88,23 @@ def _install() -> str:
     return directory
 
 
+def _isolate_powershell_cache() -> None:
+    """Keep every `pwsh` started from here on from writing the account's own PowerShell cache.
+
+    PowerShell writes its startup profile there as it runs, and a damaged one crashes every later start.
+    The .NET setting stops that write on every host. Off Windows the whole cache also moves to a new
+    directory, which a child process importing this reuses and `remove_stub` removes. uv reads the
+    same variable, so its cache is first named where it already was.
+    """
+    os.environ["DOTNET_MultiCoreJitNoProfileGather"] = "1"
+    if os.name == "nt" or os.path.isdir(os.environ.get(CACHE_MARKER, "")):
+        return
+    account = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    os.environ.setdefault("UV_CACHE_DIR", str(Path(account) / "uv"))
+    directory = tempfile.mkdtemp(prefix="no-live-gh-cache-")
+    _built.append(directory)
+    os.environ[CACHE_MARKER] = os.environ["XDG_CACHE_HOME"] = directory
+
+
 STUB_DIR = _install()
+_isolate_powershell_cache()
