@@ -182,10 +182,11 @@ separate installs let one file's pins downgrade what another resolved. Where its
 carries a `[project]` table it then installs the directory itself as editable. Without that, a
 `src`-layout package is not importable and pytest fails locally where CI passes. Both installs pass
 `--python .venv/bin/python`, since `uv pip install` targets an active `VIRTUAL_ENV` ahead of
-`./.venv`:
+`./.venv`. `uv venv` passes `--no-project`, since uv otherwise stops its search for
+`.python-version` at the directory's own `pyproject.toml`:
 
 ```sh
-uv venv --clear                           # creates .venv, replacing an existing one
+uv venv --clear --no-project              # creates .venv, replacing an existing one
 uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt   # one -r per requirements*.txt
 uv pip install --python .venv/bin/python -e .   # only where pyproject.toml has a [project] table
 # in a declared directory whose .venv installs ruff, .venv/bin/python -m ruff replaces uvx ruff@latest
