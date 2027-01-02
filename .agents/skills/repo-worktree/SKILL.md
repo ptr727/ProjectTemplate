@@ -205,11 +205,11 @@ in the new tree.
 - **Husky.Net:** When `.husky/pre-commit` sources `.husky/_/husky.sh`, the local .NET tool
   manifest declares Husky.Net, and `git config core.hooksPath` already reads `.husky`, run
   `dotnet tool restore`, then `dotnet husky install` from the worktree root. That generates the
-  runtime in this tree and writes `core.hooksPath` back to the value it already holds. Run that
-  install in one worktree at a time. Concurrent installs can each exit `0` and leave a tree
-  without `.husky/_/husky.sh`. Where the
+  runtime in this tree and writes `core.hooksPath` back to the value it already holds. Where the
   setting reads anything else, the install would change it for every checkout, so the
-  linked-worktree bullet below applies. In a standalone clone, whose config and hooks are its
+  linked-worktree bullet below applies. After the install, confirm that `.husky/_/husky.sh`
+  exists. Where it does not, run the install again. Another Husky.Net install running on the
+  machine at the same time can make this one exit `0` without writing it. In a standalone clone, whose config and hooks are its
   own, run `python3 hub_fetch_run.py scripts/enable_hooks.py` from the clone root. It runs the
   same commands but refuses a `core.hooksPath` naming another directory.
 - **Python pre-commit:** When `.pre-commit-config.yaml` exists, check for the hook the new tree
