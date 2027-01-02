@@ -382,6 +382,78 @@ class TestCharsetRule(BaitCase):
                     ["charset"], self.kinds(f"the check {ch} the threshold\n", {"charset"})
                 )
 
+    def test_a_tier_two_operator_passes_beside_a_number_wearing_marks(self) -> None:
+        """A sign, a point, a currency or percent sign, a bracket, or emphasis hides no number."""
+        after = (
+            "-5 C",
+            "+5",
+            "\u22125",
+            ".5",
+            "-.5",
+            "**5**",
+            "*5*",
+            "_5_",
+            "__-5 apples__",
+            "$5",
+            "-$5",
+            "\\$5",
+            "\u20ac5",
+            "(5)",
+            "[5]",
+            "(-$.5 each)",
+            "**(\u00b15)**",
+            "(\u03c0)",
+        )
+        before = (
+            "**5**",
+            "*5*",
+            "_-5_",
+            "5%",
+            "**5%**",
+            "5\u20ac",
+            "(5)",
+            "[5]",
+            "(-5)",
+            "(\u22125)",
+            "($1,000.50)",
+            "**(5)**",
+            "_(5)_",
+            "-(.5)",
+        )
+        for ch in prose_lint.TIER2:
+            for number in after:
+                with self.subTest(codepoint=f"U+{ord(ch):04X}", after=ascii(number)):
+                    self.assertEqual([], self.kinds(f"A value {ch} {number} today\n", {"charset"}))
+            for number in before:
+                with self.subTest(codepoint=f"U+{ord(ch):04X}", before=ascii(number)):
+                    self.assertEqual([], self.kinds(f"At {number} {ch} the limit\n", {"charset"}))
+
+    def test_a_mark_beside_a_tier_two_operator_is_no_number_alone(self) -> None:
+        """The marks a number wears admit nothing around a word, and nor does a digit past one."""
+        le = "\u2264"
+        for text in (
+            f"The check {le} -limit",
+            f"The check {le} **limit**",
+            f"The check {le} (limit 5)",
+            f"The check {le} $limit",
+            f"The check {le} ... 5",
+            f"The check {le} - 5",
+            f"The check {le} [^1]",
+            f"The **check** {le} the limit",
+            f"The (check) {le} the limit",
+            f"The check (v5) {le} the limit",
+            f"The check[^1] {le} the limit",
+            f"The check[0] {le} the limit",
+            f"The check(5) {le} the limit",
+            f"The [check](https://example.com/5) {le} the limit",
+            f"The [5](5) {le} the limit",
+            f"1) {le} the limit",
+            f"1. {le} the limit",
+            f"| 5 | {le} | the limit |",
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+
     def test_every_tier_three_character_is_left_alone(self) -> None:
         """A unit symbol whose ASCII form would be a lie is kept in prose and in a table alike."""
         for ch in prose_lint.TIER3:
