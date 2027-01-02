@@ -361,7 +361,9 @@ banned above, since it raises hidden rules. A specific `dotnet_diagnostic` line 
    frame an exception can reach logs or reports a failure and does not rethrow. Each such frame has
    its own reason. The entry point's catches turn an exception into the error exit status. A signal
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
-   handler's guard keeps a failed kill from skipping the log flush. A callback off the main flow
+   handler's guard keeps a failed kill from skipping the log flush. A handler's write to standard
+   error instead drops its own failure, since an exception escaping it ends the process before the
+   log flush. A callback off the main flow
    reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
    cancellation is not a failure, so the callback catches an `OperationCanceledException` `when` the
    stop token is cancelled and returns quietly. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
