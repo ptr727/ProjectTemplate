@@ -1325,8 +1325,8 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
                         self.assertIn(
                             f"WARNING: {tool}: A call to {command} reaches {reached} (1.5.0), which no apt package owns. "
                             f"The {package} package would overwrite {copy}, which no apt package owns, so this script skips the package. "
-                            f"To switch to the package, remove {self.by_hand(copy, named=True)}, then run: install-tools.sh --install {tool}. "
-                            f"This host can be without a working {command} until that install succeeds\n",
+                            f"To install the package, remove {self.by_hand(copy, named=True)}, then run: install-tools.sh --install {tool}. "
+                            f"Until that install succeeds, {command} works only if another copy of it stays on this host\n",
                             result.stderr,
                         )
                         self.assertEqual(result.stderr.count("WARNING"), 1, result.stderr)
@@ -1352,7 +1352,7 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
                 result = self.apply_package(tool, "install", stubs="unowned_command_path() { :; }")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("CALLED", result.stdout)
-                self.assertNotIn("To switch", result.stderr)
+                self.assertNotIn("the package", result.stderr)
 
     def test_a_skipped_op_names_a_one_line_source_in_the_same_run(self) -> None:
         self.program(self.packaged, "op", "2.0")
@@ -1360,7 +1360,7 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
         result = self.apply_package("op", "install", stubs=stub)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("WARNING: op: LIST 1password\n", result.stderr)
-        self.assertIn("To switch to the package", result.stderr)
+        self.assertIn("To install the package", result.stderr)
         self.assertNotIn("CALLED", result.stdout)
 
     def test_a_direct_download_of_powershell_is_named_wherever_the_path_points(self) -> None:

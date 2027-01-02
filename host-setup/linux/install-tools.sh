@@ -1579,8 +1579,8 @@ unpackaged_copy_finding() {
     fi
     if [[ -n $overwritten ]]; then
         printf 'The %s package would overwrite %s, which no apt package owns, so this script skips the package. ' "$package" "$places"
-        printf 'To switch to the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
-        printf 'This host can be without a working %s until that install succeeds\n' "$command"
+        printf 'To install the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
+        printf 'Until that install succeeds, %s works only if another copy of it stays on this host\n' "$command"
     elif [[ -n $("$(tool_function "$tool" version)") ]]; then
         printf 'The %s package is installed beside it. To use the package alone, remove by hand %s\n' "$package" "$steps"
     else
