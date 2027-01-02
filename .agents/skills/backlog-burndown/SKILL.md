@@ -103,12 +103,13 @@ A round is the unit. Each one runs these steps, step 6 repeating as each worker 
    the pull request owing the action. It says whose step it is, any promotion or release it waits on, and each step's command in order. Every owed action the run collects gets one issue, an action already done included.
    Attended, where the step is the maintainer's, the orchestrator also offers the maintainer a walk-through. It gives one step at a time,
    each confirmed done before the next. An action that needs a promotion or a release first gets no offer.
-   Where the maintainer confirmed the step done, in a walk-through or otherwise, a comment on the issue says so and it is closed.
-   Any other issue stays open with no done comment. That includes an action the run only
-   believes done, and a declined or unfinished walk-through. Where the step is the maintainer's,
-   the maintainer confirms it there. Where it is an agent's, the maintainer starts a session for
-   it from `decision-triage` step 8's list. That session takes the step unless it finds it
-   already done, comments what it did or found, and closes the issue.
+   After a walk-through, finished or not, or where the maintainer otherwise says the step is done,
+   the orchestrator reads each step's live state. It then closes the issue, commenting what it read,
+   or comments what is left and leaves the issue open, as "Needs the Maintainer" says.
+   Any other issue stays open. That includes an action the run only believes done, and a declined
+   walk-through. Where the step is the maintainer's, a later `decision-triage` run reads its state.
+   Where it is an agent's, the maintainer starts a session for it from `decision-triage` step 8's
+   list. That session closes the issue on the same test.
 6. **Clean up and refill as each worker ends**, rather than once the round's last worker has.
    Clean up the worktree, local branch, and remote branch of a group that merged or was abandoned, per
    "Dispatching a Worker". A group's scratch is part of that cleanup. Once the worktree or fallback
@@ -842,7 +843,11 @@ lies wholly in another repository under the same owner waits on work there. One 
 or pull request holds waits on that work. One carrying `canonical-sweep` belongs to the workflow
 that owns it. One carrying `deferred` has its answer already, which is "not yet", and waits on the
 condition its answer comment states. An `**Owed action:**` issue is one an account with write
-access opened, its body opening with that marker. It waits on the step it names, per `backlog-burndown` "Ranking". A handoff link carrying the `handoff` label is not an issue
+access opened, its body opening with that marker. It waits on the step it names, per `backlog-burndown` "Ranking".
+It is closed only where any promotion or release it waits on has landed and every step then reads
+done in live state. A comment never counts as done on its own, and a step whose state cannot be
+read does not read done. Otherwise a session that worked the issue comments what is left and leaves
+it open. A handoff link carrying the `handoff` label is not an issue
 of its own.
 
 <!-- /include -->
@@ -981,7 +986,7 @@ holds the promotion per "Promoting", both in `references/away-mode.md`.
 
 **Before the promotion pull request opens, hold every owed action in that range.** Read the
 `## Owed actions` heading of each pull request the range read above printed. Where no
-`**Owed action:**` issue, open or closed, names an action and that pull request, file one. File it as "The Round" step 5 does, without its walk-through offer. A closed one already holds the action, so a rerun never files it twice. An action already done is filed all the same, under step 5's comment rule, since a missed action is lost. A promotion worker returns each issue it files in its outcome. That issue says
+`**Owed action:**` issue, open or closed, names an action and that pull request, file one. File it as "The Round" step 5 does, without its walk-through offer. A closed one already holds the action, so a rerun never files it twice. An action already done is filed all the same, under step 5's closing rule, since a missed action is lost. A promotion worker returns each issue it files in its outcome. That issue says
 whose step it is, any promotion or release it waits on, and each step's command in order. This
 catches a worker that merged after the run stopped collecting it. That worker's own `Closes on promotion:`
 line closes the source issue, and the new issue is the independent holder, so nothing else would then hold the action.
