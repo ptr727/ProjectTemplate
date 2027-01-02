@@ -111,7 +111,9 @@ checks still pending. So recover there as the next paragraph states.
 
 **A failed wait on a base requiring no status checks is recovered by hand.** A moved head, a failed
 check, or the time limit fails the merge-bot's job there, and the merge-bot never repeats the wait
-by itself. Merge by hand once every check on the head but the merge-bot's own is green. Where the
+by itself. Merge by hand once every check on the head but the merge-bot's own is green. While that
+job's failure is on the head, the hub's `scripts/pr_review.py merge` refuses as `CHECKS_FAILED`.
+It merges past that check only where the maintainer names it, with `--merge-past "<check>"`. Where the
 head has not moved, re-running the failed job also works. It repeats the wait and reads the newest
 check results.
 

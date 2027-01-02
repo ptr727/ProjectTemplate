@@ -93,6 +93,9 @@ begins at or after that ask. Where the review policy covers neither bot on the b
 opens only after a trusted ask. While the grace is open, `merge` refuses as `CHECKS_PENDING`, on a
 line naming when it ends. `wait` holds an attested head then too.
 
+`merge` also refuses as `CHECKS_PENDING` while a workflow run on the head has not completed, naming
+its run id. `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30` waits it out.
+
 A CodeRabbit or Qodo check can read `success` over a rate limit, and a rate limit is not coverage
 of the head. `pr_review.py`'s `review_on_head` names Copilot's own coverage specifically, not "no
 review of any kind covers this head". An advisory reviewer carrying the exact head under
