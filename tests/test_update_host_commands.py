@@ -26,6 +26,7 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
+import no_live_gh  # noqa: F401
 from host_capability import RUNNING_AS_ROOT
 
 SKILL = Path(__file__).resolve().parent.parent / ".agents/skills/update-host/SKILL.md"
