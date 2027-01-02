@@ -16,6 +16,8 @@ form. The pip form runs no `uv run` since that writes a `uv.lock`.
   of setup/teardown methods.
 - **A test writes its temporary files under `tmp_path`.** `[tool.pytest.ini_options]` sets
   `tmp_path_retention_policy = "failed"`, so only a failed test's directory stays.
+  A test that errors only in fixture setup or teardown loses its directory too. Rerun it with
+  `-o tmp_path_retention_policy=all` to keep that directory.
 - **A fixture that calls `tmp_path_factory.mktemp` removes the directory after its `yield`.** The
   retention policy does not reach that directory under `--basetemp` or after a failed test.
 - **A directory that a module's tests share is kept when one of them failed.** Its fixture compares
