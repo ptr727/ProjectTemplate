@@ -203,10 +203,13 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
      outcome per "Disposing of Every Finding". A check still running clears by waiting for it,
      with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`. A hosted
      reviewer's review still running on the head is such a check, refused as `CHECKS_PENDING`.
+     So is a workflow run on the head that has not completed, on a line naming its run id. The watch
+     above can return before such a run registers its next job. So wait on the run itself, with
+     `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`.
      An open registration grace is refused as `CHECKS_PENDING` too, on a line naming when it
-     ends. The watch above can return before then, so it does not clear the grace alone. On a
-     held head, `wait` holds until the grace ends. On any other head, run the watch above
-     first, since a check settling restarts the grace. Then wait in a background process until
+     ends. Either watch can return before then, so neither clears the grace alone. On a
+     held head, `wait` holds until the grace ends. On any other head, run the watch the refusal
+     calls for first, since a check settling restarts the grace. Then wait in a background process until
      the later of the named end and 90 seconds after the watch returned. Then run `merge` once
      more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
      end it gives.
