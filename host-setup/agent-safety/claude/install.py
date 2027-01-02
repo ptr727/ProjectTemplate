@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Install the agent host-safety kit for the current user account. Cross-platform, idempotent.
 
-Deploys the PreToolUse write guard, the PreToolUse model-tier guard with its tier mapping, the
-SessionEnd stray-process sweep, and the tool-containment shell prefix. It registers the hooks in the
+Deploys the PreToolUse write guard, and the PreToolUse model-tier guard with its tier mapping. It
+deploys the Stop prose-ask guard, the SessionEnd stray-process sweep, and the tool-containment shell
+prefix too. It registers the hooks in the
 user settings.json, in exec form so no shell runs them. On a host with a systemd user manager it
 also sets the prefix in that file's `env`.
 It sets the default subagent model there too, the model of the mapping's default tier.
@@ -66,6 +67,7 @@ TIER_NAME = "model-tier-guard.py"
 TIER_CONFIG_NAME = "model-tiers.json"
 # The tier guard fires on the tools that dispatch a subagent, so it is its own group and not the Bash one.
 TIER_MATCHER = "Agent|Workflow"
+ASK_NAME = "prose-ask-guard.py"
 
 PREFIX_VAR = "CLAUDE_CODE_SHELL_PREFIX"
 
@@ -76,7 +78,7 @@ STAMP_SUBAGENT_KEY = "subagentModel"
 # The hook files this kit copies into ~/.claude/hooks, in deploy order.
 # Named here rather than spelled inside `main`, since a test scraping `main` for a literal path goes silent when the copy is refactored.
 # That silence reads as a pass.
-DEPLOYED_HOOKS = (GUARD_NAME, SWEEP_NAME, CONTAIN_NAME, TIER_NAME)
+DEPLOYED_HOOKS = (GUARD_NAME, SWEEP_NAME, CONTAIN_NAME, TIER_NAME, ASK_NAME)
 
 # The tier mapping lives in the hub's spec/ so a gate and the hook read one file, and is copied here, never edited here.
 DEPLOYED_DATA = {TIER_CONFIG_NAME: HERE.parent.parent.parent / "spec" / TIER_CONFIG_NAME}
@@ -84,6 +86,9 @@ DEPLOYED_DATA = {TIER_CONFIG_NAME: HERE.parent.parent.parent / "spec" / TIER_CON
 # A SessionEnd hook's own budget is 1.5 seconds, raised to the highest per-hook timeout the settings declare.
 # The sweep's own calls are each bounded, two `ps` reads at 5s and four `systemctl` calls at 5s, all inside this.
 SWEEP_TIMEOUT_SECONDS = 35
+
+# The Stop guard reads one message from stdin, so this only bounds how long a hung start can hold a turn open.
+ASK_TIMEOUT_SECONDS = 10
 
 LAUNCHER_FLOOR = (3, 11)
 LAUNCHER_TOKEN = "agent-safety-launcher"
@@ -1924,6 +1929,16 @@ def registration_problems(claude_home: pathlib.Path) -> list[str]:
         "a surviving shell is never reported",
         judge_sweep,
     )
+    # Claude Code ignores a matcher on Stop, so an entry that runs the deployed hook is sound in any group.
+    check_hook(
+        "Stop",
+        event_groups("Stop"),
+        ASK_NAME,
+        "prose-ask guard",
+        "the Stop prose-ask guard",
+        "a turn ending on a question in prose is never sent back",
+        lambda group, hook: True,
+    )
     capable, reason = containment_capable(claude_home / "hooks" / CONTAIN_NAME)
     env = data.get("env")
     held = env.get(PREFIX_VAR) if isinstance(env, dict) else None
@@ -2228,6 +2243,7 @@ def run() -> int:
     sweep_dst = hooks_dir / SWEEP_NAME
     contain_dst = hooks_dir / CONTAIN_NAME
     tier_dst = hooks_dir / TIER_NAME
+    ask_dst = hooks_dir / ASK_NAME
     settings = claude_home / "settings.json"
     claude_md = claude_home / "CLAUDE.md"
 
@@ -2439,6 +2455,7 @@ def run() -> int:
         ("hooks", dict),
         ("hooks/PreToolUse", list),
         ("hooks/SessionEnd", list),
+        ("hooks/Stop", list),
         ("permissions", dict),
         ("permissions/allow", list),
         ("env", dict),
@@ -2453,7 +2470,7 @@ def run() -> int:
 
     # A list of the right type can still hold the wrong elements.
     # The registration below reads each group as an object, and each group's `hooks` as a list it appends to.
-    for event in ("PreToolUse", "SessionEnd"):
+    for event in ("PreToolUse", "SessionEnd", "Stop"):
         groups: Any = at(data, f"hooks/{event}")
         if groups is MISSING:
             continue
@@ -2507,6 +2524,19 @@ def run() -> int:
         lambda g: matcher_covers_every_exit_reason(g.get("matcher")),
     )
     done.append("SessionEnd sweep registered")
+
+    # The prose-ask guard goes into a group with no matcher, since Claude Code ignores one on Stop.
+    register_hook(
+        data["hooks"].setdefault("Stop", []),
+        ASK_NAME,
+        {
+            "type": "command",
+            **hook_command(launcher, ask_dst),
+            "timeout": ASK_TIMEOUT_SECONDS,
+        },
+        lambda g: not g.get("matcher"),
+    )
+    done.append("Stop prose-ask guard registered")
 
     # Step 2c sets the containment prefix only where this host can start a scope, and never over a value naming anything else.
     capable, reason = containment_capable(contain_dst)

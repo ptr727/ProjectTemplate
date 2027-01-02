@@ -21,7 +21,7 @@ A hook implementing these requirements bounds a mistake by an agent acting in go
 ## Requirements
 
 Each requirement is stated as a decision rule. It is precise enough to implement against any agent's own hook or approval-gate API, and not tied to Claude Code's `PreToolUse` JSON shape. Requirement 8 is stated against the end of a session rather than against a tool call. That is because what it covers has already happened by the time any tool call is judged. Requirement 9 bounds every command whatever its
-text says, because the harm it covers was never in the text.
+text says, because the harm it covers was never in the text. Requirement 12 judges the message a turn ends on.
 
 Requirements 1 to 7 and 11 judge a command's text, read the way a simple lexer reads it. The text splits into commands on a newline, `;`, `&&`, `||`, `|`, and `&` outside quotes, honoring single and double quotes and backslash escapes. Each command is read as its words, with leading `VAR=value` assignments and redirections set aside. A `$(...)` or backtick substitution stays part of its word and is not read. A heredoc body is data, never commands. An unquoted brace expansion is read as the words the shell expands it to, so `{a,b}.txt` is two words. A quoted one stays one word. A word of a `git` or `gh` command is denied as unreadable when it expands past 64 distinct words, or 1024 words in all. A word of any other command past that size is kept as one literal word. An `export VAR=value` (or an assignment to `declare`, `typeset`, `readonly`, or `local`) or a `VAR=value` earlier in the text is the environment a later command sees. A `cd` or `pushd` earlier in the text moves the directory a later command runs in. Each of those ends at the closing parenthesis of a subshell holding it. A launcher such as `timeout`, `nohup`, `env`, or `xargs` is read past to the command it runs. An `env` is read as `env` applies it. Its `-C` moves the directory the command runs in, and its `-i` and `-u` clear what the command inherits. Its `-S` string is split into the words it runs. Each option it does not recognize, such as an abbreviation of `--chdir`, may or may not take the next word. A value it takes may be an `-S` string. Every combination of up to four of those choices is read. The literal string an `sh -c`, `bash -c`, `eval`, or `xargs ... sh -c` runs is read the same way. It is read one level deep and no deeper. A shape this reading does not reach is allowed, except where a requirement says it fails closed. The brace cap above denies as well.
 
@@ -132,6 +132,13 @@ Requirements 1 to 7 and 11 judge a command's text, read the way a simple lexer r
 
 11. **A blanket stage in a checkout with an `origin` remote is denied, in a primary checkout and a linked worktree alike.** `GOVERNANCE.md` "Git and Commit Rules" requires staging by explicit path. A `git add` naming no file, or naming `.`, `*`, a glob, a pathspec magic, a directory, or a run-time word, is denied. So is `-A`, `--all`, `-u`, or `--update` with no pathspec, and so is `git commit -a` or `--all`. `git stage` reads as `git add`. A `commit` naming a pathspec is judged by the same path test, and a `--pathspec-from-file` is denied since its paths are unread. A repository a `--git-dir` or `GIT_DIR` names is the one whose `origin` is read. A run-time word there, or in a `cd` or `-C` directory, reads as having one. A glob character passes only in a path naming an existing file that no other file matches as a glob. A `$` passes only where the shell keeps it literal. It does so inside single quotes, after a backslash outside quotes, and as `\$` inside double quotes. The word holding it must name an existing file. It must also hold no expansion, glob character, backslash, backtick, or `~`, and no unquoted brace expansion or leading `:`. Such a word stays denied where the text can change what it names. That covers a word inside an `env -S` string, and one behind `xargs` or an `env` option the reading does not recognize. It also covers one behind a global `git` option other than `-C`, or a `GIT_*` variable set in the text. And it covers each word of an `eval` string, and of a wrapper body the outer shell expands. The body is read as its own shell reads it, so `bash -c "git add a\$F"` is denied. A path ending in `/`, and `.` or `..`, reads as a directory. A stray untracked file, a scratch file or one holding a secret, then never rides into a commit. `-N` and `-p` with named files, and `-v`, are allowed. So are the read-only `git add -n` and `--dry-run`, and `git commit --dry-run`. A repository with no `origin` is a disposable workspace and passes. The path test is the one requirement 6's in-place exemption uses, so "explicit path" has one meaning. A brace expansion is read as its words, so `git add {.,a.txt}` is the sweep. The retry names each file.
 
+12. **A turn that ends by asking the maintainer something in prose is sent back once.** `GOVERNANCE.md` "Communicating with the User" puts every question through the interface's prompt. It puts a command for the session's input line in a fenced block opening the message. Agents that had read the rule kept breaking it, and the work stalled on an ask nobody saw. Judge the turn's closing message. A question that ends it, or that comes with its options or a recommendation, is an ask. So is a question anywhere that addresses the reader. So is an offer such as "Tell me if you want". So is an input-line command that does not open the message, and a command the message says to run elsewhere. Skip code, quoted text, block quotes, and table rows. Pass a message that opens on an input-line command, since the rule puts that turn's questions in the message. Send the turn back at most once, and say how to send the ask again. Never judge a subagent or a non-interactive run, since neither has anyone to prompt.
+
+    This one guards the maintainer's attention rather than the credentials or the machine. It sits
+    in the host layer for the reason requirement 10 does. The closing message exists only inside the
+    harness, where no hook a repository carries can see it. A wrong match costs one more step, so
+    it may read prose where the requirements above may not.
+
 ## Decision Flow
 
 ```mermaid
@@ -179,8 +186,8 @@ flowchart LR
 ```
 
 The first diagram is this spec's actual decision flow, generalized from `claude/gh-write-guard.py`'s
-`classify()`. Requirements 8, 9, and 10 appear nowhere in it, deliberately. None judges a command's
-text, and requirement 10 judges a subagent dispatch instead. Requirement 9 wraps every command the flow allows. Requirement 8 runs once at the end of a
+`classify()`. Requirements 8, 9, 10, and 12 appear nowhere in it, deliberately. None judges a command's
+text. Requirement 10 judges a subagent dispatch instead, and requirement 12 a closing message. Requirement 9 wraps every command the flow allows. Requirement 8 runs once at the end of a
 session on whatever the denials and the ceilings did not prevent. The second is why a failure lands in one layer and not another. A rule that never
 reached the session at all is a loading bug. It is fixed the way PR #1081 fixed `local-strict-review`'s
 missed trigger, by getting `AGENTS.md` into every Claude Code session. Claude Code now reads it natively, and the kit sets it to load beside any `CLAUDE.md` in the working directory or above it. A directory added with `--add-dir` is the exception, since its `AGENTS.md` does not load. A rule that reached the session and was still not followed is promoted to a host hook. That applies where the trigger is mechanically decidable and the harm is destructive. Requirement 6, above, tracked at [issue #1073][issue-1073], is the worked example. Requirement 7, tracked at [issue #1589][issue-1589], is the second. The prose rule against an unbounded wait was read, quoted into six worker briefs, and produced the forbidden
@@ -207,7 +214,7 @@ every agent.
 
 | Agent | Status | Implementation |
 | --- | --- | --- |
-| Claude Code | Every requirement, via `PreToolUse` hooks, a shell prefix, and a `SessionEnd` sweep | [`claude/README.md`][claude] |
+| Claude Code | Every requirement, via `PreToolUse` hooks, a `Stop` hook, a shell prefix, and a `SessionEnd` sweep | [`claude/README.md`][claude] |
 | Codex | Host-wide rules only, written by [`global_rules.py`][global-rules]. No hook yet -- tracked at [issue #781][issue-781] | [`codex/README.md`][codex] |
 | opencode | Host-wide rules only, written by [`global_rules.py`][global-rules]. No hook yet -- tracked at [issue #781][issue-781] | [`opencode/README.md`][opencode] |
 
@@ -219,8 +226,8 @@ local host-safety hazard for this kit to cover.
 ## Auditing an Implementation Against This Spec
 
 Run each of the implementation's own self-tests (`claude/gh-write-guard.py --selftest`,
-`claude/stray-process-sweep.py --selftest`, `claude/tool-containment.py --selftest`, and
-`claude/model-tier-guard.py --selftest` for Claude Code). Compare every case against the
+`claude/stray-process-sweep.py --selftest`, `claude/tool-containment.py --selftest`,
+`claude/model-tier-guard.py --selftest`, and `claude/prose-ask-guard.py --selftest` for Claude Code). Compare every case against the
 requirements list above, one by one, rather than reading the implementation's source as though it
 were the spec. A case the self-test doesn't cover is a gap in
 the audit, not evidence the requirement is satisfied. This is the concrete shape of "ask Claude to
