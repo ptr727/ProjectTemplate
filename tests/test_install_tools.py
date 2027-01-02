@@ -118,7 +118,7 @@ PATH=$host_path
         result = self.run_bash(body, AWKWARD)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(report["schema"], 2)
+        self.assertEqual(report["schema"], 3)
         self.assertEqual(report["platform"], "linux")
         self.assertEqual(
             report["tools"],
@@ -1062,6 +1062,45 @@ apply""")
                 self.assertIn(f"{copy} (1.0) comes first on the PATH", result.stderr)
                 self.assertIn(f"{self.managed}/uv holds no copy of its own", result.stderr)
                 self.assertNotIn("rm ", result.stderr)
+
+    def test_a_report_row_reads_the_managed_copy_and_its_note_the_one_ahead(self) -> None:
+        toolbox = self.dir / "toolbox"
+        toolbox.mkdir()
+        for name in ("awk", "cat", "dpkg", "iconv", "sed"):
+            found = shutil.which(name)
+            if found:
+                (toolbox / name).symlink_to(found)
+        cases = (
+            (("", "1.0", ""), "1.0", "outdated"),
+            (("3.0", "1.0", ""), "1.0", "outdated"),
+            (("1.0", "2.0", ""), "2.0", "current"),
+            (("", "1.0", "3.0"), "1.0", "outdated"),
+            (("3.0", "", ""), None, "missing"),
+            (("", "", "3.0"), "3.0", "current"),
+            (("", "", ""), None, "missing"),
+        )
+        places = (self.ahead, self.managed, self.packaged)
+        body = f"""host_path=$PATH
+PATH="{self.ahead}:{self.managed}:{self.packaged}:{self.guard}:{toolbox}"
+JSON_OUTPUT=true
+SELECTED=(uv)
+uv_target() {{ printf '2.0'; }}
+report
+PATH=$host_path"""
+        for versions, installed, status in cases:
+            with self.subTest(versions=versions):
+                for directory, version in zip(places, versions, strict=True):
+                    (directory / "uv").unlink(missing_ok=True)
+                    if version:
+                        self.program(directory, "uv", version)
+                result = self.drive(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                row = json.loads(result.stdout)["tools"][0]
+                self.assertEqual((row["installed"], row["status"]), (installed, status))
+                ahead = versions[0]
+                self.assertEqual(len(row["notes"]), 1 if ahead else 0, row["notes"])
+                if ahead:
+                    self.assertIn(f"{self.ahead}/uv ({ahead}) comes first", row["notes"][0])
 
     def test_the_managed_copy_lands_beside_the_other_one_which_is_named_for_removal(self) -> None:
         copy = self.program(self.ahead, "uv", "1.0")

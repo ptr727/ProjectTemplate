@@ -242,7 +242,7 @@ Versions read as apt versions for an apt-managed tool and as upstream versions f
 binary, so a column compares like with like. A report reads the apt cache as it stands and does
 not refresh it, so an available version is as current as the last apt update.
 
---json writes one object carrying the same rows: "schema" (2), "platform" ("linux"), "tools", one
+--json writes one object carrying the same rows: "schema" (3), "platform" ("linux"), "tools", one
 entry per tool with "tool", "installed", "available", "source", "mechanism", "status" and that
 tool's own "notes", and a top-level "notes" for what belongs to no tool. A version that was not
 read is null. Like "source", "mechanism" names how this script manages the tool rather than where
@@ -1736,7 +1736,7 @@ report() {
             mechanism="apt"
             status=$(tool_status "$installed" "$target")
         else
-            installed=$("$(tool_function "$tool" version)" 2>/dev/null || true)
+            installed=$(tool_applied_version "$tool")
             target=$("$(tool_function "$tool" target)" 2>/dev/null || true)
             source=$("$(tool_function "$tool" source)")
             mechanism=$(tool_mechanism "$tool")
@@ -1756,7 +1756,7 @@ report() {
 
     if [[ $JSON_OUTPUT == true ]]; then
         local i sep=""
-        printf '{\n  "schema": 2,\n  "platform": "linux",\n  "tools": ['
+        printf '{\n  "schema": 3,\n  "platform": "linux",\n  "tools": ['
         for ((i = 0; i < ${#rows[@]}; i++)); do
             printf '%s\n    %s' "$sep" "${rows[i]}"
             sep=","
