@@ -17,6 +17,8 @@ set -Eeuo pipefail
 readonly KEYRING_DIR="/etc/apt/keyrings"
 readonly SOURCES_DIR="/etc/apt/sources.list.d"
 readonly BIN_DIR="/usr/local/bin"
+# Where an apt package puts its command.
+readonly PACKAGE_BIN_DIR="/usr/bin"
 # Where Microsoft's package and its direct download both put PowerShell.
 readonly POWERSHELL_DIR="/opt/microsoft/powershell/7"
 
@@ -1423,7 +1425,7 @@ tool_ahead_findings() {
         ;;
     op)
         resolved=$(unowned_command_path op) || exit 1
-        if [[ -n $resolved && $resolved != "$BIN_DIR/op" ]]; then
+        if [[ -n $resolved ]] && op_may_wrap "$resolved"; then
             if copy_runs "$resolved"; then
                 printf '%s belongs to no apt package and comes first on the PATH. It can be a wrapper or a shim, so it stays and stops nothing\n' "$(hide_home "$resolved")"
             elif op_wrapper_waits; then
@@ -1446,9 +1448,16 @@ copy_runs() {
     "$1" "$flag" >/dev/null 2>&1 </dev/null
 }
 
+# Whether an op no package owns can be a wrapper around the package's own.
+# One in $BIN_DIR is 1Password's manual install, and one in the package's directory stands where the package's own would.
+op_may_wrap() {
+    [[ $1 != "$BIN_DIR/op" && ! ${1%/*} -ef $PACKAGE_BIN_DIR ]]
+}
+
 # An op elsewhere can be a wrapper around the package's own, so one that does not run is judged only once the package is installed.
+# Nothing waits for a package this script skips.
 op_wrapper_waits() {
-    [[ $(type -P op || true) != "$BIN_DIR/op" && -z $(op_version) ]]
+    [[ $(type -P op || true) != "$BIN_DIR/op" && -z $(op_version) && -z $(package_overwrites op) ]]
 }
 
 # Whether every command of a tool that a copy answers ahead of the managed one runs, for a tool with a finding.
@@ -1511,52 +1520,71 @@ managed_ahead_finding() {
         "${correction:-To call it directly, remove the other one by hand $(removal_advice "$path")}"
 }
 
-# What stops the apt package of a tool, a copy no package owns that answers ahead of it, or empty without one.
-# The package is not installed beside such a copy, since the copy would keep answering.
-# PowerShell's direct download also shares the package's own directory, so one there counts wherever PATH points.
-unpackaged_copy_finding() {
-    local tool="$1" command package="$1" resolved version broken="" path shown places="" steps=""
-    local -a paths=()
-    case "$tool" in
-    ripgrep) ;;
-    op)
-        op_arch_supported || return 0
-        package=1password-cli
-        ;;
-    powershell) microsoft_feed_arch || return 0 ;;
-    *) return 0 ;;
+# The apt package of a tool people also install by hand, or empty for any other tool and for an architecture with no package.
+hand_installed_package() {
+    case "$1" in
+    ripgrep) printf 'ripgrep' ;;
+    op) ! op_arch_supported || printf '1password-cli' ;;
+    powershell) ! microsoft_feed_arch || printf 'powershell' ;;
+    *) ;;
     esac
-    command=$(tool_command "$tool")
+}
 
-    resolved=$(unowned_command_path "$command") || exit 1
-    # An op elsewhere can be a wrapper around the package's own.
-    [[ $tool != "op" || $resolved == "$BIN_DIR/op" ]] || resolved=""
-    [[ -z $resolved ]] || paths+=("$resolved")
+# A copy no package owns that answers ahead of a tool's apt package, or empty without one.
+package_copy_ahead() {
+    local tool="$1" resolved
+    [[ -n $(hand_installed_package "$tool") ]] || return 0
+    resolved=$(unowned_command_path "$(tool_command "$tool")") || exit 1
+    [[ $tool == "op" ]] && op_may_wrap "$resolved" && return 0
+    printf '%s' "$resolved"
+}
+
+# What installing a tool's apt package would overwrite that no package owns, one path to a line, or empty without any.
+# An installed package already owns its files, so it has none.
+# PowerShell's direct download shares the package's own directory, so one there counts wherever PATH points.
+package_overwrites() {
+    local tool="$1" path
+    [[ -n $(hand_installed_package "$tool") && -z $("$(tool_function "$tool" version)") ]] || return 0
+    path="$PACKAGE_BIN_DIR/$(tool_command "$tool")"
+    if [[ -e $path || -L $path ]] && path_is_unowned "$path"; then
+        printf '%s\n' "$path"
+    fi
     # The binary is what is asked about, since dpkg-query -S answers about files.
     if [[ $tool == "powershell" && -e $POWERSHELL_DIR/pwsh ]] && path_is_unowned "$POWERSHELL_DIR/pwsh"; then
-        [[ $resolved != "$POWERSHELL_DIR/pwsh" ]] || paths=()
-        paths+=("$POWERSHELL_DIR")
+        printf '%s\n' "$POWERSHELL_DIR"
     fi
-    [[ ${#paths[@]} -gt 0 ]] || return 0
+}
+
+# What to do about a tool's copies no package owns, or empty without one.
+# The package is installed beside a copy first, so removing that copy by hand never leaves the host without the tool.
+unpackaged_copy_finding() {
+    local tool="$1" command package resolved overwritten version broken="" path shown places="" steps=""
+    package=$(hand_installed_package "$tool")
+    command=$(tool_command "$tool")
+    resolved=$(package_copy_ahead "$tool") || exit 1
+    overwritten=$(package_overwrites "$tool") || exit 1
+    [[ -n $resolved || -n $overwritten ]] || return 0
+
+    while IFS= read -r path; do
+        shown=$(hide_home "$path")
+        places+="${places:+ and }$shown"
+        steps+="${steps:+, and }$shown $(removal_advice "$path")"
+    done <<<"${overwritten:-$resolved}"
 
     if [[ -n $resolved ]]; then
         version=$(answering_version "$command") || broken="It does not run. "
         printf 'A call to %s reaches %s (%s), which no apt package owns. %s' "$command" "$(hide_home "$resolved")" "${version:-version not readable}" "$broken"
     else
-        printf '%s holds a %s that no apt package owns. ' "${paths[0]}" "$command"
         copy_runs "$command" || printf 'A call to %s reaches none that runs. ' "$command"
     fi
-    for path in "${paths[@]}"; do
-        shown=$(hide_home "$path")
-        places+="${places:+ or }$shown"
-        steps+="${steps:+, and }$shown $(removal_advice "$path")"
-    done
-    printf 'While %s is there, this script skips the %s package. ' "$places" "$package"
-    if [[ -n $("$(tool_function "$tool" version)") ]]; then
-        printf 'To use the installed package alone, remove by hand %s\n' "$steps"
-    else
+    if [[ -n $overwritten ]]; then
+        printf 'The %s package would overwrite %s, which no apt package owns, so this script skips the package. ' "$package" "$places"
         printf 'To switch to the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
         printf 'This host can be without a working %s until that install succeeds\n' "$command"
+    elif [[ -n $("$(tool_function "$tool" version)") ]]; then
+        printf 'The %s package is installed beside it. To use the package alone, remove by hand %s\n' "$package" "$steps"
+    else
+        printf 'To switch to the package, run: install-tools.sh --install %s. That installs %s beside this copy. Once it succeeds, remove by hand %s\n' "$tool" "$package" "$steps"
     fi
 }
 
@@ -1847,8 +1875,8 @@ apply_tool() {
     fi
 
     # Once this returns, apply names the copy, and fails the tool where that copy does not run.
-    local kept
-    kept=$(unpackaged_copy_finding "$tool") || exit 1
+    local kept copy
+    kept=$(package_overwrites "$tool") || exit 1
     if [[ -n $kept ]]; then
         # The install is what refuses a vendor's one-line source, so one is named here, or it would show up only after the removal.
         if [[ $tool == "op" ]]; then
@@ -1857,6 +1885,7 @@ apply_tool() {
         fi
         return 0
     fi
+    copy=$(package_copy_ahead "$tool") || exit 1
 
     if ! "$(tool_function "$tool" install)"; then
         warn "$tool failed"
@@ -1868,6 +1897,12 @@ apply_tool() {
     now=$(tool_applied_version "$tool")
     if [[ $now != "$installed" ]]; then
         CHANGED+=("$tool ${installed:--} -> ${now:--}")
+    fi
+
+    # Once this returns, apply names a copy that still answers first, so one the package now answers ahead of is named here.
+    kept=$(package_copy_ahead "$tool") || exit 1
+    if [[ -n $copy && -z $kept ]]; then
+        warn "$tool: a call to $(tool_command "$tool") now reaches the package rather than $(hide_home "$copy"), which no apt package owns. That copy stays, so remove it by hand $(removal_advice "$copy")"
     fi
 }
 
