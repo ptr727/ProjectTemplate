@@ -78,12 +78,14 @@ doc's authorship. Archived repos are not tracked.
 - [x] **HomeAutomation-Config** (`source-only`, `python`): `pre-commit` framework + doc gates.
       The hub audit in `reports/homeautomation-config/audit.md` graded `parity.hooks` passing.
 - [ ] **KiCadLibrary** (`eda`, `python`): `pre-commit` framework + doc gates.
-- [ ] **EspDinIoT** (`eda`): doc-gate half only, no fleet-covered language.
+- [x] **EspDinIoT** (`eda`): doc-gate half only, no declared language.
+      The hub audit in `reports/espdiniot/audit.md` graded `linter-parity` passing.
 - [ ] **ESPHome-Config** (`source-only`, `python`, `cpp`): `pre-commit` framework + doc gates for
       the Python half. `cpp` has no fleet linter declared today, out of scope here.
 - [ ] **HomeAssistant-Config** (`source-only`): doc-gate half only, no declared language.
 - [ ] **PhotoCleaner** (`csharp`, `dotnet-publish`, `docker`): Husky.Net + doc gates.
-- [ ] **AudioCleaner** (`csharp`, `dotnet-publish`): Husky.Net + doc gates.
+- [x] **AudioCleaner** (`csharp`, `source-only`): Husky.Net + doc gates.
+      The hub audit in `reports/audiocleaner/audit.md` graded `linter-parity` passing.
 - [ ] **Vantage-Config** (`source-only`, `python`): `pre-commit` framework + doc gates.
 - [ ] **HolidayLights** (`source-only`, `python`): `pre-commit` framework + doc gates.
 - [ ] **Blog** (`hugo`, `source-only`, `python`): `pre-commit` framework + doc gates.

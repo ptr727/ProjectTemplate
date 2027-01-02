@@ -68,11 +68,11 @@ When a workflow's inputs carry a cross-input or input-versus-derived-state invar
 
 ### Resource Lifecycle
 
-Workflow artifacts are an **intra-run handoff** only. Durable copies live on the release/registry. The rule is as follows. A transfer artifact handed **between jobs** is deleted by exact name/pattern **at its point of consumption**. The delete is **gated to the half of the consumption whose failure would leave it not yet redundant** (D5.2 names the two halves). And the delete is **best-effort**. **Every** `upload-artifact` sets `retention-days: 1` as the universal failure-path backstop, so no terminal blanket-delete job is needed. The run is **never** blanket-deleted (`.artifacts[].id`). See D5.
+Workflow artifacts are an **intra-run handoff**, and the one exception is a failed job's own diagnostics (D5.7). Durable copies live on the release/registry. The rule is as follows. A transfer artifact handed **between jobs** is deleted by exact name/pattern **at its point of consumption**. The delete is **gated to the half of the consumption whose failure would leave it not yet redundant** (D5.2 names the two halves). And the delete is **best-effort**. **Every** `upload-artifact` sets `retention-days: 1` as the universal failure-path backstop, so no terminal blanket-delete job is needed. The run is **never** blanket-deleted (`.artifacts[].id`). See D5.
 
 ### Fast PR Feedback
 
-PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. A slow check added beside it may run only on the way to `main` (D1.2). Smoke builds compile/lint/test but upload nothing and push nothing. One aggregator gates the merge wherever a ruleset requires it. See D1.
+PRs validate fast and never publish: a paths-filter smoke-builds only changed targets. A validation job always runs. A slow check added beside it may run only on the way to `main` (D1.2). Smoke builds compile/lint/test but push nothing, and upload nothing but a failed job's diagnostics (D5.7). One aggregator gates the merge wherever a ruleset requires it. See D1.
 
 ```mermaid
 flowchart TD

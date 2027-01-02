@@ -89,8 +89,7 @@
             "releaseTrigger": "bot-push",
             "driftNotes": [
                 "Enforces a 100% coverage threshold, beyond the fleet's report-only codecov default.",
-                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion.",
-                "(version.floor-agent) `83e1b98` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. The move was intended and has shipped.",
+                "(version.floor-agent) `83e1b98` confirmed by the maintainer on 2026-12-17, per #4912 and #4972, and `83ef832` on 2026-12-31, per #5535. Each move was intended and has shipped.",
                 "(python.typecheck-platform) `.` is a published OS-independent library that runs on Linux, macOS, and Windows, so neither type checker names one platform."
             ]
         },
@@ -110,7 +109,6 @@
             "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["."],
             "driftNotes": [
-                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (1.0), and it sets SemVer2 in nugetPackageVersion.",
                 "(version.floor-agent) `31b7479`, `df6f28e` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
             ]
         },
@@ -129,7 +127,7 @@
             "consumerModel": "push",
             "releaseTrigger": "dispatch-only",
             "pythonDirectories": ["."],
-            "driftNotes": ["(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it carries no nugetPackageVersion, so there is no SemVer2 setting to keep."]
+            "driftNotes": ["(version.floor-agent) `8277200` confirmed by the maintainer on 2026-12-31, per #5535. The move was intended and has shipped."]
         },
         {
             "name": "Financial-Modeling",
@@ -159,7 +157,6 @@
                 "PR CI established (test-pull-request.yml -> validate-task.yml: ruff + mypy + pytest/coverage). Python profile: mypy is the CI type checker (pyright editor-only via Pylance), deps via PEP 621 [project.optional-dependencies], static version (no _version.py).",
                 "Carries the AGENTS.md router split: GOVERNANCE.md with the verbatim sections, repo-specific content extracted to OPERATIONS.md, plus .markdownlint-cli2.jsonc, CODESTYLE.md, .editorconfig, .gitattributes, WORKFLOW.md, version.json + NBGV, the dispatch publisher, and dependabot.yml.",
                 "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (0.1), and it sets SemVer2 in nugetPackageVersion.",
-                "`CODESTYLE.md` is trimmed to General and Python by the maintainer's decision of 2026-09-11, recorded under its \"Scope and Divergences\" heading, so the audit's not-found findings for its .NET, Shell, and PowerShell sections are expected.",
                 "(python.directories.coverage) `attic` is retired single-use code, neither run nor maintained any more, and kept for provenance, by the maintainer's decision of 2026-12-26. The root ruff config excludes it, and it owes no lint, format, type check, test, or coverage."
             ]
         },
@@ -253,8 +250,7 @@
                 "Docker image wrapping upstream Nx products. C# (CreateMatrix) is the codegen generator, not a shipped package (IsPackable=false, no nuget push).",
                 "Release is the scheduled-upstream-pin model, a weekly schedule and workflow_dispatch publishing rather than ordinary merges. Its pin push is the Make/Matrix.json path-scoped push, which republishes when the codegen version pin bumps.",
                 "Docker Hub README published per-image via a Matrix.json-derived matrix.",
-                "(files.intent) `version.json@88f39ef` verified 2026-12-17 against WORKFLOW.md D3 on hub main at 2.0.1828, with nothing to adopt. That change only points D3.3's floor rule at GOVERNANCE.md \"Release Model\". Its publicReleaseRefSpec names main, it sets the major.minor floor (2.15), and it sets SemVer2 in nugetPackageVersion.",
-                "(version.floor-agent) `ca3f6b3`, `bc9f27d`, `b028dec`, `561fc06`, `b32608e` confirmed by the maintainer on 2026-12-17, per #4912 and #4972. Each move was intended and has shipped."
+                "(version.floor-agent) `ca3f6b3`, `bc9f27d`, `b028dec`, `561fc06`, `b32608e` confirmed by the maintainer on 2026-12-17, per #4912 and #4972, and `76c495c` on 2027-01-01, per #5535. Each move was intended."
             ]
         },
         {
@@ -318,8 +314,7 @@
             "types": ["eda"],
             "workflowModel": "release",
             "hasDevelop": true,
-            "pullRequestCheck": false,
-            "publish": [],
+            "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["KICADLIBRARY_READ_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
@@ -331,7 +326,7 @@
                     }
                 }
             },
-            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "Planned: a dispatch-only source release publisher (ptr727/EspDinIoT#29), a dependabot.yml, and the python type once its scripts and their tests land. Its resync writes each into this entry when it lands, and CODECOV_TOKEN, kept in both stores for those tests, reads as unclaimed until then."]
+            "driftNotes": ["Stays release (#4675). KiCad keeps no live system's configuration in the checkout, so it is not a consumer under GOVERNANCE.md \"Operational Repositories\".", "EDA/KiCad PCB design that checks out the private ptr727/KiCadLibrary submodule in CI with KICADLIBRARY_READ_TOKEN, so a Dependabot-triggered run needs the Dependabot copy too.", "(python.directories.declared) The schematic scripts under `scripts/` have no gate or test, so the python type is not declared. ptr727/EspDinIoT#41 tracks both. CODECOV_TOKEN stays in both stores for those tests."]
         },
         {
             "name": "ESPHome-Config",
@@ -427,12 +422,13 @@
             "name": "AudioCleaner",
             "shortName": "audiocleaner",
             "url": "https://github.com/ptr727/AudioCleaner",
+            "description": "Groups voice recorder files into conversations, and transcribes them to subtitles.",
             "status": "cataloged",
-            "types": ["csharp", "dotnet-publish"],
+            "types": ["csharp", "source-only"],
             "groundTruthBranch": "main",
             "workflowModel": "release",
             "hasDevelop": true,
-            "publish": [],
+            "publish": [{ "target": "github-release", "mechanism": "none" }],
             "requiredSecrets": ["CODECOV_TOKEN"],
             "consumerModel": "pull",
             "releaseTrigger": "dispatch-only",
@@ -444,7 +440,9 @@
                     }
                 }
             },
-            "driftNotes": ["Work-in-progress: no version.json and no repo-config. main+develop both exist.", "It carries no publish-release.yml yet, owed per ptr727/AudioCleaner#27."]
+            "driftNotes": [
+                "Private command-line tool. A release is a tag plus a source zip on manual dispatch, with no built program, by the maintainer's decision of 2026-12-31. A later release target for a built program would add the dotnet-publish type back."
+            ]
         },
         {
             "name": "Vantage-Config",
