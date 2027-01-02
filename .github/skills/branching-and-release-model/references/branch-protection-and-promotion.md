@@ -99,7 +99,7 @@ So both branches need fresh codegen on their own cadence.
 **Maintainer-pushed commits on a bot PR auto-disable auto-merge.** The merge-bot's
 `merge-dependabot` and `merge-app` jobs merge or arm auto-merge only on `opened`/`reopened` events.
 They arm it where the base's rules require status checks, and otherwise wait for the head's checks
-and merge directly, per WORKFLOW.md D8.1. Its
+and merge directly, per WORKFLOW.md D8.1. The merge-bot's
 `rearm-auto-merge` job leaves the disable below in place, since the head is then not the bot's own push. A maintainer may push commits to a bot's branch. Such a push is a `synchronize`
 event with an actor that isn't the same bot. When it happens, the merge-bot's
 `disable-auto-merge-on-maintainer-push` job fires and calls `gh pr merge --disable-auto`. The
