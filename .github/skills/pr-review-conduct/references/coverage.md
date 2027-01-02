@@ -93,14 +93,38 @@ begins at or after that ask. Where the review policy covers neither bot on the b
 opens only after a trusted ask. While the grace is open, `merge` refuses as `CHECKS_PENDING`, on a
 line naming when it ends. `wait` holds an attested head then too.
 
-`merge` also refuses as `CHECKS_PENDING` while a workflow run on the head has not completed, naming
-its run id. `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30` waits it out.
-
 A CodeRabbit or Qodo check can read `success` over a rate limit, and a rate limit is not coverage
 of the head. `pr_review.py`'s `review_on_head` names Copilot's own coverage specifically, not "no
 review of any kind covers this head". An advisory reviewer carrying the exact head under
 `other_reviewed`, with an empty review body and no new threads, is not a missing review. It is its
 own ordinary "reviewed, nothing to flag" shape.
+
+## Waiting Out a Pending Refusal
+
+`merge` refuses as `CHECKS_PENDING` over a hosted review still running, an open registration grace,
+and a workflow run on the head that has not completed. One procedure clears each of them, and any
+other check still running. Run its waits in a background process.
+
+1. Read the head's full SHA, since the next step matches no run for a short one:
+   `gh pr view "<number>" --repo "<owner>/<repo>" --json headRefOid --jq .headRefOid`
+2. Read what is still open, the run ids and then the checks. A check that settled in the last 90
+   seconds prints as open too, since it restarts the grace. A `suite <id>` in the refusal is not a
+   run id, and a CodeRabbit or Qodo check left pending by a rate limit does not count:
+
+   ```sh
+   gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' &&
+   gh pr view "<number>" --repo "<owner>/<repo>" --json statusCheckRollup --jq '.statusCheckRollup[] | select((.status // .state | IN("COMPLETED", "SUCCESS", "FAILURE", "ERROR") | not) or (.completedAt // .startedAt | fromdate) > now - 90) | .name // .context'
+   ```
+
+3. Watch each open run with
+   `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`. Then watch any open
+   check with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`.
+4. Wait 90 seconds, the length of the grace, since a review can register inside it. Then repeat
+   steps 1 and 2. Run `merge` only where they show nothing open. Otherwise go back to step 3, for
+   three rounds of it at most.
+
+Report the blocked merge where a read in step 1 or 2 exits nonzero, or where the third round still
+leaves something open. How a watch exits decides nothing, since the read after it does.
 
 ## Refusals
 
