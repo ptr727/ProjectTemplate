@@ -18,6 +18,7 @@ from pathlib import Path
 
 import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip
+from test_configure_archived import run_bash
 
 CONFIGURE = Path(__file__).resolve().parents[1] / "repo-config" / "configure.sh"
 
@@ -42,24 +43,6 @@ def require(*tools: str) -> str:
 
 
 JQR = r"^(jqr\(\) \{.*?\}$)"
-
-
-def run_bash(script: str, *tools: str) -> subprocess.CompletedProcess[str]:
-    """The script under the same shell options configure.sh sets, with a bounded wait.
-
-    The options are lifted rather than typed.
-    That is because a harness running without them is blind to exactly the error handling the lines under test rely on.
-    """
-    bash = require("bash", *tools)
-    options = lift(r"^(set -[A-Za-z]+ [a-z]+)$")
-    return subprocess.run(
-        [bash, "-c", f"{options}\n{script}"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-        check=False,
-    )
 
 
 REPORTERS = r"(FAILED=0\nnote\(\).*?\nfail\(\) \{.*?\n\})"
