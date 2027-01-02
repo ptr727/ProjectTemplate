@@ -48,7 +48,7 @@ from unittest import mock
 import no_live_gh
 import test_download_retry
 from host_capability import bash_or_skip, requires_unprivileged_root
-from pwsh_status import failure_message, unless_crashed
+from pwsh_status import communicate_unless_crashed, failure_message, unless_crashed
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / "host-setup" / "bootstrap.sh"
@@ -1536,6 +1536,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         reader.start()
         reader.join(timeout=60)
         if reader.is_alive() or lines != ["held\n"]:
+            if lines == [""]:
+                communicate_unless_crashed("holder", "pwsh", holder)
             holder.kill()
             reader.join(timeout=10)
             self.fail(f"the holder never took the lock: {lines!r}")
@@ -1826,7 +1828,7 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         result = self.run_loader("Lock-Directory")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Another bootstrap run using", result.stderr)
-        holder.communicate(input="\n", timeout=60)
+        communicate_unless_crashed("holder", "pwsh", holder, "\n")
         self.assertEqual(holder.returncode, 0, holder.stderr)
         result = self.run_loader("Lock-Directory")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3774,6 +3776,8 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             process.kill()
             reader.join(timeout=10)
             self.fail("no output line within 60 seconds")
+        if lines == [""]:
+            communicate_unless_crashed("harness", "pwsh", process)
         return lines[0].strip()
 
     def hold(self) -> subprocess.Popen[str]:
@@ -3788,7 +3792,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         waiter = self.start("Invoke-WithHubLock { [Console]::Out.WriteLine('ran') }")
         self.assertIn("Waiting for another session", self.read_line(waiter))
         release()
-        stdout, stderr = waiter.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("waiter", "pwsh", waiter)
         self.assertEqual(waiter.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "ran")
 
@@ -3796,7 +3800,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         holder = self.hold()
 
         def release() -> None:
-            holder.communicate(input="\n", timeout=60)
+            communicate_unless_crashed("holder", "pwsh", holder, "\n")
 
         self.assert_waits_then_runs(release)
 
@@ -3805,7 +3809,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         dry = self.start(
             "$script:DRY_RUN = $true\nInvoke-WithHubLock { [Console]::Out.WriteLine('ran') }", cache
         )
-        stdout, stderr = dry.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", dry)
         self.assertEqual(dry.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "ran")
         self.assertFalse(cache.exists())
@@ -3817,7 +3821,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             "$rc = Invoke-WithHubLock -Failed 7 { [Console]::Out.WriteLine('ran') }\n"
             '[Console]::Out.WriteLine("rc=$rc")'
         )
-        stdout, stderr = failed.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", failed)
         self.assertEqual(failed.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "rc=7")
         self.assertIn("Could not open", stderr)
@@ -3833,7 +3837,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             '[Console]::Out.WriteLine("rc=$rc")',
             self.dir / "cache",
         )
-        stdout, stderr = failed.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", failed)
         self.assertEqual(failed.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "rc=7")
         self.assertIn("Could not create", stderr)
@@ -3846,7 +3850,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             "Invoke-WithHubLock { Invoke-WithHubLock { [Console]::Out.WriteLine('inner') } }\n"
             "Invoke-WithHubLock { [Console]::Out.WriteLine('again') }"
         )
-        stdout, stderr = nested.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", nested)
         self.assertEqual(nested.returncode, 0, stderr)
         self.assertEqual(stdout.split(), ["inner", "again"])
 
@@ -3868,7 +3872,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         with (self.dir / "hub.lock").open("a", encoding="utf-8") as handle:
             with self.assertRaises(BlockingIOError):
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            holder.communicate(input="\n", timeout=60)
+            communicate_unless_crashed("holder", "pwsh", holder, "\n")
             fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
 
@@ -4599,6 +4603,18 @@ class TestPowerShellCrashIsNamed(unittest.TestCase):
             self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"),
         ):
             run_powershell_functions(Path(directory), BOOTSTRAP_PS, [], "")
+
+    def test_a_running_session_names_a_signal_death_as_a_crash_of_pwsh(self) -> None:
+        child = "import os, signal; input(); os.kill(os.getpid(), signal.SIGKILL)"
+        process = subprocess.Popen(
+            [sys.executable, "-c", child],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        with self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"):
+            communicate_unless_crashed("holder", "pwsh", process, "\n")
 
 
 class TestHarness(unittest.TestCase):

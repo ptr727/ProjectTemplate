@@ -21,6 +21,7 @@ from pathlib import Path
 
 import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip, requires_unprivileged_root
+from pwsh_status import unless_crashed
 
 ROOT = Path(__file__).resolve().parent.parent
 SH = ROOT / "host-setup" / "linux" / "restore-secrets.sh"
@@ -219,26 +220,30 @@ class TestWindowsScript(Case):
             self.stub("op", STUB_OP)
         pwsh = shutil.which("pwsh")
         assert pwsh is not None
-        return subprocess.run(
-            [
-                pwsh,
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.tree / self.relative),
-                *args,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=120,
-            env={
-                "PATH": str(self.bin),
-                "HOME": str(self.root / "home"),
-                "SYNC_LOG": str(self.log),
-                "NO_COLOR": "1",
-            },
+        return unless_crashed(
+            "restore-secrets.ps1",
+            "pwsh",
+            subprocess.run(
+                [
+                    pwsh,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(self.tree / self.relative),
+                    *args,
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=120,
+                env={
+                    "PATH": str(self.bin),
+                    "HOME": str(self.root / "home"),
+                    "SYNC_LOG": str(self.log),
+                    "NO_COLOR": "1",
+                },
+            ),
         )
 
     def test_it_pulls_exactly_the_named_buckets(self) -> None:
