@@ -1582,9 +1582,9 @@ unpackaged_copy_finding() {
         printf 'To install the package, remove by hand %s, then run: install-tools.sh --install %s. ' "$steps" "$tool"
         printf 'Until that install succeeds, %s works only if another copy of it stays on this host\n' "$command"
     elif [[ -n $("$(tool_function "$tool" version)") ]]; then
-        printf 'The %s package is installed beside it. To use the package alone, remove by hand %s\n' "$package" "$steps"
+        printf 'The %s package is installed beside it. To stop calls reaching this copy, remove by hand %s\n' "$package" "$steps"
     else
-        printf 'To switch to the package, run: install-tools.sh --install %s. That installs %s beside this copy. Once it succeeds, remove by hand %s\n' "$tool" "$package" "$steps"
+        printf 'To install the %s package beside this copy, run: install-tools.sh --install %s. Once that succeeds, remove by hand %s\n' "$package" "$tool" "$steps"
     fi
 }
 

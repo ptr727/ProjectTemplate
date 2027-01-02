@@ -1252,10 +1252,10 @@ apply""")
                             broken = "It does not run. " if status else ""
                             by_hand = f'remove by hand {copy} with "rm {copy}"\n'
                             state = (
-                                f"The {package} package is installed beside it. To use the package alone, {by_hand}"
+                                f"The {package} package is installed beside it. To stop calls reaching this copy, {by_hand}"
                                 if version
-                                else f"To switch to the package, run: install-tools.sh --install {tool}. "
-                                f"That installs {package} beside this copy. Once it succeeds, {by_hand}"
+                                else f"To install the {package} package beside this copy, run: install-tools.sh --install {tool}. "
+                                f"Once that succeeds, {by_hand}"
                             )
                             self.assertIn(
                                 f"WARNING: {tool}: A call to {command} reaches {copy} ({banner}), which no apt package owns. {broken}{state}",
@@ -1306,7 +1306,7 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
                 )
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(f"Failed: {tool}\n", result.stderr)
-                self.assertIn("Once it succeeds, remove by hand", result.stderr)
+                self.assertIn("Once that succeeds, remove by hand", result.stderr)
                 self.assertTrue(copy.exists())
 
     def test_a_file_in_the_packages_own_place_skips_the_package(self) -> None:
@@ -1332,6 +1332,21 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
                         self.assertEqual(result.stderr.count("WARNING"), 1, result.stderr)
                         self.assertTrue(copy.exists())
             (self.managed / command).unlink()
+
+    def test_a_file_another_package_owns_is_never_named_for_removal(self) -> None:
+        """The path of such a file can be the one the package writes, and apt settles that conflict itself."""
+        self.tree.mkdir()
+        for directory, tool in (
+            *((self.packaged, tool) for tool in self.PACKAGES),
+            (self.tree, "powershell"),
+        ):
+            with self.subTest(tool=tool, directory=directory.name):
+                file = self.program(directory, self.PACKAGES[tool][0], "1.5.0")
+                result = self.apply_package(tool, "install", stubs="dpkg_owns_path() { return 0; }")
+                self.assertIn("CALLED", result.stdout)
+                self.assertNotIn("would overwrite", result.stderr)
+                self.assertNotIn("rm ", result.stderr)
+                file.unlink()
 
     def test_an_op_in_the_packages_place_that_does_not_run_fails_the_tool(self) -> None:
         """No package is coming, so neither it nor a wrapper ahead of it waits for one."""
@@ -1397,7 +1412,7 @@ dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"A call to {command} reaches {copy} (7.4.6)", result.stderr)
                 self.assertIn(
-                    f"Once it succeeds, remove {self.by_hand(copy, named=True)}\n", result.stderr
+                    f"Once that succeeds, remove {self.by_hand(copy, named=True)}\n", result.stderr
                 )
 
     def test_a_link_from_elsewhere_to_the_powershell_download_names_the_download_to_remove(
