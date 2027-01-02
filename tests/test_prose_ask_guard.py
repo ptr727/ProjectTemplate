@@ -23,9 +23,11 @@ INPUT_COMMAND = "a `!` command that does not open the message"
 TERMINAL_COMMAND = "a command for the maintainer to run outside this session"
 
 
-def run_hook(stdin: str, attended: str | None = "1") -> subprocess.CompletedProcess[str]:
+def run_hook(
+    stdin: str, attended: str | None = "1", encoding: str = "utf-8"
+) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k != ATTENDED}
-    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONIOENCODING"] = encoding
     if attended is not None:
         env[ATTENDED] = attended
     return subprocess.run(
@@ -77,12 +79,19 @@ class TestProseAskGuard(unittest.TestCase):
             "1. Should I close the issue? I recommend yes.\n\nThe suite passes.",
             "Do you want the timeout raised?\n\n- Yes, to 30 seconds.\n- No.",
             "The fix is pushed. May I merge it? The worker is still running.",
+            "Which branch should this target?\n\n- develop, the usual base.\n- main.",
+            "Merge it now? I recommend yes, since the suite passes.",
         ):
             with self.subTest(message=message):
                 self.assertBlocked(message, QUESTION)
 
     def test_a_question_to_nobody_passes_inside_a_report(self) -> None:
-        self.assertPasses("The reviewer checked one thing: does the parser loop? It does not.")
+        for message in (
+            "The reviewer checked one thing: does the parser loop? It does not.",
+            "Did the reviewer approve? Yes, and the merge is done.",
+        ):
+            with self.subTest(message=message):
+                self.assertPasses(message)
 
     def test_a_message_with_no_ask_passes(self) -> None:
         for message in (
@@ -98,6 +107,8 @@ class TestProseAskGuard(unittest.TestCase):
         for message in (
             "I left the old file. Tell me if you want it deleted.",
             "Let me know whether you prefer the short name.",
+            "Let me know which option you prefer.",
+            "Let me know how you would like to proceed.",
             "Say the word and I'll remove it.",
             "If you\u2019d like, I can add a test.",
         ):
@@ -120,9 +131,11 @@ class TestProseAskGuard(unittest.TestCase):
         for message in (
             "The clone is finished with.\n\n```\n! rm -r build\n```",
             "The clone is finished with.\n\n- Clean up:\n\n  ```sh\n  ! rm -r build\n  ```\n\nDone.",
+            "To clean up: `! rm -r build`",
+            "To finish, run `! gh auth login` here.",
         ):
             with self.subTest(message=message):
-                self.assertBlocked(message, INPUT_COMMAND, "opening on the fenced block")
+                self.assertBlocked(message, INPUT_COMMAND, "opening on a fenced block")
 
     def test_a_message_opening_on_an_input_line_command_passes_with_its_questions(self) -> None:
         self.assertPasses(
@@ -136,11 +149,40 @@ class TestProseAskGuard(unittest.TestCase):
         self.assertIn(INPUT_COMMAND, reason)
         self.assertNotIn("AskUserQuestion", reason)
 
+    def test_a_terminal_command_and_a_question_are_sent_one_way(self) -> None:
+        reason = self.reason("Run this:\n\n```sh\ngh auth login\n```\n\nShould I merge after?")
+        self.assertIn(QUESTION, reason)
+        self.assertIn("no prompt open", reason)
+        self.assertNotIn("Put it through the AskUserQuestion tool now", reason)
+
+    def test_an_input_line_command_says_where_a_terminal_command_goes(self) -> None:
+        reason = self.reason(
+            "Run this on the other host:\n\n```sh\nmake\n```\n\nThen here:\n\n```\n! make\n```"
+        )
+        self.assertIn(TERMINAL_COMMAND, reason)
+        self.assertIn("each command for another terminal as a numbered list", reason)
+        self.assertIn("Ask for a reply once the command has run", reason)
+
+    def test_a_block_says_when_the_message_may_stand(self) -> None:
+        self.assertIn("end the turn again as it was", self.reason("Should I merge it?"))
+
+    def test_the_input_is_utf_8_whatever_the_locale_is(self) -> None:
+        """Python reads a Windows pipe as cp1252, where a closing curly quote is not decodable."""
+        for message in (
+            "The title is \u201cDraft\u201d.\n\nShould I merge it?",
+            "If you\u2019d like, I can add a test.",
+        ):
+            with self.subTest(message=message):
+                stdin = json.dumps({"last_assistant_message": message}, ensure_ascii=False)
+                self.assertIn("block", run_hook(stdin, encoding="cp1252").stdout)
+
     def test_a_command_to_run_elsewhere_is_blocked(self) -> None:
         for message in (
             "Run this in your own terminal:\n\n```sh\nsudo make install\n```",
             "Then paste this on the other host:\n```\nmake install\n```\n\nIt takes a minute.",
             "Run this in your own terminal:\n\n```sh\nsudo make install",
+            "Please run `make install` in your terminal.",
+            "The package is ready. Run `sudo make install` when you like.",
         ):
             with self.subTest(message=message):
                 self.assertBlocked(message, TERMINAL_COMMAND, "AskUserQuestion")
@@ -149,6 +191,11 @@ class TestProseAskGuard(unittest.TestCase):
         for message in (
             "The installer now prints:\n\n```sh\nsudo make install\n```",
             "To run it, the config holds:\n\n```json\n{}\n```",
+            "The CI run failed with:\n\n```\nError: missing file\n```",
+            "I run the suite with:\n\n```sh\npytest\n```",
+            "The ignore file now holds:\n\n```\n!keep.txt\n```",
+            "I'll ask for `! sudo -v` when I reach that step.",
+            "Both steps now run `make check` first.",
         ):
             with self.subTest(message=message):
                 self.assertPasses(message)

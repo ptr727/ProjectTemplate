@@ -4,19 +4,21 @@
 Registered as a Claude Code Stop hook. It reads the turn's closing message from the JSON on stdin,
 and prints a block decision when that message holds one of these:
 
-- a question: the last paragraph ends in a question mark, or a question anywhere in the message
-  addresses the reader, such as "Should I" or "Do you want".
+- a question: one that ends the message, or one followed by its options or a recommendation. One
+  that addresses the reader counts anywhere, such as "Should I" or "Do you want".
 - an offer: a sentence such as "Tell me if you want" or "Say the word".
-- an input-line command: a fenced block holding a `!` line that does not open the message.
+- an input-line command: a `!` command, fenced or inline, in a message that does not open on one.
 - a terminal command: a shell or untagged fenced block whose lead-in line says to run or paste it.
+  An inline command counts where the message says to run it in a terminal or with `sudo`.
 
 `GOVERNANCE.md` "Communicating with the User" states the rule behind each. It requires one shape of
 message that holds a command, a `!` block opening the message. Any question in that message follows
 the block as a numbered list, so a message of that shape passes whole.
 
-Code, quoted text, block quotes, and table rows are never read for a question or an offer. What
-this misses is an ask written as a statement, such as "the merge needs your go-ahead", since a report
-uses the same words.
+Code, quoted text, block quotes, and table rows are never read for a question or an offer. This
+misses an ask written as a statement, such as "the merge needs your go-ahead", since a report uses
+the same words. It also misses an inline command that says nothing on where to run it. A report
+describes what a tool runs in the same way.
 
 It blocks once per turn, so a wrong match costs one more step and never a loop. Claude Code sets
 `stop_hook_active` on the stop that follows a block, and that stop passes. It leaves a seat with no
@@ -44,8 +46,23 @@ ATTENDED_ENV = "CLAUDE_CODE_SESSION_ATTENDED"
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 SHELL_INFO = re.compile(r"(?:sh|bash|shell|console|zsh|powershell|pwsh|ps1)?", re.IGNORECASE)
 INPUT_LINE = re.compile(r"\s*!\s*[\w./~$\"'({]")
-RUN_LEAD = re.compile(r"\b(?:run|paste|execute)\b", re.IGNORECASE)
+# In an untagged block, `!name` is as likely an ignore rule as a command, so the space decides.
+SPACED_INPUT_LINE = re.compile(r"\s*!\s")
+IMPERATIVE = r"(?:^|[.:;,!?*)\u2014-]\s*|\b(?:please|then|and|now|just|to|can|should|must|or)\s+)"
+RUN_LEAD = re.compile(
+    IMPERATIVE + r"(?:run|paste|execute)\b|\byour (?:own )?terminal\b", re.IGNORECASE
+)
+INLINE_RUN = re.compile(
+    r"(?:^|[.:;,*)]\s*|\b(?:please|then)\s+)(?:run|paste|execute) "
+    r"(?:SUDO\b|CODE\b.*\b(?:terminal|yourself|your (?:host|machine|clone|checkout))\b)",
+    re.IGNORECASE,
+)
+INLINE_INPUT = re.compile(
+    r"\bBANG[.*]*$|(?:^|[.:;,*)]\s*|\b(?:please|then)\s+)run BANG\b", re.IGNORECASE
+)
 SET_ASIDE = re.compile(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d")
+LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s")
+RECOMMENDS = re.compile(r"\brecommend", re.IGNORECASE)
 CLOSERS = "\"')]*_\u201d"
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]*_\u201d]*\s+")
 ADDRESSED = re.compile(
@@ -53,12 +70,13 @@ ADDRESSED = re.compile(
     r"|(?:want|like) me to"
     r"|(?:should|shall|may|can|could) I"
     r"|you (?:want|prefer|like)"
-    r"|approve"
+    r"|(?:I|you) approve"
     r"|OK to)\b",
     re.IGNORECASE,
 )
 OFFER = re.compile(
     r"\b(?:(?:let me know|tell me) (?:if|whether|which) (?:you\b|I should\b|to\b)"
+    r"|(?:let me know|tell me) (?:how|what|which)(?: \w+){0,3} you(?:'d| would| want| prefer| like)\b"
     r"|say the word\b"
     r"|if you(?:'d| would) like(?: me to\b|,? I can\b|,? I'll\b)"
     r"|if you want(?: me to\b|,? I can\b|,? I'll\b))",
@@ -73,23 +91,30 @@ TERMINAL_COMMAND = "a command for the maintainer to run outside this session"
 ASK_TEXT = (
     "Put it through the AskUserQuestion tool now, loading that tool first where it is deferred. "
     "Make each question read whole on its own, with the recommended option first and the reason "
-    "for each option. Background work still running is no reason to ask in prose, and neither is a "
-    "reminder on how to word an approval question in a message."
+    "for each option."
 )
 INPUT_TEXT = (
-    "Send the message again opening on the fenced block that holds the `!` line, with several "
-    "commands joined by `&&`. Put any question after it as a numbered list, then the report. Open "
-    "no prompt in that turn, since a prompt covers the input line the command is typed at."
+    "Send the message again opening on a fenced block that holds the `!` line, with several "
+    "commands joined by `&&`. After it, put each question and each command for another terminal as "
+    "a numbered list, then the report. Ask for a reply once the command has run. Open no prompt in "
+    "that turn, since a prompt covers the input line the command is typed at."
 )
 TERMINAL_TEXT = (
-    "Put the exact command in the text of an AskUserQuestion question, complete and ready to "
-    "paste. Where this session's input line can run it, send it as a fenced `!` line opening the "
-    "message instead. Where you can run it yourself, run it. Where the maintainer asked for the "
-    "command and it is the answer, end the turn again as it was."
+    "Where you can run the command yourself, run it. Otherwise it goes one of two ways. Where this "
+    "session's input line can run it, send the message again opening on a fenced block that holds "
+    "it as a `!` line, with each question after it as a numbered list and no prompt open. Where it "
+    "cannot, as with a typed password or another host, put the exact command in the text of an "
+    "AskUserQuestion question, and ask any other question in that prompt too."
 )
-UNATTENDED_TEXT = (
-    "Where the maintainer started this run to go on without them, ask nothing. Record what is owed "
-    "where the run's own rules say, and end the turn without the question."
+BACKGROUND_TEXT = (
+    "Background work still running is no reason to ask in prose, and neither is a reminder on how "
+    "to word an approval question in a message."
+)
+EXIT_TEXT = (
+    "Two cases ask nothing. Where the message needs nothing from the maintainer, such as a question "
+    "it answers itself or a command they asked to be told, end the turn again as it was. Where the "
+    "maintainer started this run to go on without them, record what is owed where the run's own "
+    "rules say, and end the turn without the question."
 )
 
 
@@ -100,6 +125,16 @@ class Block(NamedTuple):
     first: str
     lead: str
     opens: bool
+
+
+def placeholder(span: re.Match[str]) -> str:
+    """The word standing in for an inline code span or quoted text, which keeps only what kind of command it was."""
+    text = span[0].strip("`").strip()
+    if span[0][0] != "`":
+        return "QUOTE"
+    if re.match(r"!\s+[\w./~]", text):
+        return "BANG"
+    return "SUDO" if text.startswith("sudo ") else "CODE"
 
 
 def read_message(text: str) -> tuple[list[str], list[Block]]:
@@ -131,7 +166,7 @@ def read_message(text: str) -> tuple[list[str], list[Block]]:
         if line.strip():
             lead = line
         prose.append(
-            "" if line.lstrip().startswith((">", "|")) else SET_ASIDE.sub("CODE", line).strip()
+            "" if line.lstrip().startswith((">", "|")) else SET_ASIDE.sub(placeholder, line).strip()
         )
     if fence:
         blocks.append(Block(info, first, lead, opens))
@@ -139,16 +174,22 @@ def read_message(text: str) -> tuple[list[str], list[Block]]:
 
 
 def asks(prose: list[str]) -> bool:
-    """Whether the last paragraph ends on a question, or any question addresses the reader."""
-    last = next((line for line in reversed(prose) if line), "")
-    if last.rstrip(CLOSERS).endswith("?"):
-        return True
-    return any(
-        sentence.rstrip(CLOSERS).endswith("?") and ADDRESSED.search(sentence)
-        for line in prose
-        if "?" in line
-        for sentence in SENTENCE_END.split(line)
-    )
+    """Whether a question ends the message, comes with its options or a recommendation, or addresses the reader."""
+    lines = [line for line in prose if line]
+    for number, line in enumerate(lines):
+        if "?" not in line:
+            continue
+        if line.rstrip(CLOSERS).endswith("?") and (
+            number + 1 == len(lines)
+            or (LIST_ITEM.match(lines[number + 1]) and not LIST_ITEM.match(line))
+        ):
+            return True
+        questions = [s for s in SENTENCE_END.split(line) if s.rstrip(CLOSERS).endswith("?")]
+        if questions and RECOMMENDS.search(line):
+            return True
+        if any(ADDRESSED.search(question) for question in questions):
+            return True
+    return False
 
 
 def findings(text: str) -> list[str]:
@@ -162,9 +203,14 @@ def findings(text: str) -> list[str]:
     if any(OFFER.search(line.replace("\u2019", "'")) for line in prose):
         found.append(OFFERED)
     shell = [b for b in blocks if SHELL_INFO.fullmatch(b.info)]
-    if any(INPUT_LINE.match(b.first) for b in shell):
+    typed = [
+        b for b in shell if (INPUT_LINE if b.info else SPACED_INPUT_LINE).match(b.first) is not None
+    ]
+    if typed or any(INLINE_INPUT.search(line) for line in prose):
         found.append(INPUT_COMMAND)
-    if any(RUN_LEAD.search(b.lead) and not INPUT_LINE.match(b.first) for b in shell):
+    if any(RUN_LEAD.search(b.lead) and b not in typed for b in shell) or any(
+        INLINE_RUN.search(line) for line in prose
+    ):
         found.append(TERMINAL_COMMAND)
     return found
 
@@ -177,15 +223,14 @@ def block_reason(found: list[str]) -> str:
         '"Communicating with the User".'
     )
     parts = [opening]
+    # One instruction only, since a prompt opened beside a `!` line covers the input line it is typed at.
     if INPUT_COMMAND in found:
-        # A prompt opened beside a `!` line covers the input line, so the ask text would contradict this one.
         parts.append(INPUT_TEXT)
+    elif TERMINAL_COMMAND in found:
+        parts.append(TERMINAL_TEXT)
     else:
-        if QUESTION in found or OFFERED in found:
-            parts.append(ASK_TEXT)
-        if TERMINAL_COMMAND in found:
-            parts.append(TERMINAL_TEXT)
-    parts.append(UNATTENDED_TEXT)
+        parts.append(ASK_TEXT)
+    parts += [BACKGROUND_TEXT, EXIT_TEXT]
     return " ".join(parts)
 
 
@@ -221,7 +266,8 @@ def _selftest() -> int:
 
 def _main() -> None:
     try:
-        data: object = json.load(sys.stdin)
+        # Bytes, since Claude Code writes UTF-8 and Python reads a Windows pipe as text in the ANSI code page.
+        data: object = json.loads(sys.stdin.buffer.read())
     except ValueError:
         sys.exit(0)
     # A hook that cannot read its input lets the turn end, since a turn that cannot end is the worse failure.
