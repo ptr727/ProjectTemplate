@@ -146,8 +146,7 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
 
   A restore-time target that installs the hooks also runs once per target framework in such a
   project, since `CollectPackageReferences` does. A target running `dotnet husky install` before
-  `Restore` and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once
-  and can collide on git's config lock. So its condition adds
+  `Restore` and `CollectPackageReferences` is one. So its condition adds
   `And ('$(TargetFrameworks)' == '' Or '$(TargetFramework)' == '')`. That runs it in the outer
   build only, as often as a single-targeted project runs it. The condition holds in both shapes, so
   it stays correct when a project drops to one target framework. `'$(TargetFramework)' == ''` alone is never true in a
@@ -362,8 +361,8 @@ banned above, since it raises hidden rules. A specific `dotnet_diagnostic` line 
    its own reason. The entry point's catches turn an exception into the error exit status. A signal
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
    handler's guard keeps a failed kill from skipping the log flush. A handler's write to standard
-   error instead drops its own failure, since an exception escaping it ends the process before the
-   log flush. A callback off the main flow
+   error instead drops its own failure, since an exception escaping it ends the process.
+   A callback off the main flow
    reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
    cancellation is not a failure, so the callback catches an `OperationCanceledException` `when` the
    stop token is cancelled and returns quietly. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
