@@ -98,7 +98,7 @@ EXCERPT_LINES = 12
 EXCERPT_WIDTH = 160
 NOTE_WIDTH = 80
 
-PARSER = MarkdownIt("commonmark").enable("table")
+PARSER: MarkdownIt = MarkdownIt("commonmark").enable("table")
 BREAK = re.compile(r"\r\n?|\n")
 CUT_SHORT = "a skipped-files list naming "
 
@@ -515,7 +515,7 @@ def _read(
     vocab = VOCABULARIES[reviewer]
     text = body.replace("\r\n", "\n")
     lines = text.split("\n")
-    tokens = PARSER.parse(text)
+    tokens: list[Token] = PARSER.parse(text)
     notes: list[str] = []
     unplaced: list[Unplaced] = []
     reported: list[tuple[int, int]] = []
@@ -1274,9 +1274,10 @@ def table_cells(
 
 def html_lines(body: str) -> list[str]:
     """Each line of raw HTML in the body, stripped, so a line quoted in code is never one."""
+    tokens: list[Token] = PARSER.parse((body or "").replace("\r\n", "\n"))
     return [
         line.strip()
-        for token in PARSER.parse((body or "").replace("\r\n", "\n"))
+        for token in tokens
         if token.type == "html_block"
         for line in token.content.splitlines()
     ]
@@ -1284,9 +1285,9 @@ def html_lines(body: str) -> list[str]:
 
 def has_prose(body: str) -> bool:
     """Whether the body carries written text outside code and raw HTML, such as a marker line."""
+    tokens: list[Token] = PARSER.parse((body or "").replace("\r\n", "\n"))
     return any(
-        token.type == "inline" and inline_text(token, code=False).strip()
-        for token in PARSER.parse((body or "").replace("\r\n", "\n"))
+        token.type == "inline" and inline_text(token, code=False).strip() for token in tokens
     )
 
 

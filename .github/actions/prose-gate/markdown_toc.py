@@ -22,9 +22,12 @@ import json
 import re
 import unicodedata
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from markdown_it import MarkdownIt
+
+if TYPE_CHECKING:
+    from markdown_it.token import Token
 
 DEFAULT_LEVELS = (2, 3)
 TOC_TITLE = "table of contents"
@@ -32,7 +35,7 @@ OMIT = "<!-- omit from toc -->"
 BOM = b"\xef\xbb\xbf"
 WORKSPACE_KEY = "markdown.extension.toc.levels"
 
-MARKDOWN = MarkdownIt("commonmark")
+MARKDOWN: MarkdownIt = MarkdownIt("commonmark")
 OMIT_AT_END = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->[ \t]*$", re.IGNORECASE)
 OMIT_ALONE = re.compile(r"<!--[ \t]*omit[ \t]+(from|in)[ \t]+toc[ \t]*-->", re.IGNORECASE)
 ANCHOR_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)]) \[.*\]\(#[^)\s]*\)\s*$")
@@ -96,6 +99,7 @@ def reduce_heading(content: str, env: dict[str, Any]) -> tuple[str, str]:
     """
     entry: list[str] = []
     plain: list[str] = []
+    tok: Token
     for tok in MARKDOWN.parseInline(content, env)[0].children or []:
         kind = tok.type
         if kind == "text":
@@ -139,7 +143,7 @@ def parse(lines: list[str]) -> Parsed:
                 source[: j + 1] = [""] * (j + 1)
                 break
     env: dict[str, Any] = {}
-    tokens = MARKDOWN.parse("\n".join(source), env)
+    tokens: list[Token] = MARKDOWN.parse("\n".join(source), env)
     alone: dict[int, tuple[int, bool]] = {}
     found: list[Heading] = []
     opens: list[int] = []

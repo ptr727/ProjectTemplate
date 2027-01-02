@@ -353,7 +353,9 @@ def undeclared_h2_headings(text: str, declared: Iterable[str]) -> list[str]:
 
 
 # CommonMark plus tables, with escapes kept as their own tokens so a line can be rebuilt from its source.
-_MD = markdown_it.MarkdownIt("commonmark").enable("table").disable("text_join")
+_MD: markdown_it.MarkdownIt = (
+    markdown_it.MarkdownIt("commonmark").enable("table").disable("text_join")
+)
 
 
 def _atx_headings(text: str) -> list[tuple[int, str, int, int]]:

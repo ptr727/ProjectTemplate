@@ -324,7 +324,7 @@ def set_base_branches(node: Any, items: list[str]) -> None:
     from ruamel.yaml.comments import CommentedSeq
     from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
-    quoted = [DoubleQuotedScalarString(item) for item in items]
+    quoted: list[DoubleQuotedScalarString] = [DoubleQuotedScalarString(item) for item in items]
     seq = node.get("base_branches")
     if not isinstance(seq, CommentedSeq):
         node["base_branches"] = CommentedSeq(quoted)
@@ -385,7 +385,7 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     from ruamel.yaml.comments import CommentedMap
     from ruamel.yaml.error import YAMLError
 
-    yaml = YAML()
+    yaml: YAML = YAML()
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.width = 4096
@@ -446,7 +446,9 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
 
     existing = lf_text(path)
     try:
-        doc = tomlkit.parse(existing) if existing is not None else tomlkit.document()
+        doc: tomlkit.TOMLDocument = (
+            tomlkit.parse(existing) if existing is not None else tomlkit.document()
+        )
     except TOMLKitError as exc:
         raise Refusal(f"{path} does not parse as TOML ({exc})") from exc
     if "config" not in doc:

@@ -5539,7 +5539,7 @@ class TestLexerDispatch(BaitCase):
 
     def test_every_jinja_lexer_pygments_knows_names_a_language(self) -> None:
         """Pygments picks a template's lexer by its inner suffix, before the data's template map."""
-        names = [
+        names: list[str] = [
             a[0] for _, a, _, _ in get_all_lexers() if any("django" in n or "jinja" in n for n in a)
         ]
         self.assertIn("html+django", names)

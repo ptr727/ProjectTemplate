@@ -31,12 +31,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from pr_review_copilot import BREAK, PARSER
 from pr_review_payload import Node, default_branch
 from pr_review_range import DEVELOP, Follow, landing, promotes, walk
 from pr_review_rounds import commit_oid, is_open
+
+if TYPE_CHECKING:
+    from markdown_it.token import Token
 
 CLOSING_KEY = "_closingSet"
 HELD = 50
@@ -69,11 +72,9 @@ def lines(text: str) -> Iterator[tuple[str, list[int]]]:
 
     Lines are split as the parser splits them, so its line map indexes the same rows.
     """
+    tokens: list[Token] = PARSER.parse(text)
     skipped = {
-        row
-        for token in PARSER.parse(text)
-        if token.type in CODE and token.map
-        for row in range(*token.map)
+        row for token in tokens if token.type in CODE and token.map for row in range(*token.map)
     }
     for row, line in enumerate(BREAK.split(text)):
         if row in skipped or not (found := LINE.match(line)):

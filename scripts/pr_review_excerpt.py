@@ -34,7 +34,7 @@ DEEPEST = 15
 # Only what tells markup from code, so a heading or a quote mark stays in the text as written.
 BLOCKS = ["code", "fence", "html_block", "list"]
 SPANS = ["autolink", "backticks", "escape", "html_inline", "image", "link"]
-PARSER = MarkdownIt("zero", {"html": True}).enable([*BLOCKS, *SPANS])
+PARSER: MarkdownIt = MarkdownIt("zero", {"html": True}).enable([*BLOCKS, *SPANS])
 PARSER.inline.ruler.at("html_inline", adapter.spanned(html_inline))
 PARSER.inline.ruler.at("image", adapter.spanned(image))
 
@@ -93,11 +93,14 @@ def read_words(body: str, login: str) -> str:
     source = body.replace("\r\n", "\n").replace("\r", "\n")
     lines = source.split("\n")
     shown, folded, depth = [], [], 0
+    token: Token
     for token in PARSER.parse(source):
         if token.level > DEEPEST:
             raise ValueError("nested deeper than the parser reads whole")
         if token.type in ("inline", "html_block"):
-            inline = token if token.type == "inline" else PARSER.parseInline(token.content)[0]
+            inline: Token = (
+                token if token.type == "inline" else PARSER.parseInline(token.content)[0]
+            )
             outside, inside, depth = split_block(inline, depth)
             shown.append(outside)
             folded.append(inside)
