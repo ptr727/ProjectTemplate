@@ -792,10 +792,11 @@ class Unit(NamedTuple):
     """A run of text one kind of rule reads.
 
     `source` is every line, and `prose` and `code` the unfenced ones. `spanless` is the unfenced
-    Markdown lines with each code span's content blanked, front matter and an HTML block read
-    whole. `codeless` blanks a span there too, paired one line at a time since no inline token
-    holds those lines. `masked` is `codeless` with the content spaced rather than dropped. Each of
-    its lines keeps the line as written in `raw`, so a column in one is one character in both.
+    Markdown lines with each code span's content blanked, one holding a number alone read as the
+    digit `0`. It reads front matter and an HTML block whole. `codeless` blanks every span, one in
+    those two places too, paired one line at a time since no inline token holds them.
+    `masked` is `codeless` with the content spaced rather than dropped. Each of its lines keeps the
+    line as written in `raw`, so a column in one is one character in both.
     `paragraph` is a Markdown sentence block. `command` is a Markdown command a reader pastes, a
     code span opening with a command or a shell fence's content, numbered by its first line.
     `comment`, `doc`, and `markup` are runs of adjacent comment lines, `doc` a documentation
@@ -1233,6 +1234,7 @@ def extract_markdown(lines: list[str]) -> Extracted:
     markup: list[Line] = []
     commands: list[Line] = []
     spanless: dict[int, str] = {}
+    codeless: dict[int, str] = {}
     spaced: dict[int, str] = {}
     parents: list[str] = []
     for tok in MARKDOWN.parse("\n".join([""] * matter + lines[matter:])):
@@ -1260,7 +1262,11 @@ def extract_markdown(lines: list[str]) -> Extracted:
                 numbers = range(first, last + 1)
                 texts = [lines[n - 1] for n in numbers]
                 cell = parents[-1:] in (["th_open"], ["td_open"])
-                for into, blank in ((spanless, strip_inline_code), (spaced, blank_code_spans)):
+                for into, blank in (
+                    (spanless, strip_code_but_numbers),
+                    (codeless, strip_inline_code),
+                    (spaced, blank_code_spans),
+                ):
                     into.update(zip(numbers, blank_inline(texts, cell, blank), strict=True))
                 commands += command_spans(texts, first, cell)
             if parents[-1:] in BLOCK_PARENTS and "blockquote_open" not in parents:
@@ -1275,7 +1281,7 @@ def extract_markdown(lines: list[str]) -> Extracted:
         *line_units("spanless", [spanless.get(n, t) for n, t in enumerate(lines, 1)], skip),
         *line_units(
             "codeless",
-            [spanless.get(n, by_cell(t, strip_inline_code)) for n, t in enumerate(lines, 1)],
+            [codeless.get(n, by_cell(t, strip_inline_code)) for n, t in enumerate(lines, 1)],
             skip,
         ),
         *line_units(
@@ -1493,6 +1499,11 @@ def strip_inline_code(s: str) -> str:
     return blank_code_spans(s, fill="")
 
 
+def strip_code_but_numbers(s: str) -> str:
+    """The text with each code span emptied, one holding a number alone read as the digit `0`."""
+    return blank_code_spans(s, fill="", number="0")
+
+
 def strip_quoted(s: str) -> str:
     """Blank a Markdown quotation, keeping the terminator US English closes a sentence inside."""
     return re.sub(r'"([^"\n]*?)([.!?]?)"', r'""\2', s)
@@ -1548,10 +1559,10 @@ OPENING_MARK = rf"[{NUMBER_MARK}(\[+\-]*"
 NUMBER_AFTER = re.compile(
     rf"\s*(?:{TIER2_CLASS}|{OPENING_MARK}(?:[\u00b1\u2212]{OPENING_MARK})?\.?[{NUMERIC}])"
 )
+NUMBER_ALONE_REVERSED = rf"[{NUMBER_MARK}%]*[{NUMERIC}][{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*"
 NUMBER_BEFORE_REVERSED = re.compile(
     rf"\s*(?:{TIER2_CLASS}|[{NUMBER_MARK}%]*[{NUMERIC}]"
-    rf"|[{NUMBER_MARK}%]*[)\]][{NUMBER_MARK}%]*[{NUMERIC}]"
-    rf"[{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*[(\[]"
+    rf"|[{NUMBER_MARK}%]*[)\]]{NUMBER_ALONE_REVERSED}[(\[]"
     rf"[{NUMBER_MARK}+\-\u00b1\u2212]*(?![^\s|]))"
 )
 
@@ -1617,6 +1628,7 @@ def rule_charset(unit: Unit, ctx: Context) -> list[Finding]:
     """Each line's non-ASCII judged by tier, read from a `spanless` or a `code` unit.
 
     A Markdown code span is quoted data, as a fence is, so the `spanless` unit has it blanked.
+    One holding a number alone is a digit there, so it still keeps a tier-2 operator beside it.
     Outside Markdown a backtick is structural, such as a shell command substitution, so a code
     line is read whole. So are Markdown front matter and an HTML block.
     """
@@ -2581,18 +2593,21 @@ def markdown_span(html_tag: str) -> re.Pattern[str]:
 MARKDOWN_SPAN = markdown_span(HTML_TAG_RE.pattern)
 
 
-def blank_code_spans(text: str, fill: str = " ") -> str:
+def blank_code_spans(text: str, fill: str = " ", number: str = "") -> str:
     """The text with each code span's content blanked, its backticks and line breaks kept.
 
     A span may wrap lines or open on a run of backticks, and an escaped backtick opens none.
     `fill` replaces each character of the content. An empty one drops the content, so a rule
-    counting words reads the span as one.
+    counting words reads the span as one. `number`, where given, replaces a whole span whose
+    content, stripped and reversed, `NUMBER_ALONE_REVERSED` matches, on each line the span reaches.
     """
 
     def blank(m: re.Match[str]) -> str:
         if not m[1]:
             return m.group()
         inner = m.group()[len(m[1]) : -len(m[1])]
+        if number and re.fullmatch(NUMBER_ALONE_REVERSED, inner.strip()[::-1]):
+            return number + f"\n{number}" * inner.count("\n")
         return m[1] + re.sub(r"[^\n]", fill, inner) + m[1]
 
     return MARKDOWN_SPAN.sub(blank, text)
