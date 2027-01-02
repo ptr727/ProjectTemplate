@@ -71,6 +71,7 @@ uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff f
 uvx --with-requirements .github/actions/python-tool-pins/requirements.txt ruff check .
 # Mypy runs as `uv run`, which reads .python-version, since uvx takes the host's default Python.
 uv run --no-project --isolated --with mypy mypy
+uv run --no-project --isolated --with mypy mypy scripts/prose_lint.py scripts/repo_gate.py
 
 # The interpreter is chosen by running the probes spec/host-tools.json declares, in its order.
 # Running one rather than testing for a name is the point.
