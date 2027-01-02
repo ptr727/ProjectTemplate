@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The suite never reaches the live `gh` or writes the account's PowerShell cache, per `no_live_gh`."""
+"""The suite never reaches the live `gh` or the account's PowerShell startup profile, per `no_live_gh`."""
 
 from __future__ import annotations
 
@@ -128,18 +128,14 @@ class RefusalTests(unittest.TestCase):
         self.assertTrue(os.path.samefile(Path(found).parent, no_live_gh.STUB_DIR), found)
 
 
-class PowerShellCacheTests(unittest.TestCase):
+class PowerShellTests(unittest.TestCase):
     """Each case starts from a stand-in account, as one module run alone does from the real one."""
 
     def setUp(self) -> None:
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        isolation = (
-            no_live_gh.CACHE_MARKER,
-            "XDG_CACHE_HOME",
-            "UV_CACHE_DIR",
-            "DOTNET_MultiCoreJitNoProfileGather",
-        )
-        self.account = {key: value for key, value in os.environ.items() if key not in isolation}
+        isolation = (no_live_gh.CACHE_MARKER, "XDG_CACHE_HOME", "UV_CACHE_DIR")
+        withheld = {name.upper() for name in (*isolation, no_live_gh.PROFILE_SETTING)}
+        self.account = {k: v for k, v in os.environ.items() if k.upper() not in withheld}
         self.account.update(
             HOME=str(self.home),
             USERPROFILE=str(self.home),
@@ -155,20 +151,27 @@ class PowerShellCacheTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         return result.stdout.splitlines()
 
-    def startup_profiles(self) -> list[str]:
-        return [path.name for path in self.home.rglob("StartupProfileData-*")]
-
-    @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to write its cache")
-    def test_a_pwsh_run_leaves_the_accounts_own_cache_unwritten(self) -> None:
-        """The same run without the guard does write there, which shows the check can fail."""
+    @unittest.skipUnless(shutil.which("pwsh"), "needs pwsh to write its startup profile")
+    def test_a_pwsh_run_leaves_the_accounts_startup_profile_alone(self) -> None:
+        """The bare run writes one, which shows the check can fail, and .NET rewrites an emptied one."""
         command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "'started'"]
-        printed = self.run_guarded(f"subprocess.run({command!r}, check=True)")
+        printed = self.run_guarded(
+            f"subprocess.run({command!r}, check=True)\n"
+            "for _, _, names in os.walk(os.environ.get('XDG_CACHE_HOME', '')):\n"
+            "    print(*(name for name in names if name.startswith('StartupProfileData')), end='')"
+        )
         self.assertEqual(["started"], printed)
-        self.assertEqual([], self.startup_profiles())
+        self.assertEqual([], list(self.home.rglob("StartupProfileData-*")))
         self.assertFalse((self.home / ".cache").exists())
+
         bare = run_text(command, self.account)
         self.assertEqual(0, bare.returncode, bare.stderr)
-        self.assertEqual(["StartupProfileData-NonInteractive"], self.startup_profiles())
+        [profile] = self.home.rglob("StartupProfileData-*")
+        profile.write_bytes(b"")
+        setting = {no_live_gh.PROFILE_SETTING: os.environ[no_live_gh.PROFILE_SETTING]}
+        kept = run_text(command, {**self.account, **setting})
+        self.assertEqual(0, kept.returncode, kept.stderr)
+        self.assertEqual(b"", profile.read_bytes())
 
     @unittest.skipIf(os.name == "nt", "the cache directory moves only off Windows")
     def test_a_child_reuses_the_cache_directory_and_the_run_removes_it(self) -> None:
