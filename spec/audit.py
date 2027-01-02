@@ -994,8 +994,26 @@ def membership_findings(spec: Json) -> list[Finding]:
     return findings
 
 
+def _sort_set_like(value: Any) -> Any:
+    """`value` with every set-like array in it sorted, since the API guarantees no order.
+
+    The set-like arrays are the ones check_ruleset in repo-config/configure.sh sorts: those of strings and
+    numbers alone, and those of objects that each hold a `context`. Any other array keeps its order.
+    """
+    if isinstance(value, dict):
+        return {k: _sort_set_like(v) for k, v in value.items()}
+    if not isinstance(value, list):
+        return value
+    items = [_sort_set_like(v) for v in value]
+    if all(type(v) in (str, int, float) for v in items) or all(
+        isinstance(v, dict) and "context" in v for v in items
+    ):
+        items.sort(key=lambda v: json.dumps(v, sort_keys=True))
+    return items
+
+
 def normalize_ruleset(payload: Json) -> str:
-    sub: Json = {k: payload.get(k) for k in RULESET_SUBSET}
+    sub: Json = {k: _sort_set_like(payload.get(k)) for k in RULESET_SUBSET}
     if isinstance(sub.get("rules"), list):
         sub["rules"] = sorted(sub["rules"], key=lambda r: json.dumps(r, sort_keys=True))
     return json.dumps(sub, sort_keys=True)
@@ -1543,14 +1561,15 @@ def content_hash(text: str) -> str:
     return _hash_normalized(normalize(text))
 
 
-def history_keys(
-    past_texts: Iterable[str | None], key: Callable[[str], str] = content_hash
-) -> set[str]:
-    """`key` of every past text, so one membership test asks whether a copy matches any of them.
+def matches_past(
+    text: str, past_texts: Iterable[str | None], key: Callable[[str], str] = content_hash
+) -> bool:
+    """Whether `text` equals any past text under `key`.
 
-    A None, such as a section absent from an old revision, contributes nothing.
+    A None, such as a section absent from an old revision, matches nothing.
     """
-    return {key(past) for past in past_texts if past is not None}
+    wanted = key(text)
+    return any(past is not None and key(past) == wanted for past in past_texts)
 
 
 def matches_hub_history(down_text: str, rel_path: str) -> bool:
@@ -1559,18 +1578,16 @@ def matches_hub_history(down_text: str, rel_path: str) -> bool:
     Only line endings are normalized. A copy differing in an action pin or a `needs:` list goes to
     the maintainer rather than to a deletion. A Dependabot bump and a repository edit look alike here.
     """
-    past = history_keys(git_file_history(rel_path), normalize_line_endings)
-    return normalize_line_endings(down_text) in past
+    return matches_past(down_text, git_file_history(rel_path), normalize_line_endings)
 
 
 def classify_verbatim(
     down_text: str, canon_text: str, past_texts: Iterable[str | None]
 ) -> str | None:
     """None if the copy matches the current canonical, 'stale' if it matches a past hub revision, else 'modified'."""
-    dh = content_hash(down_text)
-    if dh == content_hash(canon_text):
+    if content_hash(down_text) == content_hash(canon_text):
         return None
-    return "stale" if dh in history_keys(past_texts) else "modified"
+    return "stale" if matches_past(down_text, past_texts) else "modified"
 
 
 class ShallowCloneError(RuntimeError):
@@ -1948,7 +1965,7 @@ def check_verbatim(
     history = past if extract is None else [extract(t) for t in past]
     if canon_text is None:
         if _develop_matches(canonical_rel, region, extract) and region is not None:
-            if content_hash(region) in history_keys(history):
+            if matches_past(region, history):
                 return _stale_verbatim(label)
             return [audit_develop.advisory(label)]
         if main_text is None:
