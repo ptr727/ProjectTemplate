@@ -40,7 +40,7 @@ BODY_CLAIM = re.compile(
     rf"(?:(?:be|been|being|ever|yet|actually){GAP}){{0,3}})?"
     r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
     r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?"
-    rf"(?P<partly>{GAP}(?:alone|beyond|besides|except)\b)?",
+    rf"(?P<partly>{GAP}(?:alone|beyond|besides|except)(?![^\W_]))?",
     re.IGNORECASE,
 )
 

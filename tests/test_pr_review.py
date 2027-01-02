@@ -7872,6 +7872,7 @@ class TestBodyReferences(unittest.TestCase):
             "- The leak is not\r\n  fixed in deadbee1",
             "Not fixed in deadbee1. Beyond that, nothing moved",
             "Nothing was added in deadbee1\n\nexcept as noted",
+            "Not fixed in deadbee1 exceptionally",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual([], refs(f"{phrase}.")[1])
@@ -7887,6 +7888,7 @@ class TestBodyReferences(unittest.TestCase):
             "Nothing was **added in 69688ec** except a comment",
             "The leak was not fixed in 69688ec alone, so a later commit adds the rest",
             "The leak was not fixed in `69688ec`\r\n  alone",
+            "The leak was not fixed in 69688ec _alone_",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual(["69688ec"], refs(f"{phrase}.")[1])
