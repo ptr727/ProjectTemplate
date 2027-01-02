@@ -7887,6 +7887,16 @@ class TestBodyReferences(unittest.TestCase):
             "* Follow-ups: none\n* Fixed in 69688ec",
             "* Follow-ups: none\n  * fixed in 69688ec",
             "Follow-ups: none\nFixed in 69688ec",
+            "Released: not yet\n\nfixed in 69688ec",
+            "* Released: not yet\n* fixed in 69688ec",
+            "Released: not yet\nFixed in 69688ec",
+            "The hook that never fired was fixed in 69688ec",
+            "The crash on a body with no refs was fixed in 69688ec",
+            "It no longer fails since fixed in 69688ec",
+            "Not merely fixed in 69688ec",
+            "The test that didn't run is fixed in 69688ec",
+            "The run that reported nothing was fixed in 69688ec",
+            "One landed, and the one that was not is fixed in 69688ec",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual(["69688ec"], refs(f"{phrase} on this branch.")[1])

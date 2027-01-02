@@ -35,8 +35,9 @@ GAP = r"(?:[ \t\r*_]|\n(?=[ \t]*(?-i:[a-z])))+"
 # A bare SHA scan flagged only correct prose, so the verb is what makes it a claim about this branch.
 BODY_CLAIM = re.compile(
     r"(?P<denied>(?<![^\W_])"
-    rf"(?:no|not|none|nor|never|neither|nothing|cannot|without|[^\W_]+n['\u2019]t){GAP}"
-    rf"(?:(?!(?:and|but|just|only|so|then)\b)[^\W_]+{GAP}){{0,3}})?"
+    rf"(?:not|never|nor|cannot|without|no{GAP}longer|[^\W_]+n['\u2019]t"
+    rf"|(?-i:Nothing|None|Neither){GAP}(?:was|were|is|are|has|have)){GAP}"
+    rf"(?:(?:be|been|being|ever|yet|actually|fully|properly|really){GAP}){{0,3}})?"
     r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
     r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
     re.IGNORECASE,
@@ -83,9 +84,10 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
     history, another repository, or quoted output. Prose claims stay out, as judging them needs a
     similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
-    as `accede` is never read as a commit. A claim denied up to three words before its verb, as in
-    "not yet fixed in", is none. A verb the pattern misses costs a detection, and a denial it
-    misses is read as a claim. Punctuation closing a sentence or a bracket is not part of a ref.
+    as `accede` is never read as a commit. A claim whose own verb is denied, as in "not yet fixed
+    in", is none. A verb the pattern misses costs a detection, and a denial it misses is read as a
+    claim. A denial ending a line also denies a claim the next line opens in lowercase. Punctuation
+    closing a sentence or a bracket is not part of a ref.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
     shas = sorted(
