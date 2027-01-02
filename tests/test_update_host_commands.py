@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import http.server
+import itertools
 import os
 import re
 import shutil
@@ -21,13 +22,14 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
 import no_live_gh  # noqa: F401
 from host_capability import RUNNING_AS_ROOT
+from test_pre_commit_hook import WAIT_SECONDS, wait_until_started
+from test_release_guards import fenced_blocks
 
 SKILL = Path(__file__).resolve().parent.parent / ".agents/skills/update-host/SKILL.md"
 WINDOWS = sys.platform == "win32"
@@ -35,7 +37,6 @@ SHELL = shutil.which("powershell.exe" if WINDOWS else "pwsh")
 DOWNLOAD = re.compile(r"https://raw\.githubusercontent\.com/\S+/host-setup/bootstrap\.ps1")
 SWITCHES = ("-AgentSetup -Yes", "-AgentStatus")
 LOADER_EXIT = 7
-WAIT_SECONDS = 120
 
 STUB_LOADER = f"""param([switch]$AgentSetup, [switch]$Yes, [switch]$AgentStatus)
 $given = @($PSBoundParameters.Keys | Sort-Object | ForEach-Object {{ '-' + $_ }}) -join ' '
@@ -46,19 +47,16 @@ while (-not (Test-Path -LiteralPath $env:STUB_RELEASE)) {{
     if ((Get-Date) -gt $limit) {{ exit 90 }}
     Start-Sleep -Milliseconds 50
 }}
-exit {LOADER_EXIT}
+exit $env:STUB_EXIT
 """
 
 
 def windows_commands() -> list[str]:
     """Each line of the Skill's one PowerShell block."""
-    blocks = re.findall(
-        r"^```powershell\n(.*?)^```$", SKILL.read_text("utf-8"), re.MULTILINE | re.DOTALL
-    )
+    blocks = [b for b in fenced_blocks(SKILL.read_text("utf-8")) if b.label == "powershell"]
     if len(blocks) != 1:
         raise AssertionError(f"expected one PowerShell block in {SKILL}, found {len(blocks)}")
-    block: str = blocks[0]
-    return block.splitlines()
+    return blocks[0].body.splitlines()
 
 
 class StubDownload(http.server.BaseHTTPRequestHandler):
@@ -79,18 +77,18 @@ class StubDownload(http.server.BaseHTTPRequestHandler):
 class Run:
     """One started command, with the files that hold its output and its stub loader's progress."""
 
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[str]
     output: Path
     started: Path
     release: Path
 
     def wait_for_loader(self) -> tuple[Path, str]:
         """The path the loader runs from and the switches it was given, once it has started."""
-        limit = time.monotonic() + WAIT_SECONDS
-        while not self.started.exists():
-            if self.process.poll() is not None or time.monotonic() > limit:
-                raise AssertionError(f"the loader never started: {self.text()}")
-            time.sleep(0.05)
+        try:
+            wait_until_started(self.process, self.started)
+        except AssertionError as error:
+            error.add_note(self.text())
+            raise
         path, _, switches = self.started.read_text("utf-8").partition("|")
         return Path(path), switches
 
@@ -140,7 +138,9 @@ class TestTheCommandsRun(unittest.TestCase):
             (self.state / "powershell").symlink_to(SHELL)
             self.env["PATH"] = os.pathsep.join([str(self.state), self.env["PATH"]])
 
-    def start(self, command: str, download: str = "bootstrap.ps1") -> Run:
+    def start(
+        self, command: str, download: str = "bootstrap.ps1", loader_exit: int = LOADER_EXIT
+    ) -> Run:
         line, replaced = DOWNLOAD.subn(f"{self.address}/{download}", command)
         self.assertEqual(replaced, 1)
         self.assertNotIn("https://", line)
@@ -155,7 +155,13 @@ class TestTheCommandsRun(unittest.TestCase):
                 stdin=subprocess.DEVNULL,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                env={**self.env, "STUB_STARTED": str(started), "STUB_RELEASE": str(release)},
+                text=True,
+                env={
+                    **self.env,
+                    "STUB_STARTED": str(started),
+                    "STUB_RELEASE": str(release),
+                    "STUB_EXIT": str(loader_exit),
+                },
             )
         run = Run(process, output, started, release)
         self.addCleanup(run.end)
@@ -179,13 +185,14 @@ class TestTheCommandsRun(unittest.TestCase):
             loader.parent.chmod(0o755)
 
     def test_each_command_runs_the_loader_and_removes_its_folder(self) -> None:
-        for command, switches in zip(windows_commands(), SWITCHES, strict=True):
-            with self.subTest(switches=switches):
-                run = self.start(command)
+        cases = itertools.product(zip(windows_commands(), SWITCHES, strict=True), (0, LOADER_EXIT))
+        for (command, switches), loader_exit in cases:
+            with self.subTest(switches=switches, loader_exit=loader_exit):
+                run = self.start(command, loader_exit=loader_exit)
                 loader, given = run.wait_for_loader()
                 self.assertEqual(given, switches)
                 self.assertTrue(loader.parent.parent.samefile(self.temp), loader)
-                self.assertEqual(run.finish(), LOADER_EXIT, run.text())
+                self.assertEqual(run.finish(), loader_exit, run.text())
                 self.assertNotIn("Could not remove", run.text())
                 self.assert_only_the_unrelated_file_is_left()
 
@@ -195,6 +202,16 @@ class TestTheCommandsRun(unittest.TestCase):
                 run = self.start(command, download="missing.ps1")
                 self.assertEqual(run.finish(), 1, run.text())
                 self.assertIn("404", run.text())
+                self.assertFalse(run.started.exists())
+                self.assert_only_the_unrelated_file_is_left()
+
+    def test_a_folder_that_cannot_be_made_stops_the_run(self) -> None:
+        self.env["TEMP"] = str(self.unrelated)
+        for command, switches in zip(windows_commands(), SWITCHES, strict=True):
+            with self.subTest(switches=switches):
+                run = self.start(command)
+                self.assertEqual(run.finish(), 1, run.text())
+                self.assertNotIn("Could not remove", run.text())
                 self.assertFalse(run.started.exists())
                 self.assert_only_the_unrelated_file_is_left()
 
