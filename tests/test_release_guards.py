@@ -3559,6 +3559,7 @@ def dotnet_fixture_env(scratch: Path) -> tuple[dict[str, str], int]:
         **os.environ,
         "TMPDIR": str(scratch),
         "DOTNET_CLI_HOME": str(scratch / "home"),
+        "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false",
         "NUGET_PACKAGES": str(scratch / "packages"),
         "DOTNET_NOLOGO": "1",
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
@@ -3579,6 +3580,50 @@ def dotnet_fixture_env(scratch: Path) -> tuple[dict[str, str], int]:
     if sdk.returncode != 0:
         raise unittest.SkipTest("the dotnet on PATH carries no SDK to build the fixture with")
     return env, int(sdk.stdout.strip().split(".", 1)[0])
+
+
+def windows_user_path() -> str | None:
+    """The user's PATH as the registry stores it, unexpanded, or None where the user holds none."""
+    if sys.platform != "win32":
+        raise unittest.SkipTest("only Windows keeps the user PATH in the registry")
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        try:
+            value, _ = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return None
+    return str(value)
+
+
+class DotnetFixtureUserPathCase(unittest.TestCase):
+    """The .NET SDK's first run under a fixture's scratch home leaves the user's PATH alone."""
+
+    @unittest.skipUnless(
+        sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true",
+        "only Windows keeps a user PATH the SDK edits, and only a CI runner's may be put at risk",
+    )
+    def test_the_first_sdk_command_adds_nothing_to_the_users_path(self) -> None:
+        """Runs `msbuild -version`, since the SDK answers `--version` with no first-run setup."""
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            env, _ = dotnet_fixture_env(scratch)
+            before = windows_user_path()
+            built = run(
+                ["dotnet", "msbuild", "-version"],
+                cwd=scratch,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=600,
+            )
+            after = windows_user_path()
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            sentinels = list((scratch / "home" / ".dotnet").glob("*.dotnetFirstUseSentinel"))
+            self.assertTrue(sentinels, "the SDK ran no first-run setup under the scratch home")
+            self.assertEqual(before, after)
 
 
 class NugetMultiTargetCase(unittest.TestCase):
