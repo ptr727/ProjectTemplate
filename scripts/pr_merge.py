@@ -1,6 +1,6 @@
 """Squash-merge a feature pull request into `develop` once the Merge Gate's readable items are met.
 
-Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA] [--merge-past CHECK]...
+Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA [--merge-past CHECK]...]
                              [--cleanup [--checkout DIR]]
        pr_review.py merge NUMBER --repo OWNER/NAME --open-promotions
 
@@ -229,12 +229,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cleanup", action="store_true", help="run `cleanup` once merge confirms")
     ap.add_argument("--checkout", metavar="DIR", help="--cleanup: the primary clone it cleans")
     ap.add_argument("--expect-head", metavar="SHA", help="refuse unless the head is this full SHA")
-    past_help = "merge though CHECK failed, where the maintainer named it, repeatable"
+    past_help = "--expect-head: merge though CHECK failed, if the maintainer named it, repeatable"
     ap.add_argument("--merge-past", metavar="CHECK", action="append", default=[], help=past_help)
     ap.add_argument("--open-promotions", action="store_true", help="name them, merging nothing")
     a = ap.parse_args(argv)
     if a.open_promotions and (a.cleanup or a.merge_past or a.expect_head is not None):
         ap.error("--open-promotions merges nothing, so it takes none of merge's own flags")
+    if a.merge_past and a.expect_head is None:
+        ap.error("--merge-past needs --expect-head, the full SHA its go-ahead was given for")
     if a.checkout is not None and not a.cleanup:
         ap.error("--checkout belongs to --cleanup, which this command line does not pass")
     target: str = a.repo
