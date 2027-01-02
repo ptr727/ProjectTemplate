@@ -277,6 +277,16 @@ name="${repo##*/}"
 # That is because sed's own escape is a GNU extension a BSD sed would not honor.
 jqr() { jq -r "$@" | sed $'s/\r$//'; }
 
+# GitHub ignores case in a repository name, so the registry's own spelling replaces the typed one before any exact lookup.
+if [ -f "$registry" ]; then
+    # shellcheck disable=SC2016  # $n is a jq --arg variable, not a shell expansion
+    if ! registered_name="$(jqr --arg n "$name" '[.repos[].name | select(ascii_downcase == ($n | ascii_downcase))][0] // empty' "$registry")"; then
+        echo "Failed to read the entry names from $registry (invalid JSON?)." >&2
+        exit 1
+    fi
+    name="${registered_name:-$name}"
+fi
+
 # Call as `payload_problem FILE STEP...`, each step a jq filter over the slurped file, then @@, then the reason it prints on a failure.
 # Each step runs its own jq, so a payload that parses but fails a step is told apart from a jq that failed.
 payload_problem() {
