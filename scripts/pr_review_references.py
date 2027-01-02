@@ -84,10 +84,9 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
     history, another repository, or quoted output. Prose claims stay out, as judging them needs a
     similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
-    as `accede` is never read as a commit. A claim whose own verb is denied, as in "not yet fixed
-    in", is none. A verb the pattern misses costs a detection, and a denial it misses is read as a
-    claim. A denial ending a line also denies a claim the next line opens in lowercase. Punctuation
-    closing a sentence or a bracket is not part of a ref.
+    as `accede` is never read as a commit. A denied claim, as in "not yet fixed in", is none. A verb
+    the pattern misses costs a detection, and a denial it misses is read as a claim. A denial ending
+    a line also denies a claim the next line opens in lowercase. A ref drops closing punctuation.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
     shas = sorted(
