@@ -48,6 +48,7 @@ from unittest import mock
 import no_live_gh
 import test_download_retry
 from host_capability import bash_or_skip, requires_unprivileged_root
+from pwsh_status import failure_message
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / "host-setup" / "bootstrap.sh"
@@ -4220,7 +4221,7 @@ def run_powershell_functions(
         timeout=timeout,
     )
     if result.returncode != 0:
-        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+        raise AssertionError(failure_message("harness", "pwsh", result))
     return result.stdout.strip()
 
 
@@ -4564,6 +4565,23 @@ class TestPowerShellInstallPwsh(unittest.TestCase):
                         "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4",
                     )
                     self.assertEqual(self.infos, expected)
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows does not end a process by a signal")
+class TestPowerShellCrashIsNamed(unittest.TestCase):
+    def test_the_function_harness_names_a_signal_death_as_a_crash_of_pwsh(self) -> None:
+        real_run = subprocess.run
+
+        def killed(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+            child = "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"
+            return real_run([sys.executable, "-c", child], **options)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(subprocess, "run", killed),
+            self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGSEGV \(-11\)"),
+        ):
+            run_powershell_functions(Path(directory), BOOTSTRAP_PS, [], "")
 
 
 class TestHarness(unittest.TestCase):
