@@ -27,7 +27,7 @@ The flag needs no atomic exchange with the exit decision. The handler sets it be
 
 To test the handler with no test code in the app, name a startup hook assembly in `DOTNET_STARTUP_HOOKS`. The hook throws on a second thread while a tool runs. Just before it throws, it subscribes a second `UnhandledException` handler that sleeps for one second. That handler then runs after the app's own and holds the abort open. A main path that does not wait then has time to end the process first. An app that sets `PublishTrimmed` or `PublishAot` has startup hooks off, so its test build sets `StartupHookSupport` to true. A native AOT binary cannot load a hook.
 
-An unhandled exception can lose the last log lines. The handler's `CloseAndFlush` silences the logger while the main path may still be logging. With a buffered or asynchronous sink, it also does nothing once `Main`'s own flush has started. The handler writes the exception to standard error itself, so the cause is not lost.
+An unhandled exception can lose the last log lines. The handler's `CloseAndFlush` silences the logger while the main path may still be logging. With a buffered or asynchronous sink, it also does nothing once `Main`'s own flush has started. The handler writes the exception to standard error itself, so the cause does not depend on the log.
 
 SIGHUP is registered like the other stop signals, with no check for a run started under `nohup`. System.Native installs no handler for a signal that is ignored when it is registered. So the signal stays ignored and the handler never runs. This is measured on Linux with glibc and musl, on .NET 10 and .NET 11. macOS was not run, and the runtime's code for it is the same. A launcher that catches SIGHUP itself, such as GNU `timeout`, starts the app with SIGHUP at its default, so a hangup then stops the app.
 
@@ -192,7 +192,7 @@ internal sealed partial class Lifetime
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine($"Signal handler failed: {exception.Message}");
+            WriteError($"Signal handler failed: {exception.Message}");
         }
     }
 
@@ -235,7 +235,7 @@ internal sealed partial class Lifetime
         _aborting = true;
         // The stopped run can continue on the cancelling thread, and it waits in Exit for this one.
         Task kill = _kill.CancelAsync();
-        Console.Error.WriteLine($"Unhandled exception: {e.ExceptionObject}");
+        WriteError($"Unhandled exception: {e.ExceptionObject}");
         try
         {
             if (_killDone.Wait(TimeSpan.FromSeconds(3)))
@@ -245,10 +245,26 @@ internal sealed partial class Lifetime
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine($"Killing the tools failed: {exception.Message}");
+            WriteError($"Killing the tools failed: {exception.Message}");
         }
         RunBounded(Log.CloseAndFlush, 3000);
     }
+
+    // A full disk or a stalled reader on standard error must not end or hold a handler.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "An exception escaping the writing thread ends the process."
+    )]
+    private static void WriteError(string text) =>
+        RunBounded(() =>
+        {
+            try
+            {
+                Console.Error.WriteLine(text);
+            }
+            catch (Exception) { }
+        });
 
     private static void OnUnobservedTaskException(
         object? sender,
