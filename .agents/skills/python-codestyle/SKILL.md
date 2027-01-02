@@ -177,13 +177,13 @@ from the root with the directory as its path, `uv run --project "<dir>" "<checke
 the same way. Run the clean-compile, plus `uv run pytest`, before committing.
 
 A **build**-profile directory in its pip form builds its environment the way CI does, through uv's
-pip interface, which writes no `uv.lock`. `uv venv` passes `--no-project`, since uv otherwise stops
-its search for `.python-version` at the directory's own `pyproject.toml`. It installs every
-`requirements*.txt` in one command, since separate installs let one file's pins downgrade what
-another resolved. Where its `pyproject.toml` carries a `[project]` table it then installs the
-directory itself as editable. Without that, a `src`-layout package is not importable and pytest
-fails locally where CI passes. Both installs pass `--python .venv/bin/python`, since
-`uv pip install` targets an active `VIRTUAL_ENV` ahead of `./.venv`:
+pip interface, which writes no `uv.lock`. It installs every `requirements*.txt` in one command, since
+separate installs let one file's pins downgrade what another resolved. Where its `pyproject.toml`
+carries a `[project]` table it then installs the directory itself as editable. Without that, a
+`src`-layout package is not importable and pytest fails locally where CI passes. Both installs pass
+`--python .venv/bin/python`, since `uv pip install` targets an active `VIRTUAL_ENV` ahead of
+`./.venv`. `uv venv` passes `--no-project`, since uv otherwise stops its search for
+`.python-version` at the directory's own `pyproject.toml`:
 
 ```sh
 uv venv --clear --no-project              # creates .venv, replacing an existing one
