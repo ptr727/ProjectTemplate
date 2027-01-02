@@ -469,6 +469,58 @@ class TestCharsetRule(BaitCase):
             with self.subTest(text=ascii(text)):
                 self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
 
+    def test_a_tier_two_operator_passes_beside_a_code_span_holding_a_number(self) -> None:
+        """A number in a span is the operator's neighbor, as the same number outside one is."""
+        for ch in prose_lint.TIER2:
+            for number in (
+                "5",
+                "-5",
+                "\u22125",
+                ".5",
+                "$1,000.50",
+                "5%",
+                "1.2.3",
+                "5-10",
+                "\u03c0",
+            ):
+                for span in (f"`{number}`", f"`` {number} ``", f"**`{number}`**", f"(`{number}`)"):
+                    with self.subTest(codepoint=f"U+{ord(ch):04X}", span=ascii(span)):
+                        for text in (
+                            f"A value {ch} {span} today",
+                            f"At {span} {ch} the limit",
+                            f"> - {span} {ch} the limit",
+                            f"| a |\n| - |\n| {span} {ch} the limit |",
+                        ):
+                            self.assertEqual([], self.kinds(f"{text}\n", {"charset"}))
+        for text in ("The limit \u2264 `\n5` today", "At `5\n` \u2264 the limit"):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual([], self.kinds(f"{text}\n", {"charset"}))
+
+    def test_a_tier_two_operator_beside_any_other_code_span_is_reported(self) -> None:
+        """A span counts only where it holds a number alone, and an unpaired backtick is no span."""
+        le = "\u2264"
+        for content in ("limit", "v5", "x5", "5 mA", "5mA", "5/10", "5 - 3", "0x1F", "-", le, " "):
+            for text in (f"The check {le} `{content}` today", f"The `{content}` {le} the limit"):
+                with self.subTest(text=ascii(text)):
+                    self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+        for text in (
+            f"The check {le} `5 today",
+            f"The check {le} \\`5` today",
+            f"The check {le} ``5` today",
+            f"The `5` check {le} the `5` limit",
+            f"The check {le} `limit` 5",
+            f"The [check](`5`) {le} the limit",
+            f"| 5 | {le} | `5` |",
+            f"---\ntitle: the check {le} `5`\n---",
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+
+    def test_a_number_in_a_code_span_is_read_by_no_other_rule(self) -> None:
+        """Only the charset rules see the digit, so two such spans are no repeated word."""
+        self.assertEqual([], self.kinds("Set `5` `5` here.\n", {"dupword"}))
+        self.assertEqual(["dupword"], self.kinds("Set 5 5 here.\n", {"dupword"}))
+
     def test_every_tier_three_character_is_left_alone(self) -> None:
         """A unit symbol whose ASCII form would be a lie is kept in prose and in a table alike."""
         for ch in prose_lint.TIER3:
