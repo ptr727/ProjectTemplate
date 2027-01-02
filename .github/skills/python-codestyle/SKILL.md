@@ -372,6 +372,7 @@ A command-line script is one a person or an agent runs by name. A hook its host 
 - **Code removes each temporary file and directory it makes once it is done with it, on success and on failure.** It never leaves that to background cleanup, a reboot, or the operating system.
 - **The removal runs on every way out.** The usual form is a `with tempfile.TemporaryDirectory()` block in Python, the `EXIT` trap in a shell script, and `try`/`finally` in .NET and PowerShell. `CODESTYLE.md` "Interrupts" covers a stop by signal.
 - **A killed process and output kept on purpose are the exceptions.** A killed process cannot clean up. Output kept on purpose is, for example, a failed test's files or a path the program reports to its user.
+- **Code, tests included, takes this rule when it is created or next edited.** Existing code is not edited for this rule alone.
 
 <!-- /include -->
 
