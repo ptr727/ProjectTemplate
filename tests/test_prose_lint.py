@@ -389,6 +389,24 @@ class TestCharsetRule(BaitCase):
                 self.assertEqual([], self.kinds(f"reads 35 {ch} today\n", {"charset"}))
                 self.assertEqual([], self.kinds(f"the {ch} value\n", {"charset"}))
 
+    def test_either_ohm_symbol_passes_and_is_named_by_the_skill(self) -> None:
+        """Unicode normalization turns U+2126 into U+03A9, so a line keeps passing through it."""
+        self.skill_setup()
+        rules = {"charset", "charset-unknown"}
+        for ohm in ("\u03a9", "\u2126"):
+            with self.subTest(codepoint=f"U+{ord(ohm):04X}"):
+                self.assertEqual([], self.kinds(f"A 10 k{ohm} pull-up.\n", rules))
+                self.assertIn(ord(ohm), self.tier_codepoints("3"))
+
+    def test_almost_equal_is_a_tier_two_operator(self) -> None:
+        """It passes beside a figure, and between words it takes the ASCII form the skill lists."""
+        self.skill_setup()
+        rules = {"charset", "charset-unknown"}
+        self.assertEqual([], self.kinds("It draws \u2248 5 mA.\n", rules))
+        self.assertEqual(["charset"], self.kinds("the draw \u2248 the limit\n", rules))
+        self.assertEqual("~", prose_lint.TIER2["\u2248"])
+        self.assertIn(0x2248, self.tier_codepoints("2"))
+
     def test_an_unclassified_character_is_reported_not_passed(self) -> None:
         """A gate that allows whatever it does not recognize stops gating as the set grows."""
         unknown = chr(0x2603)
