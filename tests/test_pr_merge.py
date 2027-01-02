@@ -1403,10 +1403,12 @@ class TestArguments(MergeCase):
     def test_a_merge_past_without_an_expected_head_is_refused_before_any_read(self) -> None:
         """A go-ahead naming no head would merge a later head past a failure nobody saw."""
         for extra in ((), ("--cleanup", "--checkout", ".")):
-            with self.subTest(extra), self.assertRaises(SystemExit) as caught:
-                self.run_merge(target(), target(), MERGED, extra=("--merge-past", "ci", *extra))
-            self.assertEqual(2, caught.exception.code)
-            self.assertIn("error: --merge-past needs --expect-head", self.err.getvalue())
+            with self.subTest(extra):
+                self.err.truncate(self.err.seek(0))
+                with self.assertRaises(SystemExit) as caught:
+                    self.run_merge(target(), target(), MERGED, extra=("--merge-past", "ci", *extra))
+                self.assertEqual(2, caught.exception.code)
+                self.assertIn("error: --merge-past needs --expect-head", self.err.getvalue())
         self.request.assert_not_called()
         self.gate.assert_not_called()
         self.assert_not_merged()

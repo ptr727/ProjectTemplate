@@ -152,9 +152,9 @@ Subcommands
            answered as one under --all-identical. --late-reply matches the words against the
            threads `status` names under `LATE REPLIES` in place of the unresolved ones, and takes
            no --resolve. Exit 0 = done. 60 = no thread matched.
-           61 = more than one did and the flag did not apply. 62 = the reply returned
-           no comment url so this run did not resolve its thread. 63 = the resolve did not report
-           the thread resolved. 64 = the write scope could not be established or excludes the target.
+           61 = more than one did and the flag did not apply. 62 = the reply returned no url or
+           an empty body, so this run did not resolve its thread. 63 = the resolve did not report the
+           thread resolved. 64 = the write scope could not be established or excludes the target.
   wait     Request a review where none is outstanding, then poll until Copilot's review lands on the
            current head, then print the digest. The auto-request is skipped:
            - Once a review past --min-rounds covers the head.
