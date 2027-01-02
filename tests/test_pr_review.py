@@ -3007,20 +3007,20 @@ class TestReadingsThroughTheAdapter(GqlCase):
                 self.assertEqual(code == 50, "status=VERDICT_NAMES_UNCOUNTED_FINDINGS" in out)
                 self.assertEqual(code == 0, "acknowledged as declined" in out)
 
-    def test_a_qodo_finding_s_remedy_asks_qodo_to_dismiss_it_by_title_and_location(self) -> None:
-        """Only Qodo's badge closes its finding, and Qodo cannot map a finding's number."""
+    def test_a_qodo_finding_s_remedy_answers_a_disproved_one_with_an_ack(self) -> None:
+        """An `--ack` answer clears the merge gate, so the remedy asks nothing of Qodo."""
         qodo = comment(login=pr_review_rounds.QODO_LOGIN, body=qodo_review_body())
         pr = payload([review()], files=["a.py"], comments=[qodo])
         self.status(pr)
         out = self.out.getvalue()
         self.assertIn("QODO OPEN FINDING key=", out)
         self.assertIn(
-            f"@{pr_review_rounds.QODO_LOGIN} and asking it to dismiss the finding by the title "
-            "and file location below",
+            "For a disproved one, answer with `comment 7 --repo o/r --ack <key>=<outcome> "
+            "--body <outcomes>`, its body giving the reason\n    1. Bad naming Bug\n    a.py[12]\n",
             out,
         )
-        self.assertIn("    1. Bad naming Bug\n    a.py[12]\n", out)
-        self.assertNotIn("by that number", out)
+        self.assertNotIn("dismiss", out.lower())
+        self.assertNotIn(f"@{pr_review_rounds.QODO_LOGIN}", out)
         self.assertNotIn("answer it in the PR conversation quoting", out)
 
     def test_a_qodo_finding_keeps_its_key_across_an_edit_that_moves_only_its_commit(self) -> None:

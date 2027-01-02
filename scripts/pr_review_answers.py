@@ -363,10 +363,7 @@ def unthreaded_lines(pr: Node, owner: str, repo: str, num: int) -> list[str]:
             lines.append(
                 f"  {label}: only Qodo's own badge clears it on Qodo's side, and resolving a thread "
                 "or answering in the conversation adds none. A fixed finding Qodo marks Resolved "
-                f"itself. For a disproved one, answer with {hint}, its body mentioning "
-                f"@{QODO_LOGIN} and asking it to dismiss the finding by the title and file "
-                "location below, with the reason. Where no location prints, take it from Qodo's "
-                "comment"
+                f"itself. For a disproved one, answer with {hint}, its body giving the reason"
             )
         else:
             lines.append(

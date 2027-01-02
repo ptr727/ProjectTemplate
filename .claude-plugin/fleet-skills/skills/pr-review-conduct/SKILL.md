@@ -96,14 +96,9 @@ Closing it is the maintainer's call.
    reading the finding, spot-verify against `gh pr diff` rather than trusting it outright.
    That badge is the only thing that closes a Qodo finding on Qodo's side, and `qodo_open`
    counts the findings without it. Resolving a thread Qodo opened for the finding, or answering
-   it in the conversation, adds no badge. Qodo marks a fixed finding `Resolved` itself. It can
-   refuse to mark a disproved one `Dismissed`, as when its own list of the pull request's findings
-   is still empty. Answer a disproved one with a comment that mentions the Qodo login the digest's
-   remedy line names. It asks Qodo
-   to dismiss that finding by its title and file location, with the reason, since Qodo cannot
-   map the finding's number.
-   Posted as the `--ack` comment "Answering a suppressed finding" states, the one write also
-   answers `merge`.
+   it in the conversation, adds no badge. Qodo marks a fixed finding `Resolved` itself. Answer a
+   disproved one with its reason, posted as the `--ack` comment "Answering a suppressed finding"
+   states. That comment answers `merge`.
    A Copilot round states its own count of open findings, which the digest reads as
    `overview=T/M` beside the number of review threads that round opened. The digest's
    `FINDINGS WITH NO THREAD` block counts the findings the round names that no open entry links
