@@ -107,21 +107,23 @@ other check still running. Run its waits in a background process.
 
 1. Read the head's full SHA, since the next step matches no run for a short one:
    `gh pr view "<number>" --repo "<owner>/<repo>" --json headRefOid --jq .headRefOid`
-2. List the runs still open. Take their ids from here, since a `suite <id>` in the refusal is not a
-   run id:
+2. Read what is still open, the run ids and then the checks. A `suite <id>` in the refusal is not a
+   run id, and a CodeRabbit or Qodo check left pending by a rate limit does not count:
 
    ```sh
-   gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'
+   gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' &&
+   gh pr checks "<number>" --repo "<owner>/<repo>" --json name,bucket --jq '.[] | select(.bucket == "pending") | .name'
    ```
 
-3. Watch each listed run with
-   `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`.
-4. Then watch the checks with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`.
-   It comes after the runs, since it can return before an open run registers its next job.
-5. Wait 90 seconds after it returns, since a check settling restarts the grace. Then run `merge`.
+3. Watch each open run with
+   `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`. Then watch any open
+   check with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`.
+4. Wait 90 seconds, since a check settling restarts the grace and a review can register inside it.
+   Then repeat steps 1 and 2. Run `merge` only where they show nothing open. Otherwise go back to
+   step 3, for three rounds of it at most.
 
-An empty list means no run is open only where the command exited `0`. Where step 1 or 2 fails,
-report the blocked merge. How a watch exits decides nothing, since `merge` reads the head again.
+Report the blocked merge where a read in step 1 or 2 exits nonzero, or where the third round still
+leaves something open. How a watch exits decides nothing, since the read after it does.
 
 ## Refusals
 

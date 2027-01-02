@@ -203,9 +203,9 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
      outcome per "Disposing of Every Finding". A check, a hosted review, or a workflow run still
      running clears by waiting, and so does an open registration grace. One procedure waits out all
      of them, `pr-review-conduct`'s `references/coverage.md` "Waiting Out a Pending Refusal". It
-     watches the open runs, then the checks, then waits 90 seconds. Then run `merge` once
-     more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
-     end it gives.
+     watches what is open, waits 90 seconds, and reads again until nothing is. Then run `merge` once
+     more. A wait it ends unfinished is the blocked merge reported below. So is a rerun that still
+     refuses on a grace, naming the end it gives.
    - `next=retry` is a read that did not answer, or a merge `gh` refused on an unchanged head. Run
      `merge` once more as it is.
    - `next=maintainer` is a line no action of this seat can change, or a merge whose `cleanup`
