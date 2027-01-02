@@ -1,4 +1,4 @@
-"""The issue references an entry of a pull request body makes, read from its parsed content.
+"""The issue references that an entry in a pull request body makes, read from its parsed content.
 
 This is a library module and has no command line. `pr_review_findings.py` hands it each entry's
 tokens as the reviewer adapter's CommonMark parser produced them. It reads the text of the entry's
@@ -9,8 +9,8 @@ inside them records nothing.
 The short forms, `#N` and `owner/repo#N`, count in the text only, never in a link target. So a link
 to `docs/a.md` with an anchor is no record. An issues URL counts in the text, where the parser does
 not linkify a bare one, and in a target. A number ends at a boundary, so `/issues/12abc` is no
-reference and `/issues/12#issuecomment-3` is one. An owner holds letters, digits, and hyphens. A
-bare `docs/a.md#N` in prose reads as GitHub's own cross-repository form and counts as one.
+reference and `/issues/12#issuecomment-3` is one. An owner holds letters, digits, hyphens, and
+underscores. A bare `docs/a.md#N` in prose reads as GitHub's own cross-repository form and counts.
 
 A reference to the pull request itself records nothing. Repository and number are compared
 together, ignoring case, and a bare `#N` names the pull request's own repository. A payload naming
@@ -24,16 +24,20 @@ from __future__ import annotations
 import re
 from typing import Any
 
-OWNER = r"[A-Za-z0-9-]+"
+OWNER = r"[A-Za-z0-9_-]+"
 SHORT = re.compile(rf"(?<![\w&#/.-])({OWNER}/[\w.-]+)?#(\d+)\b")
 URL = re.compile(rf"https?://github\.com/({OWNER}/[\w.-]+)/issues/(\d+)(?!\w)", re.IGNORECASE)
 WORDS = frozenset(("text", "text_special"))
 # A `uses:` reference quoted in a description, in the spelling a workflow writes it.
-BODY_USES = re.compile(r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']+)')
+BODY_USES = re.compile(r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']+(?<![.,;:!?)\]}*]))')
+GAP = r"(?:[ \t\r*_]|\n(?=[ \t]*(?-i:[a-z])))+"
 # A commit the description claims this branch carries, being a verb plus a SHA rather than a SHA.
 # A bare SHA scan flagged only correct prose, so the verb is what makes it a claim about this branch.
-# The vocabulary is an inclusion list, so a phrasing it misses costs a detection and never invents a finding.
 BODY_CLAIM = re.compile(
+    r"(?P<denied>(?<![^\W_])"
+    rf"(?:not|never|nor|cannot|without|no{GAP}longer|[^\W_]+n['\u2019]t"
+    rf"|(?-i:Nothing|None|Neither){GAP}(?:was|were|is|are|has|have)){GAP}"
+    rf"(?:(?:be|been|being|ever|yet|actually|fully|properly|really){GAP}){{0,3}})?"
     r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
     r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
     re.IGNORECASE,
@@ -80,14 +84,16 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
     history, another repository, or quoted output. Prose claims stay out, as judging them needs a
     similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
-    as `accede` is never read as a commit.
+    as `accede` is never read as a commit. A denied claim, as in "not yet fixed in", is none. A verb
+    the pattern misses costs a detection, and a denial it misses is read as a claim. A denial ending
+    a line also denies a claim the next line opens in lowercase. A ref drops closing punctuation.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
     shas = sorted(
         {
             m.group("sha")
             for m in BODY_CLAIM.finditer(body)
-            if any(c.isdigit() for c in m.group("sha"))
+            if not m.group("denied") and any(c.isdigit() for c in m.group("sha"))
         }
     )
     return uses, shas

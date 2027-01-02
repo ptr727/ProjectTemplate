@@ -30,6 +30,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -50,6 +51,7 @@ import pr_review_checks
 import pr_review_closing
 import pr_review_copilot
 import pr_review_excerpt
+import pr_review_findings
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
@@ -7845,6 +7847,60 @@ class TestBodyReferences(unittest.TestCase):
         """Six is short enough to collide with an identifier, and git abbreviates to seven."""
         self.assertEqual([], refs("Fixed in `abc12` which is not a commit.")[1])
 
+    def test_punctuation_after_an_unformatted_pin_is_not_part_of_the_ref(self) -> None:
+        for tail in (".", ",", ";", ":", "!", "?", ")", ").", "**.", "...", "\n"):
+            with self.subTest(tail=tail):
+                self.assertEqual([PIN], refs(f"Bumped to uses: {PIN}{tail} It builds.")[0])
+
+    def test_a_ref_keeps_the_characters_it_really_ends_in(self) -> None:
+        for ref in ("o/r@v1.2", "o/r@v1_", "o/r@v1-", "o/r@v1+", "o/r/x.yml@release/v1.2"):
+            with self.subTest(ref=ref):
+                self.assertEqual([ref], refs(f"Bumped to uses: {ref}.")[0])
+
+    def test_a_denied_claim_is_not_a_claim(self) -> None:
+        for phrase in (
+            "not fixed in deadbee1",
+            "Not yet fully fixed in `deadbee1`",
+            "**not** fixed in deadbee1",
+            "_never_ landed in deadbee1",
+            "isn't fixed in deadbee1",
+            "hasn\u2019t been corrected by deadbee1",
+            "no longer carried in deadbee1",
+            "cannot be resolved by deadbee1",
+            "Nothing was added in deadbee1",
+            "Merged without being fixed in deadbee1",
+            "- The leak is not\r\n  fixed in deadbee1",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual([], refs(f"{phrase}.")[1])
+
+    def test_a_denial_of_something_else_leaves_the_claim_standing(self) -> None:
+        for phrase in (
+            "It did not hold, so it was fixed in 69688ec",
+            "It did not hold and was fixed in 69688ec",
+            "Not fixed in deadbee1 but landed in 69688ec",
+            "Not only fixed in 69688ec",
+            "The cause is not known. Fixed in 69688ec",
+            "The knot was fixed in 69688ec",
+            "Breaking changes: none\n\nFixed in 69688ec",
+            "Breaking changes: none\r\n\r\nfixed in 69688ec",
+            "* Follow-ups: none\n* Fixed in 69688ec",
+            "* Follow-ups: none\n  * fixed in 69688ec",
+            "Follow-ups: none\nFixed in 69688ec",
+            "Released: not yet\n\nfixed in 69688ec",
+            "* Released: not yet\n* fixed in 69688ec",
+            "Released: not yet\nFixed in 69688ec",
+            "The hook that never fired was fixed in 69688ec",
+            "The crash on a body with no refs was fixed in 69688ec",
+            "It no longer fails since fixed in 69688ec",
+            "Not merely fixed in 69688ec",
+            "The test that didn't run is fixed in 69688ec",
+            "The run that reported nothing was fixed in 69688ec",
+            "One landed, and the one that was not is fixed in 69688ec",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(["69688ec"], refs(f"{phrase} on this branch.")[1])
+
     def test_each_reference_is_reported_once_however_often_it_is_quoted(self) -> None:
         uses, shas = refs(
             f"Fixed in `69688ec`, again fixed in `69688ec`, and `uses: {PIN}` twice: `uses: {PIN}`."
@@ -7854,6 +7910,15 @@ class TestBodyReferences(unittest.TestCase):
 
     def test_a_description_naming_nothing_yields_nothing(self) -> None:
         self.assertEqual(([], []), refs("This widens a rule and adds a case for it."))
+
+
+class TestRecordedReferenceOwner(unittest.TestCase):
+    def test_an_owner_holding_an_underscore_is_read(self) -> None:
+        """A managed user's login ends in `_` and its enterprise's short code."""
+        for text in ("https://github.com/name_corp/r/issues/12", "name_corp/r#12"):
+            with self.subTest(text=text):
+                body = f"## Recorded findings\n\n- {text}\n"
+                self.assertEqual([], pr_review_findings.unrecorded(body))
 
 
 class ClaimsCase(unittest.TestCase):
@@ -7942,6 +8007,20 @@ class TestClaimsReadsUsesRefs(ClaimsCase):
         code, out = self.run_claims(f"Pinned to `uses: {PIN}`.")
         self.assertEqual(70, code)
         self.assertIn(f"STALE USES `{PIN}`", out)
+
+    def test_a_ref_ending_in_stripped_punctuation_still_resolves(self) -> None:
+        """The tree is searched for the ref as text, so the part before the punctuation is found."""
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+            line = b"uses: o/r@v1(x)\n"
+            entry = tarfile.TarInfo("t/w.yml")
+            entry.size = len(line)
+            archive.addfile(entry, io.BytesIO(line))
+        proc = subprocess.CompletedProcess([], 0, packed.getvalue(), b"")
+        uses = refs("Pinned to uses: o/r@v1(x).")[0]
+        self.assertEqual(1, len(uses))
+        with mock.patch.object(pr_review, "run_with_deadline", return_value=proc):
+            self.assertEqual(set(uses), pr_review.head_carries("o", "r", HEAD, uses))
 
     def test_an_unreadable_head_tree_is_undecided_rather_than_stale(self) -> None:
         self.carried = None
