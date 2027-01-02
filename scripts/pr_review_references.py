@@ -29,15 +29,14 @@ SHORT = re.compile(rf"(?<![\w&#/.-])({OWNER}/[\w.-]+)?#(\d+)\b")
 URL = re.compile(rf"https?://github\.com/({OWNER}/[\w.-]+)/issues/(\d+)(?!\w)", re.IGNORECASE)
 WORDS = frozenset(("text", "text_special"))
 # A `uses:` reference quoted in a description, in the spelling a workflow writes it.
-BODY_USES = re.compile(
-    r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']*[^\s`"\'.,;:!?)\]}*])'
-)
+BODY_USES = re.compile(r'uses:\s*(?P<ref>[A-Za-z0-9_.\-]+/[^\s`"\']+@[^\s`"\']+(?<![.,;:!?)\]}*]))')
+GAP = r"(?:[ \t\r*_]|\n(?=[ \t]*(?-i:[a-z])))+"
 # A commit the description claims this branch carries, being a verb plus a SHA rather than a SHA.
 # A bare SHA scan flagged only correct prose, so the verb is what makes it a claim about this branch.
-# The vocabulary is an inclusion list, so a phrasing it misses costs a detection and never invents a finding.
 BODY_CLAIM = re.compile(
-    r"(?P<denied>(?<![^\W_])(?:no|not|none|nor|never|neither|nothing|cannot|[^\W_]+n['\u2019]t)[\s*_]+"
-    r"(?:(?!(?:and|but|just|only|so|then)\b)[^\W_]+[\s*_]+){0,3})?"
+    r"(?P<denied>(?<![^\W_])"
+    rf"(?:no|not|none|nor|never|neither|nothing|cannot|without|[^\W_]+n['\u2019]t){GAP}"
+    rf"(?:(?!(?:and|but|just|only|so|then)\b)[^\W_]+{GAP}){{0,3}})?"
     r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
     r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
     re.IGNORECASE,
@@ -85,7 +84,8 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     history, another repository, or quoted output. Prose claims stay out, as judging them needs a
     similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
     as `accede` is never read as a commit. A claim denied up to three words before its verb, as in
-    "not yet fixed in", is none. Punctuation closing a sentence or a bracket is not part of a ref.
+    "not yet fixed in", is none. A verb the pattern misses costs a detection, and a denial it
+    misses is read as a claim. Punctuation closing a sentence or a bracket is not part of a ref.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
     shas = sorted(

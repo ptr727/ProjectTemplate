@@ -7868,6 +7868,8 @@ class TestBodyReferences(unittest.TestCase):
             "no longer carried in deadbee1",
             "cannot be resolved by deadbee1",
             "Nothing was added in deadbee1",
+            "Merged without being fixed in deadbee1",
+            "- The leak is not\r\n  fixed in deadbee1",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual([], refs(f"{phrase}.")[1])
@@ -7880,6 +7882,11 @@ class TestBodyReferences(unittest.TestCase):
             "Not only fixed in 69688ec",
             "The cause is not known. Fixed in 69688ec",
             "The knot was fixed in 69688ec",
+            "Breaking changes: none\n\nFixed in 69688ec",
+            "Breaking changes: none\r\n\r\nfixed in 69688ec",
+            "* Follow-ups: none\n* Fixed in 69688ec",
+            "* Follow-ups: none\n  * fixed in 69688ec",
+            "Follow-ups: none\nFixed in 69688ec",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual(["69688ec"], refs(f"{phrase} on this branch.")[1])
