@@ -16,21 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import no_live_gh  # noqa: F401
-from test_configure_archived import CONFIGURE, lift, run_bash
+from test_configure_archived import CONFIGURE, run_bash
+from test_configure_interaction import HELPERS, function
 
-CHECK_RULESET = "".join(
-    lift(pattern)
-    for pattern in (
-        r"^(jqr\(\) \{ jq -r .*?\}\n)",
-        r"^(ruleset_id\(\) \{\n.*?\n\}\n)",
-        r"^(note\(\) \{.*?\}\n)",
-        r"^(pass\(\) \{.*?\}\n)",
-        r"^(fail\(\) \{\n.*?\n\}\n)",
-        r"^(assert\(\) \{\n.*?\n\}\n)",
-        r"^(jq_has\(\) \{ jq -e .*?\}\n)",
-        r"^(check_ruleset\(\) \{.*?\n\}\n)",
-    )
-)
+CHECK_RULESET = HELPERS + function("ruleset_id") + function("check_ruleset")
 
 
 class CheckRulesetCase(unittest.TestCase):
