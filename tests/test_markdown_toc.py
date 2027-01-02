@@ -104,7 +104,9 @@ class TestSlugs(unittest.TestCase):
         self.assertEqual(["same", "same-1", "same-2", "same-1"], toc.slugs(found))
 
     def test_each_anchor_the_list_writes_names_a_region_the_audit_reads(self) -> None:
-        extract_anchored = load_from("spec", "fidelity_text").extract_anchored
+        extract_anchored: Callable[[str, str], str | None] = load_from(
+            "spec", "fidelity_text"
+        ).extract_anchored
         titles = (
             "Cafe\u0301 & Co.",
             "CO\u2082 Levels \u00bd",
@@ -128,7 +130,7 @@ class TestSlugs(unittest.TestCase):
 class TestExtensionParity(unittest.TestCase):
     def test_every_heading_matches_what_the_extension_wrote(self) -> None:
         path = REPO / "tests" / "fixtures" / "toc_extension_parity.json"
-        cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+        cases: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))["cases"]
         self.assertGreaterEqual(len(cases), 50)
         for case in cases:
             with self.subTest(case=case["name"]):
@@ -563,8 +565,9 @@ class TestWorkspaceFragments(unittest.TestCase):
 
         return leaves(self.base["settings"]) + len(self.base["extensions"]["recommendations"])
 
-    def base_doc(self) -> Any:
-        return json.loads(json.dumps(self.base))
+    def base_doc(self) -> dict[str, Any]:
+        doc: dict[str, Any] = json.loads(json.dumps(self.base))
+        return doc
 
     def test_a_base_only_workspace_conforms(self) -> None:
         self.assertEqual([], self.findings(self.base_doc(), "docs"))
@@ -667,8 +670,9 @@ class TestWorkspaceFragments(unittest.TestCase):
             },
             dict(self.md.WORKSPACE_FRAGMENTS),
         )
-        for name, _ in self.md.WORKSPACE_FRAGMENTS:
-            text = (self.md.VSCODE_FRAGMENTS / name).read_text(encoding="utf-8")
+        fragments: tuple[tuple[str, str | list[str]], ...] = self.md.WORKSPACE_FRAGMENTS
+        for name, _ in fragments:
+            text: str = (self.md.VSCODE_FRAGMENTS / name).read_text(encoding="utf-8")
             self.assertIsInstance(self.md.fragment_requirements(text), tuple, name)
 
     def test_a_wholly_missing_block_reports_each_leaf(self) -> None:
@@ -686,17 +690,21 @@ class TestWorkspaceFragments(unittest.TestCase):
             seen.append(rel_path)
             return '{"settings": {"a": 1}}'
 
-        got = self.md.workspace_fragment_findings("{}", {"python"}, self.audit.applies, reader)
+        got: list[str] = self.md.workspace_fragment_findings(
+            "{}", {"python"}, self.audit.applies, reader
+        )
         self.assertEqual('settings["a"] must be 1 (from base.jsonc)', got[0])
         self.assertEqual(
             ["catalog/snippets/vscode/base.jsonc", "catalog/snippets/vscode/python.jsonc"], seen
         )
 
-    def run_for(self, texts: dict[str, str | None], sel: set[str], reader: Any) -> list[Any]:
+    def run_for(
+        self, texts: dict[str, str | None], sel: set[str], reader: Any
+    ) -> list[tuple[str, str]]:
         run = unittest.mock.Mock(sel=sel, workspace_names=sorted(texts))
         run.read_text.side_effect = texts.get
         run.unread.return_value = ("DRIFT", "unread")
-        found: list[Any] = self.md.workspace_fragment_run_findings(
+        found: list[tuple[str, str]] = self.md.workspace_fragment_run_findings(
             run, None, self.audit.applies, reader
         )
         return found
@@ -763,11 +771,14 @@ class TestWorkspaceFragments(unittest.TestCase):
         self.assertEqual(["base.jsonc"], collected)
 
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
-        names = {n for n, _ in self.md.WORKSPACE_FRAGMENTS}
-        on_disk = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
+        fragments: tuple[tuple[str, str | list[str]], ...] = self.md.WORKSPACE_FRAGMENTS
+        names = {n for n, _ in fragments}
+        on_disk: set[str] = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
         self.assertEqual(on_disk, names)
-        types = json.loads((REPO / "spec" / "project-types.json").read_text(encoding="utf-8"))
-        for name, applies_to in self.md.WORKSPACE_FRAGMENTS:
+        types: dict[str, Any] = json.loads(
+            (REPO / "spec" / "project-types.json").read_text(encoding="utf-8")
+        )
+        for name, applies_to in fragments:
             if applies_to != "*":
                 self.assertTrue(set(applies_to) <= set(types["types"]), name)
 
@@ -775,7 +786,9 @@ class TestWorkspaceFragments(unittest.TestCase):
         run = unittest.mock.Mock(
             sel={"docs"}, workspace_names=[], tree={"README.md", "src/a.code-workspace"}
         )
-        got = self.md.workspace_fragment_run_findings(run, None, self.audit.applies, lambda p: "{}")
+        got: list[tuple[str, str]] = self.md.workspace_fragment_run_findings(
+            run, None, self.audit.applies, lambda p: "{}"
+        )
         self.assertEqual([("LETTER", self.md.MISSING_WORKSPACE)], got)
         self.assertTrue(self.md.MISSING_WORKSPACE.startswith("workspace: "))
 
@@ -807,7 +820,9 @@ class TestWorkspaceFragments(unittest.TestCase):
         )
 
     def test_the_hub_workspace_conforms_for_the_hub_types(self) -> None:
-        registry = json.loads((REPO / "registry" / "repos.json").read_text(encoding="utf-8"))
+        registry: dict[str, Any] = json.loads(
+            (REPO / "registry" / "repos.json").read_text(encoding="utf-8")
+        )
         entry = next(e for e in registry["repos"] if e["name"] == "ProjectTemplate")
         sel = self.audit.repo_selectors(entry)
         text = (REPO / "ProjectTemplate.code-workspace").read_text(encoding="utf-8")
@@ -872,7 +887,7 @@ class TestCli(unittest.TestCase):
             unittest.mock.patch.object(toc_lint, "run_child", return_value=failure),
             contextlib.redirect_stderr(stderr),
         ):
-            status = toc_lint.main([])
+            status: int = toc_lint.main([])
         self.assertEqual(2, status)
         self.assertIn("boom", stderr.getvalue())
 
@@ -922,7 +937,7 @@ class TestCli(unittest.TestCase):
             unittest.mock.patch.object(toc_lint.shutil, "which", return_value=None),
             contextlib.redirect_stderr(stderr),
         ):
-            status = toc_lint.main([])
+            status: int = toc_lint.main([])
         self.assertEqual(2, status)
         self.assertIn("nothing ran", stderr.getvalue())
 
@@ -944,7 +959,7 @@ class TestCli(unittest.TestCase):
             contextlib.redirect_stderr(stderr),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            status = toc_lint.main(["--fix"])
+            status: int = toc_lint.main(["--fix"])
         self.assertEqual(2, status)
         self.assertEqual(2, stderr.getvalue().count("cannot write: disk full"))
 
@@ -1270,8 +1285,12 @@ class TestMissingTocReportedOnce(unittest.TestCase):
             workspace_names=[],
             read_text=lambda _path: text,
         )
-        model = json.loads((REPO / "spec" / "readme-sections.json").read_text(encoding="utf-8"))
-        toc_owned = audit_markdown.markdown_toc_findings(run, lambda *_a, **_k: [])
+        model: dict[str, Any] = json.loads(
+            (REPO / "spec" / "readme-sections.json").read_text(encoding="utf-8")
+        )
+        toc_owned: list[tuple[str, str]] = audit_markdown.markdown_toc_findings(
+            run, lambda *_a, **_k: []
+        )
         section_owned = audit_markdown.readme_section_findings(text, model, set(), True)
         missing = [
             message for _, message in [*toc_owned, *section_owned] if "Table of Contents" in message
@@ -1294,7 +1313,9 @@ class TestHubOwnedTreesSkipped(unittest.TestCase):
         run = types.SimpleNamespace(
             tree=paths, docs={}, spec={"files": files}, workspace_names=[], read_text=read_text
         )
-        found = load_from("spec", "audit_markdown").markdown_toc_findings(run, lambda *_a, **_k: [])
+        found: list[tuple[str, str]] = load_from("spec", "audit_markdown").markdown_toc_findings(
+            run, lambda *_a, **_k: []
+        )
         return read, {message.split(":")[1].strip() for _, message in found}
 
     def test_a_file_under_a_declared_target_is_neither_read_nor_reported(self) -> None:
@@ -1317,7 +1338,9 @@ class TestHubOwnedTreesSkipped(unittest.TestCase):
         self.assertEqual({"vendor/one/notes.md"}, reported)
 
     def test_the_hub_manifest_skips_the_carried_skills(self) -> None:
-        files = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        files: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         kept = [".github/skills-extra/a.md", "docs/guide.md", "vendor/docs/a.md"]
         read, reported = self.audited({*kept, ".github/skills/x/SKILL.md"}, files)
         self.assertEqual(kept, read)

@@ -85,7 +85,7 @@ def neutralize(text: str) -> str:
 def parse_versions(raw: str) -> list[str]:
     """The declared Python lines, from a JSON array of non-empty strings, or a SystemExit naming why not."""
     try:
-        value = json.loads(raw)
+        value: object = json.loads(raw)
     except ValueError as error:
         raise SystemExit(f"python-versions is not JSON: {error}") from error
     if (
@@ -144,7 +144,7 @@ def is_under(path: str, roots: Sequence[str]) -> bool:
 def project_name(pyproject: Path) -> str:
     """The distribution name the project declares."""
     with pyproject.open("rb") as handle:
-        name = tomllib.load(handle).get("project", {}).get("name")
+        name: object = tomllib.load(handle).get("project", {}).get("name")
     if not isinstance(name, str) or not name:
         raise SystemExit(f"{pyproject} declares no [project] name.")
     return name

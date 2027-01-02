@@ -112,7 +112,7 @@ def tree_references(path: Path) -> set[str]:
     paths a loader names are countable rather than scattered.
     """
     text = path.read_text(encoding="utf-8")
-    references = re.findall(r'\$TREE(?:/[^"\'\s]*)?', text)
+    references: list[str] = re.findall(r'\$TREE(?:/[^"\'\s]*)?', text)
     return {reference for reference in references if "/" in reference}
 
 
@@ -178,22 +178,18 @@ class TestSpecCoverage(unittest.TestCase):
 
     def test_the_tools_the_loaders_install_for_a_restore_are_managed_tools(self) -> None:
         """The names `--secrets` hands the installers exist there, which a stub installer cannot prove."""
-        linux = {
-            name
-            for found in re.findall(
-                r"install-tools\.sh --install ([a-z0-9 ]+)$",
-                BOOTSTRAP.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
-            for name in found.split()
-        }
-        windows = {
-            name
-            for found in re.findall(
-                r"'-Install', ((?:'[a-z0-9]+'(?:, )?)+)",
-                BOOTSTRAP_PS.read_text(encoding="utf-8"),
-            )
-            for name in re.findall(r"'([a-z0-9]+)'", found)
+        linux_calls: list[str] = re.findall(
+            r"install-tools\.sh --install ([a-z0-9 ]+)$",
+            BOOTSTRAP.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        linux = {name for found in linux_calls for name in found.split()}
+        windows_calls: list[str] = re.findall(
+            r"'-Install', ((?:'[a-z0-9]+'(?:, )?)+)",
+            BOOTSTRAP_PS.read_text(encoding="utf-8"),
+        )
+        windows: set[str] = {
+            name for found in windows_calls for name in re.findall(r"'([a-z0-9]+)'", found)
         }
         self.assertEqual(linux, {"op", "python"})
         self.assertEqual(windows, {"op", "python"})
@@ -227,19 +223,22 @@ class TestSpecCoverage(unittest.TestCase):
             )
 
         body = text[opened.end() : closed.start()]
-        names = set(PS_TOOL_NAME.findall(body))
+        names: set[str] = set(PS_TOOL_NAME.findall(body))
         if not names:
             self.fail(
                 "install-tools.ps1 declares a $TOOLS registry with no Name fields this can read"
             )
         return names
 
-    def spec_tools(self) -> Any:
+    def spec_tools(self) -> list[dict[str, Any]]:
         """The tools the spec declares."""
         # A malformed or unreadable spec is a finding this reports beside the others, rather than a traceback that ends the run.
         # Such a traceback would also take the checks after it with it.
         try:
-            return json.loads(HOST_TOOLS.read_text(encoding="utf-8"))["tools"]
+            tools: list[dict[str, Any]] = json.loads(HOST_TOOLS.read_text(encoding="utf-8"))[
+                "tools"
+            ]
+            return tools
         except (OSError, ValueError, KeyError) as error:
             self.fail(f"{HOST_TOOLS.name} could not be read as a tool declaration: {error}")
 
@@ -568,7 +567,7 @@ class TestSpecCoverage(unittest.TestCase):
                 "an installer declares no OPTIONAL_TOOLS list, so its default selection is unchecked"
             )
         linux_optional = set(linux_match.group(1).split())
-        windows_optional = set(re.findall(r"'([^']+)'", windows_match.group(1)))
+        windows_optional: set[str] = set(re.findall(r"'([^']+)'", windows_match.group(1)))
         self.assertLessEqual(linux_optional, self.declared_tools())
         self.assertLessEqual(windows_optional, self.declared_windows_tools())
         self.assertIn("op", linux_optional)
@@ -1426,7 +1425,7 @@ class TestPowerShellDownloadRetry(test_download_retry.ServerCase):
     def test_a_refused_connection_is_tried_again(self) -> None:
         with socket.socket() as closed:
             closed.bind(("127.0.0.1", 0))
-            port = closed.getsockname()[1]
+            port: int = closed.getsockname()[1]
         self.assert_given_up_on(f"http://127.0.0.1:{port}/")
 
     def test_a_connection_cut_during_the_tls_handshake_is_tried_again(self) -> None:
@@ -1748,7 +1747,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
             "Resolve-Ref\n"
             "Get-Tree"
         )
-        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
+        budget_texts: list[str] = re.findall(r"budget=(\d+)", result.stdout)
+        budgets = [int(found) for found in budget_texts]
         self.assertEqual(len(budgets), 2, result.stdout + result.stderr)
         self.assertEqual(budgets[0], 30)
         self.assertIn(budgets[1], range(55, 59))
@@ -1769,8 +1769,10 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
             "$script:RETRY_SPENT = 31\n"
             "Get-Tree"
         )
-        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
-        limits = [int(found) for found in re.findall(r"limit=(\d+)", result.stdout)]
+        budget_texts: list[str] = re.findall(r"budget=(\d+)", result.stdout)
+        budgets = [int(found) for found in budget_texts]
+        limit_texts: list[str] = re.findall(r"limit=(\d+)", result.stdout)
+        limits = [int(found) for found in limit_texts]
         self.assertEqual((len(budgets), len(limits)), (2, 2), result.stdout + result.stderr)
         for budget, limit in zip(budgets, limits, strict=True):
             self.assertLess(limit, budget, result.stdout)
@@ -3285,7 +3287,7 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         """Sets what `-Secrets` binds as the loader's own lines read it, then runs `call`."""
         quoted = ", ".join("'" + name + "'" for name in names)
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
-        lines = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)
+        lines: list[str] = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)
         self.assertEqual(len(lines), 1)
         return self.run_handoff(
             f"$Secrets = @({quoted})\n$script:SECRETS_GIVEN = $true\n{lines[0]}\n"
@@ -3363,7 +3365,7 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         mark = f"$script:ACTIONS['{given}'] = $true\n" if given else ""
         quoted = ", ".join("'" + name + "'" for name in names)
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
-        split = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)[0]
+        split: str = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)[0]
         return self.run_handoff(
             "$script:ACTIONS = [ordered]@{ report = $false; tools = $false; host = $false; dev = $false }\n"
             f"{mark}$Secrets = @({quoted})\n{split}\n$script:SECRET_NAMES = $SECRET_NAMES\n"

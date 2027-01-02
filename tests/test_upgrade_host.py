@@ -1997,7 +1997,7 @@ class TestPackageRelink(unittest.TestCase):
             )
             unless_crashed("harness", "pwsh", result)
             self.assertEqual(result.returncode, 0, result.stderr)
-            seen = json.loads(result.stdout)
+            seen: dict[str, Any] = json.loads(result.stdout)
             self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
             self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
 
@@ -2121,7 +2121,7 @@ class TestPackageRelink(unittest.TestCase):
         )
         unless_crashed("harness", "pwsh", result)
         self.assertEqual(result.returncode, 0, result.stderr)
-        seen = json.loads(result.stdout)
+        seen: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(seen["names"], ["a.exe=C:\\Pkg\\a.exe", "b.exe=C:\\Pkg\\b.exe"])
         self.assertTrue(seen["unreadable"])
         self.assertEqual(seen["targets"], ["C:\\Pkg\\a.exe"])
@@ -3639,7 +3639,7 @@ class TestPowerShellHelper(unittest.TestCase):
                 unless_crashed("helper file", shell, ended)
                 self.assertEqual(ended.returncode, 0, ended.stderr)
                 self.assertNotIn("Press Enter", ended.stdout)
-                state = json.loads(log.read_text(encoding="utf-8-sig"))
+                state: dict[str, Any] = json.loads(log.read_text(encoding="utf-8-sig"))
                 self.assertEqual((state["moving"], state["owner"]), (MSI_CODE, MOVE_OWNER))
                 self.assertFalse(helper.exists())
 

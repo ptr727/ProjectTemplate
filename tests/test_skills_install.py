@@ -22,6 +22,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -329,7 +330,7 @@ class ReportCase(unittest.TestCase):
         Claude Code loads matters."""
         exit_code, out = self.run_report()
         self.assertEqual(exit_code, 1)
-        body = json.loads(out)
+        body: dict[str, Any] = json.loads(out)
         self.assertIn("no stamp found", body["snapshot"]["reason"])
         self.assertEqual(body["live"]["branch"], "develop")
 
@@ -342,7 +343,7 @@ class ReportCase(unittest.TestCase):
         self.write_stamp({"commit": "abc", "dirty": False})
         exit_code, out = self.run_report()
         self.assertEqual(exit_code, 0)
-        body = json.loads(out)
+        body: dict[str, Any] = json.loads(out)
         self.assertTrue(body["snapshot"]["current"])
         self.assertEqual(body["snapshot"]["installedFrom"], "abc")
         self.assertEqual(body["snapshot"]["intendedRef"], "refs/remotes/origin/main")
@@ -352,7 +353,7 @@ class ReportCase(unittest.TestCase):
         self.write_stamp({"commit": "old", "dirty": False})
         exit_code, out = self.run_report()
         self.assertEqual(exit_code, 1)
-        snapshot = json.loads(out)["snapshot"]
+        snapshot: dict[str, Any] = json.loads(out)["snapshot"]
         self.assertFalse(snapshot["current"])
         self.assertIn("does not record the intended revision", snapshot["reason"])
 
@@ -369,7 +370,7 @@ class ReportCase(unittest.TestCase):
         self.write_stamp({"commit": "abc", "dirty": False})
         exit_code, out = self.run_report(intended=(None, None), intended_rev="nope")
         self.assertEqual(exit_code, 1)
-        snapshot = json.loads(out)["snapshot"]
+        snapshot: dict[str, Any] = json.loads(out)["snapshot"]
         self.assertIsNone(snapshot["intended"])
         self.assertEqual(snapshot["intendedRef"], "nope")
 
@@ -411,7 +412,7 @@ class ReportCase(unittest.TestCase):
         key a judged snapshot does, null where the stamp would have said, and resolves intended."""
         keys = {"installedFrom", "installedDirty", "intended", "intendedRef", "current", "reason"}
         self.write_stamp({"commit": "abc"})
-        judged = json.loads(self.run_report()[1])["snapshot"]
+        judged: dict[str, Any] = json.loads(self.run_report()[1])["snapshot"]
         self.assertTrue(keys >= set(judged))
         cases: dict[str, Callable[[], object]] = {
             "missing": lambda: self.stamp.unlink(missing_ok=True),
@@ -424,7 +425,7 @@ class ReportCase(unittest.TestCase):
             with self.subTest(name):
                 arrange()
                 exit_code, out = self.run_report(intended_rev="v1")
-                snapshot = json.loads(out)["snapshot"]
+                snapshot: dict[str, Any] = json.loads(out)["snapshot"]
                 self.resolver.assert_called_once_with("v1")
                 self.assertEqual(exit_code, 1)
                 self.assertEqual(set(snapshot), keys)
@@ -599,7 +600,7 @@ class RunWithDeadlineCase(unittest.TestCase):
             for spawn in spawning_calls(ast.parse(path.read_text(encoding="utf-8"))):
                 call = spawn.call
                 names = {k.arg for k in call.keywords}
-                spawner = getattr(call.func, "attr", getattr(call.func, "id", ""))
+                spawner: str = getattr(call.func, "attr", getattr(call.func, "id", ""))
                 captured = names & {"capture_output", "stdout", "stderr"}
                 if spawner == "run_with_deadline":
                     continue
@@ -839,7 +840,7 @@ class WindowsPathCase(unittest.TestCase):
 
     def python_says(self, module: ModuleType, paths: list[str]) -> list[bool]:
         with mock.patch.object(module, "MOUNT_TABLE", self.table):
-            drives = module.windows_drives()
+            drives: list[str] = module.windows_drives()
         return [module.is_windows_path(path, drives) for path in paths]
 
     def script_says(self, name: str, paths: list[str]) -> list[bool]:
@@ -1286,7 +1287,9 @@ class MainExitCodeCase(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(skills_install.main(), 0)
         register.assert_not_called()
-        stamp = json.loads((self.tmp / "skills-install-stamp.json").read_text(encoding="utf-8"))
+        stamp: dict[str, Any] = json.loads(
+            (self.tmp / "skills-install-stamp.json").read_text(encoding="utf-8")
+        )
         self.assertIsNone(stamp["claudeRegistered"])
 
     def test_intended_without_report_is_refused_and_installs_nothing(self) -> None:

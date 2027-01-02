@@ -37,6 +37,7 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple
 
 import resolve_description
@@ -82,7 +83,7 @@ def split_tree(tree: set[str] | ListedTree) -> tuple[set[str], secret_names.Proj
     return tree, None
 
 
-def gh_graphql_module() -> Any:
+def gh_graphql_module() -> ModuleType:
     """`scripts/gh_graphql.py`, through validate.scripts_module, whose ROOT no test points elsewhere."""
     return validate.scripts_module("gh_graphql")
 

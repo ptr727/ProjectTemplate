@@ -288,7 +288,7 @@ def lf_text(path: Path) -> str | None:
     return None if text is None else text.replace("\r\n", "\n")
 
 
-def take_tail_comment(seq: Any) -> Any:
+def take_tail_comment(seq: Any) -> list[Any] | None:
     """Detach and return the comment hanging off a block list's last item, or None.
 
     A comment after a block list hangs off that item, so an item appended after it would move the comment above itself.

@@ -217,7 +217,7 @@ class FakeGh:
             reverse=True,
         )
         query = f["query"][0]
-        declared = dict(re.findall(r"\$(\w+):\s*([\w\[\]!]+)", query))
+        declared: dict[str, str] = dict(re.findall(r"\$(\w+):\s*([\w\[\]!]+)", query))
         passed = set(f) - {"query"}
         required = {k for k, kind in declared.items() if kind.endswith("!")}
         if not passed <= set(declared) or not required <= passed:
@@ -656,7 +656,7 @@ class OutsideFleetLabelCase(unittest.TestCase):
         self.assertEqual([c[:2] for c in fake.calls], [["repo", "view"]])
 
     def test_the_label_created_is_the_fleet_set_s_own_definition(self) -> None:
-        rows = json.loads(handoff.LABELS.read_text(encoding="utf-8"))
+        rows: list[dict[str, Any]] = json.loads(handoff.LABELS.read_text(encoding="utf-8"))
         want = next(row for row in rows if row["name"] == handoff.LABEL)
         fake = FakeGh(label=False)
         self.assertEqual(self.new(fake, "--create-label")[0], 0)
@@ -2028,7 +2028,8 @@ class TracksCase(unittest.TestCase):
         )
         code, out, _ = run(fake, "tracks", "--repo", "o/r", "--json")
         self.assertEqual(code, 0)
-        rows = {row["number"]: row for row in json.loads(out)}
+        listed: list[dict[str, Any]] = json.loads(out)
+        rows = {row["number"]: row for row in listed}
         self.assertEqual(set(rows), {4, 5})
         self.assertEqual(rows[4]["track"], "auto-9")
         self.assertEqual(rows[4]["labels"], [handoff.LABEL, "blocked"])

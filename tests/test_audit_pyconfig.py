@@ -20,7 +20,7 @@ CONFORMANT = 'extend-exclude = ["./hub_fetch_run.py"]\nforce-exclude = true\n'
 PINNED = '[tool.mypy]\nplatform = "linux"\n\n[tool.pyright]\npythonPlatform = "Linux"\n'
 
 
-def run_of(files: Mapping[str, str | None], entry: dict[str, Any] | None = None) -> Any:
+def run_of(files: Mapping[str, str | None], entry: dict[str, Any] | None = None) -> audit.Run:
     """A downstream run whose tree tracks exactly FILES, each read as its text, None reading as unreadable."""
     run = audit.Run(entry or {"name": "Widget"}, {}, "o/r", "main", {}, None, None)
     run.__dict__["entries"] = dict.fromkeys(files, "0" * 40)

@@ -309,7 +309,7 @@ def compact(workflow: str) -> str:
 def flowify_with(workflow: str, name: str) -> str:
     """The workflow with the named step's `with` block written as a one-line flow mapping."""
     step = step_text(workflow, name)
-    pairs = re.findall(r"(?m)^          ([A-Za-z0-9_-]+): (.+)$", step)
+    pairs: list[tuple[str, str]] = re.findall(r"(?m)^          ([A-Za-z0-9_-]+): (.+)$", step)
     block = re.search(r"(?ms)^        with:\n(?:          .*\n?)+", step)
     assert block
     flow = ", ".join(f"{key}: {value}" for key, value in pairs)

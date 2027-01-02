@@ -321,7 +321,7 @@ class HostPinCase(unittest.TestCase):
         ):
             live = resolve_secrets.read_live_names("owner/ExampleRepo")
         self.assertEqual(live, {store: {"ALPHA"} for store in secret_names.STORES})
-        hosts = [call.kwargs["env"]["GH_HOST"] for call in run.call_args_list]
+        hosts: list[str] = [call.kwargs["env"]["GH_HOST"] for call in run.call_args_list]
         self.assertEqual(hosts, ["github.com"] * len(secret_names.STORES))
 
 
@@ -461,7 +461,8 @@ class NamesCliCase(unittest.TestCase):
                 gh = FakeGh(tuple(projects), projects=projects)
                 code, out, err, _ = self.run_names(registry, "ExampleRepo", gh)
                 self.assertEqual(code, 0, err)
-                names = [r["name"] for r in json.loads(out)["rows"]]
+                rows: list[dict[str, Any]] = json.loads(out)["rows"]
+                names = [r["name"] for r in rows]
                 self.assertEqual("CODECOV_TOKEN" in names, owed)
 
     def test_a_bare_path_set_reads_no_project_and_keeps_the_claim(self) -> None:
@@ -586,7 +587,7 @@ class NamesCliCase(unittest.TestCase):
                     {"repos": [entry()]}, "ExampleRepo", FakeGh(branch_status=status)
                 )
                 self.assertEqual(code, 0, err)
-                plan = json.loads(out)
+                plan: dict[str, Any] = json.loads(out)
                 self.assertEqual((plan["rows"], plan["strays"], plan["forbidden"]), ([], [], []))
                 self.assertEqual(
                     plan["skip"], "the main branch of owner/ExampleRepo does not exist yet"
@@ -598,7 +599,7 @@ class NamesCliCase(unittest.TestCase):
         gh = FakeGh(("tests/test_a.py",), tree_sha=secret_names.EMPTY_TREE_SHA)
         code, out, err, gh = self.run_names({"repos": [e]}, "ExampleRepo", gh)
         self.assertEqual(code, 0, err)
-        plan = json.loads(out)
+        plan: dict[str, Any] = json.loads(out)
         self.assertNotIn("skip", plan)
         self.assertEqual(plan, secret_names.secret_plan(SECRETS, e, set(), "ExampleRepo"))
         names = {r["name"] for r in plan["rows"]}
@@ -653,7 +654,8 @@ class NamesCliCase(unittest.TestCase):
         registry = {"repos": [entry(types=["python"])]}
         code, out, err, _ = self.run_names(registry, "ExampleRepo", gh, live=True)
         self.assertEqual(code, 0, err)
-        findings = [tuple(f) for f in json.loads(out)["findings"]]
+        reported: list[list[str]] = json.loads(out)["findings"]
+        findings = [tuple(f) for f in reported]
         self.assertIn(("OK", "secrets: CODECOV_TOKEN is in the actions store"), findings)
         self.assertIn(
             ("DEFECT", "secrets: CODECOV_TOKEN missing from the dependabot store"), findings

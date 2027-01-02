@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 
@@ -161,7 +162,7 @@ class TestSwitch(unittest.TestCase):
                 timeout=120,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        results = json.loads(result.stdout)
+        results: dict[str, Any] = json.loads(result.stdout)
         for name in ("console=True", "console=False"):
             self.assertEqual(results[name]["after"], results["before"])
             self.assertTrue(results[name]["thrown"])
@@ -195,7 +196,7 @@ class TestSwitch(unittest.TestCase):
             command += [str(accented), str(out)]
             result = run_in_own_console(command)
             self.assertEqual(result.returncode, 0)
-            results = json.loads(out.read_text(encoding="utf-8"))
+            results: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
         self.assertFalse(results["redirected"])
         self.assertEqual(results["bare"], TEXT.encode().decode("cp437"))
         for name in ("captured", "captured_error", "piped"):

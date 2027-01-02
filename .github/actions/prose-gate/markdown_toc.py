@@ -493,7 +493,7 @@ def strip_jsonc(text: str) -> str:
 def workspace_settings(text: str) -> dict[str, object] | None:
     """The parsed workspace document of a `.code-workspace` file, or None when it does not parse."""
     try:
-        doc = json.loads(strip_jsonc(text))
+        doc: object = json.loads(strip_jsonc(text))
     except ValueError:
         return None
     return doc if isinstance(doc, dict) else None

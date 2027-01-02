@@ -245,8 +245,11 @@ class RepoCase(unittest.TestCase):
         current, _ = cr.units(self.tmp)
         return current
 
-    def manifest(self) -> Any:
-        return json.loads((self.tmp / "spec/files.json").read_bytes().decode("utf-8"))
+    def manifest(self) -> dict[str, Any]:
+        spec: dict[str, Any] = json.loads(
+            (self.tmp / "spec/files.json").read_bytes().decode("utf-8")
+        )
+        return spec
 
     def write_report(self, unit: str, findings: int = 0, digest: str | None = None) -> Path:
         """Write the report a reviewer of `unit` leaves, at the path `record` reads it from.
@@ -588,7 +591,9 @@ class SweepCase(RepoCase):
 
     def test_a_manifest_path_that_escapes_the_root_cannot_run(self) -> None:
         """Held to what a carried tree's own paths already are, rather than read straight off the manifest."""
-        spec = json.loads((self.tmp / "spec/files.json").read_bytes().decode("utf-8"))
+        spec: dict[str, Any] = json.loads(
+            (self.tmp / "spec/files.json").read_bytes().decode("utf-8")
+        )
         spec["baseline"].append({"path": "../outside.md", "fidelity": "verbatim"})
         self.write("spec/files.json", json.dumps(spec, indent=2) + "\n")
         with self.assertRaises(cr.CannotRun):
@@ -831,8 +836,8 @@ class LedgerCase(RepoCase):
         branches would be two different files."""
         alpha, beta = "DOC.md > Alpha", "DOC.md > Beta"
 
-        def payload() -> Any:
-            data = json.loads((self.tmp / cr.LEDGER).read_bytes().decode("utf-8"))
+        def payload() -> dict[str, Any]:
+            data: dict[str, Any] = json.loads((self.tmp / cr.LEDGER).read_bytes().decode("utf-8"))
             for entry in data["passes"]:
                 entry.pop("stamp")
             return data

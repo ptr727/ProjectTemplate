@@ -6,6 +6,7 @@ import json
 import pathlib
 import sys
 import unittest
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
@@ -178,7 +179,7 @@ class CheckCase(unittest.TestCase):
 
     calls: list[str]
 
-    def gh_for(self, commits: list[dict[str, Any]], texts: dict[int, str]) -> Any:
+    def gh_for(self, commits: list[dict[str, Any]], texts: dict[int, str]) -> Callable[..., Any]:
         """A gh stand-in serving `commits` a page at a time and each version.json text, recording each path in `self.calls`."""
         self.calls = calls = []
 

@@ -281,7 +281,7 @@ class TrackerShapeTests(unittest.TestCase):
     def test_state_file_holds_the_keys_the_hook_writes_in_the_task_canonical_form(self) -> None:
         """The task rewrites the file as `jq -S .` prints it, so any other form is a diff of its own."""
         text = STATE.read_text(encoding="utf-8")
-        state = json.loads(text)
+        state: dict[str, Any] = json.loads(text)
         self.assertEqual({"dotnet", "python"}, set(state))
         self.assertTrue(all(isinstance(value, str) for value in state.values()))
         self.assertEqual(json.dumps(state, indent=2, sort_keys=True) + "\n", text)

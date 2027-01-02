@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
+from typing import Any
 
 import no_live_gh  # noqa: F401
 import yaml
@@ -32,7 +33,7 @@ class RearmPusherCase(unittest.TestCase):
         self, activity: list[dict[str, object]], rule_types: tuple[str, ...] = GATED
     ) -> tuple[CompletedProcess[str], list[str]]:
         script = step_script(WORKFLOW, "Re-arm auto-merge step")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         pr = {
             "state": "OPEN",
             "headRefOid": HEAD,

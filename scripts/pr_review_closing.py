@@ -79,7 +79,8 @@ def lines(text: str) -> Iterator[tuple[str, list[int]]]:
         if row in skipped or not (found := LINE.match(line)):
             continue
         lead = LEAD.match(found[2])
-        yield found[1].lower(), [int(n) for n in re.findall(r"#(\d+)", lead[0] if lead else "")]
+        numbers: list[str] = re.findall(r"#(\d+)", lead[0] if lead else "")
+        yield found[1].lower(), [int(n) for n in numbers]
 
 
 def owed(commits: list[Node]) -> dict[int, str]:

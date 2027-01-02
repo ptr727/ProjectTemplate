@@ -2188,7 +2188,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(owner, repo, a)
 
     if a.cmd == "reply":
-        only = (a.path, a.resolve, a.all_identical, a.late_reply)
+        only: tuple[str | None, bool, bool, bool] = (
+            a.path,
+            a.resolve,
+            a.all_identical,
+            a.late_reply,
+        )
         return reply_to_thread(owner, repo, a.number, a.match, a.body, *only)
 
     return run_wait(owner, repo, a)
