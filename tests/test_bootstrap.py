@@ -1828,8 +1828,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         result = self.run_loader("Lock-Directory")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Another bootstrap run using", result.stderr)
-        communicate_unless_crashed("holder", "pwsh", holder, "\n")
-        self.assertEqual(holder.returncode, 0, holder.stderr)
+        _, stderr = communicate_unless_crashed("holder", "pwsh", holder, "\n")
+        self.assertEqual(holder.returncode, 0, stderr)
         result = self.run_loader("Lock-Directory")
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -4612,6 +4612,8 @@ class TestPowerShellCrashIsNamed(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
         with self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"):
             communicate_unless_crashed("holder", "pwsh", process, "\n")
