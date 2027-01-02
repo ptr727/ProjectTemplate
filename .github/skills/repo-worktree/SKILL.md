@@ -205,7 +205,9 @@ in the new tree.
 - **Husky.Net:** When `.husky/pre-commit` sources `.husky/_/husky.sh`, the local .NET tool
   manifest declares Husky.Net, and `git config core.hooksPath` already reads `.husky`, run
   `dotnet tool restore`, then `dotnet husky install` from the worktree root. That generates the
-  runtime in this tree and writes `core.hooksPath` back to the value it already holds. Where the
+  runtime in this tree and writes `core.hooksPath` back to the value it already holds. Run that
+  install in one worktree at a time. Concurrent installs can each exit `0` and leave a tree
+  without `.husky/_/husky.sh`. Where the
   setting reads anything else, the install would change it for every checkout, so the
   linked-worktree bullet below applies. In a standalone clone, whose config and hooks are its
   own, run `python3 hub_fetch_run.py scripts/enable_hooks.py` from the clone root. It runs the
@@ -302,7 +304,7 @@ since git then runs whatever that directory holds, and nothing where it holds no
   A dispatcher reports a tree a
   worker handed it unless it removes the tree itself. A tree
   handed off is named as left for the maintainer, in the session's closing
-  message and in any handoff it writes. That naming carries every step the removal leaves, at each relay. Those are the exact
+  message and in any handoff it has yet to write. That naming carries every step the removal leaves, at each relay. Those are the exact
   path, the command that removes it, and the base clone's return to `develop` for a
   `develop`-headed tree. For a tree added over a standalone clone, they are also that clone's exact
   path, since the clone stays until the tree is gone. The clone's deletion is a step only where the
