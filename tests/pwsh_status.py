@@ -31,3 +31,19 @@ def unless_crashed(
     if result.returncode < 0:
         raise AssertionError(failure_message(harness, shell, result))
     return result
+
+
+def communicate_unless_crashed(
+    harness: str, shell: str, process: subprocess.Popen[str], line: str | None = None
+) -> tuple[str, str]:
+    """Wait for `process` to end, `line` written to its input first, and return its stdout and stderr.
+
+    Raise where a signal ended `shell`, so call this only on a process the caller has not killed.
+    """
+    stdout, stderr = process.communicate(input=line, timeout=60)
+    unless_crashed(
+        harness,
+        shell,
+        subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr),
+    )
+    return stdout, stderr
