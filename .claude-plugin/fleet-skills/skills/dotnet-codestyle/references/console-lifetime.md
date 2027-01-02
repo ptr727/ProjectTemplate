@@ -192,7 +192,7 @@ internal sealed partial class Lifetime
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine($"Signal handler failed: {exception.Message}");
+            WriteError($"Signal handler failed: {exception.Message}");
         }
     }
 
@@ -250,7 +250,12 @@ internal sealed partial class Lifetime
         RunBounded(Log.CloseAndFlush, 3000);
     }
 
-    // A full disk or a stalled reader on standard error must not end or hold the abort handler.
+    // A full disk or a stalled reader on standard error must not end or hold a handler.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "An exception escaping the writing thread ends the process."
+    )]
     private static void WriteError(string text) =>
         RunBounded(() =>
         {
@@ -258,7 +263,7 @@ internal sealed partial class Lifetime
             {
                 Console.Error.WriteLine(text);
             }
-            catch (IOException) { }
+            catch (Exception) { }
         });
 
     private static void OnUnobservedTaskException(
