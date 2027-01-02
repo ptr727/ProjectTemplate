@@ -93,22 +93,35 @@ begins at or after that ask. Where the review policy covers neither bot on the b
 opens only after a trusted ask. While the grace is open, `merge` refuses as `CHECKS_PENDING`, on a
 line naming when it ends. `wait` holds an attested head then too.
 
-`merge` also refuses as `CHECKS_PENDING` while a workflow run on the head has not completed, naming
-its run id. On a held head, `wait` waits out the run and the grace. On any other head, run
-`timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`. Its last check settling
-restarts the grace, so wait 90 seconds after the watch returns, then run `merge`. A `suite <id>` on
-that line is not a run id. So watch each run id the command below prints instead. It takes the full
-SHA, since a short one matches no run. Where it prints none, the 90 seconds start there.
-
-```sh
-gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'
-```
-
 A CodeRabbit or Qodo check can read `success` over a rate limit, and a rate limit is not coverage
 of the head. `pr_review.py`'s `review_on_head` names Copilot's own coverage specifically, not "no
 review of any kind covers this head". An advisory reviewer carrying the exact head under
 `other_reviewed`, with an empty review body and no new threads, is not a missing review. It is its
 own ordinary "reviewed, nothing to flag" shape.
+
+## Waiting Out a Pending Refusal
+
+`merge` refuses as `CHECKS_PENDING` over a hosted review still running, an open registration grace,
+and a workflow run on the head that has not completed. One procedure clears each of them, and any
+other check still running. Run its waits in a background process.
+
+1. Read the head's full SHA, since the next step matches no run for a short one:
+   `gh pr view "<number>" --repo "<owner>/<repo>" --json headRefOid --jq .headRefOid`
+2. List the runs still open. Take their ids from here, since a `suite <id>` in the refusal is not a
+   run id:
+
+   ```sh
+   gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'
+   ```
+
+3. Watch each listed run with
+   `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`.
+4. Then watch the checks with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`.
+   It comes after the runs, since it can return before an open run registers its next job.
+5. Wait 90 seconds after it returns, since a check settling restarts the grace. Then run `merge`.
+
+An empty list means no run is open only where the command exited `0`. Where step 1 or 2 fails,
+report the blocked merge. How a watch exits decides nothing, since `merge` reads the head again.
 
 ## Refusals
 

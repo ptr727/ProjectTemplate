@@ -143,8 +143,8 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    Where this drive or the seat that dispatched it already drives that promotion,
    merge as usual. Otherwise, where this seat knows the session driving it and can exchange
    messages with it directly, ask that session whether to merge now or hold. A comment on a pull
-   request or an issue is not such a channel. Wait for its answer for at most 30 minutes, the bound
-   of the checks watch below. Merge only on "merge now". That answer stands for a rerun while the
+   request or an issue is not such a channel. Wait for its answer for at most 30 minutes.
+   Merge only on "merge now". That answer stands for a rerun while the
    same promotion is open. Any other answer, or none, ends the drive at the ready feature PR. Report
    it as held behind that promotion, naming its number and whether the session answered. Where no
    driving session is both known and reachable, merge as usual. Then name the
@@ -200,22 +200,11 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
      `redrive`. Only a read that still cannot answer is reported, saying the merge may have landed.
    - `next=redrive` is a refusal that merged nothing and that this seat can clear. Do what its
      `status=` lines name, per step 3 and pr-review-conduct, giving each finding they count an
-     outcome per "Disposing of Every Finding". A check still running clears by waiting for it,
-     with `timeout 1800 gh pr checks "<number>" --repo "<owner>/<repo>" --watch`. A hosted
-     reviewer's review still running on the head is such a check, refused as `CHECKS_PENDING`.
-     So is a workflow run on the head that has not completed, on a line naming its run id. The watch
-     above can return before such a run registers its next job. So wait on the run itself, with
-     `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`.
-     A `suite <id>` on that line is not a run id. So watch each run id the command below prints
-     instead. It takes the full SHA, since a short one matches no run.
-     `gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'`
-     An open registration grace is refused as `CHECKS_PENDING` too, on a line naming when it
-     ends. A check settling restarts the grace. So it can be open once a watch returns, even where
-     the refusal named only a check or a run. On a held head, `wait` holds until the checks and
-     runs finish and the grace ends. On any other head, run each watch the refusal calls for first.
-     Then wait in a background process until the later of any end it named and 90 seconds after the
-     last watch returned. Where that command printed no run, the 90 seconds start there. Then run
-     `merge` once more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
+     outcome per "Disposing of Every Finding". A check, a hosted review, or a workflow run still
+     running clears by waiting, and so does an open registration grace. One procedure waits out all
+     of them, `pr-review-conduct`'s `references/coverage.md` "Waiting Out a Pending Refusal". It
+     watches the open runs, then the checks, then waits 90 seconds. Then run `merge` once
+     more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
      end it gives.
    - `next=retry` is a read that did not answer, or a merge `gh` refused on an unchanged head. Run
      `merge` once more as it is.
@@ -225,8 +214,11 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    One rerun after `redrive` or `retry` is the bound. Report what still stands then to the
    maintainer as a blocked merge, naming the pull request, each line, and each counted finding's
    outcome. Name each check the refusal's `pending=` line lists too, since a pull request with a
-   check or a review still running is not finished. Give the full SHA of the head the refusal
-   read, since a go-ahead covers that head alone. The maintainer can then merge it by hand, or
+   check or a review still running is not finished. Where the refusal lists
+   `CHECKS_FAILED`, give the head's full SHA too, since a go-ahead covers that head alone. Read it
+   with `gh pr view "<number>" --repo "<owner>/<repo>" --json headRefOid --jq .headRefOid`. The
+   refusal's own `head=` has to be a prefix of it. Where it is not, the head moved, so take the new
+   head through step 3 rather than report. The maintainer can then merge it by hand, or
    name a check its `CHECKS_FAILED` line lists. This seat then adds `--merge-past "<check>"` to its
    `merge`, only together with `--expect-head "<sha>"` and that full SHA. The go-ahead lapses on a
    new head. No seat adds `--merge-past` for a check the maintainer has not named. A
