@@ -7488,6 +7488,7 @@ class TestThreadWords(ReplyCase):
             "**Minor** \u00b7 **Quick win**",
             "**Minor** \u00b7 **Quick win**\n\n---",
             "**Minor** \u00b7 **Quick win** <path>\n\nIt has no exit.",
+            "**Minor** \u00b7 **Quick win \u0432\u043d\u0438\u043c\u0430\u043d\u0438\u0435**\n\nIt has no exit.",
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(" ".join(raw.split()), self.words(raw))
