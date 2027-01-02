@@ -7443,6 +7443,11 @@ class TestThreadWords(ReplyCase):
                 f"_\u26a0\ufe0f Potential issue_ | _\U0001f7e0 Major_\n\n{RABBIT_TITLE}",
                 RABBIT_TITLE,
             ),
+            (
+                "coderabbit, an emoji that counts as a letter",
+                f"_\u2139\ufe0f Info_ | _\u26a1 Quick win_\n\n{RABBIT_TITLE}",
+                RABBIT_TITLE,
+            ),
             ("qodo", QODO_FINDING, "<s>1\\. Semicolon in comment</s> Rule <s> A new comment. </s>"),
             (
                 "coderabbit, a severity line alone",
@@ -7488,6 +7493,7 @@ class TestThreadWords(ReplyCase):
             "**Minor** \u00b7 **Quick win**",
             "**Minor** \u00b7 **Quick win**\n\n---",
             "**Minor** \u00b7 **Quick win** <path>\n\nIt has no exit.",
+            "**Minor** \u00b7 **Quick win \u0432\u043d\u0438\u043c\u0430\u043d\u0438\u0435**\n\nIt has no exit.",
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(" ".join(raw.split()), self.words(raw))
