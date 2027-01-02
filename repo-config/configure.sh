@@ -59,7 +59,8 @@
 # The check mode is the read-only inverse, and it verifies the same groups apply writes.
 # The static-settings assertions are driven by the committed payloads, so they stay repo-agnostic.
 # The ruleset assertions compare against the payloads composed for the repo, the same ones apply writes.
-# A ruleset is checked on enforcement, on the rule-type set compared in both directions, and on the whole parameters object of every parameterized rule.
+# A ruleset is checked on its enforcement, target, and conditions.
+# It is also checked on the rule-type set compared in both directions, and on the whole parameters object of every parameterized rule.
 # Comparing the parameters object rather than named fields means a parameter added to a payload is audited with no change here.
 # Both directions matter, since a rule added live that the payload never declared is drift this catches.
 # That still survives the GitHub API normalizing a stored ruleset, since the comparison is over parsed JSON with sorted keys rather than a byte diff.
@@ -1362,7 +1363,7 @@ jq_has() { jq -e "$@" >/dev/null 2>&1; }
 gh_ok() { gh api "$@" >/dev/null 2>&1; }
 
 check_ruleset() { # payload-file - the live ruleset must match the committed policy, driven by the payload
-    local file="$1" rname id live t want got want_enf
+    local file="$1" rname id live t field want got want_enf
     if [ ! -e "$file" ]; then
         fail "ruleset payload $file missing"
         return
@@ -1436,6 +1437,18 @@ check_ruleset() { # payload-file - the live ruleset must match the committed pol
               elif type == "array" then map(w(f)) | f
               else f end;
           def n: w(if type=="array" then (if length==0 then . elif (all(.[]; type=="string" or type=="number")) then sort elif (all(.[]; type=="object" and has("context"))) then sort_by(.context) else . end) else . end); n'
+    # The target and conditions decide which refs the rules apply to, so drift in either can leave a branch unprotected with every rule intact.
+    for field in target conditions; do
+        if ! want="$(jqr -S -c ".$field | $norm" "$file")"; then
+            fail "ruleset payload $file did not parse"
+            return
+        fi
+        if ! got="$(jqr -S -c ".$field | $norm" <<<"$live")"; then
+            fail "live ruleset for '$rname' did not parse"
+            return
+        fi
+        assert "ruleset '$rname' $field = $want" test "$got" = "$want"
+    done
     ptypes="$(jqr '[.rules[] | select(has("parameters")) | .type] | .[]' "$file")"
     while IFS= read -r t; do
         [ -z "$t" ] && continue
