@@ -3664,11 +3664,13 @@ class GroundTruthCase(unittest.TestCase):
         self.assertEqual(audit.repo_kept_paths(led, "A"), {"CLAUDE.md"})
         self.assertEqual(audit.repo_kept_paths(led, "B"), set())
 
-    def test_history_keys_skip_an_absent_revision_and_honor_the_key(self) -> None:
-        self.assertEqual(
-            audit.history_keys(["a\r\n", None], fidelity_text.normalize_line_endings), {"a\n"}
-        )
-        self.assertEqual(audit.history_keys([None]), set())
+    def test_matches_past_skips_an_absent_revision_and_honors_the_key(self) -> None:
+        old_pin, new_pin = (f"      - uses: actions/checkout@{c * 40}\n" for c in "ab")
+        by_line_endings = fidelity_text.normalize_line_endings
+        self.assertTrue(audit.matches_past("a\n", [None, "a\r\n"], by_line_endings))
+        self.assertTrue(audit.matches_past(new_pin, [old_pin]))
+        self.assertFalse(audit.matches_past(new_pin, [old_pin], by_line_endings))
+        self.assertFalse(audit.matches_past("a\n", [None]))
 
     def test_deletion_candidates_add_retired_paths_the_hub_no_longer_tracks(self) -> None:
         spec = {
@@ -7328,6 +7330,61 @@ class ExpectedRulesetsCase(unittest.TestCase):
         sources, _ = audit.expected_rulesets({"repos": []}, {"name": "Fixture"}, "operational")
         self.assertEqual(sources["develop"], "repo-config/operational/develop.json")
         self.assertEqual(sources["main"], "repo-config/main.json")
+
+
+class NormalizeRulesetCase(unittest.TestCase):
+    """normalize_ruleset ignores the order of the arrays check_ruleset in repo-config/configure.sh sorts, and of no other."""
+
+    @staticmethod
+    def ruleset(**changed: Any) -> dict[str, Any]:
+        """A ruleset holding each kind of nested array, `changed` replacing one of them."""
+        arrays: dict[str, Any] = {
+            "include": ["refs/heads/main", "refs/heads/develop"],
+            "merge_methods": ["merge", "squash"],
+            "checks": [{"context": "Lint", "integration_id": 1}, {"context": "Test"}],
+            "reviewers": [{"minimum_approvals": 1}, {"minimum_approvals": 2}],
+            **changed,
+        }
+        pull_request = {
+            "allowed_merge_methods": arrays["merge_methods"],
+            "required_reviewers": arrays["reviewers"],
+        }
+        return {
+            "name": "main",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": arrays["include"], "exclude": []}},
+            "rules": [
+                {"type": "pull_request", "parameters": pull_request},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": arrays["checks"]},
+                },
+            ],
+        }
+
+    def test_the_order_of_a_set_like_array_is_not_a_divergence(self) -> None:
+        want = audit.normalize_ruleset(self.ruleset())
+        for name, reordered in {
+            "include": ["refs/heads/develop", "refs/heads/main"],
+            "merge_methods": ["squash", "merge"],
+            "checks": [{"context": "Test"}, {"integration_id": 1, "context": "Lint"}],
+        }.items():
+            with self.subTest(array=name):
+                got = audit.normalize_ruleset(self.ruleset(**{name: reordered}))
+                self.assertEqual(got, want)
+
+    def test_another_member_or_another_array_order_is_a_divergence(self) -> None:
+        want = audit.normalize_ruleset(self.ruleset())
+        for name, changed in {
+            "include": ["refs/heads/main"],
+            "merge_methods": ["merge", "rebase"],
+            "checks": [{"context": "Lint", "integration_id": 2}, {"context": "Test"}],
+            "reviewers": [{"minimum_approvals": 2}, {"minimum_approvals": 1}],
+        }.items():
+            with self.subTest(array=name):
+                got = audit.normalize_ruleset(self.ruleset(**{name: changed}))
+                self.assertNotEqual(got, want)
 
 
 class StalePullRequestCheckCase(unittest.TestCase):

@@ -45,6 +45,7 @@ SECTION_SEP = " > "  # joins a file path and a verbatim section name into one un
 Unit = dict[str, str]
 # The repository names in each bucket a unit's copies sort into.
 Spread = dict[str, list[str]]
+VERDICT_BUCKETS = {None: "match", "stale": "stale", "modified": "differs"}
 
 
 def fetch(slug: str, path: str, ref: str) -> str | None:
@@ -129,10 +130,8 @@ def fidelity_pass(
         if canon is None:
             spreads.append((unit, None))
             continue
-        canon_hash = audit.content_hash(canon)
-        history = audit.history_keys(
-            t if extract is None else extract(t) for t in audit.git_file_history(canon_path)
-        )
+        past = audit.git_file_history(canon_path)
+        history = past if extract is None else [extract(t) for t in past]
         spread: Spread = {"match": [], "stale": [], "differs": [], "absent": [], "unavailable": []}
         for r in repos:
             sel = audit.repo_selectors(r)
@@ -158,13 +157,8 @@ def fidelity_pass(
                 # An absent section contributes nothing to `history` either, so it can never read as stale.
                 spread["absent"].append(r["name"])
                 continue
-            dh = audit.content_hash(region)
-            if dh == canon_hash:
-                spread["match"].append(r["name"])
-            elif dh in history:
-                spread["stale"].append(r["name"])
-            else:
-                spread["differs"].append(r["name"])
+            verdict = audit.classify_verbatim(region, canon, history)
+            spread[VERDICT_BUCKETS[verdict]].append(r["name"])
         spreads.append((unit, spread))
         # A verbatim candidate has no hand-modified copy, meaning an empty "differs", and at least one confirmed match with the current canonical.
         # Stale copies do not disqualify it, since verbatim would flag them as stale and owing a re-vendor, which is the point.

@@ -87,6 +87,33 @@ class FidelityPassReadCase(unittest.TestCase):
                 _, promote, _ = fidelity_honesty.fidelity_pass(spec)
                 self.assertEqual(len(promote), want)
 
+    def test_each_copy_lands_in_the_bucket_its_verdict_names(self) -> None:
+        canonical = (audit.ROOT / CANONICAL).read_text(encoding="utf-8")
+        copies = {
+            "match": canonical.replace("\n", "\r\n"),
+            "stale": "an old revision\r\n",
+            "differs": "an edit no revision holds\n",
+        }
+        for bucket, copy in copies.items():
+
+            def fake_gh(path: str, ok404: bool = False, text: str = copy) -> Any:
+                return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+
+            spec = {
+                "registry": {"repos": [ENTRY], "defaults": {}},
+                "files": {"baseline": [CODECOV]},
+            }
+            with (
+                self.subTest(bucket=bucket),
+                mock.patch.object(audit, "gh", fake_gh),
+                mock.patch.object(
+                    audit, "git_file_history", lambda rel_path: ["an old revision\n"]
+                ),
+            ):
+                [(_, spread)], _, _ = fidelity_honesty.fidelity_pass(spec)
+                assert spread is not None
+                self.assertEqual([name for name, repos in spread.items() if repos], [bucket])
+
 
 class ManifestGapPassCase(unittest.TestCase):
     """manifest_gap_pass reads the ledger, so a path the fleet retired outright still names its carriers."""
