@@ -90,7 +90,7 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     `except` directly follows the SHA. Any other limit after the SHA is not read, so that denial
     stands. A verb the pattern misses costs a detection, and a denial it misses is read as a claim.
     A denial ending a line also denies a claim the next line opens in lowercase. A ref drops closing
-    punctuation.
+    punctuation. Emphasis on the verb, the SHA, or a limit word that opens a line can hide a claim.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
     claims = (m for m in BODY_CLAIM.finditer(body) if m["partly"] or not m["denied"])
