@@ -7443,6 +7443,11 @@ class TestThreadWords(ReplyCase):
                 f"_\u26a0\ufe0f Potential issue_ | _\U0001f7e0 Major_\n\n{RABBIT_TITLE}",
                 RABBIT_TITLE,
             ),
+            (
+                "coderabbit, an emoji that counts as a letter",
+                f"_\u2139\ufe0f Info_ | _\u26a1 Quick win_\n\n{RABBIT_TITLE}",
+                RABBIT_TITLE,
+            ),
             ("qodo", QODO_FINDING, "<s>1\\. Semicolon in comment</s> Rule <s> A new comment. </s>"),
             (
                 "coderabbit, a severity line alone",

@@ -43,9 +43,11 @@ def is_severity_line(block: str, login: str) -> bool:
     """Whether a block is two or more of this reviewer's severity labels and no other word.
 
     `label` drops non-ASCII text and any tag before the match. So a block still holding a non-ASCII
-    letter or digit, or a tag such as a `<path>` placeholder, is not a severity line.
+    letter or digit, or a tag such as a `<path>` placeholder, is not a severity line. A character
+    U+FE0F follows is an emoji, not a letter.
     """
-    unmatched = has_words("".join(c for c in block if not c.isascii()))
+    unemojied = re.sub(".\ufe0f", "", block)
+    unmatched = has_words("".join(c for c in unemojied if not c.isascii()))
     if login not in adapter.LOGINS or "<" in block or unmatched:
         return False
     known = adapter.VOCABULARIES[adapter.LOGINS[login]]["severity_line"]
