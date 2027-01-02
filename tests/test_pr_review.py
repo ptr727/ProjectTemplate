@@ -7860,7 +7860,7 @@ class TestBodyReferences(unittest.TestCase):
     def test_a_denied_claim_is_not_a_claim(self) -> None:
         for phrase in (
             "not fixed in deadbee1",
-            "Not yet fully fixed in `deadbee1`",
+            "Not yet actually fixed in `deadbee1`",
             "**not** fixed in deadbee1",
             "_never_ landed in deadbee1",
             "isn't fixed in deadbee1",
@@ -7870,9 +7870,26 @@ class TestBodyReferences(unittest.TestCase):
             "Nothing was added in deadbee1",
             "Merged without being fixed in deadbee1",
             "- The leak is not\r\n  fixed in deadbee1",
+            "Not fixed in deadbee1. Beyond that, nothing moved",
+            "Nothing was added in deadbee1\n\nexcept as noted",
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual([], refs(f"{phrase}.")[1])
+
+    def test_a_commit_denied_only_in_part_is_a_claim(self) -> None:
+        for phrase in (
+            "Not fully fixed in 69688ec, so a second commit follows",
+            "Not yet fully fixed in `69688ec`",
+            "The leak isn't properly fixed in 69688ec",
+            "The leak was not really fixed in 69688ec",
+            "Nothing was added in 69688ec beyond the moved lines",
+            "Nothing was added in `69688ec` besides the moved lines",
+            "Nothing was **added in 69688ec** except a comment",
+            "The leak was not fixed in 69688ec alone, so a later commit adds the rest",
+            "The leak was not fixed in `69688ec`\r\n  alone",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(["69688ec"], refs(f"{phrase}.")[1])
 
     def test_a_denial_of_something_else_leaves_the_claim_standing(self) -> None:
         for phrase in (

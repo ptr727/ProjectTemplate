@@ -37,9 +37,10 @@ BODY_CLAIM = re.compile(
     r"(?P<denied>(?<![^\W_])"
     rf"(?:not|never|nor|cannot|without|no{GAP}longer|[^\W_]+n['\u2019]t"
     rf"|(?-i:Nothing|None|Neither){GAP}(?:was|were|is|are|has|have)){GAP}"
-    rf"(?:(?:be|been|being|ever|yet|actually|fully|properly|really){GAP}){{0,3}})?"
+    rf"(?:(?:be|been|being|ever|yet|actually){GAP}){{0,3}})?"
     r"\b(?:fixed|landed|shipped|added|introduced|corrected|resolved|carried|amended)"
-    r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?",
+    r"\s+(?:in|by|as)\s+`?(?P<sha>[0-9a-f]{7,40})`?"
+    rf"(?P<partly>{GAP}(?:alone|beyond|besides|except)\b)?",
     re.IGNORECASE,
 )
 
@@ -84,16 +85,14 @@ def body_references(body: str) -> tuple[list[str], list[str]]:
     A commit counts only where a verb claims this branch carries it, since a SHA otherwise mentions
     history, another repository, or quoted output. Prose claims stay out, as judging them needs a
     similarity heuristic. A claimed SHA must still carry a digit, so an all-hex English word such
-    as `accede` is never read as a commit. A denied claim, as in "not yet fixed in", is none. A verb
-    the pattern misses costs a detection, and a denial it misses is read as a claim. A denial ending
-    a line also denies a claim the next line opens in lowercase. A ref drops closing punctuation.
+    as `accede` is never read as a commit. A denied claim, as in "not yet fixed in", is none. One
+    denied in part is a claim, as in "not fully fixed in", or where `alone`, `beyond`, `besides`, or
+    `except` directly follows the SHA. Any other limit after the SHA is not read, so that denial
+    stands. A verb the pattern misses costs a detection, and a denial it misses is read as a claim.
+    A denial ending a line also denies a claim the next line opens in lowercase. A ref drops closing
+    punctuation.
     """
     uses = sorted({m.group("ref") for m in BODY_USES.finditer(body)})
-    shas = sorted(
-        {
-            m.group("sha")
-            for m in BODY_CLAIM.finditer(body)
-            if not m.group("denied") and any(c.isdigit() for c in m.group("sha"))
-        }
-    )
+    claims = (m for m in BODY_CLAIM.finditer(body) if m["partly"] or not m["denied"])
+    shas = sorted({m["sha"] for m in claims if any(c.isdigit() for c in m["sha"])})
     return uses, shas
