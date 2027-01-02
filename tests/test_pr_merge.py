@@ -960,6 +960,8 @@ class TestFailedChecks(MergeCase):
         optional = [{**c, "isRequired": False} for c in checks]
         pr = fixtures.payload(reviews, files=["a.py"], merge="UNSTABLE", checks=optional)
         extra = tuple(word for name in past for word in ("--merge-past", name))
+        if past:
+            extra += ("--expect-head", HEAD)
         with mock.patch.object(pr_review, "gql", return_value=pr):
             return self.run_merge(target(), target(), MERGED, extra=extra)
 
@@ -1050,7 +1052,8 @@ class TestFailedChecks(MergeCase):
             mock.patch.object(pr_review, "gql", return_value=pr),
             mock.patch.object(pr_review, "required_for", return_value=frozenset()),
         ):
-            self.assertEqual(44, self.run_merge(target(), extra=("--merge-past", "gate")))
+            extra = ("--merge-past", "gate", "--expect-head", HEAD)
+            self.assertEqual(44, self.run_merge(target(), extra=extra))
         self.assertIn("status=CHECKS_NOT_MERGEABLE", self.out.getvalue())
         self.assert_not_merged()
 
@@ -1397,6 +1400,17 @@ class TestArguments(MergeCase):
         self.assertIn("--checkout belongs to --cleanup", err)
         self.assert_not_merged()
 
+    def test_a_merge_past_without_an_expected_head_is_refused_before_any_read(self) -> None:
+        """A go-ahead naming no head would merge a later head past a failure nobody saw."""
+        for extra in ((), ("--cleanup", "--checkout", ".")):
+            with self.subTest(extra), self.assertRaises(SystemExit) as caught:
+                self.run_merge(target(), target(), MERGED, extra=("--merge-past", "ci", *extra))
+            self.assertEqual(2, caught.exception.code)
+            self.assertIn("error: --merge-past needs --expect-head", self.err.getvalue())
+        self.request.assert_not_called()
+        self.gate.assert_not_called()
+        self.assert_not_merged()
+
     def test_a_flag_merge_does_not_own_is_refused(self) -> None:
         err = self.error(["merge", "123", "--repo", "example/repo", "--timeout", "5"])
         self.assertIn("unrecognized arguments: --timeout", err)
@@ -1417,6 +1431,7 @@ class TestArguments(MergeCase):
     def test_a_leading_merge_past_still_names_the_subcommand(self) -> None:
         """Unlisted in the pre-parser, its value would read as the subcommand."""
         argv = ["--merge-past", "ci", "merge", "123", "--repo", "example/repo"]
+        argv += ["--expect-head", HEAD]
         with mock.patch.object(pr_merge, "merge", return_value=0) as merge:
             self.assertEqual(0, pr_review.main(argv))
         self.assertEqual(["ci"], merge.call_args.args[2].merge_past)
