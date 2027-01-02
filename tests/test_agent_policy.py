@@ -962,6 +962,17 @@ class RulesetsCase(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertIn("required_status_checks", self.types(data)["main"])
 
+    def test_a_name_in_another_case_composes_the_same_payloads(self) -> None:
+        data = self.entry(
+            pullRequestCheck=False,
+            agentPolicy={"review": {"bots": {"copilot": {"trigger": "explicit"}}}},
+        )
+        for model in agent_policy.MODELS:
+            with self.subTest(model=model):
+                listed = agent_policy.rulesets(data, "Fixture", model)
+                self.assertNotEqual(listed, agent_policy.rulesets(data, "Absent", model))
+                self.assertEqual(agent_policy.rulesets(data, "fIXTURE", model), listed)
+
     def test_the_check_is_never_added_to_a_payload_without_one(self) -> None:
         for check in (True, False):
             with self.subTest(check=check):

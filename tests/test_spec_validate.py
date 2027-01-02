@@ -2066,9 +2066,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         """The disagreeing case above differs by more than case, so a casefolded comparison passes it.
 
         This is the shape that pins the comparison, and it is the one a future loosening would silently admit.
-        A case-only mismatch is refused by spec/resolve_description.py's near-miss guard as well, which aborts
-        configure.sh before any assertion runs. What this adds is the gate catching it over the whole
-        registry in CI rather than one repo at apply time.
+        A case-only mismatch still resolves in configure.sh, so this gate is what refuses it.
         """
         self.assertIn(
             "name and url disagree, the url naming repo 'Fixture'",

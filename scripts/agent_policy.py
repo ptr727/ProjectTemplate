@@ -66,10 +66,10 @@ Reader = Callable[[str], "str | None"]
 
 
 def entry_for(registry_data: object, name: str) -> dict[str, Any]:
-    """The registry entry named `name`, or an empty one where there is none."""
+    """The registry entry named `name`, ignoring case as GitHub does, or an empty one where there is none."""
     repos = registry_data.get("repos", []) if isinstance(registry_data, dict) else []
     for entry in repos:
-        if isinstance(entry, dict) and entry.get("name") == name:
+        if isinstance(entry, dict) and str(entry.get("name")).casefold() == name.casefold():
             return entry
     return {}
 
