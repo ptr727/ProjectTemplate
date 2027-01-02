@@ -584,6 +584,18 @@ class TestCharsetRule(BaitCase):
             with self.subTest(codepoint=f"U+{ord(ch):04X}"):
                 self.assertEqual(["charset-unknown"], self.kinds(f"p{ch}ss here\n", rules))
 
+    def test_another_script_in_a_code_string_is_reported_raw_and_passes_as_escapes(self) -> None:
+        """Test data is written as escapes, which the program reads as the same string."""
+        rules = {"charset", "charset-unknown"}
+        raw = "\u6e2c\u8a66"
+        escaped = raw.encode("unicode_escape").decode("ascii")
+        for name, line in (("bait.py", 'NAME = "{}"\n'), ("bait.cs", 'var name = "{}";\n')):
+            with self.subTest(name):
+                self.assertEqual(
+                    ["charset-unknown"] * len(raw), self.kinds(line.format(raw), rules, name)
+                )
+                self.assertEqual([], self.kinds(line.format(escaped), rules, name))
+
     def test_a_latin_named_symbol_is_still_reported(self) -> None:
         """A Latin name alone is not a letter, so a symbol carrying one is reported, not passed."""
         self.assertEqual(

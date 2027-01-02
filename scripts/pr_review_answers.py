@@ -63,6 +63,7 @@ DRIFT = "login drift"
 VOLATILE = re.compile(
     r"<!--\s*qodo-finding-id\b[^<>]*-->|https?://[^\s\"'<>)\]]+"
     r"|\b(?i:commits?)\b(?:<[^<>]*>|[\s`'\"\[(:])*[0-9a-f]{7,40}\b"
+    r"|(?<![^\n\0])(The issue below was found during a code review\b[^\n]*)\n(?=\1(?:\n|\Z))"
 )
 QODO_WHERE = re.compile(r"^[^\s\[\]]+\[[\d ,-]+\]$", re.MULTILINE)
 # A digest count and the reviewer's sections it is read from, so an answer clears what it counts.
