@@ -25,8 +25,8 @@ description: >-
 - Prefer the distribution package when it meets the floor.
 - Use the platform's established package manager and official package identifier.
 - Keep install and upgrade idempotent.
-- Before an apt-managed install, detect an unowned downloaded copy that shadows it. Report it with the command that removes it by hand, per `GOVERNANCE.md` "Design Before Code". Skip that tool's install until the copy is gone, since the shadowing copy would keep answering on PATH.
-- Before a downloaded install, detect a conflicting package-managed copy. Report it and skip the install the same way.
+- Before an apt-managed install, detect a copy of the tool that no package owns. Install the package beside it, so the replacement is in place before anyone removes the copy. Then report the copy with the command that removes it by hand, per `GOVERNANCE.md` "Design Before Code". Skip the install only where the package would overwrite files no package owns, and report those files the same way.
+- Before a downloaded install, detect another copy of the tool that comes first on `PATH`. Install the managed copy beside it, then report both. Name the command that removes the other copy by hand where no package owns it. Where a distribution package owns it, name the `PATH` order to change instead, since deleting a package's file desyncs the package database.
 - Preserve report, list, explicit selection, install, upgrade, reinstall, and dry-run behavior.
 - Hand each native mutation to the operator on its own platform, never a Windows mutation on Linux or a Linux mutation on Windows.
 
