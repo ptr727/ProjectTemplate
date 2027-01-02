@@ -1005,6 +1005,55 @@ class TestFailedChecks(MergeCase):
         self.assert_not_merged()
         self.assertEqual(0, self.merge_over(*failed, past=("gate", "scan")))
 
+    def test_a_name_two_failed_checks_share_lifts_neither(self) -> None:
+        """The refusal says so, since the go-ahead naming it was shown one name."""
+        failed = [
+            fixtures.check(name="build", conclusion="FAILURE", suite=n, workflow=n) for n in (1, 2)
+        ]
+        self.assertEqual(1, self.merge_over(*failed, past=("build",)))
+        out = self.out.getvalue()
+        self.assertIn("the head failed: 'build' (2 checks share this name, so", out)
+        self.assertNotIn("note: 'build'", out)
+        self.assert_not_merged()
+
+    def test_one_failure_beside_a_pass_of_the_same_name_is_still_liftable(self) -> None:
+        passed = fixtures.check(name="build", suite=1, workflow=1)
+        failed = fixtures.check(name="build", conclusion="FAILURE", suite=2, workflow=2)
+        self.assertEqual(0, self.merge_over(passed, failed, past=("build",)))
+
+    def test_a_superseded_failure_refuses_while_its_newer_run_is_open(self) -> None:
+        """The older run's failure is no verdict, and the run replacing it has none yet."""
+        old = fixtures.check(name="gate", conclusion="FAILURE", suite=10, workflow=7, run=100)
+        for status, conclusion in (("IN_PROGRESS", ""), ("COMPLETED", "SUCCESS")):
+            with self.subTest(status):
+                lint = fixtures.check(
+                    name="lint",
+                    status=status,
+                    conclusion=conclusion,
+                    suite=20,
+                    workflow=7,
+                    suite_status="IN_PROGRESS",
+                    run=200,
+                )
+                self.assertEqual(1, self.merge_over(old, lint))
+                out = self.out.getvalue()
+                self.assertIn("#123: a workflow run on the head has not completed: run 200", out)
+                self.assertNotIn("CHECKS_FAILED", out)
+                self.assertEqual("next=redrive", out.splitlines()[-1])
+                self.assert_not_merged()
+
+    def test_a_required_failure_is_lifted_by_no_flag(self) -> None:
+        failed = fixtures.check(name="gate", conclusion="FAILURE")
+        reviews = [fixtures.review(body=TestUnmetItems.CLEAN)]
+        pr = fixtures.payload(reviews, files=["a.py"], merge="BLOCKED", checks=[failed])
+        with (
+            mock.patch.object(pr_review, "gql", return_value=pr),
+            mock.patch.object(pr_review, "required_for", return_value=frozenset()),
+        ):
+            self.assertEqual(44, self.run_merge(target(), extra=("--merge-past", "gate")))
+        self.assertIn("status=CHECKS_NOT_MERGEABLE", self.out.getvalue())
+        self.assert_not_merged()
+
     def test_a_name_matching_no_failed_check_passes_nothing(self) -> None:
         failed = fixtures.check(name="gate", conclusion="FAILURE")
         for past in ("Gate", "gat", ""):
@@ -1358,6 +1407,19 @@ class TestArguments(MergeCase):
         self.assertTrue(
             err.strip().endswith("error: --expect-head belongs to `merge`, not `status`")
         )
+
+    def test_a_merge_past_is_refused_off_merge(self) -> None:
+        err = self.error(["status", "123", "--repo", "example/repo", "--merge-past", "ci"])
+        self.assertTrue(
+            err.strip().endswith("error: --merge-past belongs to `merge`, not `status`")
+        )
+
+    def test_a_leading_merge_past_still_names_the_subcommand(self) -> None:
+        """Unlisted in the pre-parser, its value would read as the subcommand."""
+        argv = ["--merge-past", "ci", "merge", "123", "--repo", "example/repo"]
+        with mock.patch.object(pr_merge, "merge", return_value=0) as merge:
+            self.assertEqual(0, pr_review.main(argv))
+        self.assertEqual(["ci"], merge.call_args.args[2].merge_past)
 
     def test_cleanup_is_refused_off_merge(self) -> None:
         err = self.error(["status", "123", "--repo", "example/repo", "--cleanup"])

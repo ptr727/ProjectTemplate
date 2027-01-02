@@ -220,8 +220,8 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    outcome. Name each check the refusal's `pending=` line lists too, since a pull request with a
    check or a review still running is not finished. The maintainer can then merge it by hand, or
    name a check its `CHECKS_FAILED` line lists. This seat then adds `--merge-past "<check>"` to its
-   `merge`. No seat adds that flag for any other check, save as `pr-review-conduct` Merge Gate item
-   1 says. A refusal this seat reports is never routed
+   `merge`. No seat adds that flag for a check the maintainer has not named. A
+   refusal this seat reports is never routed
    around, and it hands the maintainer no command to run instead.
    A harness refusing the `merge` call itself is a refused write
    rather than a gate refusal. That happens on a machine with no allow rule for it, or under

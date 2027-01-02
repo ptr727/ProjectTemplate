@@ -98,14 +98,13 @@ def unmet_items(
     `pr_review_answers.unmet` decides the items off the fields the digest builds, so a refusal
     names what the driver was shown. A hosted review still running is read off the payload itself.
     The threads are walked to the end, since the digest reads one page. Each failed check `past`
-    names is printed rather than refused.
+    lifts is printed rather than refused.
     """
     pr = core.full_read(owner, repo, num)
     built: list[tuple[str, object]] = []
     core.digest(owner, repo, num, pr=pr, fields_out=built)
-    for name in answers.failed_checks(pr):
-        if name in past:
-            print(f"note: {name!r} failed on the head, and --merge-past names it")
+    for name in answers.failed_checks(pr, past)[1]:
+        print(f"note: {name!r} failed on the head, and --merge-past names it")
     opened = core.open_on_head(owner, repo, num, pr)
     return pr["headRefOid"], answers.unmet(pr, dict(built), opened, past)
 

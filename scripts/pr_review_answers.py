@@ -27,6 +27,7 @@ from pr_review_checks import (
     check_nodes,
     checks_stuck,
     hosted_reviews_running,
+    runs_open,
 )
 from pr_review_hold import HOSTED_GRACE, grace_open, stamp
 from pr_review_payload import Node
@@ -223,10 +224,21 @@ def unanswered(pr: Node, fields: Mapping[str, object]) -> tuple[list[str], list[
     return counts, notes, unread
 
 
-def failed_checks(pr: Node) -> list[str]:
-    """Each check on the head that finished without passing, named once, required or not."""
+def failed_checks(pr: Node, past: Collection[str] = ()) -> tuple[list[str], list[str]]:
+    """Each failed check on the head that holds the merge, and each one `past` lifts.
+
+    Two workflows can post one name. A name several failed checks share lifts none of them, since
+    the go-ahead naming it cannot say which one it saw.
+    """
     stuck = checks_stuck(check_nodes(pr), datetime.now(UTC), CHECK_GRACE, CHECK_STALL)
-    return list(dict.fromkeys(n.get("name") or "unnamed" for n, s in stuck if s == "FAILED"))
+    names = [n.get("name") or "unnamed" for n, shape in stuck if shape == "FAILED"]
+    held = []
+    for name in dict.fromkeys(names):
+        if (count := names.count(name)) > 1:
+            held.append(f"{name!r} ({count} checks share this name, so --merge-past lifts none)")
+        elif name not in past:
+            held.append(repr(name))
+    return held, [name for name in names if name in past and names.count(name) == 1]
 
 
 def unmet(
@@ -239,7 +251,8 @@ def unmet(
     hosted review still running is read off `pr`'s rollup at the current time instead. So is an
     open registration grace, while no hosted reviewer's check has registered. A failed check is
     unmet whatever the base requires, since GitHub reads `UNSTABLE` over one it does not require.
-    `past` names each failed check the caller merges past.
+    `past` names each failed check the caller merges past. A workflow run still open on the head is
+    unmet too, since its checks can replace a failure an older run left.
     """
     found: list[tuple[str, str]] = []
     counts, notes, unread = unanswered(pr, fields)
@@ -273,7 +286,7 @@ def unmet(
         found.append(("REVIEWER_LOGIN_DRIFT", f"{drifted[0]}, which only a login change clears"))
     if (state := pr.get("mergeStateStatus")) not in MERGE_UNGATED:
         found.append(("MERGE_NOT_CLEAN", f"the merge state reads {state}, not a finished one"))
-    if failed := [repr(name) for name in failed_checks(pr) if name not in past]:
+    if failed := failed_checks(pr, past)[0]:
         why = f"a check on the head failed: {', '.join(failed)}, which holds the merge whether "
         why += "or not the base branch requires it, so read the run and fix what failed"
         found.append(("CHECKS_FAILED", why))
@@ -281,6 +294,10 @@ def unmet(
     if running := hosted_reviews_running(pr, nodes, now, CHECK_GRACE, CHECK_STALL):
         found.append(
             ("CHECKS_PENDING", f"a hosted review of the head is running: {', '.join(running)}")
+        )
+    if runs := runs_open(pr):
+        found.append(
+            ("CHECKS_PENDING", f"a workflow run on the head has not completed: {', '.join(runs)}")
         )
     if until := grace_open(pr, nodes, now):
         found.append(
