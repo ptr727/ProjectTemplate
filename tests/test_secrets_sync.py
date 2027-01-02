@@ -22,6 +22,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -801,7 +802,7 @@ class TestPush(Case):
         self.fake.fail_before.add(("item", "edit"))
         code, _, err = self.push(str(path))
         self.assertEqual(code, 2)
-        self.assertIn("push it again by name with --mode", err)
+        self.assertIn(f"push --bucket alpha --mode 0600 {path}", err)
         self.fake.fail_before.clear()
         code, _, err = self.push()
         self.assertEqual(code, 1)
@@ -812,7 +813,7 @@ class TestPush(Case):
         self.assertEqual(unstamped(item["fields"]), ("mode=0600",))
 
     def test_every_way_a_create_can_stop_before_its_fields_names_its_recovery(self) -> None:
-        recovery = "push it again by name with --mode"
+        recovery = "so once op answers, run: python3 scripts/secrets_sync.py push --bucket alpha"
         for case in (
             "create-unconfirmed",
             "create-interrupted",
@@ -1477,6 +1478,216 @@ class TestPush(Case):
         self.assertIn("cannot be read", err)
 
 
+@POSIX_ONLY
+class TestPushNew(Case):
+    """A push with no bucket, which proposes one for each file no bucket holds."""
+
+    def bucket(self, name: str, *titles: str) -> str:
+        vid = self.vault(name)
+        for title in titles:
+            self.fake.add_item(vid, title, SECRET)
+        return vid
+
+    def titles(self, vid: str) -> set[object]:
+        return {item["title"] for item in self.fake.items[vid].values()}
+
+    def test_each_new_file_goes_to_the_bucket_sharing_its_prefix(self) -> None:
+        alpha = self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        beta = self.bucket("beta", ".secrets/beta_one", ".secrets/Beta_two", ".secrets/other_x")
+        self.write(".secrets/alpha_one")
+        self.write(".secrets/alpha_new", mode=0o640)
+        self.write(".secrets/beta_new")
+        shown: list[str] = []
+        out, err = io.StringIO(), io.StringIO()
+
+        def answer(question: str) -> bool:
+            self.assertEqual(self.fake.writes(), [])
+            shown.extend((out.getvalue(), question))
+            return True
+
+        with (
+            unittest.mock.patch.object(ss, "ask", answer),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = ss.main(["push"])
+        self.assertEqual(code, 0, err.getvalue())
+        plan, question = shown
+        self.assertRegex(
+            plan,
+            r"Plan for Secrets alpha.*\n  create +\.secrets/alpha_new .*\n"
+            r"Plan for Secrets beta.*\n  create +\.secrets/beta_new ",
+        )
+        self.assertIn("2 new file(s) to Secrets alpha, Secrets beta", question)
+        self.assertEqual(
+            self.titles(alpha), {".secrets/alpha_one", ".secrets/alpha_two", ".secrets/alpha_new"}
+        )
+        self.assertIn(".secrets/beta_new", self.titles(beta))
+        self.assertEqual(len(self.titles(beta)), 4)
+        self.assertEqual(
+            unstamped(self.item(alpha, ".secrets/alpha_new")["fields"]), ("mode=0640",)
+        )
+        self.assert_quiet(out.getvalue(), err.getvalue())
+
+    def test_a_file_with_no_clear_bucket_is_listed_and_left_alone(self) -> None:
+        pair = (".secrets/alpha_one", ".secrets/alpha_two")
+        cases: tuple[tuple[str, dict[str, tuple[str, ...]], str, str], ...] = (
+            ("no match", {"alpha": pair}, ".secrets/beta_new", "no bucket holds"),
+            ("part of a word", {"alpha": pair}, ".secrets/alphabet_new", "no bucket holds"),
+            ("no prefix", {"alpha": pair}, ".secrets/alpha", "has no prefix"),
+            ("empty prefix", {"alpha": pair}, ".secrets/_alpha", "has no prefix"),
+            ("a longer owner", {"alpha": pair}, ".secrets/alpha-host_new", "no bucket holds"),
+            (
+                "a shorter owner",
+                {"alpha-host": (".secrets/alpha-host_one", ".secrets/alpha-host_two")},
+                ".secrets/alpha_new",
+                "no bucket holds",
+            ),
+            (
+                "two buckets",
+                {"alpha": pair, "beta": (".secrets/beta_one", ".ssh/ALPHA_key")},
+                ".secrets/alpha_new",
+                "Secrets alpha, Secrets beta",
+            ),
+            (
+                "two host buckets",
+                {"host-a": pair, "host-b": pair},
+                ".secrets/alpha_new",
+                "Secrets host-a, Secrets host-b",
+            ),
+            ("one host bucket", {"host-a": pair}, ".secrets/alpha_new", "never chosen by prefix"),
+            ("one file", {"alpha": pair[:1]}, ".secrets/alpha_new", "fewer than two"),
+            ("another directory", {"alpha": pair}, ".secrets/sub/alpha_new", "fewer than two"),
+            ("another case", {"alpha": pair}, ".secrets/ALPHA_one", "already holds"),
+            ("unsafe name", {"alpha": pair}, ".secrets/alpha_new.", "ending in a dot"),
+        )
+        for name, buckets, title, reason in cases:
+            with self.subTest(name=name):
+                self.fake.vaults.clear()
+                self.fake.items.clear()
+                for bucket, titles in buckets.items():
+                    self.bucket(bucket, *titles)
+                path = self.write(title)
+                code, out, err = self.run_main("push", "--yes")
+                path.unlink()
+                self.assertEqual(code, 0, err)
+                self.assertRegex(out, rf"Left alone:\n.*{re.escape(title)}.*{reason}")
+                self.assertIn("Nothing to push.", out)
+                self.assertEqual(self.fake.writes(), [])
+
+    def test_a_file_left_alone_does_not_hold_back_the_rest(self) -> None:
+        vid = self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        self.write(".secrets/alpha_empty", b"")
+        self.write(".secrets/alpha_new")
+        self.write(".secrets/beta_new")
+        code, out, err = self.run_main("push")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"alpha_empty: it is empty, so pass --allow-empty")
+        self.assertRegex(out, r"beta_new: no bucket holds")
+        self.assertEqual(
+            self.titles(vid), {".secrets/alpha_one", ".secrets/alpha_two", ".secrets/alpha_new"}
+        )
+        code, _, err = self.run_main("push", "--allow-empty")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.item(vid, ".secrets/alpha_empty")["content"], b"")
+
+    def test_a_create_stopped_before_its_fields_prints_a_command_that_finishes_it(self) -> None:
+        self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        vid = self.bucket("beta", ".secrets/beta_one", ".secrets/beta_two")
+        for title, content in (("beta_new file", SECRET), ("beta_empty", b"")):
+            with self.subTest(title=title):
+                path = self.write(f".secrets/{title}", content, 0o640)
+                self.fake.fail_before.add(("item", "edit"))
+                code, _, err = self.run_main(
+                    "push", "--allow-empty", "--account", "a constructed one"
+                )
+                self.assertEqual(code, 2)
+                self.fake.fail_before.clear()
+                command = re.search(r"Secrets beta without .* run: python3 \S+ (.*)", err)
+                assert command is not None, err
+                code, _, err = self.run_main(*shlex.split(command.group(1)))
+                self.assertEqual(code, 0, err)
+                self.assertIn("a constructed one", self.fake.calls[-1][0])
+                item = self.item(vid, f".secrets/{title}")
+                self.assertEqual(unstamped(item["fields"]), ("mode=0640",))
+                path.unlink()
+
+    def test_two_new_files_differing_only_in_case_are_left_alone(self) -> None:
+        self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        titles = [".secrets/alpha_new", ".secrets/ALPHA_new"]
+        for title in titles:
+            self.write(title)
+        with unittest.mock.patch.object(ss, "secrets_files", lambda _home: titles):
+            code, out, err = self.run_main("push", "--yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count("only in case"), 2)
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_a_declined_prompt_or_a_dry_run_writes_nothing(self) -> None:
+        self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        self.write(".secrets/alpha_new")
+        self.reply = False
+        code, _, err = self.run_main("push")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(len(self.asked), 1)
+        code, out, err = self.run_main("push", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Plan for Secrets alpha", out)
+        self.assertIn("would run: op document create", out)
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_a_bucket_that_changes_during_the_prompt_is_refused(self) -> None:
+        for name, title in (
+            ("the prefix", ".secrets/alpha_other"),
+            ("the title", ".secrets/alpha_new"),
+        ):
+            with self.subTest(name=name):
+                self.fake.vaults.clear()
+                self.fake.items.clear()
+                self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+                beta = self.bucket("beta")
+                self.write(".secrets/alpha_new")
+
+                def taken(question: str, beta: str = beta, title: str = title) -> bool:
+                    self.fake.add_item(beta, title, SECRET)
+                    return True
+
+                with unittest.mock.patch.object(ss, "ask", taken):
+                    code, _, err = self.run_main("push")
+                self.assertEqual(code, 1, err)
+                self.assertIn("Secrets beta", err)
+                self.assertEqual(self.fake.writes(), [])
+
+    def test_a_bucket_renamed_during_the_prompt_is_refused(self) -> None:
+        vid = self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        self.write(".secrets/alpha_new")
+
+        def renamed(question: str) -> bool:
+            self.fake.vaults[vid] = "Secrets beta"
+            return True
+
+        with unittest.mock.patch.object(ss, "ask", renamed):
+            code, _, err = self.run_main("push")
+        self.assertEqual(code, 1, err)
+        self.assertIn("its bucket changed", err)
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_a_path_or_overwrite_newer_needs_a_bucket(self) -> None:
+        for argv in (["push", ".secrets/alpha_new"], ["push", "--overwrite-newer"]):
+            err = io.StringIO()
+            with (
+                self.subTest(argv=argv),
+                contextlib.redirect_stderr(err),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                ss.main(argv)
+            with self.subTest(argv=argv):
+                self.assertEqual(raised.exception.code, 1)
+                self.assertIn("only with --bucket", err.getvalue())
+        self.assertEqual(self.fake.calls, [])
+
+
 class TestWindowsModes(Case):
     """Windows behavior, reached by patching the platform switch, so it runs on every platform."""
 
@@ -1496,6 +1707,19 @@ class TestWindowsModes(Case):
             unstamped(self.item(next(iter(self.fake.vaults)), ".secrets/alpha")["fields"]),
             ("mode=0640",),
         )
+
+    def test_mode_without_a_bucket_sets_every_new_file(self) -> None:
+        vid = self.vault()
+        for title in (".secrets/alpha_one", ".secrets/alpha_two"):
+            self.fake.add_item(vid, title, SECRET)
+        self.write(".secrets/alpha_new")
+        code, _, err = self.run_main("push")
+        self.assertEqual(code, 1)
+        self.assertIn("--mode", err)
+        self.assertEqual(self.fake.writes(), [])
+        code, _, err = self.run_main("push", "--mode", "0640")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(unstamped(self.item(vid, ".secrets/alpha_new")["fields"]), ("mode=0640",))
 
     def test_an_update_keeps_the_existing_mode_field(self) -> None:
         vid = self.vault()
@@ -2050,8 +2274,34 @@ class TestStatus(Case):
         self.assertIn("no bucket holds", out)
         self.assertIn(".secrets/unheld", out)
         self.assertIn("not a bucket name", out)
+        mode = " --mode 0600" if sys.platform == "win32" else ""
+        self.assertEqual(
+            out.splitlines()[-2:],
+            [
+                "1 file(s) found under ~/.secrets with no backup.",
+                f"To back them up, run: python3 scripts/secrets_sync.py push{mode}",
+            ],
+        )
         self.assertNotIn(("document", "get"), self.fake.keys())
         self.assertNotIn(("item", "get"), self.fake.keys())
+
+    def test_the_backup_command_fits_the_platform_and_the_account(self) -> None:
+        self.write(".secrets/unheld")
+        for windows, mode in ((False, ""), (True, " --mode 0600")):
+            with (
+                self.subTest(windows=windows),
+                unittest.mock.patch.object(ss, "IS_WINDOWS", windows),
+            ):
+                code, out, err = self.run_main("status", "--account", "constructed account")
+                self.assertEqual(code, 0, err)
+                self.assertTrue(out.endswith(f"push --account 'constructed account'{mode}\n"), out)
+
+    def test_with_every_file_held_it_counts_none_and_names_no_command(self) -> None:
+        self.fake.add_item(self.vault(), ".secrets/held", SECRET)
+        self.write(".secrets/held")
+        code, out, err = self.run_main("status")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines()[-1], "0 file(s) found under ~/.secrets with no backup.")
 
     def test_the_unheld_list_never_changes_the_exit_status(self) -> None:
         self.write(".secrets/unheld")
