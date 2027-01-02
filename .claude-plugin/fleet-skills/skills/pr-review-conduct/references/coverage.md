@@ -94,7 +94,15 @@ opens only after a trusted ask. While the grace is open, `merge` refuses as `CHE
 line naming when it ends. `wait` holds an attested head then too.
 
 `merge` also refuses as `CHECKS_PENDING` while a workflow run on the head has not completed, naming
-its run id. `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30` waits it out.
+its run id. On a held head, `wait` waits out the run and the grace. On any other head, run
+`timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`. Its last check settling
+restarts the grace, so wait 90 seconds after the watch returns, then run `merge`. A `suite <id>` on
+that line is not a run id. So watch each run id the command below prints instead. It takes the full
+SHA, since a short one matches no run. Where it prints none, the 90 seconds start there.
+
+```sh
+gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'
+```
 
 A CodeRabbit or Qodo check can read `success` over a rate limit, and a rate limit is not coverage
 of the head. `pr_review.py`'s `review_on_head` names Copilot's own coverage specifically, not "no

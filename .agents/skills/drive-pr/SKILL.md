@@ -206,12 +206,16 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
      So is a workflow run on the head that has not completed, on a line naming its run id. The watch
      above can return before such a run registers its next job. So wait on the run itself, with
      `timeout 1800 gh run watch "<run-id>" --repo "<owner>/<repo>" --interval 30`.
+     A `suite <id>` on that line is not a run id. So watch each run id the command below prints
+     instead. It takes the full SHA, since a short one matches no run.
+     `gh run list --commit "<full-head-sha>" --repo "<owner>/<repo>" --limit 100 --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId'`
      An open registration grace is refused as `CHECKS_PENDING` too, on a line naming when it
-     ends. Either watch can return before then, so neither clears the grace alone. On a
-     held head, `wait` holds until the grace ends. On any other head, run the watch the refusal
-     calls for first, since a check settling restarts the grace. Then wait in a background process until
-     the later of the named end and 90 seconds after the watch returned. Then run `merge` once
-     more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
+     ends. A check settling restarts the grace. So it can be open once a watch returns, even where
+     the refusal named only a check or a run. On a held head, `wait` holds until the checks and
+     runs finish and the grace ends. On any other head, run each watch the refusal calls for first.
+     Then wait in a background process until the later of any end it named and 90 seconds after the
+     last watch returned. Where that command printed no run, the 90 seconds start there. Then run
+     `merge` once more. A rerun that still refuses on a grace is the blocked merge reported below, naming the
      end it gives.
    - `next=retry` is a read that did not answer, or a merge `gh` refused on an unchanged head. Run
      `merge` once more as it is.
@@ -221,9 +225,11 @@ this skill exists to prevent. So is forgetting to loop back to the promotion PR 
    One rerun after `redrive` or `retry` is the bound. Report what still stands then to the
    maintainer as a blocked merge, naming the pull request, each line, and each counted finding's
    outcome. Name each check the refusal's `pending=` line lists too, since a pull request with a
-   check or a review still running is not finished. The maintainer can then merge it by hand, or
+   check or a review still running is not finished. Give the full SHA of the head the refusal
+   read, since a go-ahead covers that head alone. The maintainer can then merge it by hand, or
    name a check its `CHECKS_FAILED` line lists. This seat then adds `--merge-past "<check>"` to its
-   `merge`. No seat adds that flag for a check the maintainer has not named. A
+   `merge`, only together with `--expect-head "<sha>"` and that full SHA. The go-ahead lapses on a
+   new head. No seat adds `--merge-past` for a check the maintainer has not named. A
    refusal this seat reports is never routed
    around, and it hands the maintainer no command to run instead.
    A harness refusing the `merge` call itself is a refused write
