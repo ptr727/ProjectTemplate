@@ -1964,7 +1964,7 @@ def main(argv: Iterable[str] = ()) -> int:
             errors.append(f"repo #{i}: missing or empty 'name'")
             continue
         if name != name.strip():
-            # Both configure.sh and audit.py key their per-repo lookup off an exact match on name.
+            # Both configure.sh and audit.py match the whole name, ignoring only case.
             # A padded value would therefore make the entry unresolvable there, not merely cosmetic here.
             errors.append(f"repo #{i}: name '{name}' carries leading/trailing whitespace")
             continue
@@ -2002,9 +2002,7 @@ def main(argv: Iterable[str] = ()) -> int:
         # Each skipped assertion prints a note naming the repo it found no entry for, so a reader is told something.
         # What they are told reads as a repo declaring no environment and no description rather than as a registry that disagrees with itself.
         # The model case is silent outright, since jq resolves the fallback and exits 0 with a value.
-        # A name differing only by letter case is caught there already, by spec/resolve_description.py's near-miss guard, which raises and exits the script before any assertion runs.
-        # It is refused here as well because that guard runs at apply time on one repo, where this runs over the whole registry in CI.
-        # It is also refused here because the guard is a consumer rather than the rule.
+        # A name differing only by letter case resolves there, and is refused here because the registry holds GitHub's own spelling.
         # Compared against github_identity()'s segment rather than against the raw url, so this reads the same string spec/audit.py addresses, with an optional trailing `.git` already stripped.
         # Agreement is also the whole of the name's own grammar, and deliberately so.
         # GITHUB_URL_RE holds the repo segment to the letters, digits, `.`, `_` and `-` GitHub itself allows.
@@ -2015,7 +2013,7 @@ def main(argv: Iterable[str] = ()) -> int:
         url_name = slug.split("/", 1)[1]
         if name != url_name:
             errors.append(
-                f"{name}: name and url disagree, the url naming repo '{url_name}' - repo-config/configure.sh keys the registry on the url's segment, so this entry resolves to nothing there"
+                f"{name}: name and url disagree, the url naming repo '{url_name}' - use the url's spelling, which repo-config/configure.sh keys the registry on"
             )
 
         # Checked per entry for the reason given at the defaults check above, and on every status.

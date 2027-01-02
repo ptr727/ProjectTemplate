@@ -326,11 +326,7 @@ if [ -f "$registry" ]; then
         exit 0
     fi
     if [ "$cmd" = apply ]; then
-        if ! entry_count="$(jqr --arg n "$name" '[.repos[] | select((.name|ascii_downcase)==($n|ascii_downcase))] | length' "$registry")"; then
-            echo "Failed to read the entry names from $registry." >&2
-            exit 1
-        fi
-        if [ "$entry_count" = 0 ]; then
+        if [ -z "$registered_name" ]; then
             echo "$repo has no entry in $registry, so apply makes no write. The entry may be on develop only. Run apply from a hub checkout at develop, fast-forwarded with git pull --ff-only, once the entry has merged there. Otherwise add the entry first." >&2
             exit 1
         fi
