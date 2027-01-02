@@ -792,9 +792,9 @@ class Unit(NamedTuple):
     """A run of text one kind of rule reads.
 
     `source` is every line, and `prose` and `code` the unfenced ones. `spanless` is the unfenced
-    Markdown lines with each code span's content blanked, front matter and an HTML block read
-    whole. There a span holding a number alone reads as the digit `0`. `codeless` blanks every
-    span, one in those two places too, paired one line at a time since no inline token holds them.
+    Markdown lines with each code span's content blanked, one holding a number alone read as the
+    digit `0`. It reads front matter and an HTML block whole. `codeless` blanks every span, one in
+    those two places too, paired one line at a time since no inline token holds them.
     `masked` is `codeless` with the content spaced rather than dropped. Each of its lines keeps the
     line as written in `raw`, so a column in one is one character in both.
     `paragraph` is a Markdown sentence block. `command` is a Markdown command a reader pastes, a
@@ -2598,9 +2598,8 @@ def blank_code_spans(text: str, fill: str = " ", number: str = "") -> str:
 
     A span may wrap lines or open on a run of backticks, and an escaped backtick opens none.
     `fill` replaces each character of the content. An empty one drops the content, so a rule
-    counting words reads the span as one. `number`, where given, replaces a whole span holding a
-    number alone, on each line the span reaches. A unit, a word, or a space inside the number
-    leaves the span blanked.
+    counting words reads the span as one. `number`, where given, replaces a whole span whose
+    content, stripped and reversed, `NUMBER_ALONE_REVERSED` matches, on each line the span reaches.
     """
 
     def blank(m: re.Match[str]) -> str:
