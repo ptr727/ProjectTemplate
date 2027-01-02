@@ -89,13 +89,18 @@ imagined a review could record one that never reported. The report opens with th
 written for, and each later non-blank line is one finding. `record` refuses a report that is absent
 or names another digest. It stores the report's sha256 and derives the count from its lines.
 
-Usage: python3 scripts/local_review.py status [--target '<branch>']
-           the content digest, which backends hold a pass on it, and its reportPath.
+A pass split across reviewers has one report per part. `status --parts` names them, and each name
+says which part it is, of how many, and of which split. So `record` reads the part count from the
+names rather than from its caller. It refuses a set with a part missing or from another split.
+
+Usage: python3 scripts/local_review.py status [--target '<branch>'] [--parts '<count>']
+           the content digest, which backends hold a pass on it, and its reportPath. With --parts
+           it names a new split's reportPaths instead, one per part.
        python3 scripts/local_review.py record --reviewer '<id>' --expect-digest '<digest>'
                                              --report '<path>' [--target '<branch>']
            record that <id> reviewed the content `status` reported as <digest>. The count comes
-           from the report at <path>. It refuses when the content has moved or the report does not
-           match.
+           from the report at <path>. A split pass repeats --report, once per part. It refuses when
+           the content has moved, a report does not match, or a part is missing.
        python3 scripts/local_review.py check [--target '<branch>']
            exit 0 covered, 1 not covered, 2 could not run. A branch holding no net content
            against its target is covered, there being nothing for a review to read.
@@ -117,6 +122,8 @@ import errno
 import hashlib
 import json
 import os
+import re
+import secrets
 import shlex
 import shutil
 import stat
@@ -139,6 +146,9 @@ STAGING_INDEX_PREFIX = "local-review-index."
 STAGING_OBJECTS_PREFIX = "local-review-objects."
 REPORT_PREFIX = "local-review-report."
 REPORT_SUFFIX = ".txt"
+PART_REPORT_NAME = re.compile(
+    r"(?P<split>.+)\.part-(?P<part>\d+)-of-(?P<parts>[1-9]\d*)" + re.escape(REPORT_SUFFIX)
+)
 REPORT_HEADER = "contentDigest: "
 DEFAULT_TARGET = "develop"
 
@@ -310,6 +320,50 @@ def report_path(root: Path, digest: str) -> Path:
     return git_dir(root) / f"{REPORT_PREFIX}{digest}{REPORT_SUFFIX}"
 
 
+def part_report_paths(root: Path, digest: str, parts: int) -> list[Path]:
+    """Where each part's reviewer writes its report, for one new split of a pass over `digest`.
+
+    Each call draws a fresh token into the names. So a part report left by an abandoned split of the
+    same content can never stand in for a part of this one.
+    """
+    split = f"{REPORT_PREFIX}{digest}.{secrets.token_hex(4)}"
+    return [
+        git_dir(root) / f"{split}.part-{part}-of-{parts}{REPORT_SUFFIX}"
+        for part in range(1, parts + 1)
+    ]
+
+
+def whole_pass(named: list[Path]) -> list[Path]:
+    """The reports of one whole pass, refusing a set that leaves part of it out.
+
+    That is one unsplit report, or every part of one split in part order. The part count comes from
+    the names `part_report_paths` gave, so a part the caller forgot is refused.
+    """
+    matches = [PART_REPORT_NAME.fullmatch(path.name) for path in named]
+    if matches == [None]:
+        return named
+    parts: dict[int, Path] = {}
+    splits: set[tuple[str, int]] = set()
+    for path, match in zip(named, matches, strict=True):
+        if match is None:
+            raise CannotRun(
+                f"{path} is not a part of a split pass, so it cannot be recorded with another report"
+            )
+        parts[int(match["part"])] = path
+        splits.add((match["split"], int(match["parts"])))
+    if len(splits) != 1:
+        raise CannotRun("the reports named come from different splits, so they are not one pass")
+    _, count = splits.pop()
+    wanted = range(1, count + 1)
+    missing = ", ".join(str(part) for part in wanted if part not in parts)
+    if missing:
+        raise CannotRun(
+            f"the pass was split into {count} parts and no --report names part {missing},"
+            " so nothing shows the whole diff was reviewed"
+        )
+    return [parts[part] for part in wanted]
+
+
 def read_report(path: Path, digest: str) -> tuple[str, int]:
     """The report's sha256 and finding count, refusing a report not written for `digest`.
 
@@ -339,15 +393,15 @@ def read_report(path: Path, digest: str) -> tuple[str, int]:
     return hashlib.sha256(raw).hexdigest(), findings
 
 
-def prune_reports(root: Path, keep: Path) -> None:
-    """Remove the reports written for any digest other than the one just recorded.
+def prune_reports(root: Path, keep: set[str]) -> None:
+    """Remove every report but those just recorded, which `keep` holds by name.
 
-    A report over content that no longer exists can never be recorded again, the same reason the
-    receipt drops a pass over it. Without this, a checkout that outlives many reviews would collect
-    one report per review.
+    A report over content that no longer exists can never be recorded again. Any other is left from
+    another pass over this content. Without this, a checkout that outlives many reviews would
+    collect the reports of each one.
     """
     for stale in git_dir(root).glob(f"{REPORT_PREFIX}*{REPORT_SUFFIX}"):
-        if stale != keep:
+        if stale.name not in keep:
             stale.unlink(missing_ok=True)
 
 
@@ -1022,11 +1076,17 @@ def resolve_target(explicit: str | None) -> str:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    if args.parts is not None and args.parts < 2:
+        raise CannotRun(f"--parts was given {args.parts}, and a split pass has at least 2")
     root = repo_root()
     target = resolve_target(args.target)
     base, digest, changed = current_state(target, root)
     receipt, problems = read_receipt(root)
     passes = covering_passes(receipt, base, digest, target)
+    report: dict[str, Any] = {"reportPath": str(report_path(root, digest))}
+    if args.parts is not None:
+        paths = part_report_paths(root, digest, args.parts)
+        report = {"reportPaths": [str(path) for path in paths]}
     emit(
         json.dumps(
             {
@@ -1038,7 +1098,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                 "reviewers": [p["reviewer"] for p in passes],
                 "findings": {p["reviewer"]: p.get("findings") for p in passes},
                 "receiptProblems": problems,
-                "reportPath": str(report_path(root, digest)),
+                **report,
             },
             indent=2,
         )
@@ -1081,13 +1141,16 @@ def cmd_record(args: argparse.Namespace) -> int:
             sys.stderr,
         )
         return EXIT_CANNOT_RUN
-    sha256, findings = read_report(Path(args.report), digest)
+    reports = whole_pass([Path(path) for path in args.report])
+    read = [read_report(path, digest) for path in reports]
+    findings = sum(count for _, count in read)
+    sha256 = ",".join(sha for sha, _ in read)
     out = write_pass(root, target, base, digest, reviewer, findings, sha256)
-    prune_reports(root, report_path(root, digest))
+    prune_reports(root, {path.name for path in reports})
     reviewers = ", ".join(p["reviewer"] for p in out["passes"])
     emit(
         f"recorded {reviewer} over {changed} changed path(s) against {target}"
-        f" at {digest[:12]}, {findings} finding(s) from its report. Passes now: {reviewers}"
+        f" at {digest[:12]}, {findings} finding(s) from {len(reports)} report(s). Passes now: {reviewers}"
     )
     return EXIT_COVERED
 
@@ -1214,6 +1277,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_status = sub.add_parser("status", help="what covers the current content, as JSON")
+    p_status.add_argument(
+        "--parts",
+        type=int,
+        help="name a new split pass's reportPaths, one per part, in place of reportPath",
+    )
     p_status.set_defaults(func=cmd_status)
 
     p_record = sub.add_parser("record", help="record that a backend reviewed the current content")
@@ -1227,10 +1295,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_record.add_argument(
         "--report",
+        action="append",
         required=True,
         help=(
             "the report the reviewer wrote, normally the reportPath `status` names. Its first line"
-            f" is '{REPORT_HEADER}<digest>' and each later non-blank line is one finding"
+            f" is '{REPORT_HEADER}<digest>' and each later non-blank line is one finding."
+            " Repeated once per part where the pass was split"
         ),
     )
     p_record.set_defaults(func=cmd_record)
