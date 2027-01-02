@@ -773,7 +773,8 @@ class TestWorkspaceFragments(unittest.TestCase):
     def test_the_fragment_table_names_real_selectors_and_files(self) -> None:
         fragments: tuple[tuple[str, str | list[str]], ...] = self.md.WORKSPACE_FRAGMENTS
         names = {n for n, _ in fragments}
-        on_disk: set[str] = {p.name for p in self.md.VSCODE_FRAGMENTS.glob("*.jsonc")}
+        directory: Path = self.md.VSCODE_FRAGMENTS
+        on_disk: set[str] = {p.name for p in directory.glob("*.jsonc")}
         self.assertEqual(on_disk, names)
         types: dict[str, Any] = json.loads(
             (REPO / "spec" / "project-types.json").read_text(encoding="utf-8")

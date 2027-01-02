@@ -456,7 +456,7 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
     config = doc["config"]
     if not isinstance(config, dict):
         raise Refusal(f"{path}: config is not a table")
-    ignore = doc.get("ignore")
+    ignore: Any = doc.get("ignore")
     if ignore is not None and not isinstance(ignore, dict):
         raise Refusal(f"{path}: ignore is not a table")
     globs_absent = missing(None if ignore is None else ignore.get("glob"), want["ignore_glob"])

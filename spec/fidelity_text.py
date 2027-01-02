@@ -294,7 +294,8 @@ def heading_slug(text: str) -> str:
     Markup that resolves against the document's reference definitions, such as a reference link or image, is the exception.
     """
     core = toc_core()
-    slug: str = core.slug_base(core.reduce_heading(text, {})[1])
+    reduced: tuple[str, str] = core.reduce_heading(text, {})
+    slug: str = core.slug_base(reduced[1])
     return slug
 
 

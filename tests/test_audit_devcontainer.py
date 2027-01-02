@@ -230,9 +230,8 @@ class LeftoverKeyCase(unittest.TestCase):
     )
 
     def workspace(self, actions: dict[str, Any]) -> str:
-        doc: dict[str, Any] = json.loads(
-            json.dumps(fidelity_text.toc_core().workspace_settings(BASE_WORKSPACE))
-        )
+        base: dict[str, Any] | None = fidelity_text.toc_core().workspace_settings(BASE_WORKSPACE)
+        doc: dict[str, Any] = json.loads(json.dumps(base))
         text = md.checkout_fragment("catalog/snippets/vscode/python.jsonc") or ""
         python: dict[str, Any] = fidelity_text.toc_core().workspace_settings(text) or {}
         doc["settings"]["[python]"] = json.loads(json.dumps(python["settings"]["[python]"]))

@@ -507,7 +507,8 @@ class TestHubFetchRun(ServerCase):
             self.addCleanup(patched.stop)
 
     def fetch(self, *paths: str) -> dict[str, bytes]:
-        fetched: dict[str, bytes] = hub.fetch_all("main", paths, hub.Budget())
+        budget: object = hub.Budget()
+        fetched: dict[str, bytes] = hub.fetch_all("main", paths, budget)
         return fetched
 
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
@@ -545,7 +546,8 @@ class TestHubFetchRun(ServerCase):
             port: int = listener.getsockname()[1]
             # Bound but not listening, so the port refuses and no other process can take it.
             with self.assertRaises(urllib.error.URLError) as caught:
-                hub.fetch(f"http://127.0.0.1:{port}/a", hub.Budget())
+                budget: object = hub.Budget()
+                hub.fetch(f"http://127.0.0.1:{port}/a", budget)
         self.assertIsInstance(caught.exception.reason, ConnectionRefusedError)
         self.assertEqual(self.waits[:3], [1, 2, 4])
 
