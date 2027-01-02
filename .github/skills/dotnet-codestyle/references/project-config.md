@@ -20,7 +20,10 @@
    `.csproj` sets. Reference
    verification reports `IL3058` for every referenced assembly that lacks `IsAotCompatible` metadata
    set to `true`. `TreatWarningsAsErrors` turns that into a failed build on any such
-   dependency, so reference verification runs only where an AOT publish needs it.
+   dependency, so reference verification runs only where an AOT publish needs it. A project leaves
+   `VerifyReferenceAotCompatibility` out while any package it references lacks that metadata, with a
+   comment saying why. A `dotnet publish` with `PublishAot=true` is then the proof, since it still
+   fails on a package that is incompatible. `dotnet build` can miss one.
 3. **Assembly information**: use semantic versioning, include SourceLink
    (`<PublishRepositoryUrl>true</PublishRepositoryUrl>`), embed untracked sources
    (`<EmbedUntrackedSources>true</EmbedUntrackedSources>`).
