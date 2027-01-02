@@ -8,12 +8,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Collection, Container, Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import fidelity_text
 import markdown_it
 import validate
 from fidelity_text import extract_section, normalize, section_key, strip_sections, toc_core
+
+if TYPE_CHECKING:
+    from markdown_toc import Finding as TocFinding
 
 Finding = tuple[str, str]
 Json = dict[str, Any]
@@ -45,7 +48,8 @@ def toc_findings(text: str, levels: tuple[int, int]) -> list[tuple[int, str]]:
 
     A missing Table of Contents is not one: `readme.sections` reports it for the root README.
     """
-    return [(f.line, f.message) for f in toc_core().check_text(text, levels)]
+    found: list[TocFinding] = toc_core().check_text(text, levels)
+    return [(f.line, f.message) for f in found]
 
 
 def root_workspaces(run: Any, gh: Callable[..., Any]) -> list[str]:
@@ -304,7 +308,8 @@ def toc_selftest_cases() -> list[tuple[str, object, object]]:
     stale = f"# T {omit}\n\n## Table of Contents {omit}\n\n## A\n"
     base_text = (VSCODE_FRAGMENTS / "base.jsonc").read_text(encoding="utf-8")
     base_settings, base_recommendations = fragment_requirements(base_text)
-    base = json.dumps(toc_core().workspace_settings(base_text))
+    settings: dict[str, object] | None = toc_core().workspace_settings(base_text)
+    base = json.dumps(settings)
 
     def only_base(applies_to: str | list[str], sel: set[str]) -> bool:
         return applies_to == "*"
@@ -353,7 +358,9 @@ def undeclared_h2_headings(text: str, declared: Iterable[str]) -> list[str]:
 
 
 # CommonMark plus tables, with escapes kept as their own tokens so a line can be rebuilt from its source.
-_MD = markdown_it.MarkdownIt("commonmark").enable("table").disable("text_join")
+_MD: markdown_it.MarkdownIt = (
+    markdown_it.MarkdownIt("commonmark").enable("table").disable("text_join")
+)
 
 
 def _atx_headings(text: str) -> list[tuple[int, str, int, int]]:

@@ -154,7 +154,7 @@ def _exclusion_findings(name: str, where: str, table: dict[str, Any]) -> list[Fi
 def _root_ruff(run: Any, what: str) -> tuple[str, dict[str, Any] | None, list[Finding]]:
     """`(name, table, findings)` for the root config ruff reads, `table` None where there is none or `what` could not be read from it."""
     for name in (n for n in RUFF_CONFIGS if n in run.tree):
-        text = run.read_text(name)
+        text: str | None = run.read_text(name)
         if text is None:
             return name, None, [run.unread("ruff", name, f"check {what}")]
         doc = _parse(text)
@@ -214,7 +214,7 @@ def _flat(spans: Iterable[list[str]]) -> list[str]:
 
 def _platform_gaps(run: Any, path: str, directory: str) -> tuple[list[Finding], list[str] | None]:
     """`(findings, unset)` for one pyproject.toml, `unset` naming each checker section with no platform key, None where unread."""
-    text = run.read_text(path)
+    text: str | None = run.read_text(path)
     if text is None:
         return [run.unread("python-platform", path, "read its type checkers' platform")], None
     doc = _parse(text)

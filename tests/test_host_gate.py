@@ -765,7 +765,7 @@ class TestContractAfterLayering(unittest.TestCase):
                 self.assertIn("bash platforms names Darwin", problems[0])
 
     def test_the_shipped_declaration_meets_its_own_contract(self) -> None:
-        data = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
         self.assertEqual(host_gate.contract_problems(data["tools"]), [])
 
 
@@ -816,12 +816,12 @@ class TestDotnetSnippet(unittest.TestCase):
 
     def setUp(self) -> None:
         root = host_gate.SPEC.parent.parent
-        self.snippet = json.loads(
+        self.snippet: dict[str, Any] = json.loads(
             (root / "catalog" / "snippets" / "configs" / "host-tools-dotnet.json").read_text(
                 encoding="utf-8"
             )
         )
-        self.schema = json.loads(
+        self.schema: dict[str, Any] = json.loads(
             (root / "spec" / "host-tools-local.schema.json").read_text(encoding="utf-8")
         )
 
@@ -846,7 +846,9 @@ class TestDotnetSnippet(unittest.TestCase):
 
     def winget_lines(self, entry: dict[str, Any], kind: str) -> set[int]:
         """Every line a `Microsoft.DotNet.<kind>.<N>` winget package in the entry's sources names."""
-        found = re.findall(rf"Microsoft\.DotNet\.{kind}\.(\d+)\b", json.dumps(entry["source"]))
+        found: list[str] = re.findall(
+            rf"Microsoft\.DotNet\.{kind}\.(\d+)\b", json.dumps(entry["source"])
+        )
         self.assertTrue(found, f"{entry['name']} names no Microsoft.DotNet.{kind} package")
         return {int(n) for n in found}
 
@@ -1239,11 +1241,13 @@ class TestLocalOverlay(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = host_gate.SPEC.parent.parent
-        self.overlay = json.loads((self.root / "host-tools.json").read_text(encoding="utf-8"))
-        self.local_schema = json.loads(
+        self.overlay: dict[str, Any] = json.loads(
+            (self.root / "host-tools.json").read_text(encoding="utf-8")
+        )
+        self.local_schema: dict[str, Any] = json.loads(
             (self.root / "spec" / "host-tools-local.schema.json").read_text(encoding="utf-8")
         )
-        self.fleet_schema = json.loads(
+        self.fleet_schema: dict[str, Any] = json.loads(
             (self.root / "spec" / "host-tools.schema.json").read_text(encoding="utf-8")
         )
 
@@ -1366,7 +1370,7 @@ class TestShippedDeclaration(unittest.TestCase):
     """The file this repo actually ships, read rather than assumed."""
 
     def setUp(self) -> None:
-        self.data = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
+        self.data: dict[str, Any] = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
 
     def test_every_entry_carries_the_required_fields(self) -> None:
         for t in self.data["tools"]:
@@ -1624,11 +1628,8 @@ class TestPythonFloor(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = host_gate.SPEC.parent.parent
-        self.entry = next(
-            t
-            for t in json.loads(host_gate.SPEC.read_text(encoding="utf-8"))["tools"]
-            if t["name"] == "python3"
-        )
+        spec: dict[str, Any] = json.loads(host_gate.SPEC.read_text(encoding="utf-8"))
+        self.entry = next(t for t in spec["tools"] if t["name"] == "python3")
 
     def test_the_floor_is_the_highest_requirement_its_why_names(self) -> None:
         highest = max(version for version, _, _, _ in PYTHON_FLOOR_REQUIREMENTS)

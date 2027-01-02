@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -701,7 +702,8 @@ def shellcheck_image(docker_lint: ModuleType) -> str:
     Raises ValueError where the manifest cannot be read, names a stage twice, or pins no shellcheck stage.
     """
     try:
-        pins: dict[str, str] = docker_lint.read_pins(docker_lint.manifest_path())
+        manifest: Path = docker_lint.manifest_path()
+        pins: dict[str, str] = docker_lint.read_pins(manifest)
         docker_lint.require_stages(pins, ["shellcheck"])
     except docker_lint.CommandFailed as error:
         raise ValueError(str(error)) from error
@@ -976,7 +978,8 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
         if not tracked_here:
             continue
         try:
-            owned = [p for p in tracked_here if carry.included(p, carry.target_patterns(tree))]
+            patterns: list[str] = carry.target_patterns(tree)
+            owned = [p for p in tracked_here if carry.included(p, patterns)]
             # A tree that does not prune shares its target with the repository's own files, so those alone do not make it carried.
             if not owned:
                 continue
@@ -995,10 +998,9 @@ def check_carried_trees(root: Path, files: list[str]) -> list[str]:
                 for relative in owned
                 if (root / target / relative).is_file()
             }
-            source = carry.inventory(hub / tree["source"], tree["include"])
-            result: dict[str, Any] = carry.compare_declaration(
-                tree, source, carry.Inventory(copy, frozenset(), "")
-            )
+            source: object = carry.inventory(hub / tree["source"], tree["include"])
+            held: object = carry.Inventory(copy, frozenset(), "")
+            result: dict[str, Any] = carry.compare_declaration(tree, source, held)
         except Exception as error:  # noqa: BLE001
             NOTES.append(f"{target} could not be compared: {error}")
             continue
@@ -1297,7 +1299,7 @@ def report_paths_that_are_not_utf8() -> None:
     unreadable byte in one name.
     """
     for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure: Callable[..., object] | None = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(errors="backslashreplace")
 

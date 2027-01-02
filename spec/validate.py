@@ -30,9 +30,12 @@ import sys
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from types import ModuleType
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import secret_names  # sibling, standard library only
+
+if TYPE_CHECKING:
+    from fidelity_text import Heading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -1217,7 +1220,7 @@ def utf8_console() -> None:
     substituted.
     """
     for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure: Callable[..., object] | None = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
@@ -2527,9 +2530,8 @@ def main(argv: Iterable[str] = ()) -> int:
         # This is Markdown only, and only where the hub ships the file.
         if path.endswith(".md") and (ROOT / path).exists():
             hub_text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
-            headings: set[str] = {
-                h.text for h in fidelity_text_module().headings(hub_text) if h.level == 2
-            }
+            found: list[Heading] = fidelity_text_module().headings(hub_text)
+            headings: set[str] = {h.text for h in found if h.level == 2}
             for elt in sections:
                 name = elt.get("name") if isinstance(elt, dict) else elt
                 # Exact, not section_key(), on purpose: the declared name is the verbatim "path > section" disposition label, so it must stay byte-equal to the heading.

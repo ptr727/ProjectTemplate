@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from unittest import mock
@@ -130,7 +131,7 @@ class TestContent(Case):
         self.assertEqual(self.run_script().returncode, 0)
         kit = global_rules.load_kit()
         with mock.patch.dict(os.environ, {"AGENT_FLEET_LOCAL_INSTRUCTIONS": str(self.local)}):
-            kit_render = kit.render_instructions(self.local, "A constructed host note.")
+            kit_render: str = kit.render_instructions(self.local, "A constructed host note.")
         written = (self.codex / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(
             written.split("\n\n", 2)[2],
@@ -300,14 +301,14 @@ class TestNote(Case):
         self.run_script()
         kit = global_rules.load_kit()
         with mock.patch.dict(os.environ, {"AGENT_FLEET_LOCAL_INSTRUCTIONS": str(self.local)}):
-            claude = kit.render_instructions(self.local, "")
+            claude: str = kit.render_instructions(self.local, "")
         written = (self.codex / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(written.split("\n\n", 2)[2], claude.split("\n\n", 1)[1])
 
     def test_the_claude_render_is_byte_unchanged(self) -> None:
         kit = global_rules.load_kit()
         with mock.patch.dict(os.environ, {"AGENT_FLEET_LOCAL_INSTRUCTIONS": str(self.local)}):
-            claude = kit.render_instructions(self.local, "")
+            claude: str = kit.render_instructions(self.local, "")
         self.assertTrue(
             claude.startswith("<!-- Written by ProjectTemplate host-setup/agent-safety, which")
         )
@@ -647,7 +648,7 @@ class TestInterruptedWrite(Case):
         self.agent = global_rules.Agent("codex", "codex", self.codex, self.target)
 
     def interrupted_write(self) -> None:
-        real_write_all = self.kit._write_all
+        real_write_all: Callable[[int, bytes], None] = self.kit._write_all
 
         def cut(fd: int, data: bytes) -> None:
             real_write_all(fd, data[:7])
@@ -698,7 +699,7 @@ class TestDigest(Case):
     def test_the_claude_render_is_unchanged_by_the_digest(self) -> None:
         kit = global_rules.load_kit()
         with mock.patch.dict(os.environ, {"AGENT_FLEET_LOCAL_INSTRUCTIONS": str(self.local)}):
-            claude = kit.render_instructions(self.local, "")
+            claude: str = kit.render_instructions(self.local, "")
         self.assertNotIn("body=", claude)
 
 

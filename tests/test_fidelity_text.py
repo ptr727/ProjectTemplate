@@ -173,7 +173,7 @@ class LinkCase(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual([d.url for d in fidelity_text.link_definitions(text)], [url])
                 env: dict[str, Any] = {}
-                parser = MarkdownIt("commonmark")
+                parser: MarkdownIt = MarkdownIt("commonmark")
                 parser.parse(text, env)
                 self.assertEqual(
                     parser.normalizeLink(unescapeAll(url)), env["references"]["A"]["href"]

@@ -117,7 +117,7 @@ PATH=$host_path
 """
         result = self.run_bash(body, AWKWARD)
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["schema"], 3)
         self.assertEqual(report["platform"], "linux")
         self.assertEqual(
@@ -270,7 +270,7 @@ report
         result = self.run_bash(body)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("/srv/example-user", result.stdout)
-        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 1)
         self.assertTrue(notes[0].startswith("~/.local/bin/jq "), notes[0])
         self.assertIn("rm ~/.local/bin/jq", notes[0])
@@ -579,7 +579,7 @@ git_restore_mtime_install""",
         upgrader = ROOT / "host-setup" / "linux" / "upgrade-host.sh"
         delays = {}
         for script in (LINUX_INSTALLER, upgrader):
-            found = re.findall(
+            found: list[str] = re.findall(
                 r"^readonly APT_RETRY_DELAY=(\d+)$",
                 script.read_text(encoding="utf-8"),
                 re.MULTILINE,
@@ -1095,7 +1095,7 @@ PATH=$host_path"""
                         self.program(directory, "uv", version)
                 result = self.drive(body)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                row = json.loads(result.stdout)["tools"][0]
+                row: dict[str, Any] = json.loads(result.stdout)["tools"][0]
                 self.assertEqual((row["installed"], row["status"]), (installed, status))
                 ahead = versions[0]
                 self.assertEqual(len(row["notes"]), 1 if ahead else 0, row["notes"])
@@ -2537,7 +2537,7 @@ class TestWindowsJsonReport(unittest.TestCase):
     def test_a_winget_reached_off_path_is_the_reports_first_note(self) -> None:
         result = self.run_harness(winget_note="winget is reached through WINGET-PATH")
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["notes"][0], "winget is reached through WINGET-PATH")
         self.assertEqual(len(report["notes"]), 2)
         self.assertEqual([row["notes"] for row in report["tools"]], [[AWKWARD], [], []])
@@ -2546,7 +2546,7 @@ class TestWindowsJsonReport(unittest.TestCase):
         result = self.run_harness()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.isascii(), result.stdout)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["platform"], "windows")
         self.assertEqual(
@@ -2805,7 +2805,7 @@ class TestWindowsOptionalTools(unittest.TestCase):
         }
         result = run_pwsh_harness(SELECTION_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.results = json.loads(result.stdout)
+        self.results: dict[str, Any] = json.loads(result.stdout)
 
     def test_the_default_selection_leaves_the_optional_tool_out(self) -> None:
         selected = self.results["default"]["selected"]
@@ -3030,7 +3030,7 @@ class TestWindowsUntrackedDotnetNote(unittest.TestCase):
                 case["listed"] = SDK11 if name == "listed next" else ""
             result = run_pwsh_harness(DOTNET_NOTE_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        notes = json.loads(result.stdout)
+        notes: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(len(notes["newer"]), 1, notes)
         self.assertTrue(notes["newer"][0].startswith("dotnet: dotnet --list-sdks holds 10.0.400,"))
         self.assertIn("newer than the 10.0.303 winget installed", notes["newer"][0])
@@ -3204,7 +3204,7 @@ BUSY_LOG = [
 class TestWindowsInstallFailureReason(unittest.TestCase):
     """The installer log's reason and a tool's install root."""
 
-    def run_cases(self) -> Any:
+    def run_cases(self) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory, "Example.Tool.1.2.3-26-01-02-03-04-05.log")
             log.write_text("\r\n".join([*INNO_LOG, ""]), encoding="utf-8", newline="")
@@ -3252,7 +3252,8 @@ class TestWindowsInstallFailureReason(unittest.TestCase):
             }
             result = run_pwsh_harness(FAILURE_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        results: dict[str, Any] = json.loads(result.stdout)
+        return results
 
     def test_the_log_entry_keeps_its_continuation_lines(self) -> None:
         results = self.run_cases()
@@ -3621,7 +3622,8 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
         }
         result = run_pwsh_harness(PATH_LENGTH_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        rows = {row["length"]: row["warning"] for row in json.loads(result.stdout)}
+        warnings: list[dict[str, Any]] = json.loads(result.stdout)
+        rows = {row["length"]: row["warning"] for row in warnings}
         self.assertIsNone(rows[0])
         self.assertIsNone(rows[3700])
         self.assertIn("expand to 3701 characters", rows[3701])
@@ -3642,10 +3644,14 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
 
     def test_the_report_files_it_as_a_note(self) -> None:
         wanted = ("Show-Report", "Add-PathLengthNote", "note", "Get-NoteText")
-        over = json.loads(self.drive(WINDOWS_INSTALLER, "Show-Report", 3701, *wanted))
+        over: dict[str, Any] = json.loads(
+            self.drive(WINDOWS_INSTALLER, "Show-Report", 3701, *wanted)
+        )
         self.assertEqual(len(over["notes"]), 1, over["notes"])
         self.assertIn("expand to 3701 characters", over["notes"][0])
-        under = json.loads(self.drive(WINDOWS_INSTALLER, "Show-Report", 3700, *wanted))
+        under: dict[str, Any] = json.loads(
+            self.drive(WINDOWS_INSTALLER, "Show-Report", 3700, *wanted)
+        )
         self.assertEqual(under["notes"], [])
 
     def test_an_apply_measures_after_its_installs_and_prints_it(self) -> None:
@@ -3668,7 +3674,7 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
     def test_the_length_is_the_expanded_registry_values_joined(self) -> None:
         for script in (WINDOWS_INSTALLER, WINDOWS_UPGRADER):
             with self.subTest(script=script.name):
-                lengths = json.loads(self.drive(script, "read"))
+                lengths: dict[str, Any] = json.loads(self.drive(script, "read"))
                 self.assertEqual(lengths["actual"], lengths["expected"])
 
 

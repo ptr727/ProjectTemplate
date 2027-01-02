@@ -231,7 +231,7 @@ class TestHold(unittest.TestCase):
     def test_every_gate_query_asks_for_the_title_and_author(self) -> None:
         for name in ("Q_HELD", "Q_FULL"):
             with self.subTest(name):
-                query = getattr(pr_review, name)
+                query: str = getattr(pr_review, name)
                 self.assertIn(" title author{login}\n", query)
 
 

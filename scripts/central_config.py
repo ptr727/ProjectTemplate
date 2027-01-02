@@ -134,7 +134,7 @@ def key_problem(settings: Settings, text: str) -> str | None:
             from ruamel.yaml.error import YAMLError
 
             try:
-                doc = YAML(typ="safe").load(text)
+                doc: object = YAML(typ="safe").load(text)
             except YAMLError:
                 return f"{settings.config} does not parse"
         else:

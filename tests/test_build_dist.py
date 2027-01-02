@@ -130,7 +130,9 @@ class RegenerateCase(TreeCase):
     def test_no_skills_still_produces_a_valid_manifest(self) -> None:
         names = build_dist.regenerate()
         self.assertEqual(names, [])
-        manifest = json.loads(build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8")
+        )
         self.assertEqual(manifest["skills"], [])
         self.assertFalse(build_dist.is_stale())
 
@@ -155,7 +157,9 @@ class RegenerateCase(TreeCase):
         self.make_skill("bar")
         names = build_dist.regenerate()
         self.assertEqual(names, ["bar", "foo"])
-        manifest = json.loads(build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8")
+        )
         self.assertEqual(manifest["skills"], ["./skills/bar", "./skills/foo"])
         self.assertEqual(
             (self.dist_plugin / "skills" / "foo" / "SKILL.md").read_text(encoding="utf-8"),
@@ -212,7 +216,9 @@ class RegenerateCase(TreeCase):
         so comparing all of it is both correct and free."""
         self.make_skill("foo")
         build_dist.regenerate()
-        manifest = json.loads(build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            build_dist.PLUGIN_MANIFEST.read_text(encoding="utf-8")
+        )
         manifest["description"] = "hand-edited, not what build_dist.py would generate"
         build_dist.PLUGIN_MANIFEST.write_text(json.dumps(manifest), encoding="utf-8")
         self.assertTrue(build_dist.is_stale())

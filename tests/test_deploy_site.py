@@ -137,14 +137,14 @@ class DeployStepOrderCase(unittest.TestCase):
         self.job = job_texts(WORKFLOW.read_text(encoding="utf-8"))["deploy"]
 
     def test_the_key_goes_between_prune_and_verify_on_every_outcome(self) -> None:
-        names = re.findall(r"(?m)^ {6}- name: (.+)$", self.job)
+        names: list[str] = re.findall(r"(?m)^ {6}- name: (.+)$", self.job)
         prune = names.index(PRUNE)
         self.assertEqual(names[prune : prune + 3], [PRUNE, REMOVE, VERIFY])
         self.assertEqual(yaml_value(yaml_step(self.job, REMOVE), "if"), "always()")
 
     def test_only_the_transfers_and_the_prune_hook_receive_the_transport(self) -> None:
         self.assertEqual(yaml_value(yaml_step(self.job, INSTALL), "id"), "deploy-key")
-        names = re.findall(r"(?m)^ {6}- name: (.+)$", self.job)
+        names: list[str] = re.findall(r"(?m)^ {6}- name: (.+)$", self.job)
         received = {
             name: value
             for name in names

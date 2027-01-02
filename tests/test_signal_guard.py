@@ -7,7 +7,7 @@ import signal
 import sys
 import unittest
 from pathlib import Path
-from types import FrameType, ModuleType
+from types import CodeType, FrameType, ModuleType
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -37,7 +37,7 @@ def load(relative: str) -> ModuleType:
 
 def nest_inside(on_signal: object, first: int, later: int) -> None:
     """Call `on_signal(later)` from the profile event of `on_signal(first)`'s own first call."""
-    code = on_signal.__code__  # type: ignore[attr-defined]
+    code: CodeType = on_signal.__code__  # type: ignore[attr-defined]
 
     def nest(frame: FrameType, event: str, _arg: object) -> None:
         if event == "call" and frame.f_code is code:
@@ -84,7 +84,7 @@ class TestFirstSignalDecides(unittest.TestCase):
             mock.patch.object(module.signal, "getsignal", return_value=signal.default_int_handler),
             mock.patch("sys.stderr"),
         ):
-            outcome = module.run("secrets_sync", main)
+            outcome: int | signal.Signals = module.run("secrets_sync", main)
         self.assertEqual(signal.SIGINT, outcome)
 
 

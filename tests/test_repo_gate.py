@@ -88,7 +88,7 @@ class TestChecksTable(TreeCase):
         """printf, echo -e, and $'...' turn an escape into a control character no diff shows."""
         for name in ("USES", "PIN", "WORKFLOW", "HTTP_STATUS"):
             with self.subTest(pattern=name):
-                pattern = getattr(repo_gate, name).pattern
+                pattern: str = getattr(repo_gate, name).pattern
                 self.assertTrue(re.compile(pattern))
                 self.assertTrue(pattern.isascii() and pattern.isprintable())
         for action in repo_gate.SHA_EXCEPTIONS:
@@ -381,7 +381,7 @@ class TestGitHubRead(unittest.TestCase):
             mock.patch.object(subprocess, "run", return_value=proc) as run,
         ):
             self.assertIs(True, repo_gate.gh_exists("repos/o/r/commits/deadbeef"))
-            env = run.call_args.kwargs["env"]
+            env: dict[str, str] = run.call_args.kwargs["env"]
             self.assertEqual(("github.com", "kept"), (env["GH_HOST"], env["GATE_PROBE"]))
             self.assertEqual("other.example", os.environ["GH_HOST"])
 
@@ -1323,7 +1323,7 @@ class TestCompositeActions(TreeCase):
             mock.patch.object(repo_gate, "shellcheck_body", return_value=[]) as body,
         ):
             self.assertEqual([], repo_gate.check_composite_shell(self.tmp, "a/action.yml", IMAGE))
-        labels = [call.args[0] for call in body.call_args_list]
+        labels: list[str] = [call.args[0] for call in body.call_args_list]
         self.assertEqual(["a/action.yml step 1", "a/action.yml step 2"], labels)
 
     @NEEDS_PYYAML
@@ -1453,7 +1453,7 @@ class TestCompositeActions(TreeCase):
             repo_gate.shellcheck_body("a.yml step 1", "bash", "echo \u00e9\n", IMAGE)
         self.assertEqual("echo \u00e9\n".encode(), run.call_args.kwargs["input"])
         self.assertNotIn("text", run.call_args.kwargs)
-        command = run.call_args.args[0]
+        command: list[str] = run.call_args.args[0]
         self.assertIn("--network=none", command)
         self.assertEqual("warning", command[command.index("-S") + 1])
 
@@ -1548,7 +1548,9 @@ class TestCompositeActions(TreeCase):
         ):
             self.assertIsNone(repo_gate.docker_unreachable(*hub_pin()))
         image = repo_gate.shellcheck_image(docker_lint)
-        pulls = [c.args[0] for c in run.call_args_list if c.args[0][:2] == ["docker", "pull"]]
+        pulls: list[list[str]] = [
+            c.args[0] for c in run.call_args_list if c.args[0][:2] == ["docker", "pull"]
+        ]
         self.assertEqual([["docker", "pull", "--quiet", image]] * 2, pulls)
         self.assertEqual([docker_lint.PULL_BACKOFF], sleeps)
         bad_every_time = [ok, missing] + [bad] * docker_lint.PULL_ATTEMPTS
@@ -1669,6 +1671,8 @@ class TestCompositeActions(TreeCase):
             repo_gate.check_composite_actions(self.tmp, files)
         self.assertEqual(1, loads.call_count)
         unreachable.assert_called_once()
+        module: ModuleType
+        image: str
         module, image = unreachable.call_args.args
         self.assertEqual(("repo_gate_hub_docker_lint", hub_pin()[1]), (module.__name__, image))
         self.assertEqual([hub_pin()[1]] * 4, [call.args[3] for call in body.call_args_list])
@@ -1766,7 +1770,7 @@ class TestCompositeActions(TreeCase):
         run = mock.Mock(side_effect=[self.completed(0, "/py\n")] + [self.completed(0, "[{}]")] * 3)
         hits = self.uvx_hits(run, {"docker": "/d", "uvx": "/u"})
         self.assertEqual(["schema ran"], hits)
-        commands = [call.args[0] for call in run.call_args_list]
+        commands: list[list[str]] = [call.args[0] for call in run.call_args_list]
         self.assertEqual(["/u", "--with", "pyyaml", "python"], commands[0][:4])
         self.assertEqual(["/py"] * 3, [command[0] for command in commands[1:]])
 

@@ -112,8 +112,9 @@ PENDING_MARKERS = ["pending", "not yet", "owed", "todo", "still", "behind", "mis
 PENDING_MARKERS += ["planned", "yet"]
 
 
-def load(rel: str) -> Any:
-    return json.loads((ROOT / rel).read_text(encoding="utf-8"))
+def load(rel: str) -> Json:
+    data: Json = json.loads((ROOT / rel).read_text(encoding="utf-8"))
+    return data
 
 
 @functools.cache
@@ -1167,7 +1168,7 @@ def _yaml(text: str, compose: bool = False, loader: Any = yaml.SafeLoader) -> tu
         return None, False
 
 
-def _compose(text: str) -> Any:
+def _compose(text: str) -> yaml.Node | None:
     """The YAML node tree of `text`, or None where it is empty or does not parse."""
     return _yaml(text, compose=True)[0]
 
@@ -1800,7 +1801,7 @@ def baseline_file_findings(
     It is read at `ref`, the audited head commit, where one is given, and a finding still names the
     `ground` branch.
     """
-    content = read_baseline_file(slug, ref or ground, path)
+    content: Json | None = read_baseline_file(slug, ref or ground, path)
     fid = item.get("fidelity") if item else "presence"
     if content is None:
         if fid == "interface":
@@ -1991,7 +1992,9 @@ def check_function(check: Json) -> functools.partial[list[Finding]]:
     A module or function that does not resolve raises here, and spec/validate.py refuses that registry first.
     """
     module, name = validate.check_callable(check)
-    function = (globals() if module == "audit" else vars(importlib.import_module(module)))[name]
+    function: Callable[..., list[Finding]] = (
+        globals() if module == "audit" else vars(importlib.import_module(module))
+    )[name]
     return functools.partial(
         function, **{helper: globals()[helper] for helper in check.get("helpers", ())}
     )
@@ -2892,7 +2895,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     for entry in repos:
         model = entry.get("workflowModel")
-        ground = ground_branch_of(entry, a.branch, reg_defaults)
+        ground: str = ground_branch_of(entry, a.branch, reg_defaults)
         try:
             findings, audited_sha = audit_repo(entry, spec, a.branch)
         # A gh/JSON failure mid-audit must not abort the sweep.

@@ -907,8 +907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.timeout <= 0:
         raise SystemExit("--timeout must be greater than zero")
-    root = args.root.resolve()
-    selected = set(args.linter or (linter.name for linter in LINTERS))
+    root: Path = args.root.resolve()
+    selected: set[str] = set(args.linter or (linter.name for linter in LINTERS))
     if args.pin:
         return print_pins(args.pin)
     if args.pull:

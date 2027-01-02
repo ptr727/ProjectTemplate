@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
@@ -362,7 +362,7 @@ class TestCleanupRefusesBeforeAnyDelete(CleanupCase):
         self.wire(cleanup_pr(), head_pages=[[fork_head(9)], [fork_head(10)]])
         request = shared.request
         assert isinstance(request, mock.Mock)
-        answer = request.side_effect
+        answer: Callable[..., object] = request.side_effect
 
         def second_page_fails(query: str, variables: Node, **kw: object) -> object:
             if "heads: pullRequests" in query and variables.get("after"):

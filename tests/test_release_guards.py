@@ -17,7 +17,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from subprocess import run
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import no_live_gh  # noqa: F401
 from host_capability import bash_or_skip
@@ -336,13 +336,13 @@ class ReleaseGuardCase(unittest.TestCase):
         script = step_script_text(workflow, "Supersede a release the token cannot tag step")
 
         plan = (REPO / ".github/workflows/publish-plan-task.yml").read_text(encoding="utf-8")
-        allowed = set(re.findall(r'"\$ACTOR" == "([^"]+)"', plan))
+        allowed: set[str] = set(re.findall(r'"\$ACTOR" == "([^"]+)"', plan))
         self.assertTrue(allowed)
         self.assertEqual(allowed, set(re.findall(r'"\$actor" == "([^"]+)"', script)))
         stub = (REPO / "catalog/snippets/workflows/publish-release.yml").read_text(encoding="utf-8")
         group = next(line for line in stub.splitlines() if line.startswith("  group:"))
         self.assertEqual(allowed, set(re.findall(r"github\.actor != '([^']+)'", group)))
-        suffix = re.findall(r"\$\{\{(.*?)\}\}", group)[2]
+        suffix: str = re.findall(r"\$\{\{(.*?)\}\}", group)[2]
         py = (
             suffix.replace("&&", " and ")
             .replace("||", " or ")
@@ -558,9 +558,8 @@ class ReleaseGuardCase(unittest.TestCase):
         )
 
         def names_a_ref(line: str) -> bool:
-            return any(
-                ref_name.search(bracket.sub(r".\1", body)) for body in expression.findall(line)
-            )
+            bodies: list[str] = expression.findall(line)
+            return any(ref_name.search(bracket.sub(r".\1", body)) for body in bodies)
 
         opener = re.compile(r"^( *)(- )?run:")
         blocks = 0
@@ -706,7 +705,7 @@ class ReleaseGuardCase(unittest.TestCase):
             "build-pypi": ("./.github/actions/build-pypi", "$/.github/actions/pypi-build-default"),
         }
         for job, expected in leaves.items():
-            steps = re.findall(r"(?m)^      - name: (.*)$", jobs[job])
+            steps: list[str] = re.findall(r"(?m)^      - name: (.*)$", jobs[job])
             called = {}
             # A leaf is the caller's hook named for the job, or the hub default standing in for it.
             for name in steps:
@@ -1807,7 +1806,7 @@ gh() {
         manifest = (REPO / ".github/actions/python-tool-pins/requirements.txt").read_text(
             encoding="utf-8"
         )
-        pinned = re.findall(r"(?m)^ruff==([0-9][0-9A-Za-z.]*)$", manifest)
+        pinned: list[str] = re.findall(r"(?m)^ruff==([0-9][0-9A-Za-z.]*)$", manifest)
         self.assertEqual(1, len(pinned), manifest)
         self.assertEqual((0, f"ruff={pinned[0]}\n"), self.run_tool_pins_step(None)[::2])
         self.assertEqual(
@@ -1828,7 +1827,7 @@ gh() {
         config = (REPO / ".github/dependabot.yml").read_text(encoding="utf-8")
         watched = set()
         for entry in re.split(r"(?m)^  - ", config)[1:]:
-            fields = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
+            fields: dict[str, str] = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
             if fields.get("package-ecosystem") == "pip" and fields.get("directory") == (
                 "/.github/actions/python-tool-pins"
             ):
@@ -1995,7 +1994,8 @@ gh() {
         text = workflow.read_text(encoding="utf-8")
         scripts = {}
         for job in job_texts(text).values():
-            for name in re.findall(r"(?m)^ *- name: (.+)$", job):
+            names: list[str] = re.findall(r"(?m)^ *- name: (.+)$", job)
+            for name in names:
                 if re.search(r"(?m)^ *run: \|", yaml_step(job, name)):
                     script = step_script_text(job, name)
                     script = "\n".join(
@@ -2010,7 +2010,7 @@ gh() {
         collected = sum(script.count("docker run") for _, script in scripts.values())
         self.assertEqual(code.count("docker run"), collected)
         self.assertNotIn("docker pull", code)
-        images = re.findall(r"(?m)^ *(\w+_IMAGE): (.+)$", text)
+        images: list[tuple[str, str]] = re.findall(r"(?m)^ *(\w+_IMAGE): (.+)$", text)
         self.assertGreaterEqual(len(images), 4, images)
         for variable, value in images:
             with self.subTest(variable=variable):
@@ -2040,7 +2040,7 @@ gh() {
         config = (REPO / ".github/dependabot.yml").read_text(encoding="utf-8")
         watched = set()
         for entry in re.split(r"(?m)^  - ", config)[1:]:
-            fields = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
+            fields: dict[str, str] = dict(re.findall(r'(?m)^ *([\w-]+): "([^"]*)"$', entry))
             if (
                 fields.get("package-ecosystem") == "docker"
                 and fields.get("directory") == manifest_dir
@@ -2288,7 +2288,7 @@ gh() {
         self.assertIsNone(yaml_value(checkout, "if"))
         self.assertIsNone(yaml_value(checkout, "with", "sparse-checkout"))
         self.assertEqual(yaml_value(checkout, "with", "persist-credentials"), "false")
-        steps = re.findall(r"(?m)^      - name: (.*)$", job)
+        steps: list[str] = re.findall(r"(?m)^      - name: (.*)$", job)
         self.assertLess(
             steps.index("Checkout code step"), steps.index("Validate test-matrix input step")
         )
@@ -3040,7 +3040,7 @@ gh() {
         )
         job = job_texts(workflow)["test-matrix"]
         name = "Validate dotnet-test-exclude input step"
-        steps = re.findall(r"(?m)^      - name: (.*)$", job)
+        steps: list[str] = re.findall(r"(?m)^      - name: (.*)$", job)
         self.assertLess(steps.index("Checkout code step"), steps.index(name))
         step = yaml_step(job, name)
         self.assertNotIn("        if:", step.split("run: |", 1)[0])
@@ -3309,7 +3309,7 @@ gh() {
         jobs = job_texts((REPO / ".github/workflows/validate-task.yml").read_text(encoding="utf-8"))
         job = jobs["test-matrix"]
         name = "Validate first python-versions entry step"
-        steps = re.findall(r"(?m)^      - (.*)$", job)
+        steps: list[str] = re.findall(r"(?m)^      - (.*)$", job)
         check = steps.index(f"name: {name}")
         self.assertLess(steps.index("name: Validate python-versions input step"), check)
         self.assertLess(check, steps.index("name: Build unit-test matrix step"))
@@ -3364,7 +3364,7 @@ gh() {
 
         # The guard has to precede the build it guards, and the unit-test job runs only after this job.
         # Matched on the dash rather than on a name: key, or a step leading with uses: would slip in ahead unseen.
-        steps = re.findall(r"(?m)^      - (.*)$", job)
+        steps: list[str] = re.findall(r"(?m)^      - (.*)$", job)
         guard = steps.index("name: Validate python-versions input step")
         self.assertLess(guard, steps.index("name: Build unit-test matrix step"))
         self.assertNotIn("Validate python-versions input step", unit_test)
@@ -3787,7 +3787,7 @@ class DotnetPublishFrameworkCase(unittest.TestCase):
             self.assertEqual(runtimes, ["linux-x64", "win-x64"])
             for runtime in runtimes:
                 with self.subTest(runtime=runtime):
-                    config = json.loads(
+                    config: dict[str, Any] = json.loads(
                         (publish / runtime / "Fixture.runtimeconfig.json").read_text(
                             encoding="utf-8"
                         )
@@ -4153,7 +4153,7 @@ class DotnetBaselineLiteralCase(unittest.TestCase):
         job = job_texts(workflow)["publish-nuget"]
         setup = yaml_step(job, "Setup .NET SDK step")
         failures = []
-        names = re.findall(r"(?m)^ *- name: (.+)$", job)
+        names: list[str] = re.findall(r"(?m)^ *- name: (.+)$", job)
         checkout = "Checkout global.json step"
         if checkout not in names:
             failures.append("has no checkout step for global.json")

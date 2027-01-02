@@ -188,7 +188,9 @@ class HookStepTests(unittest.TestCase):
         curl.chmod(0o755)
         self.output = self.root / "github-output"
         self.output.write_text("", encoding="utf-8")
-        step = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]
+        step: dict[str, Any] = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][
+            0
+        ]
         self.step_env: dict[str, str] = step["env"]
         self.env = os.environ | self.step_env
         self.env |= {
@@ -262,7 +264,7 @@ class TrackerShapeTests(unittest.TestCase):
     """The caller and its state file, read for what the reusable task diffs and opens."""
 
     def setUp(self) -> None:
-        self.job = yaml.safe_load(CALLER.read_text(encoding="utf-8"))["jobs"][
+        self.job: dict[str, Any] = yaml.safe_load(CALLER.read_text(encoding="utf-8"))["jobs"][
             "check-host-tool-lines"
         ]
 
@@ -281,7 +283,7 @@ class TrackerShapeTests(unittest.TestCase):
     def test_state_file_holds_the_keys_the_hook_writes_in_the_task_canonical_form(self) -> None:
         """The task rewrites the file as `jq -S .` prints it, so any other form is a diff of its own."""
         text = STATE.read_text(encoding="utf-8")
-        state = json.loads(text)
+        state: dict[str, Any] = json.loads(text)
         self.assertEqual({"dotnet", "python"}, set(state))
         self.assertTrue(all(isinstance(value, str) for value in state.values()))
         self.assertEqual(json.dumps(state, indent=2, sort_keys=True) + "\n", text)

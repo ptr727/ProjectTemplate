@@ -14,6 +14,7 @@ import shlex
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 from test_configure_archived import lift, run_bash
@@ -36,7 +37,7 @@ PREFLIGHT = lift(
     r"    # The secret plan"
 )
 
-DECLARED = json.loads(PAYLOAD.read_text(encoding="utf-8"))[0]
+DECLARED: dict[str, Any] = json.loads(PAYLOAD.read_text(encoding="utf-8"))[0]
 NAME = DECLARED["name"]
 
 
@@ -340,7 +341,7 @@ class CheckCase(unittest.TestCase):
             return result.stdout, int(result.stdout.rsplit("FAILED=", 1)[1])
 
     def test_a_matching_policy_passes_whatever_order_the_live_keys_come_in(self) -> None:
-        reordered = json.loads(single(DECLARED, 77))
+        reordered: dict[str, Any] = json.loads(single(DECLARED, 77))
         reordered["conditions"] = {
             "workflow_path": {
                 "exclude": [],

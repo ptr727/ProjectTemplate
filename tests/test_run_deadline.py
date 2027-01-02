@@ -19,7 +19,7 @@ import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from types import FrameType
+from types import CodeType, FrameType
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -70,7 +70,7 @@ def definitions(relative: str) -> dict[str, str]:
             names = [target.id for target in node.targets if isinstance(target, ast.Name)]
         for name in names:
             if name in COPIED:
-                decorators = getattr(node, "decorator_list", [])
+                decorators: list[ast.expr] = getattr(node, "decorator_list", [])
                 start = min([node.lineno, *(d.lineno for d in decorators)])
                 found[name] = "".join(lines[start - 1 : node.end_lineno])
     return found
@@ -521,7 +521,7 @@ class HoldTests(HandlerCase):
                 caller = frame.f_back if event == "call" else frame if event == "c_call" else None
                 lands = caller is not None and caller.f_code.co_name == "hold"
             else:
-                code = getattr(self.handler, "__code__", None)
+                code: CodeType | None = getattr(self.handler, "__code__", None)
                 lands = event == "call" and frame.f_code is code
             if lands:
                 sys.setprofile(None)

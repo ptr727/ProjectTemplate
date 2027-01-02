@@ -10,6 +10,6 @@ BASELINE = Path(__file__).resolve().parents[1] / "catalog" / "snippets" / "confi
 
 def baseline_line() -> tuple[int, int]:
     """The major and minor of the SDK line the baseline's `sdk.version` selects."""
-    version = json.loads(BASELINE.read_text(encoding="utf-8"))["sdk"]["version"]
+    version: str = json.loads(BASELINE.read_text(encoding="utf-8"))["sdk"]["version"]
     major, minor = version.split(".")[:2]
     return int(major), int(minor)

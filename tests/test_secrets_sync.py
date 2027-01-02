@@ -842,7 +842,7 @@ class TestPush(Case):
                         if key == ("document", "create"):
                             fake.fail_before.add(("item", "list"))
                         assert callable(plain)
-                        result = plain(key, argv, env)
+                        result: object = plain(key, argv, env)
                         assert isinstance(result, ss.Outcome)
                         return result
 
@@ -1030,7 +1030,7 @@ class TestPush(Case):
                         if key == ("document", "edit"):
                             fake.fail_before.update({("item", "edit"), ("item", "list")})
                         assert callable(plain)
-                        result = plain(key, argv, env)
+                        result: object = plain(key, argv, env)
                         assert isinstance(result, ss.Outcome)
                         return result
 
@@ -1109,7 +1109,7 @@ class TestPush(Case):
                     if key == write:
                         fake.fail_before.add(listing)
                     assert callable(plain)
-                    result = plain(key, argv, env)
+                    result: object = plain(key, argv, env)
                     assert isinstance(result, ss.Outcome)
                     return result
 

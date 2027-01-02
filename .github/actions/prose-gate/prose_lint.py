@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 if TYPE_CHECKING:
     from markdown_toc import Finding as TocFinding
     from markdown_toc import Parsed
+    from pygments.token import _TokenType
 
 MISSING = ""
 try:
@@ -886,7 +887,7 @@ def patched(base: type[RegexLexer], stock: str, rule: tuple[str, Any] | None) ->
             k: [rule if hit(r) else r for r in v if rule or not hit(r)] for k, v in states.items()
         }
 
-    variants = getattr(base, "token_variants", False)
+    variants: bool = getattr(base, "token_variants", False)
     tokens: dict[str, Any] = (
         {k: fix(v) for k, v in base.tokens.items()} if variants else fix(base.tokens)
     )
@@ -933,7 +934,8 @@ def comment_tokens(text: str, lexer: str) -> list[tuple[int, str]]:
     """Each comment as (offset, text), the pieces PowerShell's lexer splits a comment into joined."""
     out: list[tuple[int, str]] = []
     state = ""
-    for offset, kind, value in lexer_for(lexer).get_tokens_unprocessed(text):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for(lexer).get_tokens_unprocessed(text)
+    for offset, kind, value in tokens:
         block = kind in Comment.Multiline
         joined = out and out[-1][0] + len(out[-1][1]) == offset
         if joined and ((block and state == "block") or (kind in String.Doc and state)):
@@ -1009,7 +1011,7 @@ def nested_spans(text: str, rules: list[dict[str, str]]) -> list[tuple[int, int,
     """The YAML scalars under a key or a tag the data names, as (start, end, lexer, key) offsets."""
     keys = {r["key"]: r["lexer"] for r in rules if "key" in r}
     tags = {r["tag"]: r["lexer"] for r in rules if "tag" in r}
-    tokens = list(lexer_for("yaml").get_tokens_unprocessed(text))
+    tokens: list[tuple[int, _TokenType, str]] = list(lexer_for("yaml").get_tokens_unprocessed(text))
     out: list[tuple[int, int, str, int]] = []
     pending: str | None = None
     i = key = 0
@@ -1076,7 +1078,8 @@ def split_heredocs(text: str) -> list[tuple[int, str]]:
     plain = "".join(r[indent:] if r.strip() else r for r in rows)
     starts = Starts(plain)
     spans = []
-    for offset, kind, value in lexer_for("bash").get_tokens_unprocessed(plain):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for("bash").get_tokens_unprocessed(plain)
+    for offset, kind, value in tokens:
         if kind in String.Heredoc:
             # The opener's own line stays code, so a body is the lines after it.
             first, end = starts.at(offset)[0], starts.at(offset + len(value) - 1)[0]
@@ -1112,7 +1115,9 @@ def python_docstrings(text: str) -> list[Unit]:
     starts = Starts(text)
     units: list[Unit] = []
     expect, header, depth = True, False, 0
-    tokens = list(lexer_for("python").get_tokens_unprocessed(text))
+    tokens: list[tuple[int, _TokenType, str]] = list(
+        lexer_for("python").get_tokens_unprocessed(text)
+    )
     i = 0
     while i < len(tokens):
         offset, kind, value = tokens[i]
@@ -1200,7 +1205,7 @@ def front_matter_end(lines: list[str]) -> int:
     return 0
 
 
-MARKDOWN = MarkdownIt("commonmark").enable("table")
+MARKDOWN: MarkdownIt = MarkdownIt("commonmark").enable("table")
 HTML: dict[str, Any] = BASE["languages"]["markup"]
 TAG = re.compile(r"<[^<>]*>")
 BLOCK_PARENTS = (["paragraph_open"], ["th_open"], ["td_open"])
@@ -1237,6 +1242,7 @@ def extract_markdown(lines: list[str]) -> Extracted:
     codeless: dict[int, str] = {}
     spaced: dict[int, str] = {}
     parents: list[str] = []
+    tok: Token
     for tok in MARKDOWN.parse("\n".join([""] * matter + lines[matter:])):
         if tok.nesting:
             parents = [*parents, tok.type] if tok.nesting == 1 else parents[:-1]
@@ -1742,7 +1748,8 @@ def scalar_openers(texts: list[str]) -> dict[int, int]:
     out: dict[int, int] = {}
     text = "\n".join(texts)
     starts = Starts(text)
-    for offset, kind, value in lexer_for("yaml").get_tokens_unprocessed(text):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for("yaml").get_tokens_unprocessed(text)
+    for offset, kind, value in tokens:
         if kind not in Punctuation.Indicator or value not in "|>":
             continue
         number, col = starts.at(offset)
@@ -1988,7 +1995,8 @@ def shell_literals(text: str, lexer: str) -> str:
     """
     out: list[str] = []
     depth = 0
-    for kind, value in lexer_for(lexer).get_tokens(text + "\n"):
+    tokens: Iterator[tuple[_TokenType, str]] = lexer_for(lexer).get_tokens(text + "\n")
+    for kind, value in tokens:
         opens = kind in String.Interpol and value == "${"
         depth += opens - (depth > 0 and kind in String.Interpol and value == "}")
         if kind in String.Heredoc and (split := heredoc_rest(value)):
@@ -2041,7 +2049,8 @@ def shell_char_kinds(text: str, lexer: str) -> str:
     out: list[str] = []
     depth = subst = 0
     tick = False
-    for kind, value in lexer_for(lexer).get_tokens(text + "\n"):
+    tokens: Iterator[tuple[_TokenType, str]] = lexer_for(lexer).get_tokens(text + "\n")
+    for kind, value in tokens:
         opens = kind in Keyword and value in ("$(", "$((")
         closes = subst > 0 and kind in Keyword and value in (")", "))")
         if kind in String.Backtick and value == "`" and not subst:

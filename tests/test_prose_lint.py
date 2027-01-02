@@ -355,7 +355,8 @@ class TestCharsetRule(BaitCase):
         )
         if m is None:
             self.fail(f"the Tier {label} bullet moved, so the parse is blind")
-        return {int(h, 16) for h in re.findall(r"U\+([0-9A-Fa-f]{4})", m.group(1))}
+        codepoints: list[str] = re.findall(r"U\+([0-9A-Fa-f]{4})", m.group(1))
+        return {int(h, 16) for h in codepoints}
 
     def test_every_tier_one_character_is_always_caught(self) -> None:
         """Tier 1 carries no meaning its ASCII form loses, so context never excuses it."""
@@ -769,7 +770,8 @@ class TestCharsetRule(BaitCase):
         m = re.search(r"^- \*\*Tier 4,(.*?)(?=^- \*\*)", self.section, re.MULTILINE | re.DOTALL)
         if m is None:
             self.fail("the Tier 4 bullet moved, so the parse is blind")
-        named = {int(h, 16) for h in re.findall(r"U\+([0-9A-Fa-f]{4,6})\b", m.group(1))}
+        codepoints: list[str] = re.findall(r"U\+([0-9A-Fa-f]{4,6})\b", m.group(1))
+        named = {int(h, 16) for h in codepoints}
         named.discard(ord(prose_lint.VARIATION_SELECTOR_16))
         self.assertEqual(named, {ord(ch) for ch in prose_lint.TIER4})
 
@@ -2875,7 +2877,8 @@ class TestCommentAddedRule(BaitCase):
     def test_the_workflow_reads_the_label_the_fleet_declares(self) -> None:
         """Four surfaces name this label, and a rename that misses one silently disarms it."""
         self.label_setup()
-        declared = {label["name"] for label in json.loads(FLEET_LABELS.read_text(encoding="utf-8"))}
+        labels: list[dict[str, Any]] = json.loads(FLEET_LABELS.read_text(encoding="utf-8"))
+        declared = {label["name"] for label in labels}
         self.assertIn(prose_lint.COMMENT_LABEL_NAME, declared)
         step = yaml_step(
             VALIDATE_TASK_WORKFLOW.read_text(encoding="utf-8"), "Read comments label step"
@@ -3260,7 +3263,9 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
         since it is its own canonical. Whether the gate reads comments in a file is the gate's own
         lexer choice for the carried path.
         """
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         carried: dict[str, str] = dict(self.HAND_CARRIED)
         for tree in manifest["trees"]:
             if tree["fidelity"] != "verbatim-tree":
@@ -3277,7 +3282,9 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
         for entry in manifest["baseline"]:
             if entry.get("fidelity") == "verbatim" and entry.get("whole"):
                 carried[entry["path"]] = entry.get("reference", entry["path"])
-        checks = json.loads((REPO / "spec" / "checks.json").read_text(encoding="utf-8"))
+        checks: dict[str, Any] = json.loads(
+            (REPO / "spec" / "checks.json").read_text(encoding="utf-8")
+        )
         for check in checks["checks"]:
             snippet = check.get("spec", "")
             if check["family"] == "verbatim" and snippet.startswith("catalog/snippets/"):
@@ -3405,7 +3412,9 @@ class TestHubMainIdenticalCopy(unittest.TestCase):
 
     def test_the_data_names_each_file_the_hub_carries_whole_at_its_own_path(self) -> None:
         """Markdown is left out, since the rule never reads it."""
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         same = {
             entry["path"]
             for entry in manifest["baseline"]
@@ -4689,7 +4698,9 @@ class TestDeadPathRule(unittest.TestCase):
 
     def test_the_hub_hosted_set_matches_the_ledger(self) -> None:
         """The data file's list is a copy of the ledger, so a retirement missing it fails here."""
-        ledger = json.loads((REPO / "spec" / "divergences.json").read_text(encoding="utf-8"))
+        ledger: dict[str, Any] = json.loads(
+            (REPO / "spec" / "divergences.json").read_text(encoding="utf-8")
+        )
         data = (PROSE_LINT_SCRIPT.parent / "prose-gate.json").read_text(encoding="utf-8")
         retired = {
             e["path"]
@@ -5099,7 +5110,7 @@ class TestIssueRefRule(unittest.TestCase):
         # Asserting only that each name appears somewhere in the section was satisfiable elsewhere.
         # A name the surfaces sentence had dropped passed on the carve-out paragraph mentioning it.
         opening = body.strip().split("\n\n")[0]
-        named = set(re.findall(r"`([^`]+\.md)`", opening))
+        named: set[str] = set(re.findall(r"`([^`]+\.md)`", opening))
         self.assertEqual(set(prose_lint.INSTRUCTION_DOCS), named)
 
 
@@ -5528,7 +5539,7 @@ class TestLexerDispatch(BaitCase):
 
     def test_every_jinja_lexer_pygments_knows_names_a_language(self) -> None:
         """Pygments picks a template's lexer by its inner suffix, before the data's template map."""
-        names = [
+        names: list[str] = [
             a[0] for _, a, _, _ in get_all_lexers() if any("django" in n or "jinja" in n for n in a)
         ]
         self.assertIn("html+django", names)
@@ -6857,7 +6868,9 @@ class TestCarriedContent(unittest.TestCase):
                 for value in node:
                     yield from entries(value)
 
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         seen = {e["path"] for e in entries(manifest) if e.get("fidelity") == "verbatim"}
         return sorted(REPO / p for p in seen)
 
@@ -6945,7 +6958,7 @@ class TestChangedLines(unittest.TestCase):
 
     def test_each_hunk_maps_to_the_lines_it_adds(self) -> None:
         """A single-line hunk carries no count, and a deletion-only hunk adds nothing."""
-        got = self.run_diff(self.DIFF)
+        got: dict[str, set[int]] = self.run_diff(self.DIFF)
         self.assertEqual({1, 11, 12, 13}, got["a.md"])
         self.assertEqual(set(), got[".github/workflows/x.yml"])
 
@@ -8917,7 +8930,7 @@ class TestTheActionPassesItsOwnPin(unittest.TestCase):
     So the block is executed and the argument vector it builds is what the cases read.
     """
 
-    def run_block(self, extra: dict[str, str]) -> Any:
+    def run_block(self, extra: dict[str, str]) -> list[str]:
         """The action's own shell, against a stub that reports the argument vector it received."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -8948,7 +8961,8 @@ class TestTheActionPassesItsOwnPin(unittest.TestCase):
         env |= extra
         r = run_gate_steps(root, env)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        return json.loads(r.stdout.strip().splitlines()[-1])
+        argv: list[str] = json.loads(r.stdout.strip().splitlines()[-1])
+        return argv
 
     def test_the_context_value_reaches_the_script_before_the_path_separator(self) -> None:
         """After `--` the argument is read as a path, so its position is as load-bearing as its value."""
@@ -10275,7 +10289,7 @@ class TestVocabularyLivesInTheData(unittest.TestCase):
     }
 
     def test_the_gate_holds_none(self) -> None:
-        data = json.loads(
+        data: dict[str, Any] = json.loads(
             (PROSE_LINT_SCRIPT.parent / "prose-gate.json").read_text(encoding="utf-8")
         )
         self.assertEqual([], vocabulary_in(PROSE_LINT_SCRIPT.read_text(encoding="utf-8"), data))

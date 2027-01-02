@@ -64,7 +64,9 @@ BASE_WORKSPACE = md.checkout_fragment("catalog/snippets/vscode/base.jsonc") or "
 
 
 class DevcontainerCheckCase(unittest.TestCase):
-    def check(self, texts: dict[str, str | None], *sel: str, tree: Any = True) -> list[Any]:
+    def check(
+        self, texts: dict[str, str | None], *sel: str, tree: Any = True
+    ) -> list[tuple[str, str]]:
         """The registered check's findings for a constructed repository, fragments read from this checkout."""
         run = FakeRun({"X.code-workspace": BASE_WORKSPACE, **texts}, set(sel), tree)
         with unittest.mock.patch.object(audit, "canonical_current_text", md.checkout_fragment):
@@ -228,9 +230,10 @@ class LeftoverKeyCase(unittest.TestCase):
     )
 
     def workspace(self, actions: dict[str, Any]) -> str:
-        doc = json.loads(json.dumps(fidelity_text.toc_core().workspace_settings(BASE_WORKSPACE)))
+        base: dict[str, Any] | None = fidelity_text.toc_core().workspace_settings(BASE_WORKSPACE)
+        doc: dict[str, Any] = json.loads(json.dumps(base))
         text = md.checkout_fragment("catalog/snippets/vscode/python.jsonc") or ""
-        python = fidelity_text.toc_core().workspace_settings(text) or {}
+        python: dict[str, Any] = fidelity_text.toc_core().workspace_settings(text) or {}
         doc["settings"]["[python]"] = json.loads(json.dumps(python["settings"]["[python]"]))
         doc["settings"]["[python]"]["editor.codeActionsOnSave"].update(actions)
         doc["extensions"]["recommendations"] += python["extensions"]["recommendations"]

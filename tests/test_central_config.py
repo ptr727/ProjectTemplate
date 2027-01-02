@@ -17,6 +17,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from typing import Any
 
 import no_live_gh  # noqa: F401
 
@@ -92,7 +93,7 @@ class TableCase(unittest.TestCase):
                 if settings.config == ".coderabbit.yaml":
                     from ruamel.yaml import YAML
 
-                    doc = YAML(typ="safe").load(settings.text)
+                    doc: dict[str, Any] = YAML(typ="safe").load(settings.text)
                 else:
                     doc = tomllib.loads(settings.text)
                 node = doc
@@ -124,7 +125,7 @@ class DefaultRunnerCase(unittest.TestCase):
             central_config.main,
         ):
             with self.subTest(entry=entry.__name__):
-                default = inspect.signature(entry).parameters["run"].default
+                default: object = inspect.signature(entry).parameters["run"].default
                 self.assertIs(default, gh_graphql.run_read)
 
 

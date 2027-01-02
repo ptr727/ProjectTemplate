@@ -128,7 +128,7 @@ class RepoCase(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             argv = ["status", "--target", self.target, "--parts", str(parts)]
             self.assertEqual(local_review.main(argv), 0)
-        data = json.loads(buf.getvalue())
+        data: dict[str, Any] = json.loads(buf.getvalue())
         self.assertNotIn("reportPath", data)
         return [Path(path) for path in data["reportPaths"]]
 
@@ -794,7 +794,7 @@ class ReceiptCase(RepoCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(local_review.main(["status", "--target", self.target]), 0)
-        reported = json.loads(out.getvalue())
+        reported: dict[str, Any] = json.loads(out.getvalue())
         self.assertEqual(reported["changedPaths"], 0)
         self.assertFalse(reported["covered"], "status counts recorded passes, and none was")
 
@@ -1148,7 +1148,7 @@ class ReceiptCase(RepoCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             self.assertEqual(local_review.main(["status", "--target", self.target]), 0)
-        data = json.loads(buf.getvalue())
+        data: dict[str, Any] = json.loads(buf.getvalue())
         path = Path(data["reportPath"])
         self.assertEqual(path, local_review.report_path(self.tmp, data["contentDigest"]))
         self.assertEqual(path.parent, local_review.git_dir(self.tmp))
@@ -1646,7 +1646,7 @@ class ExitCodeCase(RepoCase):
         with contextlib.redirect_stdout(buf):
             code = local_review.main(["status", "--target", self.target])
         self.assertEqual(code, 0)
-        data = json.loads(buf.getvalue())
+        data: dict[str, Any] = json.loads(buf.getvalue())
         self.assertEqual(data["reviewers"], ["agent-skill"])
         self.assertEqual(data["findings"], {"agent-skill": 2})
         self.assertTrue(data["covered"])
