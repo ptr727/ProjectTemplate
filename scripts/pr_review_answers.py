@@ -64,6 +64,9 @@ VOLATILE = re.compile(
     r"<!--\s*qodo-finding-id\b[^<>]*-->|https?://[^\s\"'<>)\]]+"
     r"|\b(?i:commits?)\b(?:<[^<>]*>|[\s`'\"\[(:])*[0-9a-f]{7,40}\b"
 )
+REPEATED_LEAD_IN = re.compile(
+    r"^(The issue below was found during a code review\b[^\n]*)(?:\n\1)+$", re.MULTILINE
+)
 QODO_WHERE = re.compile(r"^[^\s\[\]]+\[[\d ,-]+\]$", re.MULTILINE)
 # A digest count and the reviewer's sections it is read from, so an answer clears what it counts.
 SOURCES = {
@@ -163,7 +166,11 @@ def items(pr: Node) -> list[Item]:
         found += [
             Item(
                 "qodo_open",
-                key("qodo_open", anchor, VOLATILE.sub("", f"{s.title}\0{s.text}")),
+                key(
+                    "qodo_open",
+                    anchor,
+                    VOLATILE.sub("", f"{s.title}\0{REPEATED_LEAD_IN.sub(r'\1', s.text)}"),
+                ),
                 "",
                 "\n".join([s.title, *QODO_WHERE.findall(s.text)]),
             )

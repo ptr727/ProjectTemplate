@@ -345,6 +345,10 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
 - **A Markdown code span is quoted data, as a fenced block is.** A string quoted verbatim from
   another source, such as a third party's output, keeps its bytes inside an inline code span. No
   tier judges it there. Outside Markdown a backtick is structural, so a code line is read whole.
+- **Test data in another script is written as escapes.** A string in a code file spells it
+  as `"\u6e2c"`, in the escape form its language has, whoever typed it. The program sees the same
+  string, and a comment may say what the text is. A fixture file in a format with no escapes, such
+  as plain text or CSV, can go in `.github/prose-gate-excludes`. That drops every prose rule for it.
 - **An unrecognized non-ASCII character is reported, not allowed.** Classify it into a tier above
   before using it. A letter of a recorded name and quoted data are the exceptions, per the bullets
   above.

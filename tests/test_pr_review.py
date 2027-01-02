@@ -3062,6 +3062,39 @@ class TestReadingsThroughTheAdapter(GqlCase):
         self.assertEqual(key(one), key(other))
         self.assertNotEqual(key(one), key(one, says="hides"))
 
+    def test_a_qodo_finding_keeps_its_key_when_an_edit_repeats_its_lead_in_line(self) -> None:
+        """Only adjacent identical copies of that one line read as one, so any other text still counts."""
+        lead = "The issue below was found during a code review. Follow the guidance below"
+
+        def key(*prompt: str) -> str:
+            lines = "".join(f">{line}\n" for line in prompt)
+            fenced = (
+                f"> <details>\n><summary>Agent prompt</summary>\n><br/>\n>\n>```\n{lines}>```\n"
+            )
+            body = qodo_review_body().replace("<hr/>", f"{fenced}></details>\n\n<hr/>")
+            pr = payload(
+                [review()], comments=[comment(login=pr_review_rounds.QODO_LOGIN, body=body)]
+            )
+            (found,) = [i.key for i in pr_review_answers.items(pr) if i.kind == "qodo_open"]
+            return found
+
+        rename = "Rename the function."
+        one = key(lead, "", rename)
+        for copies in (2, 3, 5):
+            with self.subTest(copies=copies):
+                self.assertEqual(one, key(*[lead] * copies, "", rename))
+        for label, prompt in (
+            ("other advice", (lead, lead, "", "Delete the function.")),
+            ("no lead-in", ("", rename)),
+            ("a second lead-in that says more", (lead, f"{lead} and wait", "", rename)),
+            ("another line repeated", (lead, "", rename, rename)),
+            ("a copy further down", (lead, "", rename, lead)),
+        ):
+            with self.subTest(label):
+                self.assertNotEqual(one, key(*prompt))
+        more = f"{lead} and wait"
+        self.assertNotEqual(key(more, "", rename), key(lead, more, "", rename))
+
     def test_a_qodo_finding_differing_only_in_a_hex_like_run_keeps_a_distinct_key(self) -> None:
         """Only a link or a hash after the word commit is volatile, so one answer clears one finding."""
 
