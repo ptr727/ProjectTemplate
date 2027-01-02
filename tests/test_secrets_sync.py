@@ -22,6 +22,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -801,7 +802,7 @@ class TestPush(Case):
         self.fake.fail_before.add(("item", "edit"))
         code, _, err = self.push(str(path))
         self.assertEqual(code, 2)
-        self.assertIn("push it again by name with --mode", err)
+        self.assertIn(f"push --bucket alpha --mode 0600 {path}", err)
         self.fake.fail_before.clear()
         code, _, err = self.push()
         self.assertEqual(code, 1)
@@ -812,7 +813,7 @@ class TestPush(Case):
         self.assertEqual(unstamped(item["fields"]), ("mode=0600",))
 
     def test_every_way_a_create_can_stop_before_its_fields_names_its_recovery(self) -> None:
-        recovery = "push it again by name with --mode"
+        recovery = "so once op answers, run: python3 scripts/secrets_sync.py push --bucket alpha"
         for case in (
             "create-unconfirmed",
             "create-interrupted",
@@ -1492,7 +1493,7 @@ class TestPushNew(Case):
 
     def test_each_new_file_goes_to_the_bucket_sharing_its_prefix(self) -> None:
         alpha = self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
-        beta = self.bucket("beta", ".secrets/beta-one", ".secrets/Beta_two", ".secrets/other_x")
+        beta = self.bucket("beta", ".secrets/beta_one", ".secrets/Beta_two", ".secrets/other_x")
         self.write(".secrets/alpha_one")
         self.write(".secrets/alpha_new", mode=0o640)
         self.write(".secrets/beta_new")
@@ -1534,9 +1535,17 @@ class TestPushNew(Case):
             ("no match", {"alpha": pair}, ".secrets/beta_new", "no bucket holds"),
             ("part of a word", {"alpha": pair}, ".secrets/alphabet_new", "no bucket holds"),
             ("no prefix", {"alpha": pair}, ".secrets/alpha", "has no prefix"),
+            ("empty prefix", {"alpha": pair}, ".secrets/_alpha", "has no prefix"),
+            ("a longer owner", {"alpha": pair}, ".secrets/alpha-host_new", "no bucket holds"),
+            (
+                "a shorter owner",
+                {"alpha-host": (".secrets/alpha-host_one", ".secrets/alpha-host_two")},
+                ".secrets/alpha_new",
+                "no bucket holds",
+            ),
             (
                 "two buckets",
-                {"alpha": pair, "beta": (".secrets/beta_one", ".ssh/ALPHA-key")},
+                {"alpha": pair, "beta": (".secrets/beta_one", ".ssh/ALPHA_key")},
                 ".secrets/alpha_new",
                 "Secrets alpha, Secrets beta",
             ),
@@ -1546,7 +1555,7 @@ class TestPushNew(Case):
                 ".secrets/alpha_new",
                 "Secrets host-a, Secrets host-b",
             ),
-            ("one host bucket", {"host-a": pair}, ".secrets/alpha_new", "only by name"),
+            ("one host bucket", {"host-a": pair}, ".secrets/alpha_new", "never chosen by prefix"),
             ("one file", {"alpha": pair[:1]}, ".secrets/alpha_new", "fewer than two"),
             ("another directory", {"alpha": pair}, ".secrets/sub/alpha_new", "fewer than two"),
             ("another case", {"alpha": pair}, ".secrets/ALPHA_one", "already holds"),
@@ -1562,7 +1571,7 @@ class TestPushNew(Case):
                 code, out, err = self.run_main("push", "--yes")
                 path.unlink()
                 self.assertEqual(code, 0, err)
-                self.assertRegex(out, rf"Left alone.*\n.*{re.escape(title)}.*{reason}")
+                self.assertRegex(out, rf"Left alone:\n.*{re.escape(title)}.*{reason}")
                 self.assertIn("Nothing to push.", out)
                 self.assertEqual(self.fake.writes(), [])
 
@@ -1581,6 +1590,27 @@ class TestPushNew(Case):
         code, _, err = self.run_main("push", "--allow-empty")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.item(vid, ".secrets/alpha_empty")["content"], b"")
+
+    def test_a_create_stopped_before_its_fields_prints_a_command_that_finishes_it(self) -> None:
+        self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")
+        vid = self.bucket("beta", ".secrets/beta_one", ".secrets/beta_two")
+        for title, content in (("beta_new file", SECRET), ("beta_empty", b"")):
+            with self.subTest(title=title):
+                path = self.write(f".secrets/{title}", content, 0o640)
+                self.fake.fail_before.add(("item", "edit"))
+                code, _, err = self.run_main(
+                    "push", "--allow-empty", "--account", "a constructed one"
+                )
+                self.assertEqual(code, 2)
+                self.fake.fail_before.clear()
+                command = re.search(r"Secrets beta without .* run: python3 \S+ (.*)", err)
+                assert command is not None, err
+                code, _, err = self.run_main(*shlex.split(command.group(1)))
+                self.assertEqual(code, 0, err)
+                self.assertIn("a constructed one", self.fake.calls[-1][0])
+                item = self.item(vid, f".secrets/{title}")
+                self.assertEqual(unstamped(item["fields"]), ("mode=0640",))
+                path.unlink()
 
     def test_two_new_files_differing_only_in_case_are_left_alone(self) -> None:
         self.bucket("alpha", ".secrets/alpha_one", ".secrets/alpha_two")

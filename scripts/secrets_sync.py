@@ -57,7 +57,6 @@ SYNC_SECTION = "sync"
 MODE_FIELD = "mode"
 CONTENT_FIELD = "mtime"
 MODE_TEXT = re.compile(r"[0-7]{3,4}")
-NAME_PREFIX = re.compile(r"[^_-]+(?=[_-])")
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 MICROSECOND = datetime.timedelta(microseconds=1)
 SESSION_LINE = re.compile(
@@ -76,6 +75,7 @@ RESERVED = frozenset(
 )
 WINDOWS_FORBIDDEN = frozenset('\\:<>"|?*')
 SECRETS_DIR = ".secrets"
+BY_NAME = "so push it by name with --bucket"
 TEMP_PREFIX = ".secrets-sync-"
 HASH_SHOWN = 8
 RUN_KEY = os.urandom(32)
@@ -829,6 +829,12 @@ def inspect(
     return local, remote, mode, compare(local, remote, mode)
 
 
+def push_command(op: Op, args: Sequence[str]) -> str:
+    """A `push` command line for the user to run, scoped to the account this run was given."""
+    account = ["--account", op.account] if op.account else []
+    return shlex.join(["python3", "scripts/secrets_sync.py", "push", *account, *args])
+
+
 def cmd_status(a: argparse.Namespace, op: Op) -> int:
     home = home_dir()
     vaults = list_vaults(op)
@@ -862,9 +868,8 @@ def cmd_status(a: argparse.Namespace, op: Op) -> int:
             print(f"  {title}")
     print(f"{len(unheld)} file(s) found under ~/{SECRETS_DIR} with no backup.")
     if unheld:
-        account = f" --account {shlex.quote(a.account)}" if a.account else ""
-        mode = " --mode 0600" if IS_WINDOWS else ""
-        print(f"To back them up, run: python3 scripts/secrets_sync.py push{account}{mode}")
+        mode = ["--mode", "0600"] if IS_WINDOWS else []
+        print(f"To back them up, run: {push_command(op, mode)}")
     return 0
 
 
@@ -1140,9 +1145,13 @@ def push_one(op: Op, vault: Vault, plan: Plan, fresh: bool) -> None:
             created = "<new item>" if op.dry_run else listed(op, vault, plan.title, "the write").id
             write_fields(op, vault, created, plan)
         except BaseException:
+            bucket = vault.name.removeprefix(VAULT_PREFIX)
+            assert plan.mode is not None
+            again = ["--bucket", bucket, "--mode", mode_text(plan.mode)]
+            empty = [] if plan.local.data else ["--allow-empty"]
             note(
-                f"warning: {plan.title} may hold its content without its {SYNC_SECTION} fields,"
-                " so once op answers, push it again by name with --mode"
+                f"warning: {plan.title} may be in {vault.name} without its {SYNC_SECTION} fields,"
+                f" so once op answers, run: {push_command(op, [*again, *empty, str(plan.path)])}"
             )
             raise
         if not op.dry_run:
@@ -1179,9 +1188,9 @@ def every_bucket(op: Op, vaults: Sequence[Vault]) -> list[tuple[Vault, dict[str,
 
 
 def name_prefix(title: str) -> str | None:
-    """The file name's part before its first `_` or `-`, folded for case, or None without one."""
-    match = NAME_PREFIX.match(title.rpartition("/")[2])
-    return match.group().casefold() if match else None
+    """The file name's part before its first `_`, folded for case, or None without one."""
+    prefix, separator, _ = title.rpartition("/")[2].partition("_")
+    return prefix.casefold() if prefix and separator else None
 
 
 def bucket_for(title: str, buckets: Sequence[tuple[Vault, dict[str, Item]]]) -> Vault:
@@ -1197,29 +1206,31 @@ def bucket_for(title: str, buckets: Sequence[tuple[Vault, dict[str, Item]]]) -> 
                 raise Refusal(f"{title}: {vault.name} already holds {existing!r}")
     prefix = name_prefix(title)
     if prefix is None:
-        raise Refusal(f"{title}: its name has no prefix ending in '_' or '-'")
+        raise Refusal(f"{title}: its name has no prefix ending in '_', {BY_NAME}")
     holders = [
         (vault, alike)
         for vault, items in buckets
         if (alike := [t for t in items if name_prefix(t) == prefix])
     ]
     if not holders:
-        raise Refusal(f"{title}: no bucket holds a file with the prefix {prefix!r}")
+        raise Refusal(f"{title}: no bucket holds a file with the prefix {prefix!r}, {BY_NAME}")
     if len(holders) > 1:
         names = ", ".join(vault.name for vault, _ in holders)
-        raise Refusal(f"{title}: more than one bucket holds the prefix {prefix!r}: {names}")
+        raise Refusal(
+            f"{title}: more than one bucket holds the prefix {prefix!r} ({names}), {BY_NAME}"
+        )
     vault, alike = holders[0]
     bucket = bucket_of(vault.name)
     if bucket is not None and is_host(bucket):
         raise Refusal(
-            f"{title}: only {vault.name} holds the prefix {prefix!r}, and a host bucket is chosen"
-            " only by name"
+            f"{title}: only {vault.name} holds the prefix {prefix!r}, and a host bucket is never"
+            f" chosen by prefix, {BY_NAME}"
         )
     directory = title.rpartition("/")[0]
     if sum(t.rpartition("/")[0] == directory for t in alike) < 2:
         raise Refusal(
             f"{title}: {vault.name} holds fewer than two files with the prefix {prefix!r}"
-            f" in {directory}"
+            f" in {directory}, {BY_NAME}"
         )
     return vault
 
@@ -1265,7 +1276,7 @@ def push_new(a: argparse.Namespace, op: Op) -> int:
         mode = push_mode(local, None, override)
         writes.append((vault, Plan("create", title, path, local, None, mode, content=local.mtime)))
     if left:
-        print("Left alone, to push by name with --bucket:")
+        print("Left alone:")
         for reason in left:
             print(f"  {reason}")
     if not writes:
