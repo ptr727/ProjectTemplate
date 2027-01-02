@@ -1952,6 +1952,7 @@ class TestRegistration(StampCase):
         for shape, expected in (
             ({"SessionEnd": {"a": 1}}, "`hooks.SessionEnd` as dict"),
             ({"PreToolUse": "nope"}, "`hooks.PreToolUse` as str"),
+            ({"Stop": "nope"}, "`hooks.Stop` as str"),
             ("nope", "`hooks` as str"),
         ):
             data = self._settings()
@@ -2094,6 +2095,45 @@ class TestRegistration(StampCase):
             )
         )
 
+    def test_the_prose_ask_guard_registers_once_beside_another_stop_hook(self) -> None:
+        self.install()
+        data = self._settings()
+        theirs = {"type": "command", "command": "somebody-elses.sh"}
+        data["hooks"]["Stop"] = [{"hooks": [theirs]}]
+        self._write(data)
+        self.install()
+        self.install()
+        hooks = [h for g in self._settings()["hooks"]["Stop"] for h in g["hooks"]]
+        self.assertEqual(len(hooks), 2, hooks)
+        self.assertIn(theirs, hooks)
+        ours = next(h for h in hooks if h != theirs)
+        self.assertEqual(ours["args"], [str(self.home / "hooks" / install.ASK_NAME)])
+        self.assertEqual(ours["timeout"], install.ASK_TIMEOUT_SECONDS)
+        self.assertEqual(install.registration_problems(self.home), [])
+
+    def test_a_missing_prose_ask_guard_registration_is_reported(self) -> None:
+        self.install()
+        data = self._settings()
+        del data["hooks"]["Stop"]
+        self._write(data)
+        self.assertTrue(
+            any(
+                "the Stop prose-ask guard is not registered" in p
+                for p in install.registration_problems(self.home)
+            )
+        )
+
+    def test_a_wrong_stop_shape_is_refused(self) -> None:
+        self.install()
+        for shape, named in (({}, "`hooks.Stop`"), (["x"], "`hooks.Stop[0]`")):
+            with self.subTest(shape=shape):
+                data = self._settings()
+                data["hooks"]["Stop"] = shape
+                self._write(data)
+                r = run(self.home)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(named, r.stderr)
+
     def test_a_modified_tier_config_reports_stale(self) -> None:
         self.install()
         config = self.home / "hooks" / install.TIER_CONFIG_NAME
@@ -2123,12 +2163,13 @@ class TestRegistration(StampCase):
         self.install()
         data = self._settings()
         entries = {}
-        for event in ("PreToolUse", "SessionEnd"):
+        for event in ("PreToolUse", "SessionEnd", "Stop"):
             for g in data["hooks"][event]:
                 for h in g["hooks"]:
                     entries[pathlib.PurePath(h["args"][0]).name] = h
         self.assertEqual(
-            sorted(entries), sorted((install.GUARD_NAME, install.TIER_NAME, install.SWEEP_NAME))
+            sorted(entries),
+            sorted((install.GUARD_NAME, install.TIER_NAME, install.SWEEP_NAME, install.ASK_NAME)),
         )
         for name, h in entries.items():
             with self.subTest(hook=name):
@@ -2151,7 +2192,7 @@ class TestRegistration(StampCase):
         """A host an older install registered in shell form is moved to exec form, with no duplicate left beside it."""
         self.install()
         data = self._settings()
-        for event in ("PreToolUse", "SessionEnd"):
+        for event in ("PreToolUse", "SessionEnd", "Stop"):
             for g in data["hooks"][event]:
                 for h in g["hooks"]:
                     path = h.pop("args")[0]
@@ -2161,9 +2202,12 @@ class TestRegistration(StampCase):
         self.install()
         data = self._settings()
         entries = [
-            h for e in ("PreToolUse", "SessionEnd") for g in data["hooks"][e] for h in g["hooks"]
+            h
+            for e in ("PreToolUse", "SessionEnd", "Stop")
+            for g in data["hooks"][e]
+            for h in g["hooks"]
         ]
-        self.assertEqual(len(entries), 3, entries)
+        self.assertEqual(len(entries), 4, entries)
         self.assertTrue(all(install.exec_form(h) for h in entries), entries)
         self.assertEqual(install.registration_problems(self.home), [])
 
