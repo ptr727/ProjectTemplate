@@ -1,6 +1,7 @@
 """Squash-merge a feature pull request into `develop` once the Merge Gate's readable items are met.
 
-Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA] [--cleanup [--checkout DIR]]
+Usage: pr_review.py merge NUMBER --repo OWNER/NAME [--expect-head SHA] [--merge-past CHECK]...
+                             [--cleanup [--checkout DIR]]
        pr_review.py merge NUMBER --repo OWNER/NAME --open-promotions
 
 `pr_review.py merge` forwards here, since the installer's allow rule names `pr_review.py` and
@@ -25,6 +26,7 @@ import argparse
 import contextlib
 import io
 import sys
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import TextIO
 
@@ -88,17 +90,24 @@ def gate(owner: str, repo: str, num: int) -> int:
     return core.run_wait(owner, repo, a, may_request=False)
 
 
-def unmet_items(owner: str, repo: str, num: int) -> tuple[str, list[tuple[str, str]]]:
+def unmet_items(
+    owner: str, repo: str, num: int, past: Collection[str] = ()
+) -> tuple[str, list[tuple[str, str]]]:
     """The head one fresh read shows, and each gate item `wait`'s 0 leaves undecided that it fails.
 
     `pr_review_answers.unmet` decides the items off the fields the digest builds, so a refusal
     names what the driver was shown. A hosted review still running is read off the payload itself.
-    The threads are walked to the end, since the digest reads one page.
+    The threads are walked to the end, since the digest reads one page. Each failed check `past`
+    names is printed rather than refused.
     """
     pr = core.full_read(owner, repo, num)
     built: list[tuple[str, object]] = []
     core.digest(owner, repo, num, pr=pr, fields_out=built)
-    return pr["headRefOid"], answers.unmet(pr, dict(built), core.open_on_head(owner, repo, num, pr))
+    for name in answers.failed_checks(pr):
+        if name in past:
+            print(f"note: {name!r} failed on the head, and --merge-past names it")
+    opened = core.open_on_head(owner, repo, num, pr)
+    return pr["headRefOid"], answers.unmet(pr, dict(built), opened, past)
 
 
 def pending(owner: str, repo: str, num: int) -> str:
@@ -186,7 +195,9 @@ def gated_merge(owner: str, repo: str, a: argparse.Namespace, decided: list[str]
     try:
         code = gate(owner, repo, num)
         after = ready(owner, repo, num) if code == 0 else None
-        read_head, unmet = unmet_items(owner, repo, num) if after is not None else (head, [])
+        read_head, unmet = (
+            unmet_items(owner, repo, num, a.merge_past) if after is not None else (head, [])
+        )
     except (SystemExit, CleanupUnread) as exc:
         print(f"status=UNREAD nothing was merged: a read for the gate did not answer: {exc}")
         return 2
@@ -219,10 +230,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cleanup", action="store_true", help="run `cleanup` once merge confirms")
     ap.add_argument("--checkout", metavar="DIR", help="--cleanup: the primary clone it cleans")
     ap.add_argument("--expect-head", metavar="SHA", help="refuse unless the head is this full SHA")
+    past_help = "merge though CHECK failed, where the maintainer named it, repeatable"
+    ap.add_argument("--merge-past", metavar="CHECK", action="append", default=[], help=past_help)
     ap.add_argument("--open-promotions", action="store_true", help="name them, merging nothing")
     a = ap.parse_args(argv)
-    if a.open_promotions and (a.cleanup or a.expect_head is not None):
-        ap.error("--open-promotions merges nothing, so it takes no --cleanup or --expect-head")
+    if a.open_promotions and (a.cleanup or a.merge_past or a.expect_head is not None):
+        ap.error("--open-promotions merges nothing, so it takes none of merge's own flags")
     if a.checkout is not None and not a.cleanup:
         ap.error("--checkout belongs to --cleanup, which this command line does not pass")
     target: str = a.repo

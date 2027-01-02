@@ -942,6 +942,77 @@ class TestUnmetItems(MergeCase):
         self.cleanup.assert_not_called()
 
 
+class TestFailedChecks(MergeCase):
+    """A failed check holds the merge even where the base branch requires none.
+
+    `wait`'s own gate runs here, over an `UNSTABLE` head whose every check is marked optional.
+    That is how GitHub reads a failure on a base requiring no check.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gate.side_effect = REAL_GATE
+        self.unmet.side_effect = REAL_UNMET
+
+    def merge_over(self, *checks: Node, past: tuple[str, ...] = ()) -> int:
+        """Run `merge` over an `UNSTABLE` head carrying `checks`, each one optional."""
+        reviews = [fixtures.review(body=TestUnmetItems.CLEAN)]
+        optional = [{**c, "isRequired": False} for c in checks]
+        pr = fixtures.payload(reviews, files=["a.py"], merge="UNSTABLE", checks=optional)
+        extra = tuple(word for name in past for word in ("--merge-past", name))
+        with mock.patch.object(pr_review, "gql", return_value=pr):
+            return self.run_merge(target(), target(), MERGED, extra=extra)
+
+    def test_a_failed_check_the_base_does_not_require_refuses(self) -> None:
+        passed = fixtures.check(name="lint")
+        for conclusion in ("FAILURE", "CANCELLED", "TIMED_OUT"):
+            with self.subTest(conclusion):
+                failed = fixtures.check(name="gate", conclusion=conclusion)
+                self.assertEqual(1, self.merge_over(passed, failed))
+                out = self.out.getvalue()
+                self.assertIn("merge=UNSTABLE", out)
+                self.assertIn(
+                    "status=CHECKS_FAILED nothing was merged into example/repo #123: a check on "
+                    "the head failed: 'gate', which",
+                    out,
+                )
+                self.assertEqual("next=redrive", out.splitlines()[-1])
+                self.assert_not_merged()
+
+    def test_a_failed_commit_status_refuses(self) -> None:
+        self.assertEqual(1, self.merge_over(fixtures.status_context("ci/external", "FAILURE")))
+        self.assertIn("the head failed: 'ci/external', which", self.out.getvalue())
+        self.assert_not_merged()
+
+    def test_checks_that_passed_or_skipped_merge(self) -> None:
+        checks = [fixtures.check(name=c, conclusion=c) for c in ("SUCCESS", "SKIPPED", "NEUTRAL")]
+        self.assertEqual(0, self.merge_over(*checks))
+        self.assertNotIn("CHECKS_FAILED", self.out.getvalue())
+        self.assertEqual(1, len(self.calls))
+
+    def test_the_named_failed_check_is_merged_past(self) -> None:
+        failed = fixtures.check(name="Validate / gate", conclusion="FAILURE")
+        self.assertEqual(0, self.merge_over(failed, past=("Validate / gate",)))
+        out = self.out.getvalue()
+        self.assertIn("note: 'Validate / gate' failed on the head, and --merge-past names it", out)
+        self.assertNotIn("CHECKS_FAILED", out)
+        self.assertEqual(1, len(self.calls))
+
+    def test_naming_one_failed_check_leaves_another_refusing(self) -> None:
+        failed = [fixtures.check(name=n, conclusion="FAILURE") for n in ("gate", "scan")]
+        self.assertEqual(1, self.merge_over(*failed, past=("gate",)))
+        self.assertIn("the head failed: 'scan', which", self.out.getvalue())
+        self.assert_not_merged()
+        self.assertEqual(0, self.merge_over(*failed, past=("gate", "scan")))
+
+    def test_a_name_matching_no_failed_check_passes_nothing(self) -> None:
+        failed = fixtures.check(name="gate", conclusion="FAILURE")
+        for past in ("Gate", "gat", ""):
+            with self.subTest(past):
+                self.assertEqual(1, self.merge_over(failed, past=(past,)))
+                self.assert_not_merged()
+
+
 # Every status line `merge` or `wait`'s gate prints, pinned to the route `next=` names for it.
 ROUTED = {
     **dict.fromkeys(("MERGE_NOT_CONFIRMED",), "readback"),
@@ -963,6 +1034,7 @@ ROUTED = {
             "CHECKS_PENDING",
             "CHECKS_NOT_MERGEABLE",
             "CHECKS_MISSING",
+            "CHECKS_FAILED",
             "COPILOT_ERROR_TRANSIENT",
             "CHECKS_BEFORE_REVIEW",
             "TITLE_NOT_CONVENTIONAL",
@@ -1253,6 +1325,7 @@ class TestOpenPromotions(MergeCase):
             ("--promotions",),
             ("--open-promotions=1",),
             ("--open-promotions", "--cleanup"),
+            ("--open-promotions", "--merge-past", "ci"),
             ("--open-promotions", "--expect-head", HEAD),
             ("--open-promotions", "--expect-head", ""),
         ):

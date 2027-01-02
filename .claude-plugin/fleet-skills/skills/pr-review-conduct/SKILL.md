@@ -38,9 +38,15 @@ Closing it is the maintainer's call.
 
 **Do not merge, and do not enable auto-merge, unless ALL of these hold:**
 
-1. Required status checks are green, and where they are not, the reason is **read**, never
-   inferred. `BLOCKED` covers a failed check, a required check nothing is running, an unresolved
-   thread, and a missing approval alike, and the response differs by cause.
+1. Required status checks are green, and no other check on the head reads failed. Where either
+   does not hold, the reason is **read**, never inferred. `BLOCKED` covers a failed check, a
+   required check nothing is running, an unresolved thread, and a missing approval alike, and the
+   response differs by cause. `UNSTABLE` covers a failed check the base branch does not require.
+   `merge` refuses a failed check as `CHECKS_FAILED`, required or not. Only the maintainer names a
+   check to merge past, and `merge` then takes `--merge-past "<check>"` for that check alone. The
+   merge-bot's own failed job is the exception, which a seat names itself once every other check is
+   green. `branching-and-release-model` `references/branch-protection-and-promotion.md` states that
+   recovery.
 2. A review is confirmed on the **current head SHA**. It is matched by commit SHA rather than
    assumed from a green merge-state, since a push makes checks go green *before* the re-review
    lands. The matched review is **read**, not just counted. A review can carry the head SHA and

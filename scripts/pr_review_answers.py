@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 from typing import NamedTuple
 
@@ -25,6 +25,7 @@ from pr_review_checks import (
     CHECK_STALL,
     MERGE_UNGATED,
     check_nodes,
+    checks_stuck,
     hosted_reviews_running,
 )
 from pr_review_hold import HOSTED_GRACE, grace_open, stamp
@@ -222,13 +223,23 @@ def unanswered(pr: Node, fields: Mapping[str, object]) -> tuple[list[str], list[
     return counts, notes, unread
 
 
-def unmet(pr: Node, fields: Mapping[str, object], opened: list[Node]) -> list[tuple[str, str]]:
+def failed_checks(pr: Node) -> list[str]:
+    """Each check on the head that finished without passing, named once, required or not."""
+    stuck = checks_stuck(check_nodes(pr), datetime.now(UTC), CHECK_GRACE, CHECK_STALL)
+    return list(dict.fromkeys(n.get("name") or "unnamed" for n, s in stuck if s == "FAILED"))
+
+
+def unmet(
+    pr: Node, fields: Mapping[str, object], opened: list[Node], past: Collection[str] = ()
+) -> list[tuple[str, str]]:
     """Each Merge Gate item `wait`'s 0 leaves undecided that `fields` and `opened` read unmet.
 
     `fields` is the digest's, and `opened` every unresolved thread. A count every item under which
     an acknowledgment answers is met. Shapes no value here names are unread rather than met. A
     hosted review still running is read off `pr`'s rollup at the current time instead. So is an
-    open registration grace, while no hosted reviewer's check has registered.
+    open registration grace, while no hosted reviewer's check has registered. A failed check is
+    unmet whatever the base requires, since GitHub reads `UNSTABLE` over one it does not require.
+    `past` names each failed check the caller merges past.
     """
     found: list[tuple[str, str]] = []
     counts, notes, unread = unanswered(pr, fields)
@@ -262,6 +273,10 @@ def unmet(pr: Node, fields: Mapping[str, object], opened: list[Node]) -> list[tu
         found.append(("REVIEWER_LOGIN_DRIFT", f"{drifted[0]}, which only a login change clears"))
     if (state := pr.get("mergeStateStatus")) not in MERGE_UNGATED:
         found.append(("MERGE_NOT_CLEAN", f"the merge state reads {state}, not a finished one"))
+    if failed := [repr(name) for name in failed_checks(pr) if name not in past]:
+        why = f"a check on the head failed: {', '.join(failed)}, which holds the merge whether "
+        why += "or not the base branch requires it, so read the run and fix what failed"
+        found.append(("CHECKS_FAILED", why))
     now, nodes = datetime.now(UTC), check_nodes(pr)
     if running := hosted_reviews_running(pr, nodes, now, CHECK_GRACE, CHECK_STALL):
         found.append(
