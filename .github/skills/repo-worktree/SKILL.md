@@ -207,7 +207,9 @@ in the new tree.
   `dotnet tool restore`, then `dotnet husky install` from the worktree root. That generates the
   runtime in this tree and writes `core.hooksPath` back to the value it already holds. Where the
   setting reads anything else, the install would change it for every checkout, so the
-  linked-worktree bullet below applies. In a standalone clone, whose config and hooks are its
+  linked-worktree bullet below applies. After the install, confirm that `.husky/_/husky.sh`
+  exists. Where it does not, run the install again. Another Husky.Net install running on the
+  machine at the same time can make this one exit `0` without writing it. In a standalone clone, whose config and hooks are its
   own, run `python3 hub_fetch_run.py scripts/enable_hooks.py` from the clone root. It runs the
   same commands but refuses a `core.hooksPath` naming another directory.
 - **Python pre-commit:** When `.pre-commit-config.yaml` exists, check for the hook the new tree
@@ -302,7 +304,7 @@ since git then runs whatever that directory holds, and nothing where it holds no
   A dispatcher reports a tree a
   worker handed it unless it removes the tree itself. A tree
   handed off is named as left for the maintainer, in the session's closing
-  message and in any handoff it writes. That naming carries every step the removal leaves, at each relay. Those are the exact
+  message and in any handoff it has yet to write. That naming carries every step the removal leaves, at each relay. Those are the exact
   path, the command that removes it, and the base clone's return to `develop` for a
   `develop`-headed tree. For a tree added over a standalone clone, they are also that clone's exact
   path, since the clone stays until the tree is gone. The clone's deletion is a step only where the

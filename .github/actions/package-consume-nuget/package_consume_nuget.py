@@ -163,7 +163,7 @@ def global_json_line(path: Path) -> str | None:
     comments = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
     text = comments.sub(lambda m: m.group(1) or re.sub(r"[^\n]", " ", m.group(0)), text)
     try:
-        sdk = json.loads(text).get("sdk")
+        sdk: object = json.loads(text).get("sdk")
     except (ValueError, AttributeError):
         return None
     if not isinstance(sdk, dict) or not isinstance(sdk.get("version"), str):
@@ -251,7 +251,8 @@ def project_properties(project: str) -> dict[str, str]:
         raise SystemExit(1) from error
     if result.returncode != 0:
         raise SystemExit(f"Reading {project}'s properties failed:\n{result.stdout}{result.stderr}")
-    return {k: str(v) for k, v in json.loads(result.stdout)["Properties"].items()}
+    properties: dict[str, object] = json.loads(result.stdout)["Properties"]
+    return {k: str(v) for k, v in properties.items()}
 
 
 def find_package(package_dir: Path, package_id: str = "") -> Path:
@@ -490,6 +491,7 @@ def consume(
             # No build server or node outlives the step, which would otherwise hold the runner's temp folder.
             "MSBUILDDISABLENODEREUSE": "1",
             "DOTNET_CLI_HOME": str(work / framework / "home"),
+            "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false",
         }
         restore = run(
             ["dotnet", "restore", "--configfile", "nuget.config", "-nologo"], directory, env
@@ -497,7 +499,9 @@ def consume(
         if not report.add(framework, "restore", restore.returncode == 0, f"as {consumer_tfm}"):
             return
         try:
-            assets = json.loads((directory / "obj" / "project.assets.json").read_text("utf-8"))
+            assets: dict[str, object] = json.loads(
+                (directory / "obj" / "project.assets.json").read_text("utf-8")
+            )
             folder, assemblies = resolved_folder(assets, package_id)
         except (OSError, ValueError) as error:
             report.add(framework, "resolved lib folder", False, str(error))

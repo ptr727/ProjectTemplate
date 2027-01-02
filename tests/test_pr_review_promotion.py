@@ -479,7 +479,9 @@ class TestOmittedReads(fixtures.GqlCase):
         self.assertIn("coverage=local ", out)
         self.assertIn("the 1 file(s) it leaves out were read where last changed (#12)", out)
         self.assertNotIn("Merge Gate item 2 is unmet", out)
-        reads = [c.args[3] for c in follow.call_args_list if c.args[0] == promotion.Q_DEVELOP]
+        reads: list[int] = [
+            c.args[3] for c in follow.call_args_list if c.args[0] == promotion.Q_DEVELOP
+        ]
         self.assertEqual([12], reads)
 
     def test_a_table_row_on_the_merged_head_reads_local(self) -> None:

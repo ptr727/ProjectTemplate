@@ -66,10 +66,10 @@ Reader = Callable[[str], "str | None"]
 
 
 def entry_for(registry_data: object, name: str) -> dict[str, Any]:
-    """The registry entry named `name`, or an empty one where there is none."""
+    """The registry entry named `name`, ignoring case as GitHub does, or an empty one where there is none."""
     repos = registry_data.get("repos", []) if isinstance(registry_data, dict) else []
     for entry in repos:
-        if isinstance(entry, dict) and entry.get("name") == name:
+        if isinstance(entry, dict) and str(entry.get("name")).casefold() == name.casefold():
             return entry
     return {}
 
@@ -288,7 +288,7 @@ def lf_text(path: Path) -> str | None:
     return None if text is None else text.replace("\r\n", "\n")
 
 
-def take_tail_comment(seq: Any) -> Any:
+def take_tail_comment(seq: Any) -> list[Any] | None:
     """Detach and return the comment hanging off a block list's last item, or None.
 
     A comment after a block list hangs off that item, so an item appended after it would move the comment above itself.
@@ -324,7 +324,7 @@ def set_base_branches(node: Any, items: list[str]) -> None:
     from ruamel.yaml.comments import CommentedSeq
     from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
-    quoted = [DoubleQuotedScalarString(item) for item in items]
+    quoted: list[DoubleQuotedScalarString] = [DoubleQuotedScalarString(item) for item in items]
     seq = node.get("base_branches")
     if not isinstance(seq, CommentedSeq):
         node["base_branches"] = CommentedSeq(quoted)
@@ -385,7 +385,7 @@ def plan_yaml(path: Path, want: dict[str, Any]) -> str | None:
     from ruamel.yaml.comments import CommentedMap
     from ruamel.yaml.error import YAMLError
 
-    yaml = YAML()
+    yaml: YAML = YAML()
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.width = 4096
@@ -446,7 +446,9 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
 
     existing = lf_text(path)
     try:
-        doc = tomlkit.parse(existing) if existing is not None else tomlkit.document()
+        doc: tomlkit.TOMLDocument = (
+            tomlkit.parse(existing) if existing is not None else tomlkit.document()
+        )
     except TOMLKitError as exc:
         raise Refusal(f"{path} does not parse as TOML ({exc})") from exc
     if "config" not in doc:
@@ -454,7 +456,7 @@ def plan_toml(path: Path, want: dict[str, Any]) -> str | None:
     config = doc["config"]
     if not isinstance(config, dict):
         raise Refusal(f"{path}: config is not a table")
-    ignore = doc.get("ignore")
+    ignore: Any = doc.get("ignore")
     if ignore is not None and not isinstance(ignore, dict):
         raise Refusal(f"{path}: ignore is not a table")
     globs_absent = missing(None if ignore is None else ignore.get("glob"), want["ignore_glob"])

@@ -19,7 +19,7 @@
         // A lint-only subdirectory keeps that command's directory and arguments, and runs the checker in the `uv run` form given below.
         // A build-profile directory in its pip form, a `requirements*.txt` with no `uv.lock`, keeps every task here, "Python Test" included.
         // It runs no `uv sync` and no project-scoped `uv run`, since either writes a `uv.lock`.
-        // It replaces "uv Sync" with a `dependsOrder: sequence` aggregator whose first step is `uv venv --clear`.
+        // It replaces "uv Sync" with a `dependsOrder: sequence` aggregator whose first step is `uv venv --clear --no-project`.
         // The aggregator then runs one `uv pip install --python .venv/bin/python` (`.venv\Scripts\python.exe` on Windows) taking every `requirements*.txt` as a `-r` argument.
         // It ends with `uv pip install --python .venv/bin/python -e .` where the directory's pyproject.toml has a [project] table.
         // The directory also adapts or drops "uv Upgrade", which runs `uv sync` too.

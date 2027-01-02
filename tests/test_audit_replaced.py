@@ -73,7 +73,7 @@ class ReplacedLineCase(unittest.TestCase):
         self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Pinned"}), [])
         self.assertEqual(self.held("Now empty.", OLD_RULE, copy, {"Other"}), [OLD_RULE])
 
-    def trail(self, item: dict[str, Any], copy: str, committed: str) -> Any:
+    def trail(self, item: dict[str, Any], copy: str, committed: str) -> audit.Trail | None:
         commit = [{"commit": {"committer": {"date": committed}}}]
         with (
             self.history(DOC=["The current text.", OLD_RULE]),

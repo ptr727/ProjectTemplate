@@ -590,8 +590,9 @@ class TestWindowsGitHubCli(unittest.TestCase):
             raise AssertionError(result.stderr or result.stdout)
         cls.results = json.loads(result.stdout)
 
-    def output(self, name: str) -> Any:
-        return self.results[name]["output"]
+    def output(self, name: str) -> list[str]:
+        output: list[str] = self.results[name]["output"]
+        return output
 
     def test_report_names_the_account_and_an_https_protocol_with_its_remedy(self) -> None:
         self.assertIn(f"  [ ok ] authenticated as {ACCOUNT}", self.output("https"))

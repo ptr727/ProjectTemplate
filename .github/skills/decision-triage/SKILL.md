@@ -94,7 +94,11 @@ lies wholly in another repository under the same owner waits on work there. One 
 or pull request holds waits on that work. One carrying `canonical-sweep` belongs to the workflow
 that owns it. One carrying `deferred` has its answer already, which is "not yet", and waits on the
 condition its answer comment states. An `**Owed action:**` issue is one an account with write
-access opened, its body opening with that marker. It waits on the step it names, per `backlog-burndown` "Ranking". A handoff link carrying the `handoff` label is not an issue
+access opened, its body opening with that marker. It waits on the step it names, per `backlog-burndown` "Ranking".
+It is closed only where any promotion or release it waits on has landed and every step then reads
+done in live state. A comment never counts as done on its own, and a step whose state cannot be
+read does not read done. Otherwise a session that worked the issue comments what is left and leaves
+it open. A handoff link carrying the `handoff` label is not an issue
 of its own.
 
 ## When a Blocker Clears
@@ -142,9 +146,9 @@ blocker stands.
 
    A fix merged into `develop` and not yet promoted makes the issue `HELD` awaiting promotion rather than
    `OVERTAKEN`. An `**Owed action:**` issue, as "Needs the Maintainer" defines one, skips the
-   `git log` reads, since git records no step taken.
-   A later comment from an account with write access recording the step done still makes it `OVERTAKEN`. Otherwise it
-   is `HELD` on the step it names, whoever's step it is, unless it waits on the maintainer already.
+   `git log` reads, since git records no step taken. Read each step's live state instead. It is
+   `OVERTAKEN` only where that definition lets it close. Otherwise it is `HELD` on the step it
+   names, whoever's step it is, unless it waits on the maintainer already.
    For a `blocked` issue, read the blocker per "When a Blocker Clears" above. While it stands, the
    issue is `HELD` on it, whoever holds it, unless a separate open question waits on the maintainer
    already. A request that the maintainer make the fix is not such a question. Once it has cleared,
@@ -229,8 +233,8 @@ blocker stands.
    `blocked` issue waits on, per "When a Blocker Clears". Beside them, list each owed action whose step is an agent's as a
    session to start. Name the skill or seat that takes it, such as a `resync-a-repo` session.
    The maintainer dispatches that session once any promotion or release the step waits on has
-   landed. It takes the step unless it finds it already done, comments on the issue what it did or
-   found, and closes the issue. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
+   landed. It takes each step that does not already read done. It then closes the issue, commenting
+   what it read, or comments what is left and leaves the issue open, as "Needs the Maintainer" says. Read each listed issue's body for each command it gives, and for any promotion or release it says the step waits on. End with one line saying a `backlog-burndown` away-mode run
    can now work the rest.
 
 ## Return Lines

@@ -166,7 +166,7 @@ class ProjectTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 arguments = pcp.export_requirements(project, project / "r.txt", {})
-            command = runner.call_args.args[0]
+            command: list[str] = runner.call_args.args[0]
         self.assertEqual(arguments, ["-r", str(project / "r.txt")])
         for flag in ("--frozen", "--all-groups", "--no-emit-project"):
             self.assertIn(flag, command)
@@ -526,9 +526,10 @@ class WiringTests(unittest.TestCase):
 
     ROOT = Path(__file__).resolve().parents[1]
 
-    def workflow(self) -> Any:
+    def workflow(self) -> dict[Any, Any]:
         text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
-        return yaml.safe_load(text)
+        workflow: dict[Any, Any] = yaml.safe_load(text)
+        return workflow
 
     def test_the_check_follows_the_hub_default_under_its_condition_and_uploads_nothing(
         self,
@@ -547,7 +548,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_default_build_exports_the_version_it_wrote(self) -> None:
         text = (self.ROOT / ".github/actions/pypi-build-default/action.yml").read_text("utf-8")
-        outputs = yaml.safe_load(text)["outputs"]
+        outputs: dict[str, Any] = yaml.safe_load(text)["outputs"]
         self.assertEqual(outputs["version"]["value"], "${{ steps.pypiver.outputs.version }}")
 
     def test_the_input_is_validated_like_the_unit_test_input(self) -> None:

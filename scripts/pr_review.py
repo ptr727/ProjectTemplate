@@ -152,8 +152,8 @@ Subcommands
            answered as one under --all-identical. --late-reply matches the words against the
            threads `status` names under `LATE REPLIES` in place of the unresolved ones, and takes
            no --resolve. Exit 0 = done. 60 = no thread matched.
-           61 = more than one did and the flag did not apply. 62 = the reply returned
-           no comment url so its thread was not resolved. 63 = the resolve did not report the
+           61 = more than one did and the flag did not apply. 62 = the reply returned no url or
+           an empty body, so this run did not resolve its thread. 63 = the resolve did not report the
            thread resolved. 64 = the write scope could not be established or excludes the target.
   wait     Request a review where none is outstanding, then poll until Copilot's review lands on the
            current head, then print the digest. The auto-request is skipped:
@@ -1526,7 +1526,7 @@ def check_claims(owner: str, repo: str, num: int) -> int:
 def utf8_console() -> None:
     """Write the console streams as UTF-8, whatever the host code page is."""
     for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure: Callable[..., object] | None = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
@@ -1808,8 +1808,8 @@ def run_wait(owner: str, repo: str, a: argparse.Namespace, may_request: bool = T
         ):
             print(
                 "status=CHECKS_MISSING an attested local pass covers this head and nothing holds "
-                f"the poll, but {unrun}. The merge reads {final.get('mergeStateStatus')}, so it is "
-                "not ready to merge"
+                f"the poll, but {one_line(unrun)}. The merge reads "
+                f"{final.get('mergeStateStatus')}, so it is not ready to merge"
             )
             return 45
         if note := grace_note(final, checks, now):
@@ -1969,6 +1969,7 @@ FLAG_OWNERS = (
     ("--checkout", ("attest", "cleanup", "merge"), False),
     ("--cleanup", ("merge",), False),
     ("--expect-head", ("merge",), False),
+    ("--merge-past", ("merge",), False),
     ("--fingerprint", ("comment",), True),
     ("--ack", ("comment",), True),
     ("--body", ("comment", "reply"), True),
@@ -1984,7 +1985,7 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("first", nargs="?")
-    for flag in ("--repo", "--checkout", "--min-age-hours", "--expect-head"):
+    for flag in ("--repo", "--checkout", "--min-age-hours", "--expect-head", "--merge-past"):
         pre.add_argument(flag)
     first: str | None = pre.parse_known_args(args)[0].first
     if first in ("cleanup", "merge"):
@@ -2110,6 +2111,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SHA",
         help="merge: refuse unless the pull request's head is this full SHA",
     )
+    ap.add_argument(
+        "--merge-past", metavar="CHECK", help="merge: with --expect-head, merge though CHECK failed"
+    )
     a = ap.parse_args(args)
 
     def refuse_foreign(late: bool) -> None:
@@ -2184,6 +2188,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(owner, repo, a)
 
     if a.cmd == "reply":
+        only: tuple[str | None, bool, bool, bool]
         only = (a.path, a.resolve, a.all_identical, a.late_reply)
         return reply_to_thread(owner, repo, a.number, a.match, a.body, *only)
 

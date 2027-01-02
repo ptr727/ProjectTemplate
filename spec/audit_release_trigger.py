@@ -49,8 +49,8 @@ def pin_only(paths: list[Any]) -> bool:
 def findings(path: str, text: str, model: str, helpers: Helpers) -> list[Finding]:
     """DRIFT for each way the publisher `text` disagrees with the declared `model`."""
     compose, mapping, plain, workflow_events, schedule_never_publishes = helpers
-    root = compose(text)
-    doc = None if root is None else plain(root)
+    root: object = compose(text)
+    doc: object = None if root is None else plain(root)
     if not isinstance(doc, dict):
         return []
     needs, forbids, schedule_publishes = MODELS[model]

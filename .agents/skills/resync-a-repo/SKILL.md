@@ -88,7 +88,7 @@ conversion waits on a re-level of `develop` where an audit `branch:` finding nam
 covers a finding too large to classify and a path changed on both branches. Use the squash pull request `RESYNC.md`
 section 3 describes.
 
-1. **The instruction set first.** `AGENTS.md` and `GOVERNANCE.md` verbatim sections, then `CODESTYLE.md` and `WORKFLOW.md`. Include the `AGENTS.md` skill-dependency pointer paragraph in this same step, as one more verbatim unit and not a separate pass. The paragraph names `scripts/skills_install.py` and where the fleet's Skills live. **Before touching `AGENTS.md`, `GOVERNANCE.md`, `CODESTYLE.md`, or `WORKFLOW.md` in this step, run the `carried-instruction-file-guard` skill's distinctive-phrase probe against the target file, every time, without exception.** **This holds regardless of whether the update is a verbatim re-vendor or an intent-fidelity edit.** This is not advisory language to weigh against how routine the diff looks. A diff that looks routine is exactly the shape the AGENTS.md-overwrite incident took. Do not proceed to the re-vendor until the probe has run and any local addition it finds has a destination. That gate follows that skill's own procedure. Before this step's commit, restore any region the audit reports as a develop-tip advisory, per step 3.
+1. **The instruction set first.** `AGENTS.md` and `GOVERNANCE.md` verbatim sections, then `CODESTYLE.md` and `WORKFLOW.md`. Include the `AGENTS.md` skill-dependency pointer paragraph in this same step, as one more verbatim unit and not a separate pass. The paragraph names `scripts/skills_install.py` and where the fleet's Skills live. **Before touching `AGENTS.md`, `GOVERNANCE.md`, `CODESTYLE.md`, or `WORKFLOW.md` in this step, run the `carried-instruction-file-guard` skill's distinctive-phrase probe against the target file, every time, without exception.** **This holds regardless of whether the update is a verbatim re-vendor or an intent-fidelity edit.** This is not advisory language to weigh against how routine the diff looks. A diff that looks routine is exactly the shape the AGENTS.md-overwrite incident took. Do not proceed to the re-vendor until the probe has run and any local addition it finds has a destination. That gate follows that skill's own procedure. Where the guard's handling of an addition leaves the worktree dirty, commit that change. Then run `uv run --no-project --script scripts/carry.py check-sections "<RepoName>" --target "<path-to-target-worktree>"` for the `AGENTS.md` and `GOVERNANCE.md` verbatim sections. Read each reported region's diff, then run the same command with `apply-sections`. Before this step's commit, restore any region the audit reports as a develop-tip advisory, per step 3.
 2. **Deletions second, before any re-vendor**, other than step 3's re-vendor of the manifest-owned
    trees, which "Ship it" below moves into step 1's pull request. A `retire` disposition in
    `spec/divergences.json` authorizes removing a file. A retired `CLAUDE.md` is one, since Claude
@@ -117,7 +117,7 @@ section 3 describes.
    This is `RESYNC.md` step 5. Run
    `repo-config/configure.sh check "<owner>/<repo>" release` (substitute `operational` for an
    operational repo), then `apply` for what it reports, never from a carried copy.
-   Where `check` reports a public repository's interaction limit as `live none`, `apply` waits for the maintainer's go-ahead for that repository. A limit still in force needs none.
+   Where `check` fails on a ruleset, or the audit reports one, `apply` waits for the maintainer's go-ahead for that repository. It waits too where `check` reports a public repository's interaction limit as `live none`. A limit still in force is no reason to wait.
    Everything in the resync that does not need that `apply` goes on meanwhile. Both run from
    the hub checkout this run fetched, at `main` or at `develop` for a registry entry not yet
    promoted. Run `uv run --no-project --script spec/audit.py "<RepoName>"` from the same checkout for secrets.
@@ -142,15 +142,23 @@ section 6. Step 5's `apply` writes no file, so it opens no pull request and runs
 A hub pin can be behind, or name no hub release. Either way, the resync's first pull request to
 copy a hub code or config file also bumps it. CI runs the hub's gates at the pinned revision, and an old one
 reports the hub's own comments in an exact copy as `comment-added`. A pin a `(pins.age)` driftNote
-holds still stays where it is. Where the gate at the resulting pin still reports an exact copy, the
-pull request takes the `comments` label. `RESYNC.md` section 4 can
+holds still stays where it is. Where the gate at the resulting pin still reports a comment copied
+exactly from the hub, the pull request takes the `comments` label. That holds even where the rest
+of the file differs. That first pull request is the instruction set's own where its trees hold code, such as
+`lib/fleet/sh`. Otherwise the instruction set can merge before the bump, and its text can then
+describe hub tasks as only the new pin runs them. `RESYNC.md` section 4 can
 require the bump before a retirement. Where no earlier pull request carried it, the bump then
 lands in the deletions pull request. A pull request is never a direct
 push to a protected branch and never a hand edit outside a pull request. Close the review loop,
 per the `pr-review-conduct` skill, before asking the maintainer for merge permission. The
 agent drives each fix pull request into the target's `develop` to green. Once the maintainer
 merges it, the agent opens that target's `develop` -> `main` promotion, or finds the open one,
-and drives it to green. The maintainer merges that too. On an operational repository, the agent
+and drives it to green. Before opening one, run `git fetch origin` in the target
+worktree, then `git merge-tree --write-tree origin/main origin/develop`. Where the second prints a `CONFLICT` line, the
+promotion lands from the conflicted-promotion cut instead, per `branching-and-release-model`
+`references/branch-protection-and-promotion.md`.
+Exit `0` is clean, and any other result without that line is a failed read to fix and rerun.
+The maintainer merges that too. On an operational repository, the agent
 confirms that a promotion is wanted before opening one, per `drive-pr`.
 Re-run the audit once the fix is on `main`.
 From the hub checkout, commit the report under the hub's own `reports/` once authorized, per

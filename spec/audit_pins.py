@@ -39,7 +39,7 @@ def hub_pins(text: str, hub: str) -> dict[str, list[str]] | None:
     A workflow that does not parse is None, since its pins are unread rather than absent.
     """
     try:
-        doc = yaml.safe_load(text)
+        doc: object = yaml.safe_load(text)
     except yaml.YAMLError:
         return None
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -93,11 +93,12 @@ def hub_releases(read: Callable[[str], Any], hub: str) -> tuple[dict[str, Releas
     its commit reads as naming no release.
     """
     releases: dict[str, Release] = {}
-    for r in paged(read, f"repos/{hub}/releases", 100):
+    listing: list[dict[str, Any]] = paged(read, f"repos/{hub}/releases", 100)
+    for r in listing:
         if not r.get("draft") and r.get("published_at"):
             tag = r["tag_name"]
             releases[tag] = (tag, _published(r["published_at"]), bool(r.get("prerelease")))
-    refs = listed(read, f"repos/{hub}/git/matching-refs/tags/")
+    refs: list[dict[str, Any]] = listed(read, f"repos/{hub}/git/matching-refs/tags/")
     shas = {}
     for ref in refs:
         tag = ref["ref"].removeprefix("refs/tags/")

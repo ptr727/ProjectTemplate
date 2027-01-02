@@ -265,7 +265,7 @@ class WriteCase(unittest.TestCase):
             if "yaml" in x
         ]
         self.assertTrue(line.startswith("wrote"), line)
-        doc = agent_policy_yaml_load(
+        doc: dict[str, Any] = agent_policy_yaml_load(
             (self.checkout / ".coderabbit.yaml").read_text(encoding="utf-8")
         )
         auto = doc["reviews"]["auto_review"]
@@ -278,7 +278,7 @@ class WriteCase(unittest.TestCase):
             encoding="utf-8",
         )
         agent_policy.write(self.rendered, self.checkout, "acme/widget")
-        doc = agent_policy_yaml_load(
+        doc: dict[str, Any] = agent_policy_yaml_load(
             (self.checkout / ".coderabbit.yaml").read_text(encoding="utf-8")
         )
         auto = doc["reviews"]["auto_review"]
@@ -442,7 +442,7 @@ class CarriedExclusionCase(unittest.TestCase):
     def test_a_yaml_filter_is_appended_after_the_repository_s_own(self) -> None:
         got = self.plan_yaml(HUB_SHAPED)
         assert got is not None
-        filters = agent_policy_yaml_load(got)["reviews"]["path_filters"]
+        filters: list[str] = agent_policy_yaml_load(got)["reviews"]["path_filters"]
         self.assertEqual(filters, ["!docs/**", self.SKILLS])
 
     def test_a_yaml_with_no_filters_gains_the_list(self) -> None:
@@ -895,7 +895,9 @@ class RulesetsCase(unittest.TestCase):
         """A main.json regenerated without the rule would otherwise strip it fleet-wide unseen."""
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp)
-            main = json.loads((ROOT / "repo-config" / "main.json").read_text(encoding="utf-8"))
+            main: dict[str, Any] = json.loads(
+                (ROOT / "repo-config" / "main.json").read_text(encoding="utf-8")
+            )
             main["rules"] = [r for r in main["rules"] if r["type"] != "copilot_code_review"]
             (config / "main.json").write_text(json.dumps(main), encoding="utf-8")
             shutil.copy(ROOT / "repo-config" / "develop.json", config / "develop.json")
@@ -907,7 +909,9 @@ class RulesetsCase(unittest.TestCase):
 
     def test_the_committed_payloads_compose_for_every_registry_entry(self) -> None:
         """A regenerated payload missing a rule fails here, on the pull request that commits it."""
-        data = json.loads((ROOT / "registry" / "repos.json").read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(
+            (ROOT / "registry" / "repos.json").read_text(encoding="utf-8")
+        )
         for entry in data["repos"]:
             models = [entry["workflowModel"]] if "workflowModel" in entry else agent_policy.MODELS
             for model in models:
@@ -927,7 +931,7 @@ class RulesetsCase(unittest.TestCase):
             with self.subTest(model=model, branch=branch), tempfile.TemporaryDirectory() as tmp:
                 config = Path(tmp)
                 shutil.copytree(ROOT / "repo-config", config, dirs_exist_ok=True)
-                payload = json.loads((config / rel).read_text(encoding="utf-8"))
+                payload: dict[str, Any] = json.loads((config / rel).read_text(encoding="utf-8"))
                 payload["rules"] = [
                     r for r in payload["rules"] if r["type"] != "required_status_checks"
                 ]
@@ -962,6 +966,17 @@ class RulesetsCase(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertIn("required_status_checks", self.types(data)["main"])
 
+    def test_a_name_in_another_case_composes_the_same_payloads(self) -> None:
+        data = self.entry(
+            pullRequestCheck=False,
+            agentPolicy={"review": {"bots": {"copilot": {"trigger": "explicit"}}}},
+        )
+        for model in agent_policy.MODELS:
+            with self.subTest(model=model):
+                listed = agent_policy.rulesets(data, "Fixture", model)
+                self.assertNotEqual(listed, agent_policy.rulesets(data, "Absent", model))
+                self.assertEqual(agent_policy.rulesets(data, "fIXTURE", model), listed)
+
     def test_the_check_is_never_added_to_a_payload_without_one(self) -> None:
         for check in (True, False):
             with self.subTest(check=check):
@@ -981,7 +996,9 @@ class RulesetsCase(unittest.TestCase):
             )  # fmt: skip
             self.assertEqual(code, 0)
             for branch in ("main", "develop"):
-                payload = json.loads((out / f"{branch}.json").read_text(encoding="utf-8"))
+                payload: dict[str, Any] = json.loads(
+                    (out / f"{branch}.json").read_text(encoding="utf-8")
+                )
                 self.assertEqual(payload["name"], branch)
                 types = [r["type"] for r in payload["rules"]]
                 self.assertNotIn("required_status_checks", types)

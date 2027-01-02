@@ -38,9 +38,14 @@ Closing it is the maintainer's call.
 
 **Do not merge, and do not enable auto-merge, unless ALL of these hold:**
 
-1. Required status checks are green, and where they are not, the reason is **read**, never
-   inferred. `BLOCKED` covers a failed check, a required check nothing is running, an unresolved
-   thread, and a missing approval alike, and the response differs by cause.
+1. Required status checks are green, and no other check on the head reads failed. Where either
+   does not hold, the reason is **read**, never inferred. `BLOCKED` covers a failed check, a
+   required check nothing is running, an unresolved thread, and a missing approval alike, and the
+   response differs by cause. `UNSTABLE` covers a failed check the base branch does not require,
+   which `merge` refuses as `CHECKS_FAILED`. Only the maintainer names such a check to merge past,
+   and `merge` then takes `--merge-past "<check>"` for that check alone. Use it only together
+   with `--expect-head "<sha>"`, the full SHA of the head the go-ahead was given for. The go-ahead
+   lapses on a new head. No flag lifts a required check's failure.
 2. A review is confirmed on the **current head SHA**. It is matched by commit SHA rather than
    assumed from a green merge-state, since a push makes checks go green *before* the re-review
    lands. The matched review is **read**, not just counted. A review can carry the head SHA and
@@ -91,14 +96,9 @@ Closing it is the maintainer's call.
    reading the finding, spot-verify against `gh pr diff` rather than trusting it outright.
    That badge is the only thing that closes a Qodo finding on Qodo's side, and `qodo_open`
    counts the findings without it. Resolving a thread Qodo opened for the finding, or answering
-   it in the conversation, adds no badge. Qodo marks a fixed finding `Resolved` itself. It can
-   refuse to mark a disproved one `Dismissed`, as when its own list of the pull request's findings
-   is still empty. Answer a disproved one with a comment that mentions the Qodo login the digest's
-   remedy line names. It asks Qodo
-   to dismiss that finding by its title and file location, with the reason, since Qodo cannot
-   map the finding's number.
-   Posted as the `--ack` comment "Answering a suppressed finding" states, the one write also
-   answers `merge`.
+   it in the conversation, adds no badge. Qodo marks a fixed finding `Resolved` itself. Answer a
+   disproved one with its reason, posted as the `--ack` comment "Answering a suppressed finding"
+   states. That comment answers `merge`.
    A Copilot round states its own count of open findings, which the digest reads as
    `overview=T/M` beside the number of review threads that round opened. The digest's
    `FINDINGS WITH NO THREAD` block counts the findings the round names that no open entry links

@@ -51,7 +51,7 @@ DEFAULT_POLICY = SCRIPTS.parent / "spec" / "agent-policy.default.json"
 
 def policy_text(**triggers: str) -> str:
     """The hub default policy as JSON text, each named bot's trigger replaced."""
-    data = json.loads(DEFAULT_POLICY.read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(DEFAULT_POLICY.read_text(encoding="utf-8"))
     for bot, trigger in triggers.items():
         data["review"]["bots"][bot]["trigger"] = trigger
     return json.dumps(data)
@@ -265,7 +265,7 @@ class RenderingTests(unittest.TestCase):
         )
         figures = bm.billing_data("2026-01", ["alpha"], {"usageItems": []}, "")
         result = bm.ReviewMetrics(name="alpha", bots={"copilot": bm.BotStats(rounds=[1, 3])})
-        doc = json.loads(
+        doc: dict[str, Any] = json.loads(
             bm.render_json(self.START, self.END, [repo], ["Billing line"], [result], figures)
         )
         self.assertEqual(
@@ -482,7 +482,7 @@ class CollectTests(unittest.TestCase):
     def test_each_call_carries_its_repo_filter_and_limit(self) -> None:
         with unittest.mock.patch.object(bm, "run_gh", return_value=[]) as run:
             bm.collect("o", "alpha", datetime.date(2026, 1, 1))
-        calls = [call.args[0] for call in run.call_args_list]
+        calls: list[list[str]] = [call.args[0] for call in run.call_args_list]
         joined = [" ".join(args) for args in calls]
         self.assertEqual(len(calls), 5)
         for args in calls:
@@ -884,7 +884,9 @@ class PolicyTests(unittest.TestCase):
     def test_a_404_reads_the_hub_default_marked_as_such(self) -> None:
         triggers, default, error = self.fetch(side_effect=bm.GhError("gh: Not Found (HTTP 404)"))
         self.assertEqual(error, "")
-        hub = json.loads(DEFAULT_POLICY.read_text(encoding="utf-8"))["review"]["bots"]
+        hub: dict[str, Any] = json.loads(DEFAULT_POLICY.read_text(encoding="utf-8"))["review"][
+            "bots"
+        ]
         self.assertTrue(default)
         self.assertEqual(triggers, {bot: hub[bot]["trigger"] for bot in bm.BOT_LOGINS})
 
@@ -920,14 +922,14 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(triggers, {"copilot": "auto", "coderabbit": "off", "qodo": "explicit"})
 
     def test_a_policy_the_gate_refuses_is_an_error(self) -> None:
-        data = json.loads(policy_text(copilot="explicit"))
+        data: dict[str, Any] = json.loads(policy_text(copilot="explicit"))
         data["review"]["bots"]["copilot"]["gate"] = False
         triggers, _default, error = self.fetch(return_value=self.payload(json.dumps(data)))
         self.assertEqual(triggers, {})
         self.assertIn("gate false", error)
 
     def test_a_policy_omitting_a_bot_is_an_error(self) -> None:
-        data = json.loads(policy_text())
+        data: dict[str, Any] = json.loads(policy_text())
         del data["review"]["bots"]["qodo"]
         triggers, _default, error = self.fetch(return_value=self.payload(json.dumps(data)))
         self.assertEqual(triggers, {})
@@ -972,7 +974,7 @@ class ReviewCollectTests(unittest.TestCase):
 
     def test_the_search_is_ordered_and_scoped_to_the_window(self) -> None:
         self.collect([page([], False, 0)])
-        variables = self.gql.call_args_list[0].args[1]
+        variables: dict[str, Any] = self.gql.call_args_list[0].args[1]
         self.assertIn("merged:>=2026-01-01", variables["search"])
         self.assertIn("sort:created-desc", variables["search"])
         self.assertNotIn("after", variables)
@@ -1151,7 +1153,7 @@ class ReviewCollectTests(unittest.TestCase):
     def test_the_history_read_names_the_branch_path_and_window(self) -> None:
         with unittest.mock.patch.object(bm, "run_gh", return_value=[]) as run:
             bm.fetch_policy_changes("o", "alpha", "main", datetime.date(2026, 1, 1))
-        url = run.call_args.args[0][1]
+        url: str = run.call_args.args[0][1]
         for part in (
             "path=.github%2Fagent-policy.json",
             "sha=main",
@@ -1232,7 +1234,9 @@ class ReviewCollectTests(unittest.TestCase):
         start, end = datetime.date(2026, 1, 1), datetime.date(2026, 1, 8)
         md = bm.render_markdown(start, end, [metrics()], [], [result])
         figures = bm.billing_data("2026-01", [], None, "x")
-        doc = json.loads(bm.render_json(start, end, [metrics()], [], [result], figures))
+        doc: dict[str, Any] = json.loads(
+            bm.render_json(start, end, [metrics()], [], [result], figures)
+        )
         self.assertIn("| alpha | copilot | n/a | n/a | 0 | 0 | n/a | n/a | n/a | 2.0 | 3 |", md)
         self.assertIn("Threaded findings (count)", md)
         bots = doc["repositories"][0]["review"]["bots"]
@@ -1686,7 +1690,7 @@ class AttentionTests(unittest.TestCase):
         ):
             code = bm.main(["--owner", "o", "--repo", "alpha", "--format", "json"])
         self.assertEqual(code, 1)
-        doc = json.loads(out.getvalue())
+        doc: dict[str, Any] = json.loads(out.getvalue())
         self.assertIsNone(doc["repositories"][0]["attention"])
         self.assertIn("Attention lists were unavailable: attention down", doc["notes"])
         self.assertIn("reading the attention lists failed", err.getvalue())
@@ -1740,7 +1744,7 @@ class TokenLimitTests(unittest.TestCase):
     def forbidden_full_page(self, more: bool = False) -> dict[str, object]:
         """The full query's answer: the errors, and the forbidden nodes read back null."""
         pr = open_pr(1)
-        commit = pr["commits"]["nodes"][0]["commit"]  # type: ignore[index]
+        commit: dict[str, Any] = pr["commits"]["nodes"][0]["commit"]  # type: ignore[index]
         commit["statusCheckRollup"]["contexts"]["nodes"] = [None]
         commit["checkSuites"] = {"nodes": [None]}
         return {"data": attention_page([pr], more=more), "errors": self.FULL_ERRORS}
@@ -2045,7 +2049,7 @@ class TokenLimitTests(unittest.TestCase):
         ):
             code = bm.main(["--owner", "o", "--repo", "alpha", "--format", "json"])
         self.assertEqual(code, 0)
-        doc = json.loads(out.getvalue())
+        doc: dict[str, Any] = json.loads(out.getvalue())
         attention = doc["repositories"][0]["attention"]
         self.assertEqual([p["number"] for p in attention["failing_pull_requests"]], [1])
         self.assertEqual(attention["unread"], [bm.CHECK_DETAIL_UNREAD])
@@ -2087,7 +2091,7 @@ class BillingOptInTests(unittest.TestCase):
 
     def test_json_billing_is_null_and_noteless_where_skipped(self) -> None:
         text, billing_calls = self.read("--format", "json")
-        doc = json.loads(text)
+        doc: dict[str, Any] = json.loads(text)
         self.assertEqual(billing_calls, [])
         self.assertIsNone(doc["billing"])
         self.assertEqual(doc["notes"], [])
@@ -2154,7 +2158,7 @@ class MainTests(unittest.TestCase):
         ):
             code = bm.main(["--owner", "o", "--repo", "alpha", "--format", "json", "--billing"])
         self.assertEqual(code, 0)
-        doc = json.loads(out.getvalue())
+        doc: dict[str, Any] = json.loads(out.getvalue())
         self.assertEqual(doc["repositories"][0]["attention"]["failing_pull_requests"], [])
         self.assertEqual(doc["totals"]["prs_merged"], 1)
         self.assertEqual(doc["billing"]["error"], "billing denied")
@@ -2200,7 +2204,7 @@ class MainTests(unittest.TestCase):
         self.assertTrue(out.getvalue().startswith("usage: backlog_metrics.py"))
 
     def test_registry_default_lists_only_cataloged_repositories(self) -> None:
-        data = json.loads(bm.REGISTRY.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(bm.REGISTRY.read_text(encoding="utf-8"))
         owner, names = bm.registry_defaults()
         self.assertEqual(owner, data["owner"])
         self.assertTrue(names)

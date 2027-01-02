@@ -6,23 +6,25 @@ Only the repository's own part of the file is read, since each carried section r
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 import markdown_it
 from audit_markdown import references
 from fidelity_text import strip_sections
 from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
 
 DOCUMENT = "AGENTS.md"
 DECLARATION = re.compile(r"\bis an operational repo(?:sitory)?\b", re.IGNORECASE)
-_MARKDOWN = markdown_it.MarkdownIt("commonmark").enable("table")
+_MARKDOWN: markdown_it.MarkdownIt = markdown_it.MarkdownIt("commonmark").enable("table")
 
 
 def paragraphs(own: str, refs: dict[str, Any]) -> list[str]:
     """The plain text of each paragraph, heading, and table cell in `own`, with `refs` resolving its links."""
     env: dict[str, Any] = {"references": dict(refs)}
-    tokens = _MARKDOWN.parse(own, env)
-    render = RendererHTML().renderInlineAsText
+    tokens: list[Token] = _MARKDOWN.parse(own, env)
+    render: Callable[..., str] = RendererHTML().renderInlineAsText
     texts = (render(t.children, _MARKDOWN.options, env) for t in tokens if t.type == "inline")
     return [" ".join(text.split()) for text in texts]
 

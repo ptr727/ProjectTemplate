@@ -48,6 +48,7 @@ from unittest import mock
 import no_live_gh
 import test_download_retry
 from host_capability import bash_or_skip, requires_unprivileged_root
+from pwsh_status import communicate_unless_crashed, failure_message, unless_crashed
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / "host-setup" / "bootstrap.sh"
@@ -111,7 +112,7 @@ def tree_references(path: Path) -> set[str]:
     paths a loader names are countable rather than scattered.
     """
     text = path.read_text(encoding="utf-8")
-    references = re.findall(r'\$TREE(?:/[^"\'\s]*)?', text)
+    references: list[str] = re.findall(r'\$TREE(?:/[^"\'\s]*)?', text)
     return {reference for reference in references if "/" in reference}
 
 
@@ -177,22 +178,18 @@ class TestSpecCoverage(unittest.TestCase):
 
     def test_the_tools_the_loaders_install_for_a_restore_are_managed_tools(self) -> None:
         """The names `--secrets` hands the installers exist there, which a stub installer cannot prove."""
-        linux = {
-            name
-            for found in re.findall(
-                r"install-tools\.sh --install ([a-z0-9 ]+)$",
-                BOOTSTRAP.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
-            for name in found.split()
-        }
-        windows = {
-            name
-            for found in re.findall(
-                r"'-Install', ((?:'[a-z0-9]+'(?:, )?)+)",
-                BOOTSTRAP_PS.read_text(encoding="utf-8"),
-            )
-            for name in re.findall(r"'([a-z0-9]+)'", found)
+        linux_calls: list[str] = re.findall(
+            r"install-tools\.sh --install ([a-z0-9 ]+)$",
+            BOOTSTRAP.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        linux = {name for found in linux_calls for name in found.split()}
+        windows_calls: list[str] = re.findall(
+            r"'-Install', ((?:'[a-z0-9]+'(?:, )?)+)",
+            BOOTSTRAP_PS.read_text(encoding="utf-8"),
+        )
+        windows: set[str] = {
+            name for found in windows_calls for name in re.findall(r"'([a-z0-9]+)'", found)
         }
         self.assertEqual(linux, {"op", "python"})
         self.assertEqual(windows, {"op", "python"})
@@ -226,19 +223,22 @@ class TestSpecCoverage(unittest.TestCase):
             )
 
         body = text[opened.end() : closed.start()]
-        names = set(PS_TOOL_NAME.findall(body))
+        names: set[str] = set(PS_TOOL_NAME.findall(body))
         if not names:
             self.fail(
                 "install-tools.ps1 declares a $TOOLS registry with no Name fields this can read"
             )
         return names
 
-    def spec_tools(self) -> Any:
+    def spec_tools(self) -> list[dict[str, Any]]:
         """The tools the spec declares."""
         # A malformed or unreadable spec is a finding this reports beside the others, rather than a traceback that ends the run.
         # Such a traceback would also take the checks after it with it.
         try:
-            return json.loads(HOST_TOOLS.read_text(encoding="utf-8"))["tools"]
+            tools: list[dict[str, Any]] = json.loads(HOST_TOOLS.read_text(encoding="utf-8"))[
+                "tools"
+            ]
+            return tools
         except (OSError, ValueError, KeyError) as error:
             self.fail(f"{HOST_TOOLS.name} could not be read as a tool declaration: {error}")
 
@@ -567,7 +567,7 @@ class TestSpecCoverage(unittest.TestCase):
                 "an installer declares no OPTIONAL_TOOLS list, so its default selection is unchecked"
             )
         linux_optional = set(linux_match.group(1).split())
-        windows_optional = set(re.findall(r"'([^']+)'", windows_match.group(1)))
+        windows_optional: set[str] = set(re.findall(r"'([^']+)'", windows_match.group(1)))
         self.assertLessEqual(linux_optional, self.declared_tools())
         self.assertLessEqual(windows_optional, self.declared_windows_tools())
         self.assertIn("op", linux_optional)
@@ -1425,7 +1425,7 @@ class TestPowerShellDownloadRetry(test_download_retry.ServerCase):
     def test_a_refused_connection_is_tried_again(self) -> None:
         with socket.socket() as closed:
             closed.bind(("127.0.0.1", 0))
-            port = closed.getsockname()[1]
+            port: int = closed.getsockname()[1]
         self.assert_given_up_on(f"http://127.0.0.1:{port}/")
 
     def test_a_connection_cut_during_the_tls_handshake_is_tried_again(self) -> None:
@@ -1499,14 +1499,18 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         """Runs `body` in the harness, `env` reaching it as environment so a path is never quoted into the script."""
         with tempfile.TemporaryDirectory() as directory:
-            return subprocess.run(
-                self.loader_command(Path(directory), body),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-                timeout=120,
-                env={**os.environ, **(env or {})},
+            return unless_crashed(
+                "harness",
+                "pwsh",
+                subprocess.run(
+                    self.loader_command(Path(directory), body),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    timeout=120,
+                    env={**os.environ, **(env or {})},
+                ),
             )
 
     def hold_lock(self) -> subprocess.Popen[str]:
@@ -1531,6 +1535,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         reader.start()
         reader.join(timeout=60)
         if reader.is_alive() or lines != ["held\n"]:
+            if lines == [""]:
+                communicate_unless_crashed("holder", "pwsh", holder)
             holder.kill()
             reader.join(timeout=10)
             self.fail(f"the holder never took the lock: {lines!r}")
@@ -1741,7 +1747,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
             "Resolve-Ref\n"
             "Get-Tree"
         )
-        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
+        budget_texts: list[str] = re.findall(r"budget=(\d+)", result.stdout)
+        budgets = [int(found) for found in budget_texts]
         self.assertEqual(len(budgets), 2, result.stdout + result.stderr)
         self.assertEqual(budgets[0], 30)
         self.assertIn(budgets[1], range(55, 59))
@@ -1762,8 +1769,10 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
             "$script:RETRY_SPENT = 31\n"
             "Get-Tree"
         )
-        budgets = [int(found) for found in re.findall(r"budget=(\d+)", result.stdout)]
-        limits = [int(found) for found in re.findall(r"limit=(\d+)", result.stdout)]
+        budget_texts: list[str] = re.findall(r"budget=(\d+)", result.stdout)
+        budgets = [int(found) for found in budget_texts]
+        limit_texts: list[str] = re.findall(r"limit=(\d+)", result.stdout)
+        limits = [int(found) for found in limit_texts]
         self.assertEqual((len(budgets), len(limits)), (2, 2), result.stdout + result.stderr)
         for budget, limit in zip(budgets, limits, strict=True):
             self.assertLess(limit, budget, result.stdout)
@@ -1821,8 +1830,8 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
         result = self.run_loader("Lock-Directory")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Another bootstrap run using", result.stderr)
-        holder.communicate(input="\n", timeout=60)
-        self.assertEqual(holder.returncode, 0, holder.stderr)
+        _, stderr = communicate_unless_crashed("holder", "pwsh", holder, "\n")
+        self.assertEqual(holder.returncode, 0, stderr)
         result = self.run_loader("Lock-Directory")
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -1885,6 +1894,7 @@ class TestPowerShellKeptTreeHandling(unittest.TestCase):
                 check=False,
                 timeout=120,
             )
+        unless_crashed("harness", "pwsh", result)
         self.assertIn("the download failed", result.stderr)
         self.assertIn("first exited 1", result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2922,21 +2932,25 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         body = f"$script:TREE = $env:FIXTURE_TREE\n{stand_in}{call}\n"
         harness = self.work / "harness"
         harness.mkdir(exist_ok=True)
-        return subprocess.run(
-            powershell_harness_command(harness, self.work, body),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=120,
-            env={
-                **os.environ,
-                "FIXTURE_TREE": str(self.tree),
-                "FIXTURE_ELEVATED": "1" if elevated else "0",
-                "STEP_LOG": str(self.log),
-                "FAIL_STEP": fail_step,
-                "FAIL_CODE": fail_code,
-            },
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                powershell_harness_command(harness, self.work, body),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=120,
+                env={
+                    **os.environ,
+                    "FIXTURE_TREE": str(self.tree),
+                    "FIXTURE_ELEVATED": "1" if elevated else "0",
+                    "STEP_LOG": str(self.log),
+                    "FAIL_STEP": fail_step,
+                    "FAIL_CODE": fail_code,
+                },
+            ),
         )
 
     def steps(self) -> list[str]:
@@ -3273,7 +3287,7 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         """Sets what `-Secrets` binds as the loader's own lines read it, then runs `call`."""
         quoted = ", ".join("'" + name + "'" for name in names)
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
-        lines = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)
+        lines: list[str] = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)
         self.assertEqual(len(lines), 1)
         return self.run_handoff(
             f"$Secrets = @({quoted})\n$script:SECRETS_GIVEN = $true\n{lines[0]}\n"
@@ -3351,7 +3365,7 @@ class TestPowerShellToolHandoff(unittest.TestCase):
         mark = f"$script:ACTIONS['{given}'] = $true\n" if given else ""
         quoted = ", ".join("'" + name + "'" for name in names)
         text = BOOTSTRAP_PS.read_text(encoding="utf-8")
-        split = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)[0]
+        split: str = re.findall(r"^\$SECRET_NAMES = .*$", text, re.MULTILINE)[0]
         return self.run_handoff(
             "$script:ACTIONS = [ordered]@{ report = $false; tools = $false; host = $false; dev = $false }\n"
             f"{mark}$Secrets = @({quoted})\n{split}\n$script:SECRET_NAMES = $SECRET_NAMES\n"
@@ -3764,6 +3778,8 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             process.kill()
             reader.join(timeout=10)
             self.fail("no output line within 60 seconds")
+        if lines == [""]:
+            communicate_unless_crashed("harness", "pwsh", process)
         return lines[0].strip()
 
     def hold(self) -> subprocess.Popen[str]:
@@ -3778,7 +3794,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         waiter = self.start("Invoke-WithHubLock { [Console]::Out.WriteLine('ran') }")
         self.assertIn("Waiting for another session", self.read_line(waiter))
         release()
-        stdout, stderr = waiter.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("waiter", "pwsh", waiter)
         self.assertEqual(waiter.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "ran")
 
@@ -3786,7 +3802,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         holder = self.hold()
 
         def release() -> None:
-            holder.communicate(input="\n", timeout=60)
+            communicate_unless_crashed("holder", "pwsh", holder, "\n")
 
         self.assert_waits_then_runs(release)
 
@@ -3795,7 +3811,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         dry = self.start(
             "$script:DRY_RUN = $true\nInvoke-WithHubLock { [Console]::Out.WriteLine('ran') }", cache
         )
-        stdout, stderr = dry.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", dry)
         self.assertEqual(dry.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "ran")
         self.assertFalse(cache.exists())
@@ -3807,7 +3823,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             "$rc = Invoke-WithHubLock -Failed 7 { [Console]::Out.WriteLine('ran') }\n"
             '[Console]::Out.WriteLine("rc=$rc")'
         )
-        stdout, stderr = failed.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", failed)
         self.assertEqual(failed.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "rc=7")
         self.assertIn("Could not open", stderr)
@@ -3823,7 +3839,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             '[Console]::Out.WriteLine("rc=$rc")',
             self.dir / "cache",
         )
-        stdout, stderr = failed.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", failed)
         self.assertEqual(failed.returncode, 0, stderr)
         self.assertEqual(stdout.strip(), "rc=7")
         self.assertIn("Could not create", stderr)
@@ -3836,7 +3852,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
             "Invoke-WithHubLock { Invoke-WithHubLock { [Console]::Out.WriteLine('inner') } }\n"
             "Invoke-WithHubLock { [Console]::Out.WriteLine('again') }"
         )
-        stdout, stderr = nested.communicate(timeout=60)
+        stdout, stderr = communicate_unless_crashed("harness", "pwsh", nested)
         self.assertEqual(nested.returncode, 0, stderr)
         self.assertEqual(stdout.split(), ["inner", "again"])
 
@@ -3858,7 +3874,7 @@ class TestPowerShellMenuHubLock(unittest.TestCase):
         with (self.dir / "hub.lock").open("a", encoding="utf-8") as handle:
             with self.assertRaises(BlockingIOError):
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            holder.communicate(input="\n", timeout=60)
+            communicate_unless_crashed("holder", "pwsh", holder, "\n")
             fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
 
@@ -3934,25 +3950,29 @@ class TestPowerShellMenuHubCleanup(HubCleanupCases, unittest.TestCase):
     def run_body(self, body: str) -> subprocess.CompletedProcess[str]:
         body_file = self.scripts / "body.ps1"
         body_file.write_text(body, encoding="utf-8")
-        return subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.scripts / "harness.ps1"),
-                "-Menu",
-                str(MENU_PS),
-                "-Dir",
-                str(self.dir),
-                "-BodyFile",
-                str(body_file),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=60,
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(self.scripts / "harness.ps1"),
+                    "-Menu",
+                    str(MENU_PS),
+                    "-Dir",
+                    str(self.dir),
+                    "-BodyFile",
+                    str(body_file),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            ),
         )
 
 
@@ -4147,26 +4167,30 @@ class TestPowerShellMenuHubRefFreshness(HubRefFreshnessCases, unittest.TestCase)
     def run_body(self, body: str) -> subprocess.CompletedProcess[str]:
         body_file = self.scripts / "body.ps1"
         body_file.write_text(body, encoding="utf-8")
-        return subprocess.run(
-            [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(self.scripts / "harness.ps1"),
-                "-Menu",
-                str(MENU_PS),
-                "-Dir",
-                str(self.dir),
-                "-BodyFile",
-                str(body_file),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            env=self.env,
-            timeout=60,
+        return unless_crashed(
+            "harness",
+            "pwsh",
+            subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(self.scripts / "harness.ps1"),
+                    "-Menu",
+                    str(MENU_PS),
+                    "-Dir",
+                    str(self.dir),
+                    "-BodyFile",
+                    str(body_file),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                env=self.env,
+                timeout=60,
+            ),
         )
 
 
@@ -4220,7 +4244,7 @@ def run_powershell_functions(
         timeout=timeout,
     )
     if result.returncode != 0:
-        raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+        raise AssertionError(failure_message("harness", "pwsh", result))
     return result.stdout.strip()
 
 
@@ -4564,6 +4588,37 @@ class TestPowerShellInstallPwsh(unittest.TestCase):
                         "FOUND=C:\\found\\pwsh.exe|checks=3|slept=4",
                     )
                     self.assertEqual(self.infos, expected)
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows does not end a process by a signal")
+class TestPowerShellCrashIsNamed(unittest.TestCase):
+    def test_the_function_harness_names_a_signal_death_as_a_crash_of_pwsh(self) -> None:
+        real_run = subprocess.run
+
+        def killed(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+            child = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+            return real_run([sys.executable, "-c", child], **options)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(subprocess, "run", killed),
+            self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"),
+        ):
+            run_powershell_functions(Path(directory), BOOTSTRAP_PS, [], "")
+
+    def test_a_running_session_names_a_signal_death_as_a_crash_of_pwsh(self) -> None:
+        child = "import os, signal; input(); os.kill(os.getpid(), signal.SIGKILL)"
+        process = subprocess.Popen(
+            [sys.executable, "-c", child],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        with self.assertRaisesRegex(AssertionError, r"pwsh crashed, killed by SIGKILL \(-9\)"):
+            communicate_unless_crashed("holder", "pwsh", process, "\n")
 
 
 class TestHarness(unittest.TestCase):

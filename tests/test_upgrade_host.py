@@ -20,12 +20,15 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest import mock
 
 import no_live_gh  # noqa: F401
 from host_capability import RUNNING_AS_ROOT
+from pwsh_status import failure_message, unless_crashed
 
 ROOT = Path(__file__).resolve().parent.parent
 UPGRADER = ROOT / "host-setup" / "windows" / "upgrade-host.ps1"
@@ -433,7 +436,7 @@ def drive(
             timeout=120,
         )
         if result.returncode != 0:
-            raise AssertionError(f"harness failed ({result.returncode}): {result.stderr}")
+            raise AssertionError(failure_message("harness", "pwsh", result))
         output: dict[str, Any] = json.loads(result.stdout)
         stored = record.read_text(encoding="utf-8-sig") if record.exists() else None
         try:
@@ -1992,8 +1995,9 @@ class TestPackageRelink(unittest.TestCase):
                 check=False,
                 timeout=60,
             )
+            unless_crashed("harness", "pwsh", result)
             self.assertEqual(result.returncode, 0, result.stderr)
-            seen = json.loads(result.stdout)
+            seen: dict[str, Any] = json.loads(result.stdout)
             self.assertEqual(seen["files"], ["tool-windows-amd64.exe"])
             self.assertEqual(seen["targets"], [str(folder / "tool-windows-amd64.exe")])
 
@@ -2115,8 +2119,9 @@ class TestPackageRelink(unittest.TestCase):
             check=False,
             timeout=60,
         )
+        unless_crashed("harness", "pwsh", result)
         self.assertEqual(result.returncode, 0, result.stderr)
-        seen = json.loads(result.stdout)
+        seen: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(seen["names"], ["a.exe=C:\\Pkg\\a.exe", "b.exe=C:\\Pkg\\b.exe"])
         self.assertTrue(seen["unreadable"])
         self.assertEqual(seen["targets"], ["C:\\Pkg\\a.exe"])
@@ -3100,7 +3105,7 @@ def run_helper(shell: str, mode: str, **options: Any) -> dict[str, Any]:
             timeout=120,
         )
     if result.returncode != 0:
-        raise AssertionError(f"helper harness failed ({result.returncode}): {result.stderr}")
+        raise AssertionError(failure_message("helper harness", shell, result))
     shown, _, data_text = result.stdout.partition("===RESULT===")
     output: dict[str, Any] = json.loads(data_text)
     output["shown"] = shown
@@ -3631,9 +3636,10 @@ class TestPowerShellHelper(unittest.TestCase):
                     check=False,
                     timeout=120,
                 )
+                unless_crashed("helper file", shell, ended)
                 self.assertEqual(ended.returncode, 0, ended.stderr)
                 self.assertNotIn("Press Enter", ended.stdout)
-                state = json.loads(log.read_text(encoding="utf-8-sig"))
+                state: dict[str, Any] = json.loads(log.read_text(encoding="utf-8-sig"))
                 self.assertEqual((state["moving"], state["owner"]), (MSI_CODE, MOVE_OWNER))
                 self.assertFalse(helper.exists())
 
@@ -3649,6 +3655,55 @@ class TestPowerShellHelper(unittest.TestCase):
         result = run_helper("powershell.exe", "MsiToMsix")
         self.assertEqual(self.verbs(result), ["install", "uninstall"])
         self.assertEqual(result["state"]["outcome"], "moved")
+
+
+KILLED_CHILD = (
+    "import os, signal, sys\n"
+    "print('printed before', flush=True)\n"
+    "print('warned before', file=sys.stderr, flush=True)\n"
+    "os.kill(os.getpid(), signal.SIGKILL)\n"
+)
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows does not end a process by a signal")
+class TestHarnessCrashIsNamed(unittest.TestCase):
+    """A harness whose shell dies by a signal is reported as a crash, never as a script failure."""
+
+    def assert_named(self, run: Callable[[], object], harness: str) -> None:
+        real_run = subprocess.run
+
+        def killed(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+            if options.get("check"):
+                return subprocess.CompletedProcess(command, 0)
+            return real_run([sys.executable, "-c", KILLED_CHILD], **options)
+
+        with (
+            mock.patch.object(subprocess, "run", killed),
+            self.assertRaises(AssertionError) as raised,
+        ):
+            run()
+        message = str(raised.exception)
+        self.assertIn(f"{harness} failed: pwsh crashed, killed by SIGKILL (-9)", message)
+        self.assertIn("stdout before it died: printed before", message)
+        self.assertIn("stderr before it died: warned before", message)
+
+    def test_drive(self) -> None:
+        self.assert_named(lambda: drive("status"), "harness")
+
+    def test_the_helper_harness(self) -> None:
+        self.assert_named(lambda: run_helper("pwsh", "MsiToMsix"), "helper harness")
+
+
+class TestHarnessFailureIsNotACrash(unittest.TestCase):
+    def test_an_exit_status_keeps_the_plain_message(self) -> None:
+        result = subprocess.CompletedProcess(["pwsh"], 1, "printed", "it threw")
+        self.assertEqual(failure_message("harness", "pwsh", result), "harness failed (1): it threw")
+        self.assertIs(unless_crashed("harness", "pwsh", result), result)
+
+    def test_a_signal_death_never_reaches_a_case_that_expects_a_refusal(self) -> None:
+        result = subprocess.CompletedProcess(["pwsh"], -9, "", "")
+        with self.assertRaisesRegex(AssertionError, "pwsh crashed"):
+            unless_crashed("harness", "pwsh", result)
 
 
 if __name__ == "__main__":

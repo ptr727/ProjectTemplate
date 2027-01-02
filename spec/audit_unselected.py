@@ -62,7 +62,7 @@ def findings(
     stale, kept = stale_exemptions(spans, set(held), CHECK_ID, "path(s) this check", str)
     out += stale
     for path in [p for p in held if p not in kept]:
-        copy = run.read_text(path)
+        copy: str | None = run.read_text(path)
         if copy is None:
             out.append(run.unread("hub-only", path, "compare it with past hub versions"))
             continue

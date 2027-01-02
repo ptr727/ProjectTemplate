@@ -1174,7 +1174,9 @@ class TestSideAskTiming(fixtures.GqlCase):
             mock.patch.object(time, "sleep", side_effect=slept.append),
         ):
             pr_review.main(["wait", "7", "--repo", "o/r", "--timeout", "60"])
-        asks = [c.kwargs["body"] for c in sent.call_args_list if "addComment" in c.args[0]]
+        asks: list[str] = [
+            c.kwargs["body"] for c in sent.call_args_list if "addComment" in c.args[0]
+        ]
         self.assertEqual(["/review"], asks, out.getvalue())
         self.assertIn("auto-request: asked qodo", out.getvalue())
         self.assertIn(
@@ -1306,6 +1308,8 @@ class TestSideAskServerStamp(unittest.TestCase):
         pr["headRepository"], pr["headRefName"] = {"nameWithOwner": "fork/r"}, "fix/a&b"
         rest = logged(fixtures.LATE)
         self.assertEqual(fixtures.LATE, side.pushed(pr, rest)[pr_review_hold.PUSHED_KEY])
+        path: str
+        jq: str
         path, jq = rest.call_args.args
         self.assertEqual("repos/fork/r/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=100", path)
         self.assertIn(f'"{fixtures.HEAD}"', jq)

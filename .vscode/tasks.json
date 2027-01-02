@@ -52,12 +52,33 @@
             }
         },
         {
+            "label": "Python Launcher Types",
+            "type": "process",
+            "command": "uv",
+            "args": [
+                "run",
+                "--no-project",
+                "--isolated",
+                "--with",
+                "mypy",
+                "mypy",
+                "scripts/prose_lint.py",
+                "scripts/repo_gate.py"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "showReuseMessage": false,
+                "clear": false
+            }
+        },
+        {
             "label": "Python Format",
             "dependsOrder": "sequence",
             "dependsOn": [
                 "ruff format",
                 "ruff check",
-                "Python Types"
+                "Python Types",
+                "Python Launcher Types"
             ],
             "group": { "kind": "build", "isDefault": true },
             "problemMatcher": []

@@ -355,7 +355,8 @@ class TestCharsetRule(BaitCase):
         )
         if m is None:
             self.fail(f"the Tier {label} bullet moved, so the parse is blind")
-        return {int(h, 16) for h in re.findall(r"U\+([0-9A-Fa-f]{4})", m.group(1))}
+        codepoints: list[str] = re.findall(r"U\+([0-9A-Fa-f]{4})", m.group(1))
+        return {int(h, 16) for h in codepoints}
 
     def test_every_tier_one_character_is_always_caught(self) -> None:
         """Tier 1 carries no meaning its ASCII form loses, so context never excuses it."""
@@ -382,12 +383,169 @@ class TestCharsetRule(BaitCase):
                     ["charset"], self.kinds(f"the check {ch} the threshold\n", {"charset"})
                 )
 
+    def test_a_tier_two_operator_passes_beside_a_number_wearing_marks(self) -> None:
+        """A sign, a point, a currency or percent sign, a bracket, or emphasis hides no number."""
+        after = (
+            "-5 C",
+            "+5",
+            "\u22125",
+            ".5",
+            "-.5",
+            "**5**",
+            "*5*",
+            "_5_",
+            "__-5 apples__",
+            "$5",
+            "-$5",
+            "\\$5",
+            "\u20ac5",
+            "(5)",
+            "[5]",
+            "(\\$5)",
+            "\\[5\\]",
+            "(-$.5 each)",
+            "**(\u00b15)**",
+            "(\u03c0)",
+        )
+        before = (
+            "**5**",
+            "*5*",
+            "_-5_",
+            "5%",
+            "**5%**",
+            "5\u20ac",
+            "(5)",
+            "[5]",
+            "(-5)",
+            "(\u22125)",
+            "($1,000.50)",
+            "**(5)**",
+            "_(5)_",
+            "-(.5)",
+            "(\\$5)",
+            "\\[5\\]",
+            "5\\%",
+            "\\*5\\*",
+        )
+        for ch in prose_lint.TIER2:
+            for number in after:
+                with self.subTest(codepoint=f"U+{ord(ch):04X}", after=ascii(number)):
+                    self.assertEqual([], self.kinds(f"A value {ch} {number} today\n", {"charset"}))
+            for number in before:
+                with self.subTest(codepoint=f"U+{ord(ch):04X}", before=ascii(number)):
+                    self.assertEqual([], self.kinds(f"At {number} {ch} the limit\n", {"charset"}))
+                    self.assertEqual([], self.kinds(f"{number} {ch} the limit\n", {"charset"}))
+                    self.assertEqual([], self.kinds(f"|{number} {ch} x|\n", {"charset"}))
+
+    def test_a_mark_beside_a_tier_two_operator_is_no_number_alone(self) -> None:
+        """The marks a number wears admit nothing around a word, and nor does a digit past one."""
+        le = "\u2264"
+        for text in (
+            f"The check {le} -limit",
+            f"The check {le} **limit**",
+            f"The check {le} (limit 5)",
+            f"The check {le} $limit",
+            f"The check {le} ... 5",
+            f"The check {le} - 5",
+            f"The check {le} [^1]",
+            f"The **check** {le} the limit",
+            f"The (check) {le} the limit",
+            f"The check (v5) {le} the limit",
+            f"The check[^1] {le} the limit",
+            f"The check[0] {le} the limit",
+            f"The check(5) {le} the limit",
+            f"The **check**[5] {le} the limit",
+            f"The *check*(5) {le} the limit",
+            f"The check_(5) {le} the limit",
+            f"The `check`(5) {le} the limit",
+            f"The check.[5] {le} the limit",
+            f"The {{check}}[5] {le} the limit",
+            f"The check\\[5\\] {le} the limit",
+            f"The [check](https://example.com/5) {le} the limit",
+            f"The [5](5) {le} the limit",
+            f"1) {le} the limit",
+            f"1. {le} the limit",
+            f"| 5 | {le} | the limit |",
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+
+    def test_a_tier_two_operator_passes_beside_a_code_span_holding_a_number(self) -> None:
+        """A number in a span is the operator's neighbor, as the same number outside one is."""
+        for ch in prose_lint.TIER2:
+            for number in (
+                "5",
+                "-5",
+                "\u22125",
+                ".5",
+                "$1,000.50",
+                "5%",
+                "1.2.3",
+                "5-10",
+                "\u03c0",
+            ):
+                for span in (f"`{number}`", f"`` {number} ``", f"**`{number}`**", f"(`{number}`)"):
+                    with self.subTest(codepoint=f"U+{ord(ch):04X}", span=ascii(span)):
+                        for text in (
+                            f"A value {ch} {span} today",
+                            f"At {span} {ch} the limit",
+                            f"> - {span} {ch} the limit",
+                            f"| a |\n| - |\n| {span} {ch} the limit |",
+                        ):
+                            self.assertEqual([], self.kinds(f"{text}\n", {"charset"}))
+        for text in ("The limit \u2264 `\n5` today", "At `5\n` \u2264 the limit"):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual([], self.kinds(f"{text}\n", {"charset"}))
+
+    def test_a_tier_two_operator_beside_any_other_code_span_is_reported(self) -> None:
+        """A span counts only where it holds a number alone, and an unpaired backtick is no span."""
+        le = "\u2264"
+        for content in ("limit", "v5", "x5", "5 mA", "5mA", "5/10", "5 - 3", "0x1F", "-", le, " "):
+            for text in (f"The check {le} `{content}` today", f"The `{content}` {le} the limit"):
+                with self.subTest(text=ascii(text)):
+                    self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+        for text in (
+            f"The check {le} `5 today",
+            f"The check {le} \\`5` today",
+            f"The check {le} ``5` today",
+            f"The `5` check {le} the `5` limit",
+            f"The check {le} `limit` 5",
+            f"The [check](`5`) {le} the limit",
+            f"| 5 | {le} | `5` |",
+            f"---\ntitle: the check {le} `5`\n---",
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(["charset"], self.kinds(f"{text}\n", {"charset"}))
+
+    def test_a_number_in_a_code_span_is_read_by_no_other_rule(self) -> None:
+        """Only the charset rules see the digit, so two such spans are no repeated word."""
+        self.assertEqual([], self.kinds("Set `5` `5` here.\n", {"dupword"}))
+        self.assertEqual(["dupword"], self.kinds("Set 5 5 here.\n", {"dupword"}))
+
     def test_every_tier_three_character_is_left_alone(self) -> None:
         """A unit symbol whose ASCII form would be a lie is kept in prose and in a table alike."""
         for ch in prose_lint.TIER3:
             with self.subTest(codepoint=f"U+{ord(ch):04X}"):
                 self.assertEqual([], self.kinds(f"reads 35 {ch} today\n", {"charset"}))
                 self.assertEqual([], self.kinds(f"the {ch} value\n", {"charset"}))
+
+    def test_either_ohm_symbol_passes_and_is_named_by_the_skill(self) -> None:
+        """Unicode normalization turns U+2126 into U+03A9, so a line keeps passing through it."""
+        self.skill_setup()
+        rules = {"charset", "charset-unknown"}
+        for ohm in ("\u03a9", "\u2126"):
+            with self.subTest(codepoint=f"U+{ord(ohm):04X}"):
+                self.assertEqual([], self.kinds(f"A 10 k{ohm} pull-up.\n", rules))
+                self.assertIn(ord(ohm), self.tier_codepoints("3"))
+
+    def test_almost_equal_is_a_tier_two_operator(self) -> None:
+        """It passes beside a figure, and between words it takes the ASCII form the skill lists."""
+        self.skill_setup()
+        rules = {"charset", "charset-unknown"}
+        self.assertEqual([], self.kinds("It draws \u2248 5 mA.\n", rules))
+        self.assertEqual(["charset"], self.kinds("the draw \u2248 the limit\n", rules))
+        self.assertEqual("~", prose_lint.TIER2["\u2248"])
+        self.assertIn(0x2248, self.tier_codepoints("2"))
 
     def test_an_unclassified_character_is_reported_not_passed(self) -> None:
         """A gate that allows whatever it does not recognize stops gating as the set grows."""
@@ -425,6 +583,18 @@ class TestCharsetRule(BaitCase):
         for ch in ("\u0430", "\u03bf", "\u02bc", "\u00aa", "\uff41", "\ufb01", "\u2090"):
             with self.subTest(codepoint=f"U+{ord(ch):04X}"):
                 self.assertEqual(["charset-unknown"], self.kinds(f"p{ch}ss here\n", rules))
+
+    def test_another_script_in_a_code_string_is_reported_raw_and_passes_as_escapes(self) -> None:
+        """Test data is written as escapes, which the program reads as the same string."""
+        rules = {"charset", "charset-unknown"}
+        raw = "\u6e2c\u8a66"
+        escaped = raw.encode("unicode_escape").decode("ascii")
+        for name, line in (("bait.py", 'NAME = "{}"\n'), ("bait.cs", 'var name = "{}";\n')):
+            with self.subTest(name):
+                self.assertEqual(
+                    ["charset-unknown"] * len(raw), self.kinds(line.format(raw), rules, name)
+                )
+                self.assertEqual([], self.kinds(line.format(escaped), rules, name))
 
     def test_a_latin_named_symbol_is_still_reported(self) -> None:
         """A Latin name alone is not a letter, so a symbol carrying one is reported, not passed."""
@@ -612,7 +782,8 @@ class TestCharsetRule(BaitCase):
         m = re.search(r"^- \*\*Tier 4,(.*?)(?=^- \*\*)", self.section, re.MULTILINE | re.DOTALL)
         if m is None:
             self.fail("the Tier 4 bullet moved, so the parse is blind")
-        named = {int(h, 16) for h in re.findall(r"U\+([0-9A-Fa-f]{4,6})\b", m.group(1))}
+        codepoints: list[str] = re.findall(r"U\+([0-9A-Fa-f]{4,6})\b", m.group(1))
+        named = {int(h, 16) for h in codepoints}
         named.discard(ord(prose_lint.VARIATION_SELECTOR_16))
         self.assertEqual(named, {ord(ch) for ch in prose_lint.TIER4})
 
@@ -2718,7 +2889,8 @@ class TestCommentAddedRule(BaitCase):
     def test_the_workflow_reads_the_label_the_fleet_declares(self) -> None:
         """Four surfaces name this label, and a rename that misses one silently disarms it."""
         self.label_setup()
-        declared = {label["name"] for label in json.loads(FLEET_LABELS.read_text(encoding="utf-8"))}
+        labels: list[dict[str, Any]] = json.loads(FLEET_LABELS.read_text(encoding="utf-8"))
+        declared = {label["name"] for label in labels}
         self.assertIn(prose_lint.COMMENT_LABEL_NAME, declared)
         step = yaml_step(
             VALIDATE_TASK_WORKFLOW.read_text(encoding="utf-8"), "Read comments label step"
@@ -3103,7 +3275,9 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
         since it is its own canonical. Whether the gate reads comments in a file is the gate's own
         lexer choice for the carried path.
         """
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         carried: dict[str, str] = dict(self.HAND_CARRIED)
         for tree in manifest["trees"]:
             if tree["fidelity"] != "verbatim-tree":
@@ -3120,7 +3294,9 @@ class TestHubIdenticalCarriedCopy(unittest.TestCase):
         for entry in manifest["baseline"]:
             if entry.get("fidelity") == "verbatim" and entry.get("whole"):
                 carried[entry["path"]] = entry.get("reference", entry["path"])
-        checks = json.loads((REPO / "spec" / "checks.json").read_text(encoding="utf-8"))
+        checks: dict[str, Any] = json.loads(
+            (REPO / "spec" / "checks.json").read_text(encoding="utf-8")
+        )
         for check in checks["checks"]:
             snippet = check.get("spec", "")
             if check["family"] == "verbatim" and snippet.startswith("catalog/snippets/"):
@@ -3248,7 +3424,9 @@ class TestHubMainIdenticalCopy(unittest.TestCase):
 
     def test_the_data_names_each_file_the_hub_carries_whole_at_its_own_path(self) -> None:
         """Markdown is left out, since the rule never reads it."""
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         same = {
             entry["path"]
             for entry in manifest["baseline"]
@@ -4532,7 +4710,9 @@ class TestDeadPathRule(unittest.TestCase):
 
     def test_the_hub_hosted_set_matches_the_ledger(self) -> None:
         """The data file's list is a copy of the ledger, so a retirement missing it fails here."""
-        ledger = json.loads((REPO / "spec" / "divergences.json").read_text(encoding="utf-8"))
+        ledger: dict[str, Any] = json.loads(
+            (REPO / "spec" / "divergences.json").read_text(encoding="utf-8")
+        )
         data = (PROSE_LINT_SCRIPT.parent / "prose-gate.json").read_text(encoding="utf-8")
         retired = {
             e["path"]
@@ -4942,7 +5122,7 @@ class TestIssueRefRule(unittest.TestCase):
         # Asserting only that each name appears somewhere in the section was satisfiable elsewhere.
         # A name the surfaces sentence had dropped passed on the carve-out paragraph mentioning it.
         opening = body.strip().split("\n\n")[0]
-        named = set(re.findall(r"`([^`]+\.md)`", opening))
+        named: set[str] = set(re.findall(r"`([^`]+\.md)`", opening))
         self.assertEqual(set(prose_lint.INSTRUCTION_DOCS), named)
 
 
@@ -5371,7 +5551,7 @@ class TestLexerDispatch(BaitCase):
 
     def test_every_jinja_lexer_pygments_knows_names_a_language(self) -> None:
         """Pygments picks a template's lexer by its inner suffix, before the data's template map."""
-        names = [
+        names: list[str] = [
             a[0] for _, a, _, _ in get_all_lexers() if any("django" in n or "jinja" in n for n in a)
         ]
         self.assertIn("html+django", names)
@@ -6700,7 +6880,9 @@ class TestCarriedContent(unittest.TestCase):
                 for value in node:
                     yield from entries(value)
 
-        manifest = json.loads((REPO / "spec" / "files.json").read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(
+            (REPO / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         seen = {e["path"] for e in entries(manifest) if e.get("fidelity") == "verbatim"}
         return sorted(REPO / p for p in seen)
 
@@ -6770,7 +6952,7 @@ class TestChangedLines(unittest.TestCase):
         "-gone\n-also gone\n"
     )
 
-    def run_diff(self, stdout: str = "") -> Any:
+    def run_diff(self, stdout: str = "") -> dict[str, set[int]] | None:
         # Untracked files are a second source for the same map and are asserted separately.
         # The parse is read here alone rather than through whatever the tree happens to hold.
         # Bytes, matching the real call's capture: a str here would hide a decode-site regression.
@@ -6789,12 +6971,15 @@ class TestChangedLines(unittest.TestCase):
     def test_each_hunk_maps_to_the_lines_it_adds(self) -> None:
         """A single-line hunk carries no count, and a deletion-only hunk adds nothing."""
         got = self.run_diff(self.DIFF)
+        assert got is not None
         self.assertEqual({1, 11, 12, 13}, got["a.md"])
         self.assertEqual(set(), got[".github/workflows/x.yml"])
 
     def test_a_dot_prefixed_path_survives_the_parse(self) -> None:
         """The key has to match `rel()`, or a finding under a dot directory is never in scope."""
-        self.assertIn(".github/workflows/x.yml", self.run_diff(self.DIFF))
+        got = self.run_diff(self.DIFF)
+        assert got is not None
+        self.assertIn(".github/workflows/x.yml", got)
 
     def test_a_hunk_before_its_file_header_is_not_attributed_to_the_previous_file(self) -> None:
         """Reading a stray hunk against whichever file came last invents a scope."""
@@ -8760,7 +8945,7 @@ class TestTheActionPassesItsOwnPin(unittest.TestCase):
     So the block is executed and the argument vector it builds is what the cases read.
     """
 
-    def run_block(self, extra: dict[str, str]) -> Any:
+    def run_block(self, extra: dict[str, str]) -> list[str]:
         """The action's own shell, against a stub that reports the argument vector it received."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -8791,7 +8976,8 @@ class TestTheActionPassesItsOwnPin(unittest.TestCase):
         env |= extra
         r = run_gate_steps(root, env)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
-        return json.loads(r.stdout.strip().splitlines()[-1])
+        argv: list[str] = json.loads(r.stdout.strip().splitlines()[-1])
+        return argv
 
     def test_the_context_value_reaches_the_script_before_the_path_separator(self) -> None:
         """After `--` the argument is read as a path, so its position is as load-bearing as its value."""
@@ -10118,7 +10304,7 @@ class TestVocabularyLivesInTheData(unittest.TestCase):
     }
 
     def test_the_gate_holds_none(self) -> None:
-        data = json.loads(
+        data: dict[str, Any] = json.loads(
             (PROSE_LINT_SCRIPT.parent / "prose-gate.json").read_text(encoding="utf-8")
         )
         self.assertEqual([], vocabulary_in(PROSE_LINT_SCRIPT.read_text(encoding="utf-8"), data))

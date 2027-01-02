@@ -436,7 +436,7 @@ class TestBootstrap(DownloadCase):
 
     def test_a_server_that_never_answers_is_not_named_as_a_status(self) -> None:
         with socket.create_server(("127.0.0.1", 0)) as closed:
-            port = closed.getsockname()[1]
+            port: int = closed.getsockname()[1]
         result = self.bootstrap(
             f"RETRY_SECONDS=1; BASE=http://127.0.0.1:{port}; REF=main; resolve_ref; download_tree"
         )
@@ -507,7 +507,8 @@ class TestHubFetchRun(ServerCase):
             self.addCleanup(patched.stop)
 
     def fetch(self, *paths: str) -> dict[str, bytes]:
-        fetched: dict[str, bytes] = hub.fetch_all("main", paths, hub.Budget())
+        budget: object = hub.Budget()
+        fetched: dict[str, bytes] = hub.fetch_all("main", paths, budget)
         return fetched
 
     def test_a_burst_of_refusals_is_ridden_out(self) -> None:
@@ -542,10 +543,11 @@ class TestHubFetchRun(ServerCase):
     def test_a_refused_connection_is_tried_again(self) -> None:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
+            port: int = listener.getsockname()[1]
             # Bound but not listening, so the port refuses and no other process can take it.
             with self.assertRaises(urllib.error.URLError) as caught:
-                hub.fetch(f"http://127.0.0.1:{port}/a", hub.Budget())
+                budget: object = hub.Budget()
+                hub.fetch(f"http://127.0.0.1:{port}/a", budget)
         self.assertIsInstance(caught.exception.reason, ConnectionRefusedError)
         self.assertEqual(self.waits[:3], [1, 2, 4])
 
@@ -605,7 +607,7 @@ class TestHubFetchRun(ServerCase):
     def test_a_retry_after_date_is_read(self) -> None:
         headers = Message()
         headers["Retry-After"] = formatdate(time.time() + 120, usegmt=True)
-        asked = hub.retry_after(urllib.error.HTTPError("u", 503, "busy", headers, None))
+        asked: float = hub.retry_after(urllib.error.HTTPError("u", 503, "busy", headers, None))
         self.assertTrue(100 < asked <= 120, asked)
 
     def test_only_a_failure_a_later_try_can_get_past_is_transient(self) -> None:

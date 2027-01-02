@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -133,7 +134,7 @@ class HookCase(unittest.TestCase):
         # The hub hook's mypy step runs as `uv run`, while its doc gate needs the real uv.
         write_executable(
             stubs / "uv",
-            '#!/bin/sh\ncase "$*" in *"--with mypy mypy") exit 0 ;; esac\n'
+            '#!/bin/sh\ncase "$*" in *"--with mypy mypy"*) exit 0 ;; esac\n'
             f'exec {shlex.quote(real_uv)} "$@"\n',
         )
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -424,7 +425,7 @@ class TestTheHookCleansUpWhenInterrupted(HookCase):
         write_executable(
             blocking / "uv",
             "#!/bin/sh\n"
-            f'case "$*" in *prose_lint.py*) : >"{ready}"; exec sleep {WAIT_SECONDS} ;; esac\n'
+            f'case "$*" in *prose-gate/prose_lint.py*) : >"{ready}"; exec sleep {WAIT_SECONDS} ;; esac\n'
             "exit 0\n",
         )
         self.write("tool.py", "value = 2\n")
@@ -859,6 +860,26 @@ class TestTheSnippetBoundOutlastsTheHelperStop(unittest.TestCase):
         self.assertIsNotNone(stop)
         assert stop is not None
         self.assertGreater(bound_seconds(SNIPPET_HOOK), int(stop.group(1)))
+
+
+class TestEveryMypyRunChecksTheExcludedLaunchers(unittest.TestCase):
+    def test_each_run_names_every_excluded_launcher(self) -> None:
+        """A launcher the mypy config excludes is checked only where a second call names it."""
+        config = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+        exclude: str = config["tool"]["mypy"]["exclude"]
+        scripts = sorted(f"scripts/{path.name}" for path in (REPO / "scripts").glob("*.py"))
+        excluded = [name for name in scripts if re.search(exclude, name)]
+        self.assertTrue(excluded)
+        call = " ".join([" mypy", *excluded, ""])
+        for run in (
+            ".husky/pre-commit",
+            ".github/actions/validate/action.yml",
+            ".vscode/tasks.json",
+            "OPERATIONS.md",
+        ):
+            with self.subTest(run=run):
+                text = (REPO / run).read_text(encoding="utf-8").replace("mypy@latest", "mypy")
+                self.assertIn(call, re.sub(r'[\s",]+', " ", text))
 
 
 if __name__ == "__main__":

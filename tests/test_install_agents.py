@@ -201,7 +201,8 @@ class TestInstallAgents(unittest.TestCase):
     def report(self) -> dict[str, dict[str, Any]]:
         result = self.run_script("--report", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        return {row["tool"]: row for row in json.loads(result.stdout)["tools"]}
+        rows: list[dict[str, Any]] = json.loads(result.stdout)["tools"]
+        return {row["tool"]: row for row in rows}
 
     def managed_opencode(self) -> Path:
         # Written without a link into self.bin, so a stray linked there comes first on PATH.
@@ -745,7 +746,7 @@ class TestInstallAgents(unittest.TestCase):
             encoding="utf-8",
         )
         report = self.run_wsl(windows, "--report", "--json", "claude")
-        row = json.loads(report.stdout)["tools"][0]
+        row: dict[str, Any] = json.loads(report.stdout)["tools"][0]
         self.assertEqual((row["status"], row["path"]), ("absent", None))
         upgrade = self.run_wsl(windows, "--upgrade", "--yes", "claude")
         self.assertIn("claude: not installed, leaving it absent", upgrade.stdout)
@@ -766,7 +767,7 @@ class TestInstallAgents(unittest.TestCase):
         self.native("claude", "2.1.300 (Claude Code)")
         windows = self.wsl_mount()
         report = self.run_wsl(windows, "--report", "--json", "claude")
-        row = json.loads(report.stdout)["tools"][0]
+        row: dict[str, Any] = json.loads(report.stdout)["tools"][0]
         self.assertEqual(row["path"], str(self.bin / "claude"))
         self.assertEqual(len(row["notes"]), 1, row["notes"])
         for action, carried_on in (("--upgrade", "running its updater"), ("--install", "already")):
@@ -781,7 +782,7 @@ class TestInstallAgents(unittest.TestCase):
         folder = self.wsl_mount()
         self.mount_table.unlink()
         report = self.run_wsl(folder, "--report", "--json", "claude")
-        row = json.loads(report.stdout)["tools"][0]
+        row: dict[str, Any] = json.loads(report.stdout)["tools"][0]
         self.assertEqual((row["status"], row["path"]), ("present", str(folder / "claude")))
 
     def test_a_wsl_host_with_the_linux_claude_first_draws_no_note(self) -> None:
@@ -812,7 +813,7 @@ class TestInstallAgents(unittest.TestCase):
                 parts = ":".join(map(str, [*order, no_live_gh.STUB_DIR, SYSTEM_BIN]))
                 env = {"PATH": parts, "WSL_DISTRO_NAME": "Test"}
                 result = self.run_script("--report", "--json", "claude", extra_env=env)
-                notes = json.loads(result.stdout)["tools"][0]["notes"]
+                notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
                 self.assertIn("comes first on the PATH this run was started with", notes[0])
                 self.assertIn(second_note, notes[1])
                 self.assertNotRegex(" ".join(notes), "this run's PATH(?! without its Windows)")
@@ -1910,7 +1911,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.own_npm(self.stub("codex", "codex-cli 0.1.0", npm_bin), self.dir, "@openai/codex")
         self.stub("npm", "npm 10.0.0")
         result = self.run_script("-Report", "-Json", "codex", extra_path=npm_bin)
-        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 1)
         self.assertIn("is the npm copy rather than the managed copy in ", notes[0])
         self.assertIn("remove it by hand: npm uninstall -g @openai/codex", notes[0])
@@ -2149,7 +2150,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         result = self.run_script(
             "-Report", "-Json", "herdr", extra_path=shims, extra_env={"SCOOP": str(root)}
         )
-        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertIn("integrations outdated: claude, -Upgrade reinstalls them", notes)
 
     def test_herdr_upgraded_by_scoop_gets_the_same_post_step(self) -> None:
@@ -2260,7 +2261,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.stub("codex", "codex-cli 0.1.0", prefix)
         self.stub("npm", "npm 10.0.0")
         result = self.run_script("-Report", "-Json", "codex", extra_path=prefix)
-        row = json.loads(result.stdout)["tools"][0]
+        row: dict[str, Any] = json.loads(result.stdout)["tools"][0]
         self.assertEqual(row["manager"], "npm")
 
     def test_an_npm_global_under_a_scoop_node_is_removed_through_npm_and_not_scoop(self) -> None:
@@ -2405,7 +2406,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         parts = [native.parent, *(lib / p / "tools" for p in ("claude-code", "claude-fork"))]
         env["PATH"] = os.pathsep.join(map(str, [*parts, no_live_gh.STUB_DIR, SYSTEM_BIN]))
         result = self.run_script("-Report", "-Json", "claude", extra_env=env)
-        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 2, notes)
         self.assertIn("choco uninstall claude-code -y", notes[0])
         self.assertIn("choco's package claude-fork", notes[1])
@@ -2630,7 +2631,7 @@ class TestInstallAgentsWindows(unittest.TestCase):
         )
         result = self.run_script("-Json", extra_path=home_bin)
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["platform"], "windows")
         self.assertEqual(report["notes"], [])
@@ -2651,10 +2652,11 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.assertEqual(herdr["path"], "%USERPROFILE%/.local/bin/herdr")
         self.assertTrue(any("previous binary" in n for n in herdr["notes"]))
 
-    def claude_notes(self) -> Any:
+    def claude_notes(self) -> list[str]:
         result = self.run_script("-Json", "claude")
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return notes
 
     def test_the_report_notes_a_claude_below_its_floor(self) -> None:
         self.native("claude", "2.1.280 (Claude Code)")
@@ -2801,7 +2803,8 @@ class TestInstallAgentsWindows(unittest.TestCase):
                 (self.dir / "status.json").write_text(unreadable, encoding="utf-8")
                 result = self.run_script("-Json")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                tools = {entry["tool"]: entry for entry in json.loads(result.stdout)["tools"]}
+                entries: list[dict[str, Any]] = json.loads(result.stdout)["tools"]
+                tools = {entry["tool"]: entry for entry in entries}
                 self.assertIsNone(tools["herdr"]["restart_pending"])
         text = self.run_script("-Report")
         self.assertIn("could not read whether a running server needs a restart", text.stdout)

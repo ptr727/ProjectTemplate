@@ -19,7 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import no_live_gh  # noqa: F401
 from host_capability import requires_symlink
@@ -32,7 +32,7 @@ sys.path.insert(0, str(SPEC))
 import resolve_secrets
 import secret_names
 
-SECRETS = json.loads((SPEC / "secrets.json").read_text(encoding="utf-8"))
+SECRETS: dict[str, Any] = json.loads((SPEC / "secrets.json").read_text(encoding="utf-8"))
 
 # The library reads file modes through `stat -c` and is tested only on Linux, so a case that needs a mode is too.
 POSIX_ONLY = unittest.skipUnless(
@@ -151,7 +151,7 @@ class Fixture:
 
         It is computed in process, with the tree and the live stores handed over, so no gh is spawned.
         """
-        registry = json.loads(self.registry.read_text(encoding="utf-8"))
+        registry: dict[str, Any] = json.loads(self.registry.read_text(encoding="utf-8"))
         live = self.live
         plan = resolve_secrets.resolve_names(
             SECRETS,
@@ -171,7 +171,8 @@ class Fixture:
 
     def fill_all(self, skip: tuple[str, ...] = ()) -> None:
         """Every file ExampleRepo owes, each holding its sentinel."""
-        for row in json.loads(self.names_json())["rows"]:
+        rows: list[dict[str, Any]] = json.loads(self.names_json())["rows"]
+        for row in rows:
             if row["file"] not in skip:
                 self.fill(row["file"], sentinel(row["name"]))
 
@@ -513,10 +514,12 @@ class LoadNamesCase(unittest.TestCase):
             fix = Fixture(tmp, tree=("tests/test_a.py",))
             result = self.load(fix)
             self.assertEqual(result.returncode, 0, result.stderr)
-            names = [r["name"] for r in json.loads(result.stdout)["rows"]]
+            rows: list[dict[str, Any]] = json.loads(result.stdout)["rows"]
+            names = [r["name"] for r in rows]
             self.assertIn("CODECOV_TOKEN", names)
             fix.write_tree(("src/mod.py",))
-            names = [r["name"] for r in json.loads(self.load(fix).stdout)["rows"]]
+            rows = json.loads(self.load(fix).stdout)["rows"]
+            names = [r["name"] for r in rows]
             self.assertNotIn("CODECOV_TOKEN", names)
 
     def test_an_empty_root_commit_loads_its_names_rather_than_a_skip(self) -> None:
@@ -527,7 +530,7 @@ class LoadNamesCase(unittest.TestCase):
             )
             result = self.load(fix)
             self.assertEqual(result.returncode, 0, result.stderr)
-            plan = json.loads(result.stdout)
+            plan: dict[str, Any] = json.loads(result.stdout)
             self.assertNotIn("skip", plan)
             names = [r["name"] for r in plan["rows"]]
             self.assertIn("CODEGEN_APP_CLIENT_ID", names)
@@ -560,7 +563,7 @@ class LoadNamesCase(unittest.TestCase):
             (fix.gh_dir / "branch.status").write_text("404", encoding="utf-8")
             result = self.load(fix)
             self.assertEqual(result.returncode, 0, result.stderr)
-            plan = json.loads(result.stdout)
+            plan: dict[str, Any] = json.loads(result.stdout)
             self.assertEqual(plan["rows"], [])
             self.assertEqual(
                 plan["skip"], "the main branch of owner/ExampleRepo does not exist yet"

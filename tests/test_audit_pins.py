@@ -6,7 +6,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
@@ -226,7 +226,7 @@ class PinAgeReadsCase(unittest.TestCase):
     """What the check reads, through stubbed `gh` and file reads."""
 
     @staticmethod
-    def reader(pages: list[list[dict[str, Any]]], calls: list[str]) -> Any:
+    def reader(pages: list[list[dict[str, Any]]], calls: list[str]) -> Callable[[str], Any]:
         refs = [
             {"ref": "refs/tags/1.0.1", "object": {"type": "commit", "sha": SHA_OLD}},
             {"ref": "refs/tags/1.0.3", "object": {"type": "tag", "sha": SHA_NEW}},

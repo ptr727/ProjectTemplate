@@ -34,18 +34,21 @@ DEEPEST = 15
 # Only what tells markup from code, so a heading or a quote mark stays in the text as written.
 BLOCKS = ["code", "fence", "html_block", "list"]
 SPANS = ["autolink", "backticks", "escape", "html_inline", "image", "link"]
-PARSER = MarkdownIt("zero", {"html": True}).enable([*BLOCKS, *SPANS])
+PARSER: MarkdownIt = MarkdownIt("zero", {"html": True}).enable([*BLOCKS, *SPANS])
 PARSER.inline.ruler.at("html_inline", adapter.spanned(html_inline))
 PARSER.inline.ruler.at("image", adapter.spanned(image))
 
 
 def is_severity_line(block: str, login: str) -> bool:
-    """Whether a block is two or more of this reviewer's severity labels and no other ASCII word.
+    """Whether a block is two or more of this reviewer's severity labels and no other word.
 
-    `label` drops non-ASCII text, so words in another script do not count. It drops any tag too, so
-    a block still holding one, such as a `<path>` placeholder, is not a severity line.
+    `label` drops non-ASCII text and any tag before the match. So a block still holding a non-ASCII
+    letter or digit, or a tag such as a `<path>` placeholder, is not a severity line. A character
+    U+FE0F follows is an emoji, not a letter.
     """
-    if login not in adapter.LOGINS or "<" in block:
+    unemojied = re.sub(".\ufe0f", "", block)
+    unmatched = has_words("".join(c for c in unemojied if not c.isascii()))
+    if login not in adapter.LOGINS or "<" in block or unmatched:
         return False
     known = adapter.VOCABULARIES[adapter.LOGINS[login]]["severity_line"]
     parts = re.split(r"[|\u00b7]", block)
@@ -90,11 +93,14 @@ def read_words(body: str, login: str) -> str:
     source = body.replace("\r\n", "\n").replace("\r", "\n")
     lines = source.split("\n")
     shown, folded, depth = [], [], 0
+    token: Token
     for token in PARSER.parse(source):
         if token.level > DEEPEST:
             raise ValueError("nested deeper than the parser reads whole")
         if token.type in ("inline", "html_block"):
-            inline = token if token.type == "inline" else PARSER.parseInline(token.content)[0]
+            inline: Token = (
+                token if token.type == "inline" else PARSER.parseInline(token.content)[0]
+            )
             outside, inside, depth = split_block(inline, depth)
             shown.append(outside)
             folded.append(inside)
@@ -110,9 +116,10 @@ def read_words(body: str, login: str) -> str:
 def finding_words(body: str, login: str) -> str:
     """The words of a comment `login` wrote, on one line, opening on the finding.
 
-    HTML comments, images, and the tags `MARKUP` names are left out, except in code. So is a leading
-    severity line where other words follow. A collapsed section's text moves behind the rest. A
-    comment of markup alone, or one this trips on, reads as its raw text.
+    HTML comments, images, and the tags `MARKUP` names are left out, except in code. The parser
+    reads no quote, so a `~~~` fence or an indent inside one is not code here. A leading severity
+    line is left out too where other words follow. A collapsed section's text moves behind the rest.
+    A comment of markup alone, or one this trips on, reads as its raw text.
     """
     try:
         words = read_words(body, login)

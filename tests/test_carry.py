@@ -1226,7 +1226,7 @@ class CarrySectionTests(unittest.TestCase):
 
     def test_the_manifest_declares_sections_this_hub_actually_carries(self) -> None:
         """The tool reads the real manifest, so a renamed heading must surface here rather than downstream."""
-        manifest = carry.load_json(carry.ROOT / "spec/files.json")
+        manifest: dict[str, Any] = carry.load_json(carry.ROOT / "spec/files.json")
 
         units = carry.section_units(manifest, {"dotnet", "release", "bot-push"})
 
@@ -1266,7 +1266,7 @@ class CarryWorkspaceTests(unittest.TestCase):
                 self.assertNotIn(b"\r", data)
                 self.assertTrue(data.endswith(b"}\n"))
                 text = data.decode("utf-8")
-                document = json.loads(text)
+                document: dict[str, Any] = json.loads(text)
                 self.assertEqual([{"path": "."}], document["folders"])
                 self.assertEqual(
                     [],
@@ -1274,8 +1274,12 @@ class CarryWorkspaceTests(unittest.TestCase):
                 )
 
     def test_a_typed_selection_adds_its_fragment_and_an_untyped_one_does_not(self) -> None:
-        python = json.loads(carry.workspace_text(carry.ROOT, self.SELECTIONS["python"]))
-        plain = json.loads(carry.workspace_text(carry.ROOT, self.SELECTIONS["untyped"]))
+        python: dict[str, Any] = json.loads(
+            carry.workspace_text(carry.ROOT, self.SELECTIONS["python"])
+        )
+        plain: dict[str, Any] = json.loads(
+            carry.workspace_text(carry.ROOT, self.SELECTIONS["untyped"])
+        )
         self.assertIn("ms-python.python", python["extensions"]["recommendations"])
         self.assertNotIn("ms-python.python", plain["extensions"]["recommendations"])
         self.assertIn("[python]", python["settings"])
@@ -1306,7 +1310,7 @@ class CarryWorkspaceTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             carry.carry_workspace("check", root, plan)
-        record = json.loads(out.getvalue())["rootWorkspace"]
+        record: dict[str, Any] = json.loads(out.getvalue())["rootWorkspace"]
         self.assertEqual(["Other.code-workspace", "Second.code-workspace"], record["existing"])
         self.assertFalse(record["missing"])
 

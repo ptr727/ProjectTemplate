@@ -859,7 +859,7 @@ class DockerLintCase(unittest.TestCase):
     def restore_handlers(self) -> None:
         for name in ("SIGINT", "SIGTERM", "SIGHUP"):
             if hasattr(signal, name):
-                signum = getattr(signal, name)
+                signum: signal.Signals = getattr(signal, name)
                 self.addCleanup(signal.signal, signum, signal.getsignal(signum))
 
     def test_run_registers_one_handler_for_every_signal(self) -> None:
@@ -1085,7 +1085,7 @@ class InterruptExitTests(InterruptExitCases, unittest.TestCase):
         """Put back this suite's own handlers, since `run` installs its handler for each signal."""
         for name in ("SIGINT", "SIGTERM", "SIGHUP"):
             if hasattr(signal, name):
-                signum = getattr(signal, name)
+                signum: signal.Signals = getattr(signal, name)
                 self.addCleanup(signal.signal, signum, signal.getsignal(signum))
         docker_lint.received.clear()
         self.addCleanup(docker_lint.received.clear)

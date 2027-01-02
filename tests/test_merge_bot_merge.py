@@ -80,7 +80,7 @@ def statuses(*pairs: tuple[str, str]) -> dict[str, Any]:
 
 def merge_steps() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Both jobs' merge steps and the parsed workflow, with the aliases resolved as a runner reads them."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
 
     def step(job: str, name: str) -> Any:
@@ -102,7 +102,7 @@ class MergeStepShapeCase(unittest.TestCase):
 
     def test_the_wait_leaves_out_every_job_of_this_workflow(self) -> None:
         dependabot, _, workflow = merge_steps()
-        own = json.loads(dependabot["env"]["OWN_JOBS"])
+        own: list[str] = json.loads(dependabot["env"]["OWN_JOBS"])
         self.assertEqual(sorted(job["name"] for job in workflow["jobs"].values()), sorted(own))
 
     def test_the_wait_is_bounded_inside_each_job_timeout(self) -> None:

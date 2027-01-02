@@ -21,6 +21,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import no_live_gh  # noqa: F401
@@ -279,6 +280,32 @@ class PackageSelectionTests(unittest.TestCase):
                 pcn.find_package(directory, "Contoso.Missing")
 
 
+class ConsumerEnvironmentTests(unittest.TestCase):
+    def test_a_consumers_own_sdk_home_is_kept_off_the_users_path(self) -> None:
+        """On Windows the SDK's first run under a new home appends its tools folder to the user's PATH."""
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (work / "feed").mkdir()
+        failed = subprocess.CompletedProcess[str]([], 1, "", "")
+        with (
+            mock.patch.dict(os.environ, {"DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "true"}),
+            mock.patch.object(pcn, "run", return_value=failed) as restore,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pcn.consume(
+                "Contoso.Widget",
+                "1.2.3",
+                "net10.0",
+                ["net10.0"],
+                "10.0",
+                work / "feed",
+                work,
+                pcn.Report(),
+            )
+        env: dict[str, str] = restore.call_args.args[2]
+        self.assertEqual(env["DOTNET_CLI_HOME"], str(work / "net10.0" / "home"))
+        self.assertEqual(env["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"], "false")
+
+
 class PropertyTimeoutTests(unittest.TestCase):
     def test_a_timed_out_property_read_is_a_reported_failure_not_a_traceback(self) -> None:
         timeout = subprocess.TimeoutExpired(["dotnet", "msbuild"], 900)
@@ -376,7 +403,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_build_nuget_job_plans_installs_and_consumes_in_order(self) -> None:
         text = (self.ROOT / ".github/workflows/build-release-task.yml").read_text(encoding="utf-8")
-        job = yaml.safe_load(text)["jobs"]["build-nuget"]
+        job: dict[str, Any] = yaml.safe_load(text)["jobs"]["build-nuget"]
         steps = {step["name"]: (index, step) for index, step in enumerate(job["steps"])}
         build = steps["Run hub build-nuget default step"]
         plan = steps["Plan package consume step"]

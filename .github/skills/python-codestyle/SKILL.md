@@ -106,8 +106,11 @@ pyright-only repo is the lightest and is inherently consistent, since the editor
 engine.
 
 **The Python line comes from the root `.python-version`.** It names `X.Y`, and uv, setup-python,
-and pyenv each read it, so uv fetches that interpreter on a developer host. The line is the
-repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or lag
+and pyenv each read it, so uv fetches that interpreter on a developer host. uv looks for it no
+higher than the root of the project or workspace it runs in. So each standalone uv project below the
+repository root, and each uv workspace root below it, carries a `.python-version` equal to the root
+one. A workspace member needs none. The copy follows the root file and is not a second selector.
+The line is the repository's own choice, per `CODESTYLE.md` "Toolchain Versions", so a repository may lead or lag
 the fleet default line. The hub's validator runs its legs and its lint job on that line, unless the
 caller's `python-versions` input names others. That input then names this line first, or the lint
 job refuses it. The hub's default PyPI build leaf always runs on the line too, since it requires a selector. A caller
@@ -116,7 +119,7 @@ line fails the validator rather than fall back. A directory whose `pyproject.tom
 that line. It leaves ruff `target-version`, mypy `python_version`, and pyright `pythonVersion`
 unset. Then ruff reads its target from `requires-python`, and each checker reads its target from
 the interpreter it runs under. A directory with no `[project]` table has nothing to read, so it
-sets each of the three it configures to that line. A move edits `.python-version`, those settings, the devcontainer image tag, and any
+sets each of the three it configures to that line. A move edits `.python-version`, each copy of it, those settings, the devcontainer image tag, and any
 explicit `python-versions` entry together.
 
 A project deployed whole to a host that runs it on the system interpreter, outside uv, is the
@@ -179,10 +182,11 @@ separate installs let one file's pins downgrade what another resolved. Where its
 carries a `[project]` table it then installs the directory itself as editable. Without that, a
 `src`-layout package is not importable and pytest fails locally where CI passes. Both installs pass
 `--python .venv/bin/python`, since `uv pip install` targets an active `VIRTUAL_ENV` ahead of
-`./.venv`:
+`./.venv`. `uv venv` passes `--no-project`, since uv otherwise stops its search for
+`.python-version` at the directory's own `pyproject.toml`:
 
 ```sh
-uv venv --clear                           # creates .venv, replacing an existing one
+uv venv --clear --no-project              # creates .venv, replacing an existing one
 uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt   # one -r per requirements*.txt
 uv pip install --python .venv/bin/python -e .   # only where pyproject.toml has a [project] table
 # in a declared directory whose .venv installs ruff, .venv/bin/python -m ruff replaces uvx ruff@latest
@@ -372,6 +376,7 @@ A command-line script is one a person or an agent runs by name. A hook its host 
 - **Code removes each temporary file and directory it makes once it is done with it, on success and on failure.** It never leaves that to background cleanup, a reboot, or the operating system.
 - **The removal runs on every way out.** The usual form is a `with tempfile.TemporaryDirectory()` block in Python, the `EXIT` trap in a shell script, and `try`/`finally` in .NET and PowerShell. `CODESTYLE.md` "Interrupts" covers a stop by signal.
 - **A killed process and output kept on purpose are the exceptions.** A killed process cannot clean up. Output kept on purpose is, for example, a failed test's files or a path the program reports to its user.
+- **Code, tests included, takes this rule when it is created or next edited.** Existing code is not edited for this rule alone.
 
 <!-- /include -->
 

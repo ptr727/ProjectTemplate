@@ -30,6 +30,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -50,6 +51,7 @@ import pr_review_checks
 import pr_review_closing
 import pr_review_copilot
 import pr_review_excerpt
+import pr_review_findings
 import pr_review_hold
 import pr_review_payload
 import pr_review_policy
@@ -3005,20 +3007,20 @@ class TestReadingsThroughTheAdapter(GqlCase):
                 self.assertEqual(code == 50, "status=VERDICT_NAMES_UNCOUNTED_FINDINGS" in out)
                 self.assertEqual(code == 0, "acknowledged as declined" in out)
 
-    def test_a_qodo_finding_s_remedy_asks_qodo_to_dismiss_it_by_title_and_location(self) -> None:
-        """Only Qodo's badge closes its finding, and Qodo cannot map a finding's number."""
+    def test_a_qodo_finding_s_remedy_answers_a_disproved_one_with_an_ack(self) -> None:
+        """An `--ack` answer clears the merge gate, so the remedy asks nothing of Qodo."""
         qodo = comment(login=pr_review_rounds.QODO_LOGIN, body=qodo_review_body())
         pr = payload([review()], files=["a.py"], comments=[qodo])
         self.status(pr)
         out = self.out.getvalue()
         self.assertIn("QODO OPEN FINDING key=", out)
         self.assertIn(
-            f"@{pr_review_rounds.QODO_LOGIN} and asking it to dismiss the finding by the title "
-            "and file location below",
+            "For a disproved one, answer with `comment 7 --repo o/r --ack <key>=<outcome> "
+            "--body <outcomes>`, its body giving the reason\n    1. Bad naming Bug\n    a.py[12]\n",
             out,
         )
-        self.assertIn("    1. Bad naming Bug\n    a.py[12]\n", out)
-        self.assertNotIn("by that number", out)
+        self.assertNotIn("dismiss", out.lower())
+        self.assertNotIn(f"@{pr_review_rounds.QODO_LOGIN}", out)
         self.assertNotIn("answer it in the PR conversation quoting", out)
 
     def test_a_qodo_finding_keeps_its_key_across_an_edit_that_moves_only_its_commit(self) -> None:
@@ -3059,6 +3061,39 @@ class TestReadingsThroughTheAdapter(GqlCase):
         other = "22222222-2222-4222-8222-222222222222"
         self.assertEqual(key(one), key(other))
         self.assertNotEqual(key(one), key(one, says="hides"))
+
+    def test_a_qodo_finding_keeps_its_key_when_an_edit_repeats_its_lead_in_line(self) -> None:
+        """Only adjacent identical copies of that one line read as one, so any other text still counts."""
+        lead = "The issue below was found during a code review. Follow the guidance below"
+
+        def key(*prompt: str) -> str:
+            lines = "".join(f">{line}\n" for line in prompt)
+            fenced = (
+                f"> <details>\n><summary>Agent prompt</summary>\n><br/>\n>\n>```\n{lines}>```\n"
+            )
+            body = qodo_review_body().replace("<hr/>", f"{fenced}></details>\n\n<hr/>")
+            pr = payload(
+                [review()], comments=[comment(login=pr_review_rounds.QODO_LOGIN, body=body)]
+            )
+            (found,) = [i.key for i in pr_review_answers.items(pr) if i.kind == "qodo_open"]
+            return found
+
+        rename = "Rename the function."
+        one = key(lead, "", rename)
+        for copies in (2, 3, 5):
+            with self.subTest(copies=copies):
+                self.assertEqual(one, key(*[lead, ""] * copies, rename))
+        for label, prompt in (
+            ("other advice", (lead, lead, "", "Delete the function.")),
+            ("no lead-in", ("", rename)),
+            ("a second lead-in that says more", (lead, f"{lead} and wait", "", rename)),
+            ("another line repeated", (lead, "", rename, rename)),
+            ("a copy further down", (lead, "", rename, lead)),
+        ):
+            with self.subTest(label):
+                self.assertNotEqual(one, key(*prompt))
+        more = f"{lead} and wait"
+        self.assertNotEqual(key(more, "", rename), key(lead, more, "", rename))
 
     def test_a_qodo_finding_differing_only_in_a_hex_like_run_keeps_a_distinct_key(self) -> None:
         """Only a link or a hash after the word commit is volatile, so one answer clears one finding."""
@@ -5578,7 +5613,7 @@ class TestCli(GqlCase):
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
         with mock.patch.object(time, "sleep"):
             self.assertEqual(0, self.cli(["wait", "7"]))
-        queries = [c.args[0] for c in gql.call_args_list]
+        queries: list[str] = [c.args[0] for c in gql.call_args_list]
         self.assertEqual(
             [pr_review.Q_LIVE, pr_review.Q_FULL, pr_review.Q_HELD, pr_review.Q_FULL],
             queries,
@@ -6491,6 +6526,18 @@ class TestCli(GqlCase):
             self.assertEqual(30, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(30, "CHECKS_PENDING")
         self.assertIn("(reviewing: Review status=PEER_MERGED x)", self.out.getvalue())
+
+    def test_a_broken_required_context_prints_inside_the_missing_checks_line(self) -> None:
+        """A required context named across a line break would open a `status=` line of its own."""
+        self.rules(f"Later\n{FORGED}")
+        self.answer(
+            self.into(payload([review(oid=OLD)], merge="BEHIND", checks=[check()]), attest=True)
+        )
+        self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
+        with mock.patch.object(time, "sleep"):
+            self.assertEqual(45, self.cli(["wait", "7", "--timeout", "0"]))
+        self.assert_no_forged_line(45, "CHECKS_MISSING")
+        self.assertIn("another app, Later status=PEER_MERGED x, so update", self.out.getvalue())
 
     def test_a_coverage_marker_across_lines_prints_inside_the_partial_line(self) -> None:
         """The marker's own whitespace may be a line break, which would cut the status line in two."""
@@ -7429,6 +7476,11 @@ class TestThreadWords(ReplyCase):
                 f"_\u26a0\ufe0f Potential issue_ | _\U0001f7e0 Major_\n\n{RABBIT_TITLE}",
                 RABBIT_TITLE,
             ),
+            (
+                "coderabbit, an emoji that counts as a letter",
+                f"_\u2139\ufe0f Info_ | _\u26a1 Quick win_\n\n{RABBIT_TITLE}",
+                RABBIT_TITLE,
+            ),
             ("qodo", QODO_FINDING, "<s>1\\. Semicolon in comment</s> Rule <s> A new comment. </s>"),
             (
                 "coderabbit, a severity line alone",
@@ -7474,6 +7526,7 @@ class TestThreadWords(ReplyCase):
             "**Minor** \u00b7 **Quick win**",
             "**Minor** \u00b7 **Quick win**\n\n---",
             "**Minor** \u00b7 **Quick win** <path>\n\nIt has no exit.",
+            "**Minor** \u00b7 **Quick win \u0432\u043d\u0438\u043c\u0430\u043d\u0438\u0435**\n\nIt has no exit.",
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(" ".join(raw.split()), self.words(raw))
@@ -7845,6 +7898,79 @@ class TestBodyReferences(unittest.TestCase):
         """Six is short enough to collide with an identifier, and git abbreviates to seven."""
         self.assertEqual([], refs("Fixed in `abc12` which is not a commit.")[1])
 
+    def test_punctuation_after_an_unformatted_pin_is_not_part_of_the_ref(self) -> None:
+        for tail in (".", ",", ";", ":", "!", "?", ")", ").", "**.", "...", "\n"):
+            with self.subTest(tail=tail):
+                self.assertEqual([PIN], refs(f"Bumped to uses: {PIN}{tail} It builds.")[0])
+
+    def test_a_ref_keeps_the_characters_it_really_ends_in(self) -> None:
+        for ref in ("o/r@v1.2", "o/r@v1_", "o/r@v1-", "o/r@v1+", "o/r/x.yml@release/v1.2"):
+            with self.subTest(ref=ref):
+                self.assertEqual([ref], refs(f"Bumped to uses: {ref}.")[0])
+
+    def test_a_denied_claim_is_not_a_claim(self) -> None:
+        for phrase in (
+            "not fixed in deadbee1",
+            "Not yet actually fixed in `deadbee1`",
+            "**not** fixed in deadbee1",
+            "_never_ landed in deadbee1",
+            "isn't fixed in deadbee1",
+            "hasn\u2019t been corrected by deadbee1",
+            "no longer carried in deadbee1",
+            "cannot be resolved by deadbee1",
+            "Nothing was added in deadbee1",
+            "Merged without being fixed in deadbee1",
+            "- The leak is not\r\n  fixed in deadbee1",
+            "Not fixed in deadbee1. Beyond that, nothing moved",
+            "Nothing was added in deadbee1\n\nexcept as noted",
+            "Not fixed in deadbee1 exceptionally",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual([], refs(f"{phrase}.")[1])
+
+    def test_a_commit_denied_only_in_part_is_a_claim(self) -> None:
+        for phrase in (
+            "Not fully fixed in 69688ec, so a second commit follows",
+            "Not yet fully fixed in `69688ec`",
+            "The leak isn't properly fixed in 69688ec",
+            "The leak was not really fixed in 69688ec",
+            "Nothing was added in 69688ec beyond the moved lines",
+            "Nothing was added in `69688ec` besides the moved lines",
+            "Nothing was **added in 69688ec** except a comment",
+            "The leak was not fixed in 69688ec alone, so a later commit adds the rest",
+            "The leak was not fixed in `69688ec`\r\n  alone",
+            "The leak was not fixed in 69688ec _alone_",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(["69688ec"], refs(f"{phrase}.")[1])
+
+    def test_a_denial_of_something_else_leaves_the_claim_standing(self) -> None:
+        for phrase in (
+            "It did not hold, so it was fixed in 69688ec",
+            "It did not hold and was fixed in 69688ec",
+            "Not fixed in deadbee1 but landed in 69688ec",
+            "Not only fixed in 69688ec",
+            "The cause is not known. Fixed in 69688ec",
+            "The knot was fixed in 69688ec",
+            "Breaking changes: none\n\nFixed in 69688ec",
+            "Breaking changes: none\r\n\r\nfixed in 69688ec",
+            "* Follow-ups: none\n* Fixed in 69688ec",
+            "* Follow-ups: none\n  * fixed in 69688ec",
+            "Follow-ups: none\nFixed in 69688ec",
+            "Released: not yet\n\nfixed in 69688ec",
+            "* Released: not yet\n* fixed in 69688ec",
+            "Released: not yet\nFixed in 69688ec",
+            "The hook that never fired was fixed in 69688ec",
+            "The crash on a body with no refs was fixed in 69688ec",
+            "It no longer fails since fixed in 69688ec",
+            "Not merely fixed in 69688ec",
+            "The test that didn't run is fixed in 69688ec",
+            "The run that reported nothing was fixed in 69688ec",
+            "One landed, and the one that was not is fixed in 69688ec",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(["69688ec"], refs(f"{phrase} on this branch.")[1])
+
     def test_each_reference_is_reported_once_however_often_it_is_quoted(self) -> None:
         uses, shas = refs(
             f"Fixed in `69688ec`, again fixed in `69688ec`, and `uses: {PIN}` twice: `uses: {PIN}`."
@@ -7854,6 +7980,15 @@ class TestBodyReferences(unittest.TestCase):
 
     def test_a_description_naming_nothing_yields_nothing(self) -> None:
         self.assertEqual(([], []), refs("This widens a rule and adds a case for it."))
+
+
+class TestRecordedReferenceOwner(unittest.TestCase):
+    def test_an_owner_holding_an_underscore_is_read(self) -> None:
+        """A managed user's login ends in `_` and its enterprise's short code."""
+        for text in ("https://github.com/name_corp/r/issues/12", "name_corp/r#12"):
+            with self.subTest(text=text):
+                body = f"## Recorded findings\n\n- {text}\n"
+                self.assertEqual([], pr_review_findings.unrecorded(body))
 
 
 class ClaimsCase(unittest.TestCase):
@@ -7942,6 +8077,20 @@ class TestClaimsReadsUsesRefs(ClaimsCase):
         code, out = self.run_claims(f"Pinned to `uses: {PIN}`.")
         self.assertEqual(70, code)
         self.assertIn(f"STALE USES `{PIN}`", out)
+
+    def test_a_ref_ending_in_stripped_punctuation_still_resolves(self) -> None:
+        """The tree is searched for the ref as text, so the part before the punctuation is found."""
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+            line = b"uses: o/r@v1(x)\n"
+            entry = tarfile.TarInfo("t/w.yml")
+            entry.size = len(line)
+            archive.addfile(entry, io.BytesIO(line))
+        proc = subprocess.CompletedProcess([], 0, packed.getvalue(), b"")
+        uses = refs("Pinned to uses: o/r@v1(x).")[0]
+        self.assertEqual(1, len(uses))
+        with mock.patch.object(pr_review, "run_with_deadline", return_value=proc):
+            self.assertEqual(set(uses), pr_review.head_carries("o", "r", HEAD, uses))
 
     def test_an_unreadable_head_tree_is_undecided_rather_than_stale(self) -> None:
         self.carried = None
@@ -8403,7 +8552,7 @@ class TestScopeRefusalNamesTheDirectoryItProbed(unittest.TestCase):
         with mock.patch.object(pr_review, "run_with_deadline") as run:
             run.return_value = mock.Mock(stdout="https://github.com/o/r.git\n")
             self.assertEqual("o", pr_review.origin_owner())
-        argv = run.call_args.args[0]
+        argv: list[str] = run.call_args.args[0]
         self.assertEqual(str(self.ANCHOR), argv[argv.index("-C") + 1])
 
     def test_an_unreadable_origin_names_that_directory_and_a_remedy(self) -> None:
@@ -8877,7 +9026,7 @@ class TestRequiredContexts(unittest.TestCase):
         proc = subprocess.CompletedProcess([], 0, '{"n": 0, "c": []}', "")
         with mock.patch.object(pr_review, "gh_rest", return_value=proc) as rest:
             pr_review.required_contexts("o", "r", "develop")
-        jq = rest.call_args.args[1]
+        jq: str = rest.call_args.args[1]
         self.assertIn(".context", jq)
         self.assertIn(".integration_id", jq)
 

@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 if TYPE_CHECKING:
     from markdown_toc import Finding as TocFinding
     from markdown_toc import Parsed
+    from pygments.token import _TokenType
 
 MISSING = ""
 try:
@@ -792,10 +793,11 @@ class Unit(NamedTuple):
     """A run of text one kind of rule reads.
 
     `source` is every line, and `prose` and `code` the unfenced ones. `spanless` is the unfenced
-    Markdown lines with each code span's content blanked, front matter and an HTML block read
-    whole. `codeless` blanks a span there too, paired one line at a time since no inline token
-    holds those lines. `masked` is `codeless` with the content spaced rather than dropped. Each of
-    its lines keeps the line as written in `raw`, so a column in one is one character in both.
+    Markdown lines with each code span's content blanked, one holding a number alone read as the
+    digit `0`. It reads front matter and an HTML block whole. `codeless` blanks every span, one in
+    those two places too, paired one line at a time since no inline token holds them.
+    `masked` is `codeless` with the content spaced rather than dropped. Each of its lines keeps the
+    line as written in `raw`, so a column in one is one character in both.
     `paragraph` is a Markdown sentence block. `command` is a Markdown command a reader pastes, a
     code span opening with a command or a shell fence's content, numbered by its first line.
     `comment`, `doc`, and `markup` are runs of adjacent comment lines, `doc` a documentation
@@ -885,7 +887,7 @@ def patched(base: type[RegexLexer], stock: str, rule: tuple[str, Any] | None) ->
             k: [rule if hit(r) else r for r in v if rule or not hit(r)] for k, v in states.items()
         }
 
-    variants = getattr(base, "token_variants", False)
+    variants: bool = getattr(base, "token_variants", False)
     tokens: dict[str, Any] = (
         {k: fix(v) for k, v in base.tokens.items()} if variants else fix(base.tokens)
     )
@@ -932,7 +934,8 @@ def comment_tokens(text: str, lexer: str) -> list[tuple[int, str]]:
     """Each comment as (offset, text), the pieces PowerShell's lexer splits a comment into joined."""
     out: list[tuple[int, str]] = []
     state = ""
-    for offset, kind, value in lexer_for(lexer).get_tokens_unprocessed(text):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for(lexer).get_tokens_unprocessed(text)
+    for offset, kind, value in tokens:
         block = kind in Comment.Multiline
         joined = out and out[-1][0] + len(out[-1][1]) == offset
         if joined and ((block and state == "block") or (kind in String.Doc and state)):
@@ -1008,7 +1011,7 @@ def nested_spans(text: str, rules: list[dict[str, str]]) -> list[tuple[int, int,
     """The YAML scalars under a key or a tag the data names, as (start, end, lexer, key) offsets."""
     keys = {r["key"]: r["lexer"] for r in rules if "key" in r}
     tags = {r["tag"]: r["lexer"] for r in rules if "tag" in r}
-    tokens = list(lexer_for("yaml").get_tokens_unprocessed(text))
+    tokens: list[tuple[int, _TokenType, str]] = list(lexer_for("yaml").get_tokens_unprocessed(text))
     out: list[tuple[int, int, str, int]] = []
     pending: str | None = None
     i = key = 0
@@ -1075,7 +1078,8 @@ def split_heredocs(text: str) -> list[tuple[int, str]]:
     plain = "".join(r[indent:] if r.strip() else r for r in rows)
     starts = Starts(plain)
     spans = []
-    for offset, kind, value in lexer_for("bash").get_tokens_unprocessed(plain):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for("bash").get_tokens_unprocessed(plain)
+    for offset, kind, value in tokens:
         if kind in String.Heredoc:
             # The opener's own line stays code, so a body is the lines after it.
             first, end = starts.at(offset)[0], starts.at(offset + len(value) - 1)[0]
@@ -1111,7 +1115,9 @@ def python_docstrings(text: str) -> list[Unit]:
     starts = Starts(text)
     units: list[Unit] = []
     expect, header, depth = True, False, 0
-    tokens = list(lexer_for("python").get_tokens_unprocessed(text))
+    tokens: list[tuple[int, _TokenType, str]] = list(
+        lexer_for("python").get_tokens_unprocessed(text)
+    )
     i = 0
     while i < len(tokens):
         offset, kind, value = tokens[i]
@@ -1199,7 +1205,7 @@ def front_matter_end(lines: list[str]) -> int:
     return 0
 
 
-MARKDOWN = MarkdownIt("commonmark").enable("table")
+MARKDOWN: MarkdownIt = MarkdownIt("commonmark").enable("table")
 HTML: dict[str, Any] = BASE["languages"]["markup"]
 TAG = re.compile(r"<[^<>]*>")
 BLOCK_PARENTS = (["paragraph_open"], ["th_open"], ["td_open"])
@@ -1233,8 +1239,10 @@ def extract_markdown(lines: list[str]) -> Extracted:
     markup: list[Line] = []
     commands: list[Line] = []
     spanless: dict[int, str] = {}
+    codeless: dict[int, str] = {}
     spaced: dict[int, str] = {}
     parents: list[str] = []
+    tok: Token
     for tok in MARKDOWN.parse("\n".join([""] * matter + lines[matter:])):
         if tok.nesting:
             parents = [*parents, tok.type] if tok.nesting == 1 else parents[:-1]
@@ -1260,7 +1268,11 @@ def extract_markdown(lines: list[str]) -> Extracted:
                 numbers = range(first, last + 1)
                 texts = [lines[n - 1] for n in numbers]
                 cell = parents[-1:] in (["th_open"], ["td_open"])
-                for into, blank in ((spanless, strip_inline_code), (spaced, blank_code_spans)):
+                for into, blank in (
+                    (spanless, strip_code_but_numbers),
+                    (codeless, strip_inline_code),
+                    (spaced, blank_code_spans),
+                ):
                     into.update(zip(numbers, blank_inline(texts, cell, blank), strict=True))
                 commands += command_spans(texts, first, cell)
             if parents[-1:] in BLOCK_PARENTS and "blockquote_open" not in parents:
@@ -1275,7 +1287,7 @@ def extract_markdown(lines: list[str]) -> Extracted:
         *line_units("spanless", [spanless.get(n, t) for n, t in enumerate(lines, 1)], skip),
         *line_units(
             "codeless",
-            [spanless.get(n, by_cell(t, strip_inline_code)) for n, t in enumerate(lines, 1)],
+            [codeless.get(n, by_cell(t, strip_inline_code)) for n, t in enumerate(lines, 1)],
             skip,
         ),
         *line_units(
@@ -1493,6 +1505,11 @@ def strip_inline_code(s: str) -> str:
     return blank_code_spans(s, fill="")
 
 
+def strip_code_but_numbers(s: str) -> str:
+    """The text with each code span emptied, one holding a number alone read as the digit `0`."""
+    return blank_code_spans(s, fill="", number="0")
+
+
 def strip_quoted(s: str) -> str:
     """Blank a Markdown quotation, keeping the terminator US English closes a sentence inside."""
     return re.sub(r'"([^"\n]*?)([.!?]?)"', r'""\2', s)
@@ -1541,10 +1558,35 @@ def prose_lines(unit: Unit) -> Iterable[tuple[int, str, str]]:
         yield line.number, txt, QUOTE_PREFIX.sub(lambda m: " " * len(m.group()), prose, count=1)
 
 
-def in_numeric_context(line: str, pos: int) -> bool:
-    """Whether a tier-2 character is flanked by a digit, a unit, or an operator, past any spaces."""
-    flanks = (line[:pos].rstrip()[-1:], line[pos + 1 :].lstrip()[:1])
-    return any(c and (c in "0123456789" or c in TIER3 or c in TIER2) for c in flanks)
+NUMERIC = f"0-9{''.join(sorted(TIER3))}"
+TIER2_CLASS = f"[{''.join(TIER2)}]"
+NUMBER_MARK = r"*_$\u00a2-\u00a5\u20a0-\u20cf\\"
+OPENING_MARK = rf"[{NUMBER_MARK}(\[+\-]*"
+NUMBER_AFTER = re.compile(
+    rf"\s*(?:{TIER2_CLASS}|{OPENING_MARK}(?:[\u00b1\u2212]{OPENING_MARK})?\.?[{NUMERIC}])"
+)
+NUMBER_ALONE_REVERSED = rf"[{NUMBER_MARK}%]*[{NUMERIC}][{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*"
+NUMBER_BEFORE_REVERSED = re.compile(
+    rf"\s*(?:{TIER2_CLASS}|[{NUMBER_MARK}%]*[{NUMERIC}]"
+    rf"|[{NUMBER_MARK}%]*[)\]]{NUMBER_ALONE_REVERSED}[(\[]"
+    rf"[{NUMBER_MARK}+\-\u00b1\u2212]*(?![^\s|]))"
+)
+
+
+def in_numeric_context(line: str, flipped: str, pos: int) -> bool:
+    """Whether a tier-2 character is flanked by a number, a unit, or an operator, past any spaces.
+
+    A number is found past the marks written onto it. Those are a sign, a decimal point, a currency
+    or percent sign, a bracket, emphasis, and a backslash escape. `flipped` is `line` reversed, so
+    the left flank is matched outward from the operator too. That keeps the check linear.
+
+    A bracket closing just before the operator counts only where it holds a number alone. It also
+    opens the line, a table cell, or a word of its own, past any marks. So a list marker, a link's
+    target, a subscript, and a footnote mark do not count.
+    """
+    return bool(
+        NUMBER_AFTER.match(line, pos + 1) or NUMBER_BEFORE_REVERSED.match(flipped, len(line) - pos)
+    )
 
 
 COMBINING_DIACRITICS = frozenset(map(chr, range(0x300, 0x370))) - {chr(0x34F)}
@@ -1554,6 +1596,7 @@ def charset_findings(lineno: int, line: str) -> list[Finding]:
     """Each non-ASCII character judged by its tier, a Latin letter and its diacritics passed."""
     out: list[Finding] = []
     carrier = marker = False
+    flipped = line[::-1]
     for pos, ch in enumerate(line):
         after_marker, marker = marker, ch in TIER4
         if ch.isascii():
@@ -1578,7 +1621,7 @@ def charset_findings(lineno: int, line: str) -> list[Finding]:
             fix = TIER1[ch]
             hint = "restructure the sentence" if fix == "restructure" else f"use '{fix}'"
             out.append(finding(lineno, "charset", name=name, code=code, hint=hint))
-        elif ch in TIER2 and not in_numeric_context(line, pos):
+        elif ch in TIER2 and not in_numeric_context(line, flipped, pos):
             out.append(
                 finding(lineno, "charset", "charset-tier2", name=name, code=code, fix=TIER2[ch])
             )
@@ -1591,6 +1634,7 @@ def rule_charset(unit: Unit, ctx: Context) -> list[Finding]:
     """Each line's non-ASCII judged by tier, read from a `spanless` or a `code` unit.
 
     A Markdown code span is quoted data, as a fence is, so the `spanless` unit has it blanked.
+    One holding a number alone is a digit there, so it still keeps a tier-2 operator beside it.
     Outside Markdown a backtick is structural, such as a shell command substitution, so a code
     line is read whole. So are Markdown front matter and an HTML block.
     """
@@ -1704,7 +1748,8 @@ def scalar_openers(texts: list[str]) -> dict[int, int]:
     out: dict[int, int] = {}
     text = "\n".join(texts)
     starts = Starts(text)
-    for offset, kind, value in lexer_for("yaml").get_tokens_unprocessed(text):
+    tokens: Iterator[tuple[int, _TokenType, str]] = lexer_for("yaml").get_tokens_unprocessed(text)
+    for offset, kind, value in tokens:
         if kind not in Punctuation.Indicator or value not in "|>":
             continue
         number, col = starts.at(offset)
@@ -1950,7 +1995,8 @@ def shell_literals(text: str, lexer: str) -> str:
     """
     out: list[str] = []
     depth = 0
-    for kind, value in lexer_for(lexer).get_tokens(text + "\n"):
+    tokens: Iterator[tuple[_TokenType, str]] = lexer_for(lexer).get_tokens(text + "\n")
+    for kind, value in tokens:
         opens = kind in String.Interpol and value == "${"
         depth += opens - (depth > 0 and kind in String.Interpol and value == "}")
         if kind in String.Heredoc and (split := heredoc_rest(value)):
@@ -2003,7 +2049,8 @@ def shell_char_kinds(text: str, lexer: str) -> str:
     out: list[str] = []
     depth = subst = 0
     tick = False
-    for kind, value in lexer_for(lexer).get_tokens(text + "\n"):
+    tokens: Iterator[tuple[_TokenType, str]] = lexer_for(lexer).get_tokens(text + "\n")
+    for kind, value in tokens:
         opens = kind in Keyword and value in ("$(", "$((")
         closes = subst > 0 and kind in Keyword and value in (")", "))")
         if kind in String.Backtick and value == "`" and not subst:
@@ -2555,18 +2602,21 @@ def markdown_span(html_tag: str) -> re.Pattern[str]:
 MARKDOWN_SPAN = markdown_span(HTML_TAG_RE.pattern)
 
 
-def blank_code_spans(text: str, fill: str = " ") -> str:
+def blank_code_spans(text: str, fill: str = " ", number: str = "") -> str:
     """The text with each code span's content blanked, its backticks and line breaks kept.
 
     A span may wrap lines or open on a run of backticks, and an escaped backtick opens none.
     `fill` replaces each character of the content. An empty one drops the content, so a rule
-    counting words reads the span as one.
+    counting words reads the span as one. `number`, where given, replaces a whole span whose
+    content, stripped and reversed, `NUMBER_ALONE_REVERSED` matches, on each line the span reaches.
     """
 
     def blank(m: re.Match[str]) -> str:
         if not m[1]:
             return m.group()
         inner = m.group()[len(m[1]) : -len(m[1])]
+        if number and re.fullmatch(NUMBER_ALONE_REVERSED, inner.strip()[::-1]):
+            return number + f"\n{number}" * inner.count("\n")
         return m[1] + re.sub(r"[^\n]", fill, inner) + m[1]
 
     return MARKDOWN_SPAN.sub(blank, text)

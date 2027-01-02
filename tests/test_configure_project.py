@@ -14,65 +14,20 @@ That is what lets the link write be exercised at all without firing a real mutat
 from __future__ import annotations
 
 import json
-import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 import no_live_gh  # noqa: F401
-from host_capability import bash_or_skip
+from test_configure_archived import lift, run_bash
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGURE = ROOT / "repo-config" / "configure.sh"
 PAYLOAD = ROOT / "repo-config" / "project.json"
 
 PROJECT_ID = "PVT_kwHOfixture"
 REPO_ID = "R_kgDOfixture"
-
-
-def lift(pattern: str) -> str:
-    """The one region of configure.sh matching `pattern`, or a failure naming what was missing."""
-    text = CONFIGURE.read_text(encoding="utf-8")
-    found: list[str] = re.findall(pattern, text, re.MULTILINE | re.DOTALL)
-    if len(found) != 1:
-        raise AssertionError(
-            f"expected one match in {CONFIGURE.name} for {pattern!r}, found {len(found)}"
-        )
-    return found[0]
-
-
-def require(*tools: str) -> str:
-    """The bash path, skipping instead of failing where a tool the harness shells out to is absent."""
-    for tool in tools:
-        if shutil.which(tool) is None:
-            raise unittest.SkipTest(f"no {tool} on PATH, so the script's own lines cannot be run")
-    return bash_or_skip()
-
-
-def run_bash(script: str, *tools: str) -> subprocess.CompletedProcess[str]:
-    """The script under the same shell options configure.sh sets, with a bounded wait.
-
-    The options are lifted rather than typed.
-    That is because a harness running without them is blind to exactly the error handling the lines under test rely on.
-    The script goes to bash as a file rather than through `-c`.
-    Git Bash cuts a `-c` argument short at about 8 KiB, and cmd_apply lifted whole is longer than that.
-    """
-    bash = require("bash", *tools)
-    options = lift(r"^(set -[A-Za-z]+ [a-z]+)$")
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "lifted.sh"
-        path.write_bytes(f"{options}\n{script}".encode())
-        return subprocess.run(
-            [bash, str(path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=30,
-            check=False,
-        )
 
 
 JQR = lift(r"^(jqr\(\) \{ jq -r .*?\}\n)")

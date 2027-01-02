@@ -51,7 +51,7 @@ def tearDownModule() -> None:
     _LOCATION.close()
 
 
-def registered(cid: str) -> Any:
+def registered(cid: str) -> Callable[..., list[tuple[str, str]]]:
     """The callable spec/checks.json registers for `cid`, its helpers bound, as audit_repo calls it."""
     return audit.check_function(audit.registered_check(cid))
 
@@ -985,7 +985,7 @@ class PendingAdoptionCase(unittest.TestCase):
 
 def manifest_unit(path: str) -> dict[str, Any]:
     """The unit spec/files.json declares at `path`."""
-    spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
+    spec: dict[str, Any] = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
     return next(
         unit
         for units in spec.values()
@@ -995,9 +995,10 @@ def manifest_unit(path: str) -> dict[str, Any]:
     )
 
 
-def carried_contract(path: str) -> Any:
+def carried_contract(path: str) -> dict[str, Any]:
     """The contract spec/files.json gives the carried interface unit at `path`."""
-    return manifest_unit(path)["contract"]
+    contract: dict[str, Any] = manifest_unit(path)["contract"]
+    return contract
 
 
 class ShippedPullRequestStubCase(unittest.TestCase):
@@ -1136,7 +1137,7 @@ class RequireTokensCase(unittest.TestCase):
             with self.subTest(key):
 
                 def manifest_with_a_string(rel: str, key: str = key) -> Any:
-                    data = load(rel)
+                    data: dict[str, Any] = load(rel)
                     if rel == "spec/files.json":
                         for unit in data["baseline"]:
                             if unit.get("path") == path:
@@ -1209,7 +1210,9 @@ class WorkflowPermissionsCase(unittest.TestCase):
         self.assertEqual(audit.check_interface("wf", contract, text, *HUB), [])
 
     def test_every_entry_point_caller_carries_the_token(self) -> None:
-        spec = json.loads((REPO_ROOT / "spec/files.json").read_text(encoding="utf-8"))
+        spec: dict[str, Any] = json.loads(
+            (REPO_ROOT / "spec/files.json").read_text(encoding="utf-8")
+        )
         callers = [
             unit["path"]
             for unit in spec["baseline"]
@@ -1637,7 +1640,7 @@ class HubTrackedCase(GitRepoCase):
         )
 
 
-def _probe_run(add: Any, commit: Any = None, control: Any = None) -> Any:
+def _probe_run(add: Any, commit: Any = None, control: Any = None) -> Callable[..., Any]:
     """A subprocess.run stand-in answering the probe's own git add of the bad name with `add`."""
     real_run = subprocess.run
 
@@ -3661,11 +3664,13 @@ class GroundTruthCase(unittest.TestCase):
         self.assertEqual(audit.repo_kept_paths(led, "A"), {"CLAUDE.md"})
         self.assertEqual(audit.repo_kept_paths(led, "B"), set())
 
-    def test_history_keys_skip_an_absent_revision_and_honor_the_key(self) -> None:
-        self.assertEqual(
-            audit.history_keys(["a\r\n", None], fidelity_text.normalize_line_endings), {"a\n"}
-        )
-        self.assertEqual(audit.history_keys([None]), set())
+    def test_matches_past_skips_an_absent_revision_and_honors_the_key(self) -> None:
+        old_pin, new_pin = (f"      - uses: actions/checkout@{c * 40}\n" for c in "ab")
+        by_line_endings = fidelity_text.normalize_line_endings
+        self.assertTrue(audit.matches_past("a\n", [None, "a\r\n"], by_line_endings))
+        self.assertTrue(audit.matches_past(new_pin, [old_pin]))
+        self.assertFalse(audit.matches_past(new_pin, [old_pin], by_line_endings))
+        self.assertFalse(audit.matches_past("a\n", [None]))
 
     def test_deletion_candidates_add_retired_paths_the_hub_no_longer_tracks(self) -> None:
         spec = {
@@ -3733,7 +3738,9 @@ class GroundTruthCase(unittest.TestCase):
         ):
             with self.subTest(label):
                 with mock.patch.object(audit, "gh", holding(*held)):
-                    got = audit.read_baseline_file("o/r", "main", ".codecov.yml")
+                    got: dict[str, Any] | None = audit.read_baseline_file(
+                        "o/r", "main", ".codecov.yml"
+                    )
                 self.assertEqual(got["name"] if got is not None else None, want, label)
 
     def test_baseline_file_findings_present(self) -> None:
@@ -3764,7 +3771,7 @@ HUB_CHANGE = ("2020-01-01T00:00:00+00:00", "abc1234")
 OLD_COMMIT = [{"commit": {"committer": {"date": "2019-01-01T00:00:00+00:00"}}}]
 
 
-def intent_run(baseline: dict[str, Any], content: dict[str, str], notes: list[str]) -> Any:
+def intent_run(baseline: dict[str, Any], content: dict[str, str], notes: list[str]) -> audit.Run:
     """A non-hub Run holding `content` as read, for check_files_intent."""
     spec: dict[str, Any] = {"files": {"baseline": []}}
     run = audit.Run({"name": "Widget", "driftNotes": notes}, spec, "o/r", "main", {}, None, None)
@@ -3978,13 +3985,13 @@ class IntentAdvisoryCase(unittest.TestCase):
     def test_the_checker_config_is_judged_by_its_disable_block(self) -> None:
         unit = manifest_unit(".editorconfig-checker.json")
         canon = (REPO_ROOT / ".editorconfig-checker.json").read_text(encoding="utf-8")
-        local = json.loads(canon)
+        local: dict[str, Any] = json.loads(canon)
         local["Exclude"] = [*local["Exclude"], "^\\.artifacts/"]
-        dropped = json.loads(canon)
+        dropped: dict[str, Any] = json.loads(canon)
         dropped["Exclude"] = dropped["Exclude"][1:]
-        flipped = json.loads(canon)
+        flipped: dict[str, Any] = json.loads(canon)
         flipped["Disable"]["Charset"] = False
-        added = json.loads(canon)
+        added: dict[str, Any] = json.loads(canon)
         added["Disable"]["EndOfLine"] = True
         cases = [
             ("a local Exclude entry", json.dumps(local), []),
@@ -7015,7 +7022,7 @@ class RegistryCase(unittest.TestCase):
             ("on: [schedule, push]\n", False),
         ):
             with self.subTest(on):
-                doc = yaml.safe_load(on + job)
+                doc: dict[Any, Any] = yaml.safe_load(on + job)
                 self.assertEqual(audit._schedule_never_publishes(doc), want)
 
     def test_the_driftnote_check_runs_last(self) -> None:
@@ -7037,7 +7044,7 @@ class RegistryCase(unittest.TestCase):
     def test_a_dependabot_file_declares_its_ecosystems(self) -> None:
         self.assertEqual(audit_dependabot.ecosystems(yaml.safe_load("updates: []\n")), set())
         declared = "updates:\n  - package-ecosystem: github-actions\n  - package-ecosystem: 'uv'\n"
-        doc = yaml.safe_load(declared)
+        doc: dict[str, Any] = yaml.safe_load(declared)
         self.assertEqual(audit_dependabot.ecosystems(doc), {"github-actions", "uv"})
 
     def test_a_registry_id_is_a_known_check_id(self) -> None:
@@ -7053,9 +7060,10 @@ class DependabotPythonCase(unittest.TestCase):
     DEPS = '[project]\nname = "x"\ndependencies = ["requests>=2"]\n'
 
     @staticmethod
-    def declared(*entries: tuple[str, str]) -> Any:
+    def declared(*entries: tuple[str, str]) -> dict[str, Any]:
         updates = "".join(f"  - package-ecosystem: {e}\n    directory: '{d}'\n" for e, d in entries)
-        return yaml.safe_load(f"updates:\n{updates}")
+        doc: dict[str, Any] = yaml.safe_load(f"updates:\n{updates}")
+        return doc
 
     @staticmethod
     def findings(doc: Any, files: dict[str, str], *exempt: list[str]) -> list[str]:
@@ -7121,7 +7129,7 @@ class DependabotPythonCase(unittest.TestCase):
         self.assertIn("directory /apps/python", got[0])
 
     def test_a_directories_glob_covers_a_matching_directory(self) -> None:
-        doc = yaml.safe_load(
+        doc: dict[str, Any] = yaml.safe_load(
             "updates:\n  - package-ecosystem: pip\n    directories: ['/', '/actions/*']\n"
         )
         files = {
@@ -7193,12 +7201,16 @@ class DependabotPythonCase(unittest.TestCase):
             'directories: ["/", 3]',
         ):
             with self.subTest(body=body):
-                doc = yaml.safe_load(f"updates:\n  - package-ecosystem: pip\n    {body}\n")
+                doc: dict[str, Any] = yaml.safe_load(
+                    f"updates:\n  - package-ecosystem: pip\n    {body}\n"
+                )
                 self.assertEqual(audit_dependabot.declared_directories(doc), {"pip": []})
                 self.assertTrue(self.findings(doc, files))
 
     def test_a_string_directories_value_does_not_declare_by_character(self) -> None:
-        doc = yaml.safe_load("updates:\n  - package-ecosystem: pip\n    directories: /lib\n")
+        doc: dict[str, Any] = yaml.safe_load(
+            "updates:\n  - package-ecosystem: pip\n    directories: /lib\n"
+        )
         self.assertTrue(self.findings(doc, {"requirements.txt": ""}))
 
     def test_a_valid_workspace_still_covers_its_member(self) -> None:
@@ -7318,6 +7330,61 @@ class ExpectedRulesetsCase(unittest.TestCase):
         sources, _ = audit.expected_rulesets({"repos": []}, {"name": "Fixture"}, "operational")
         self.assertEqual(sources["develop"], "repo-config/operational/develop.json")
         self.assertEqual(sources["main"], "repo-config/main.json")
+
+
+class NormalizeRulesetCase(unittest.TestCase):
+    """normalize_ruleset ignores the order of the arrays check_ruleset in repo-config/configure.sh sorts, and of no other."""
+
+    @staticmethod
+    def ruleset(**changed: Any) -> dict[str, Any]:
+        """A ruleset holding each kind of nested array, `changed` replacing one of them."""
+        arrays: dict[str, Any] = {
+            "include": ["refs/heads/main", "refs/heads/develop"],
+            "merge_methods": ["merge", "squash"],
+            "checks": [{"context": "Lint", "integration_id": 1}, {"context": "Test"}],
+            "reviewers": [{"minimum_approvals": 1}, {"minimum_approvals": 2}],
+            **changed,
+        }
+        pull_request = {
+            "allowed_merge_methods": arrays["merge_methods"],
+            "required_reviewers": arrays["reviewers"],
+        }
+        return {
+            "name": "main",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": arrays["include"], "exclude": []}},
+            "rules": [
+                {"type": "pull_request", "parameters": pull_request},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": arrays["checks"]},
+                },
+            ],
+        }
+
+    def test_the_order_of_a_set_like_array_is_not_a_divergence(self) -> None:
+        want = audit.normalize_ruleset(self.ruleset())
+        for name, reordered in {
+            "include": ["refs/heads/develop", "refs/heads/main"],
+            "merge_methods": ["squash", "merge"],
+            "checks": [{"context": "Test"}, {"integration_id": 1, "context": "Lint"}],
+        }.items():
+            with self.subTest(array=name):
+                got = audit.normalize_ruleset(self.ruleset(**{name: reordered}))
+                self.assertEqual(got, want)
+
+    def test_another_member_or_another_array_order_is_a_divergence(self) -> None:
+        want = audit.normalize_ruleset(self.ruleset())
+        for name, changed in {
+            "include": ["refs/heads/main"],
+            "merge_methods": ["merge", "rebase"],
+            "checks": [{"context": "Lint", "integration_id": 2}, {"context": "Test"}],
+            "reviewers": [{"minimum_approvals": 2}, {"minimum_approvals": 1}],
+        }.items():
+            with self.subTest(array=name):
+                got = audit.normalize_ruleset(self.ruleset(**{name: changed}))
+                self.assertNotEqual(got, want)
 
 
 class StalePullRequestCheckCase(unittest.TestCase):
@@ -7461,7 +7528,7 @@ class CarriedHookCase(unittest.TestCase):
         tip.start()
         self.addCleanup(tip.stop)
 
-    def carrier(self, files: dict[str, str]) -> Any:
+    def carrier(self, files: dict[str, str]) -> audit.Run:
         """A downstream run whose tree tracks exactly FILES, each read as its given text."""
         run = audit.Run({"name": "Widget"}, {}, "o/r", "main", {}, None, None)
         run.__dict__["entries"] = dict.fromkeys(files, "0" * 40)

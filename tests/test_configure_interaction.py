@@ -473,7 +473,7 @@ class CheckCase(Harness):
         live = self.live(limit="existing_users")
         result = self.check("false", live, verified=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        stamp = json.loads(live)["expires_at"]
+        stamp: str = json.loads(live)["expires_at"]
         self.assertIn(
             f"interaction limit: existing_users is in force on the repository until {stamp}",
             result.stdout,

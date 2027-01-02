@@ -558,7 +558,7 @@ class CodecovEntryCase(unittest.TestCase):
     """The live manifest names the Codecov configuration once, as `.codecov.yml`."""
 
     def test_the_live_codecov_entry_names_only_the_dotfile(self) -> None:
-        baseline = validate.load("spec/files.json")["baseline"]
+        baseline: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
         paths = [item["path"] for item in baseline if "codecov" in item["path"]]
 
         self.assertEqual(paths, [".codecov.yml"])
@@ -572,7 +572,7 @@ class PythonVersionUnitCase(unittest.TestCase):
     """
 
     def test_the_unit_judges_presence_alone(self) -> None:
-        baseline = validate.load("spec/files.json")["baseline"]
+        baseline: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
         units = [item for item in baseline if item["path"] == ".python-version"]
         self.assertEqual(
             units,
@@ -592,7 +592,7 @@ class ReferenceExistsCase(unittest.TestCase):
     def test_a_reference_that_is_no_file_is_refused_at_every_fidelity(self) -> None:
         load = validate.load
         units = {"absent.json": "presence", "absent.md": "intent", "spec": "verbatim"}
-        files = load("spec/files.json")
+        files: dict[str, Any] = load("spec/files.json")
         files["baseline"] += [
             {"path": f"fixture-{fidelity}", "reference": ref, "fidelity": fidelity}
             for ref, fidelity in units.items()
@@ -624,7 +624,7 @@ class RepoOwnedKeysCase(unittest.TestCase):
     SNIPPET = "catalog/snippets/configs/global.json"
 
     def test_the_live_global_json_unit_declares_its_sdk_version(self) -> None:
-        baseline = validate.load("spec/files.json")["baseline"]
+        baseline: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
         unit = next(item for item in baseline if item["path"] == "global.json")
         self.assertEqual(unit["repoOwnedKeys"], ["sdk.version"])
         self.assertEqual(
@@ -672,11 +672,8 @@ class VersionLiteralCase(unittest.TestCase):
 
     def test_rejects_a_bare_tag_example_inside_a_verbatim_section(self) -> None:
         heading = "Workflow YAML Conventions"
-        governance = next(
-            item
-            for item in validate.load("spec/files.json")["baseline"]
-            if item["path"] == "GOVERNANCE.md"
-        )
+        baseline: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
+        governance = next(item for item in baseline if item["path"] == "GOVERNANCE.md")
         self.assertIn(
             {"name": heading, "fidelity": "verbatim"},
             [
@@ -988,9 +985,10 @@ class ProfileErrorsCase(unittest.TestCase):
         )
 
     def test_the_shipped_registry_draws_no_profile_error(self) -> None:
-        type_defs = validate.load("spec/project-types.json")["types"]
+        type_defs: dict[str, Any] = validate.load("spec/project-types.json")["types"]
         self.assertNotIn("profiles", type_defs["python"])
-        for repo in validate.load("registry/repos.json")["repos"]:
+        repos: list[dict[str, Any]] = validate.load("registry/repos.json")["repos"]
+        for repo in repos:
             with self.subTest(repo=repo["name"]):
                 self.assertNotIn("python", repo.get("profiles", {}))
                 self.assertEqual(
@@ -1051,7 +1049,7 @@ def run_gate_on_files(
         if make_tree is not None:
             make_tree(root)
         files_path = root / "spec" / "files.json"
-        files = json.loads(files_path.read_text(encoding="utf-8"))
+        files: dict[str, Any] = json.loads(files_path.read_text(encoding="utf-8"))
         files.update(overrides)
         files_path.write_text(json.dumps(files), encoding="utf-8")
         result = subprocess.run(
@@ -1141,9 +1139,9 @@ class TreePathGateCase(unittest.TestCase):
         self.assertNotIn("tree real/sub target", output)
 
     def test_every_tree_the_live_manifest_declares_passes_the_path_checks(self) -> None:
-        trees = json.loads((validate.ROOT / "spec" / "files.json").read_text(encoding="utf-8"))[
-            "trees"
-        ]
+        trees: list[dict[str, Any]] = json.loads(
+            (validate.ROOT / "spec" / "files.json").read_text(encoding="utf-8")
+        )["trees"]
         self.assertTrue(trees)
         for tree in trees:
             for value in (tree["source"], tree["target"]):
@@ -1253,7 +1251,9 @@ class RepoOwnedTreeGateCase(unittest.TestCase):
         self.assertNotIn("overlapping ownership", output)
 
     def test_the_shipped_declaration_draws_no_error(self) -> None:
-        shipped = json.loads((validate.ROOT / "spec" / "files.json").read_text(encoding="utf-8"))
+        shipped: dict[str, Any] = json.loads(
+            (validate.ROOT / "spec" / "files.json").read_text(encoding="utf-8")
+        )
         output = self.run_against(shipped["repoOwnedTrees"])
         for owned in shipped["repoOwnedTrees"]:
             with self.subTest(source=owned["source"]):
@@ -1494,7 +1494,7 @@ class RegistryNameNormalizerCase(unittest.TestCase):
 
     def narrow(self, declared: list[str], typed: list[str]) -> tuple[list[str], set[str]]:
         source = (validate.ROOT / "spec" / "audit.py").read_text(encoding="utf-8")
-        lines = re.findall(
+        lines: list[tuple[str, str, str]] = re.findall(
             r"^(    wanted = \{.*?\n)|^(        repos = \[r for r in repos.*?\n)|^(        missing = wanted -.*?\n)",
             source,
             re.MULTILINE,
@@ -1809,7 +1809,7 @@ class RegistryEnvironmentCase(unittest.TestCase):
 
     def test_the_live_registry_declares_only_shapes_this_check_accepts(self) -> None:
         """The fixtures above prove the rule, and this proves the registry the rule is applied to."""
-        registry = json.loads(
+        registry: dict[str, Any] = json.loads(
             (validate.ROOT / "registry" / "repos.json").read_text(encoding="utf-8")
         )
         for repo in registry["repos"]:
@@ -2066,9 +2066,7 @@ class RegistryEntryGateCase(unittest.TestCase):
         """The disagreeing case above differs by more than case, so a casefolded comparison passes it.
 
         This is the shape that pins the comparison, and it is the one a future loosening would silently admit.
-        A case-only mismatch is refused by spec/resolve_description.py's near-miss guard as well, which aborts
-        configure.sh before any assertion runs. What this adds is the gate catching it over the whole
-        registry in CI rather than one repo at apply time.
+        A case-only mismatch still resolves in configure.sh, so this gate is what refuses it.
         """
         self.assertIn(
             "name and url disagree, the url naming repo 'Fixture'",
@@ -2540,14 +2538,14 @@ class ShortNameCase(unittest.TestCase):
         )
 
     def test_the_live_registry_is_clean_and_every_entry_is_pinned(self) -> None:
-        registry = validate.load("registry/repos.json")
+        registry: dict[str, Any] = validate.load("registry/repos.json")
         self.assertEqual(validate.short_name_errors(registry["repos"]), [])
         self.assertEqual(
             {e["name"]: e["shortName"] for e in registry["repos"]}, validate.SHORT_NAME_PINS
         )
 
     def test_the_schema_requires_the_field(self) -> None:
-        schema = validate.load("registry/repos.schema.json")
+        schema: dict[str, Any] = validate.load("registry/repos.schema.json")
         self.assertIn("shortName", schema["$defs"]["repo"]["required"])
 
     def test_the_gate_reports_a_refused_short_name_from_main(self) -> None:
@@ -2584,7 +2582,7 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
     PORTABLE_END = r"(?![\s\S])"
 
     def setUp(self) -> None:
-        self.schema = json.loads(
+        self.schema: dict[str, Any] = json.loads(
             (validate.ROOT / "registry" / "repos.schema.json").read_text(encoding="utf-8")
         )
         self.props = self.schema["$defs"]["repo"]["properties"]
@@ -2651,7 +2649,7 @@ class RegistrySchemaMirrorCase(unittest.TestCase):
 
     def test_the_gate_reads_its_key_sets_from_this_schema(self) -> None:
         """Every key the live registry declares resolves here, so the two objects the gate checks are in step."""
-        registry = json.loads(
+        registry: dict[str, Any] = json.loads(
             (validate.ROOT / "registry" / "repos.json").read_text(encoding="utf-8")
         )
         declared: set[str] = {k for entry in registry["repos"] for k in entry}
@@ -3228,7 +3226,7 @@ class PlaceholderErrorsCase(unittest.TestCase):
                 )
 
     def test_the_shipped_manifest_is_clean(self) -> None:
-        baseline = validate.load("spec/files.json")["baseline"]
+        baseline: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
         self.assertEqual(validate.placeholder_errors(validate.ROOT, baseline), [])
 
     def test_the_gate_reaches_the_shipped_manifest(self) -> None:
@@ -3309,14 +3307,15 @@ class DroppedCarryCase(unittest.TestCase):
         )
 
     def test_the_shipped_manifest_and_ledger_are_clean(self) -> None:
-        baseline = {e["path"] for e in validate.load("spec/files.json")["baseline"]}
+        entries: list[dict[str, Any]] = validate.load("spec/files.json")["baseline"]
+        baseline = {e["path"] for e in entries}
         _, fleet = validate.gap_scope_errors(
             validate.load("spec/divergences.json")["gaps"], set(), set()
         )
         tracked = validate.hub_tracked_paths(validate.ROOT)
         self.assertIsNotNone(tracked)
         assert tracked is not None
-        files = validate.load("spec/files.json")
+        files: dict[str, Any] = validate.load("spec/files.json")
         owned = [o["source"] for o in files["repoOwnedTrees"]]
         self.assertEqual(
             validate.dropped_carry_errors(baseline, fleet, tracked, files["trees"], owned), []
@@ -3411,7 +3410,8 @@ class DroppedTreeCase(unittest.TestCase):
         self.assertEqual(self.errors(["lib/kept"], fleet), [])
 
     def test_the_shipped_manifest_and_ledger_are_clean(self) -> None:
-        targets = [t["target"] for t in validate.load("spec/files.json")["trees"]]
+        trees: list[dict[str, Any]] = validate.load("spec/files.json")["trees"]
+        targets = [t["target"] for t in trees]
         _, fleet = validate.gap_scope_errors(
             validate.load("spec/divergences.json")["gaps"], set(), set()
         )
@@ -3789,7 +3789,7 @@ class InvestigateTrackingSchemaMirrorCase(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.schema = json.loads(
+        self.schema: dict[str, Any] = json.loads(
             (validate.ROOT / "spec" / "divergences.schema.json").read_text(encoding="utf-8")
         )
 

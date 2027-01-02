@@ -13,56 +13,12 @@ That is what lets a 2xx-but-unreadable response be exercised at all without firi
 from __future__ import annotations
 
 import json
-import re
 import shlex
-import shutil
 import subprocess
 import unittest
-from pathlib import Path
 
 import no_live_gh  # noqa: F401
-from host_capability import bash_or_skip
-
-ROOT = Path(__file__).resolve().parents[1]
-CONFIGURE = ROOT / "repo-config" / "configure.sh"
-
-
-def lift(pattern: str) -> str:
-    """The one region of configure.sh matching `pattern`, or a failure naming what was missing."""
-    text = CONFIGURE.read_text(encoding="utf-8")
-    found: list[str] = re.findall(pattern, text, re.MULTILINE | re.DOTALL)
-    if len(found) != 1:
-        raise AssertionError(
-            f"expected one match in {CONFIGURE.name} for {pattern!r}, found {len(found)}"
-        )
-    return found[0]
-
-
-def require(*tools: str) -> str:
-    """The bash path, skipping instead of failing where a tool the harness shells out to is absent."""
-    for tool in tools:
-        if shutil.which(tool) is None:
-            raise unittest.SkipTest(f"no {tool} on PATH, so the script's own lines cannot be run")
-    return bash_or_skip()
-
-
-def run_bash(script: str, *tools: str) -> subprocess.CompletedProcess[str]:
-    """The script under the same shell options configure.sh sets, with a bounded wait.
-
-    The options are lifted rather than typed.
-    That is because a harness running without them is blind to exactly the error handling the lines under test rely on.
-    """
-    bash = require("bash", *tools)
-    options = lift(r"^(set -[A-Za-z]+ [a-z]+)$")
-    return subprocess.run(
-        [bash, "-c", f"{options}\n{script}"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-        check=False,
-    )
-
+from test_configure_archived import lift, run_bash
 
 JQR = lift(r"^(jqr\(\) \{ jq -r .*?\}\n)")
 JQ_HAS = lift(r"^(jq_has\(\) \{ jq -e .*?\}\n)")

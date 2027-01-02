@@ -10,13 +10,16 @@ import pathlib
 import re
 from collections.abc import Callable, Iterable
 from types import ModuleType
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import markdown_it
 from markdown_it.common.utils import normalizeReference
 from markdown_it.helpers import parseLinkDestination
 from markdown_it.rules_block import StateBlock, reference
 from markdown_it.token import Token
+
+if TYPE_CHECKING:
+    from markdown_it.helpers.parse_link_destination import _Result
 
 # A `uses: <action>@<40-hex sha>` pin plus an optional version-shaped comment, which Dependabot bumps per repo.
 _ACTION_PIN = re.compile(r"(\buses:[ \t]*[^\s@]+)@[0-9a-fA-F]{40}(?:[ \t]+#[ \t]*v?[0-9][\w.\-]*)?")
@@ -31,13 +34,13 @@ _JOB_NEEDS = re.compile(
 
 # Block rules only, since a region boundary is a block fact, and skipping the inline pass keeps a parse per file cheap.
 # Tables are on because GitHub renders them, and a table changes where a block ends.
-_BLOCKS = (
+_BLOCKS: markdown_it.MarkdownIt = (
     markdown_it.MarkdownIt("commonmark", {"inline_definitions": True})
     .enable("table")
     .disable("inline")
 )
 
-_LINKS = markdown_it.MarkdownIt("commonmark").enable("table")
+_LINKS: markdown_it.MarkdownIt = markdown_it.MarkdownIt("commonmark").enable("table")
 
 _TOC_CORE = (
     pathlib.Path(__file__).resolve().parents[1]
@@ -191,7 +194,7 @@ def link_definitions(text: str) -> list[LinkDefinition]:
         start, end = t.map
         source: str = t.meta["source"]
         line = source.removeprefix(f"[{label}]:").lstrip(" \t\n").split("\n", 1)[0]
-        read = parseLinkDestination(line, 0, len(line))
+        read: _Result = parseLinkDestination(line, 0, len(line))
         assert read.ok, f"the parser took the definition {label!r} and refused its destination"
         url = line[: read.pos]
         if url.startswith("<"):
@@ -291,7 +294,8 @@ def heading_slug(text: str) -> str:
     Markup that resolves against the document's reference definitions, such as a reference link or image, is the exception.
     """
     core = toc_core()
-    slug: str = core.slug_base(core.reduce_heading(text, {})[1])
+    reduced: tuple[str, str] = core.reduce_heading(text, {})
+    slug: str = core.slug_base(reduced[1])
     return slug
 
 

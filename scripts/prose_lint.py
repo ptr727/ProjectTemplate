@@ -11,12 +11,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 GATE = Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "prose_lint.py"
 
 
 def main(argv: list[str]) -> int:
-    data = json.loads(GATE.with_name("prose-gate.json").read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(GATE.with_name("prose-gate.json").read_text(encoding="utf-8"))
     ap = argparse.ArgumentParser(prog="prose_lint.py")
     for flag, spec in data["cli"].items():
         choices = {"choices": sorted(data["rules"])} if spec.get("choices") == "rules" else {}

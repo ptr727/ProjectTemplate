@@ -99,7 +99,7 @@ So both branches need fresh codegen on their own cadence.
 **Maintainer-pushed commits on a bot PR auto-disable auto-merge.** The merge-bot's
 `merge-dependabot` and `merge-app` jobs merge or arm auto-merge only on `opened`/`reopened` events.
 They arm it where the base's rules require status checks, and otherwise wait for the head's checks
-and merge directly, per WORKFLOW.md D8.1. Its
+and merge directly, per WORKFLOW.md D8.1. The merge-bot's
 `rearm-auto-merge` job leaves the disable below in place, since the head is then not the bot's own push. A maintainer may push commits to a bot's branch. Such a push is a `synchronize`
 event with an actor that isn't the same bot. When it happens, the merge-bot's
 `disable-auto-merge-on-maintainer-push` job fires and calls `gh pr merge --disable-auto`. The
@@ -111,7 +111,10 @@ checks still pending. So recover there as the next paragraph states.
 
 **A failed wait on a base requiring no status checks is recovered by hand.** A moved head, a failed
 check, or the time limit fails the merge-bot's job there, and the merge-bot never repeats the wait
-by itself. Merge by hand once every check on the head but the merge-bot's own is green. Where the
+by itself. Merge by hand once every check on the head but the merge-bot's own is green. While that
+job's failure is on the head, the hub's `scripts/pr_review.py merge` refuses as `CHECKS_FAILED`.
+It merges past that check only where the maintainer names it for that head, with
+`--merge-past "<check>"` and `--expect-head "<full-head-sha>"` together. Where the
 head has not moved, re-running the failed job also works. It repeats the wait and reads the newest
 check results.
 

@@ -146,8 +146,7 @@ Shared MSBuild configuration is centralized at the repository root, never duplic
 
   A restore-time target that installs the hooks also runs once per target framework in such a
   project, since `CollectPackageReferences` does. A target running `dotnet husky install` before
-  `Restore` and `CollectPackageReferences` is one. Two installs then write `core.hooksPath` at once
-  and can collide on git's config lock. So its condition adds
+  `Restore` and `CollectPackageReferences` is one. So its condition adds
   `And ('$(TargetFrameworks)' == '' Or '$(TargetFramework)' == '')`. That runs it in the outer
   build only, as often as a single-targeted project runs it. The condition holds in both shapes, so
   it stays correct when a project drops to one target framework. `'$(TargetFramework)' == ''` alone is never true in a
@@ -361,7 +360,9 @@ banned above, since it raises hidden rules. A specific `dotnet_diagnostic` line 
    frame an exception can reach logs or reports a failure and does not rethrow. Each such frame has
    its own reason. The entry point's catches turn an exception into the error exit status. A signal
    handler's catch-all keeps an exception from ending the process. The unhandled-exception
-   handler's guard keeps a failed kill from skipping the log flush. A callback off the main flow
+   handler's guard keeps a failed kill from skipping the log flush. A handler's write to standard
+   error instead drops its own failure, since an exception escaping it ends the process.
+   A callback off the main flow
    reports a fault, since an exception escaping it aborts the process before cleanup. A stop's
    cancellation is not a failure, so the callback catches an `OperationCanceledException` `when` the
    stop token is cancelled and returns quietly. See "Interrupts in .NET", "Unhandled Exceptions in .NET", and the skeleton in
@@ -408,6 +409,7 @@ shape, and the tool runner. It also holds the stop matrix measured with a protot
 - **Code removes each temporary file and directory it makes once it is done with it, on success and on failure.** It never leaves that to background cleanup, a reboot, or the operating system.
 - **The removal runs on every way out.** The usual form is a `with tempfile.TemporaryDirectory()` block in Python, the `EXIT` trap in a shell script, and `try`/`finally` in .NET and PowerShell. `CODESTYLE.md` "Interrupts" covers a stop by signal.
 - **A killed process and output kept on purpose are the exceptions.** A killed process cannot clean up. Output kept on purpose is, for example, a failed test's files or a path the program reports to its user.
+- **Code, tests included, takes this rule when it is created or next edited.** Existing code is not edited for this rule alone.
 
 <!-- /include -->
 
@@ -452,7 +454,7 @@ This applies to every shell and Python script and to every .NET console app, whi
 
 <!-- include: CODESTYLE.md > Unhandled Exceptions in .NET -->
 
-- **The lifetime owner subscribes `AppDomain.CurrentDomain.UnhandledException` first in `Main`, and its handler logs the exception without surviving it.** The handler first records that the app is aborting, and the exit decision waits forever once that is recorded. Otherwise the main path can finish while the handler still runs, and its exit code hides the abort. The handler cancels the kill token with `CancelAsync()`, so the tools end even where standard error is stalled. It then writes the exception to standard error. It waits for the kill callbacks to finish under a bound, such as 3 seconds. It waits on an event that the token's first registered callback sets, since the task `CancelAsync()` returns is not enough. A stop may have cancelled the token already, and that task is then complete while the callbacks still run. Callbacks run last-registered first, so the owner registers this one before it hands the token out. The event covers only the callbacks registered before the cancel. One registered later runs at once on the thread that registers it. Once the event is set, the handler waits on the task too, so a callback that threw in a kill the handler started is reported. It flushes the log on another thread under a bound, such as 3 seconds, and then returns. The runtime then aborts, so the abort status and any crash dump remain. The handler does not call `Environment.Exit`, and the app does not use `ExceptionHandling.SetUnhandledExceptionHandler` to continue. Continuing would run on with whatever state the exception left broken.
+- **The lifetime owner subscribes `AppDomain.CurrentDomain.UnhandledException` first in `Main`, and its handler logs the exception without surviving it.** The handler first records that the app is aborting, and the exit decision waits forever once that is recorded. Otherwise the main path can finish while the handler still runs, and its exit code hides the abort. The handler cancels the kill token with `CancelAsync()`, so the tools end even where standard error is stalled. It then writes the exception to standard error on another thread under a bound, such as 500 milliseconds. A write that fails is dropped, so the rest of the handler still runs. It waits for the kill callbacks to finish under a bound, such as 3 seconds. It waits on an event that the token's first registered callback sets, since the task `CancelAsync()` returns is not enough. A stop may have cancelled the token already, and that task is then complete while the callbacks still run. Callbacks run last-registered first, so the owner registers this one before it hands the token out. The event covers only the callbacks registered before the cancel. One registered later runs at once on the thread that registers it. Once the event is set, the handler waits on the task too, so a callback that threw in a kill the handler started is reported. It flushes the log on another thread under a bound, such as 3 seconds, and then returns. The runtime then aborts, so the abort status and any crash dump remain. The handler does not call `Environment.Exit`, and the app does not use `ExceptionHandling.SetUnhandledExceptionHandler` to continue. Continuing would run on with whatever state the exception left broken.
 - **`TaskScheduler.UnobservedTaskException` is logged as an error.** A faulted task that nothing awaited raises it only when the task is collected, so the log is the one place its exception shows.
 - **A fatal runtime error is not a managed exception and reaches no handler, so a crash dump is its only capture.** The `DOTNET_DbgEnableMiniDump` setting enables that dump.
 - **As PID 1 the abort surfaces as another status, so after a logged unhandled exception a caller reads any status above 128 as the abort.** Outside PID 1 on Linux the process dies by SIGABRT. The kernel drops the abort signal's default action for PID 1, and the status measured there on x86-64 is 139.
@@ -485,7 +487,7 @@ parameterized tests. A test project on `xunit.v3` 4.0.0 or later is MTP-based, a
 
 ## Project configuration
 
-Target the repository's own .NET line, .NET 10.0 for the fleet default. AOT-compatible (`IsAotCompatible=true`, with `VerifyReferenceAotCompatibility=true` only under the `PublishAot` condition),
+Target the repository's own .NET line, .NET 10.0 for the fleet default. AOT-compatible (`IsAotCompatible=true`, with `VerifyReferenceAotCompatibility=true` only under the `PublishAot` condition and with every referenced package marked),
 SourceLink, embedded untracked sources, `InternalsVisibleTo` for test/benchmark access. See
 `references/project-config.md` for the full property list.
 

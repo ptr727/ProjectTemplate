@@ -117,8 +117,8 @@ PATH=$host_path
 """
         result = self.run_bash(body, AWKWARD)
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["schema"], 2)
+        report: dict[str, Any] = json.loads(result.stdout)
+        self.assertEqual(report["schema"], 3)
         self.assertEqual(report["platform"], "linux")
         self.assertEqual(
             report["tools"],
@@ -270,7 +270,7 @@ report
         result = self.run_bash(body)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("/srv/example-user", result.stdout)
-        notes = json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
         self.assertEqual(len(notes), 1)
         self.assertTrue(notes[0].startswith("~/.local/bin/jq "), notes[0])
         self.assertIn("rm ~/.local/bin/jq", notes[0])
@@ -579,7 +579,7 @@ git_restore_mtime_install""",
         upgrader = ROOT / "host-setup" / "linux" / "upgrade-host.sh"
         delays = {}
         for script in (LINUX_INSTALLER, upgrader):
-            found = re.findall(
+            found: list[str] = re.findall(
                 r"^readonly APT_RETRY_DELAY=(\d+)$",
                 script.read_text(encoding="utf-8"),
                 re.MULTILINE,
@@ -979,7 +979,8 @@ tool_effective_status op 2.42.0-1 2.42.0-1"""
 
     def test_the_report_names_an_unconfigured_repository(self) -> None:
         self.redirect_sources_dir("sources.d", [])
-        body = """unowned_command_path() { :; }
+        body = """unpackaged_copy_finding() { :; }
+unowned_command_path() { :; }
 ARCH=amd64
 tool_note op
 printf '%s\\n' "${NOTES[@]}" """
@@ -999,15 +1000,17 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
         super().setUp()
         self.ahead = self.dir / "ahead"
         self.managed = self.dir / "managed"
+        self.packaged = self.dir / "packaged"
         self.tree = self.dir / "tree"
-        for directory in (self.ahead, self.managed):
+        for directory in (self.ahead, self.managed, self.packaged):
             directory.mkdir()
+        places = {"BIN": self.managed, "PACKAGE_BIN": self.packaged, "POWERSHELL": self.tree}
         text, count = re.subn(
-            r"(?m)^readonly (BIN|POWERSHELL)_DIR=.*$",
-            lambda m: f'readonly {m[1]}_DIR="{self.managed if m[1] == "BIN" else self.tree}"',
+            r"(?m)^readonly (BIN|PACKAGE_BIN|POWERSHELL)_DIR=.*$",
+            lambda m: f'readonly {m[1]}_DIR="{places[m[1]]}"',
             linux_functions(),
         )
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 3)
         self.functions.write_text(text, encoding="utf-8")
 
     def program(self, directory: Path, name: str, version: str = "") -> Path:
@@ -1027,9 +1030,9 @@ class TestLinuxCopiesAhead(LinuxFunctionsCase):
         return f'by hand {f"{copy} " if named else ""}through the package manager that did the install, or with "rm {copy}" where none did'
 
     def drive(self, body: str, owned: int = 1) -> subprocess.CompletedProcess[str]:
-        """Run `body` with both directories first on PATH and dpkg answering `owned` for every path."""
+        """Run `body` with the three directories first on PATH and dpkg answering `owned` for every path."""
         return self.run_bash(
-            f"""PATH="{self.ahead}:{self.managed}:$PATH"
+            f"""PATH="{self.ahead}:{self.managed}:{self.packaged}:$PATH"
 dpkg_owns_path() {{ return {owned}; }}
 ensure_prerequisites() {{ :; }}
 apt_retry() {{ echo "APT-GET $*"; }}
@@ -1059,6 +1062,45 @@ apply""")
                 self.assertIn(f"{copy} (1.0) comes first on the PATH", result.stderr)
                 self.assertIn(f"{self.managed}/uv holds no copy of its own", result.stderr)
                 self.assertNotIn("rm ", result.stderr)
+
+    def test_a_report_row_reads_the_managed_copy_and_its_note_the_one_ahead(self) -> None:
+        toolbox = self.dir / "toolbox"
+        toolbox.mkdir()
+        for name in ("awk", "cat", "dpkg", "iconv", "sed"):
+            found = shutil.which(name)
+            if found:
+                (toolbox / name).symlink_to(found)
+        cases = (
+            (("", "1.0", ""), "1.0", "outdated"),
+            (("3.0", "1.0", ""), "1.0", "outdated"),
+            (("1.0", "2.0", ""), "2.0", "current"),
+            (("", "1.0", "3.0"), "1.0", "outdated"),
+            (("3.0", "", ""), None, "missing"),
+            (("", "", "3.0"), "3.0", "current"),
+            (("", "", ""), None, "missing"),
+        )
+        places = (self.ahead, self.managed, self.packaged)
+        body = f"""host_path=$PATH
+PATH="{self.ahead}:{self.managed}:{self.packaged}:{self.guard}:{toolbox}"
+JSON_OUTPUT=true
+SELECTED=(uv)
+uv_target() {{ printf '2.0'; }}
+report
+PATH=$host_path"""
+        for versions, installed, status in cases:
+            with self.subTest(versions=versions):
+                for directory, version in zip(places, versions, strict=True):
+                    (directory / "uv").unlink(missing_ok=True)
+                    if version:
+                        self.program(directory, "uv", version)
+                result = self.drive(body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                row: dict[str, Any] = json.loads(result.stdout)["tools"][0]
+                self.assertEqual((row["installed"], row["status"]), (installed, status))
+                ahead = versions[0]
+                self.assertEqual(len(row["notes"]), 1 if ahead else 0, row["notes"])
+                if ahead:
+                    self.assertIn(f"{self.ahead}/uv ({ahead}) comes first", row["notes"][0])
 
     def test_the_managed_copy_lands_beside_the_other_one_which_is_named_for_removal(self) -> None:
         copy = self.program(self.ahead, "uv", "1.0")
@@ -1216,7 +1258,14 @@ apt_install() {{ echo CALLED; }}
 {stubs}
 apply""")
 
-    def test_an_unpackaged_copy_skips_the_package_before_anything_is_written(self) -> None:
+    def landing(self, tool: str) -> str:
+        """An install of `tool` that puts the package's command in its own place."""
+        command = self.PACKAGES[tool][0]
+        landed = self.program(self.dir, command, "2.0.0")
+        return f"""{tool}_version() {{ [[ ! -e "$PACKAGE_BIN_DIR/{command}" ]] || printf '2.0-1'; }}
+{tool}_install() {{ cp "{landed}" "$PACKAGE_BIN_DIR/{command}"; }}"""
+
+    def test_the_package_is_installed_beside_a_copy_no_package_owns(self) -> None:
         """A copy that runs is a warning, and one that does not run leaves the host without the tool."""
         for tool, (command, package) in self.PACKAGES.items():
             copy = self.program(self.managed, command)
@@ -1233,24 +1282,123 @@ apply""")
                         with self.subTest(tool=tool, text=text, mode=mode, version=version):
                             result = self.apply_package(tool, mode, version)
                             self.assertEqual(result.returncode, status, result.stderr)
-                            self.assertNotIn("CALLED", result.stdout)
+                            # An install leaves an installed package at its version.
+                            self.assertEqual(
+                                "CALLED" in result.stdout, not (version and mode == "install")
+                            )
                             self.assertEqual(f"Failed: {tool}\n" in result.stderr, bool(status))
                             banner = text.split()[-1] if text[-1] == "0" else "version not readable"
                             broken = "It does not run. " if status else ""
-                            by_hand = f'remove by hand {copy} with "rm {copy}"'
+                            by_hand = f'remove by hand {copy} with "rm {copy}"\n'
                             state = (
-                                f"To use the installed package alone, {by_hand}\n"
+                                f"The {package} package is installed beside it. To stop calls reaching this copy, {by_hand}"
                                 if version
-                                else f"To switch to the package, {by_hand}, then run: install-tools.sh --install {tool}. "
-                                f"This host can be without a working {command} until that install succeeds\n"
+                                else f"To install the {package} package beside this copy, run: install-tools.sh --install {tool}. "
+                                f"Once that succeeds, {by_hand}"
                             )
                             self.assertIn(
-                                f"WARNING: {tool}: A call to {command} reaches {copy} ({banner}), which no apt package owns. {broken}While {copy} is there, this script skips the {package} package. {state}",
+                                f"WARNING: {tool}: A call to {command} reaches {copy} ({banner}), which no apt package owns. {broken}{state}",
                                 result.stderr,
                             )
                             self.assertEqual(result.stderr.count("remove by hand"), 1)
                             self.assertTrue(copy.exists())
             copy.unlink()
+
+    def test_a_first_install_reports_the_copy_as_beside_the_installed_package(self) -> None:
+        for tool, (command, package) in self.PACKAGES.items():
+            with self.subTest(tool=tool):
+                copy = self.program(self.managed, command, "1.5.0")
+                result = self.apply_package(tool, "install", stubs=self.landing(tool))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"{tool} - -> 2.0-1", result.stdout)
+                self.assertIn(f"The {package} package is installed beside it.", result.stderr)
+                self.assertEqual(result.stderr.count("WARNING"), 1, result.stderr)
+                self.assertTrue(copy.exists())
+                (self.packaged / command).unlink()
+
+    def test_a_copy_the_package_now_answers_ahead_of_is_still_named(self) -> None:
+        for tool, (command, _) in self.PACKAGES.items():
+            with self.subTest(tool=tool):
+                copy = self.program(self.managed, command, "1.5.0")
+                stubs = f"""{self.landing(tool)}
+PATH="{self.packaged}:$PATH"
+dpkg_owns_path() {{ [[ $1 == "{self.packaged}/"* ]]; }}"""
+                result = self.apply_package(tool, "install", stubs=stubs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(
+                    f"WARNING: {tool}: a call to {command} now reaches the package rather than {copy}, which no apt package owns. "
+                    f'That copy stays, so remove it by hand with "rm {copy}"\n',
+                    result.stderr,
+                )
+                self.assertEqual(result.stderr.count("WARNING"), 1, result.stderr)
+                self.assertTrue(copy.exists())
+                (self.packaged / command).unlink()
+
+    def test_a_failed_install_leaves_the_copy_and_names_the_install_before_its_removal(
+        self,
+    ) -> None:
+        for tool, (command, _) in self.PACKAGES.items():
+            with self.subTest(tool=tool):
+                copy = self.program(self.managed, command, "1.5.0")
+                result = self.apply_package(
+                    tool, "install", stubs=f"{tool}_install() {{ return 1; }}"
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"Failed: {tool}\n", result.stderr)
+                self.assertIn("Once that succeeds, remove by hand", result.stderr)
+                self.assertTrue(copy.exists())
+
+    def test_a_file_in_the_packages_own_place_skips_the_package(self) -> None:
+        """The package would overwrite it, whichever copy a call reaches."""
+        for tool, (command, package) in self.PACKAGES.items():
+            copy = self.program(self.packaged, command, "1.5.0")
+            for first in (True, False):
+                for mode in ("install", "upgrade"):
+                    with self.subTest(tool=tool, first=first, mode=mode):
+                        reached = copy
+                        if not first:
+                            reached = self.program(self.managed, command, "1.5.0")
+                        result = self.apply_package(tool, mode)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertNotIn("CALLED", result.stdout)
+                        self.assertIn(
+                            f"WARNING: {tool}: A call to {command} reaches {reached} (1.5.0), which no apt package owns. "
+                            f"The {package} package would overwrite {copy}, which no apt package owns, so this script skips the package. "
+                            f"To install the package, remove {self.by_hand(copy, named=True)}, then run: install-tools.sh --install {tool}. "
+                            f"Until that install succeeds, {command} works only if another copy of it stays on this host\n",
+                            result.stderr,
+                        )
+                        self.assertEqual(result.stderr.count("WARNING"), 1, result.stderr)
+                        self.assertTrue(copy.exists())
+            (self.managed / command).unlink()
+
+    def test_a_file_another_package_owns_is_never_named_for_removal(self) -> None:
+        """The path of such a file can be the one the package writes, and apt settles that conflict itself."""
+        self.tree.mkdir()
+        for directory, tool in (
+            *((self.packaged, tool) for tool in self.PACKAGES),
+            (self.tree, "powershell"),
+        ):
+            with self.subTest(tool=tool, directory=directory.name):
+                file = self.program(directory, self.PACKAGES[tool][0], "1.5.0")
+                result = self.apply_package(tool, "install", stubs="dpkg_owns_path() { return 0; }")
+                self.assertIn("CALLED", result.stdout)
+                self.assertNotIn("would overwrite", result.stderr)
+                self.assertNotIn("rm ", result.stderr)
+                file.unlink()
+
+    def test_an_op_in_the_packages_place_that_does_not_run_fails_the_tool(self) -> None:
+        """No package is coming, so neither it nor a wrapper ahead of it waits for one."""
+        self.broken(self.packaged, "op")
+        for wrapper in (False, True):
+            with self.subTest(wrapper=wrapper):
+                if wrapper:
+                    self.broken(self.ahead, "op")
+                result = self.apply_package("op", "install")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("CALLED", result.stdout)
+                self.assertIn("Failed: op\n", result.stderr)
+                self.assertNotIn("that needs the 1password-cli package", result.stderr)
 
     def test_the_package_is_installed_where_no_other_copy_is(self) -> None:
         for tool in self.PACKAGES:
@@ -1258,15 +1406,15 @@ apply""")
                 result = self.apply_package(tool, "install", stubs="unowned_command_path() { :; }")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("CALLED", result.stdout)
-                self.assertNotIn("To switch", result.stderr)
+                self.assertNotIn("the package", result.stderr)
 
     def test_a_skipped_op_names_a_one_line_source_in_the_same_run(self) -> None:
-        self.program(self.managed, "op", "2.0")
+        self.program(self.packaged, "op", "2.0")
         stub = "one_line_source_finding() { printf 'LIST %s' \"$1\"; }"
         result = self.apply_package("op", "install", stubs=stub)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("WARNING: op: LIST 1password\n", result.stderr)
-        self.assertIn("To switch to the package", result.stderr)
+        self.assertIn("To install the package", result.stderr)
         self.assertNotIn("CALLED", result.stdout)
 
     def test_a_direct_download_of_powershell_is_named_wherever_the_path_points(self) -> None:
@@ -1281,7 +1429,7 @@ apply""")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Failed: powershell", result.stderr)
         self.assertIn(
-            f"{self.tree} holds a pwsh that no apt package owns. A call to pwsh reaches none that runs. While {self.tree} is there",
+            f"WARNING: powershell: A call to pwsh reaches none that runs. The powershell package would overwrite {self.tree}, which no apt package owns, so this script skips the package",
             result.stderr,
         )
         self.assertIn(f'remove by hand {self.tree} with "rm -r {self.tree}", then', result.stderr)
@@ -1292,10 +1440,8 @@ apply""")
         result = self.apply_package("powershell", "install")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
-        self.assertIn(
-            f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
-            result.stderr,
-        )
+        self.assertIn(f'remove by hand {self.tree} with "rm -r {self.tree}", then', result.stderr)
+        self.assertNotIn("CALLED", result.stdout)
 
     def test_a_package_tool_from_elsewhere_can_belong_to_another_package_manager(self) -> None:
         for tool, command in (("ripgrep", "rg"), ("powershell", "pwsh")):
@@ -1304,9 +1450,13 @@ apply""")
                 result = self.apply_package(tool, "install")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"A call to {command} reaches {copy} (7.4.6)", result.stderr)
-                self.assertIn(f"{self.by_hand(copy, named=True)}, then", result.stderr)
+                self.assertIn(
+                    f"Once that succeeds, remove {self.by_hand(copy, named=True)}\n", result.stderr
+                )
 
-    def test_a_link_from_elsewhere_to_the_powershell_download_names_both_to_remove(self) -> None:
+    def test_a_link_from_elsewhere_to_the_powershell_download_names_the_download_to_remove(
+        self,
+    ) -> None:
         """An archive install by hand links the download from a directory of the user's choice."""
         self.tree.mkdir()
         self.program(self.tree, "pwsh", "7.4.6")
@@ -1315,22 +1465,28 @@ apply""")
         result = self.apply_package("powershell", "install")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"A call to pwsh reaches {link} (7.4.6)", result.stderr)
+        self.assertIn(f'remove by hand {self.tree} with "rm -r {self.tree}", then', result.stderr)
+        self.assertNotIn("CALLED", result.stdout)
+
+    def test_a_link_in_the_packages_place_to_the_powershell_download_names_both_to_remove(
+        self,
+    ) -> None:
+        """The vendor's archive steps link the download into the directory the package writes its own link to."""
+        self.tree.mkdir()
+        self.program(self.tree, "pwsh", "7.4.6")
+        link = self.packaged / "pwsh"
+        link.symlink_to(self.tree / "pwsh")
+        result = self.apply_package("powershell", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("CALLED", result.stdout)
+        self.assertIn(
+            f"The powershell package would overwrite {link} and {self.tree}, which no apt package owns",
+            result.stderr,
+        )
         self.assertIn(
             f'remove by hand {link} with "rm {link}", and {self.tree} with "rm -r {self.tree}", then',
             result.stderr,
         )
-
-    def test_a_managers_powershell_and_an_unowned_tree_each_get_their_own_advice(self) -> None:
-        self.tree.mkdir()
-        self.program(self.tree, "pwsh", "7.4.6")
-        copy = self.program(self.ahead, "pwsh", "7.5.0")
-        result = self.apply_package("powershell", "install")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            f'{self.by_hand(copy, named=True)}, and {self.tree} with "rm -r {self.tree}", then',
-            result.stderr,
-        )
-        self.assertIn(f"While {copy} or {self.tree} is there", result.stderr)
 
     def test_a_copy_ahead_that_does_not_run_fails_a_tool_already_current(self) -> None:
         for tool, name in (("jq", "jq"), ("uv", "uv"), ("uv", "uvx"), ("git-restore-mtime",) * 2):
@@ -1375,7 +1531,7 @@ apply""",
             "op: at 1.0-1, upstream carries 2.0-1, leaving it alone\n",
             result.stdout,
         )
-        self.assertIn("this script skips the 1password-cli package", result.stderr)
+        self.assertIn("The 1password-cli package is installed beside it.", result.stderr)
         self.assertNotIn("--upgrade", result.stdout + result.stderr)
 
     def test_an_architecture_without_a_package_gets_no_finding(self) -> None:
@@ -1481,6 +1637,7 @@ class TestLinuxSourceNotes(LinuxFunctionsCase):
         sources = self.redirect_sources_dir(f"sources-{tool}-{'-'.join(files) or 'empty'}", files)
         body = f"""ARCH=amd64
 unowned_command_path() {{ :; }}
+unpackaged_copy_finding() {{ :; }}
 tool_note {tool}
 for n in "${{NOTES[@]}}"; do printf 'NOTE %s\\n' "$n"; done
 tool_configured {tool} && echo CONFIGURED || echo UNCONFIGURED"""
@@ -2235,7 +2392,8 @@ tool_function() { printf 'powershell_%s' "$2"; }
 powershell_version() { :; }
 powershell_target() { :; }
 tool_effective_status() { printf 'missing'; }
-unpackaged_copy_finding() { :; }
+package_copy_ahead() { :; }
+package_overwrites() { :; }
 apply_tool powershell
 echo "FAILED ${FAILED[*]}"
 """)
@@ -2379,7 +2537,7 @@ class TestWindowsJsonReport(unittest.TestCase):
     def test_a_winget_reached_off_path_is_the_reports_first_note(self) -> None:
         result = self.run_harness(winget_note="winget is reached through WINGET-PATH")
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["notes"][0], "winget is reached through WINGET-PATH")
         self.assertEqual(len(report["notes"]), 2)
         self.assertEqual([row["notes"] for row in report["tools"]], [[AWKWARD], [], []])
@@ -2388,7 +2546,7 @@ class TestWindowsJsonReport(unittest.TestCase):
         result = self.run_harness()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.isascii(), result.stdout)
-        report = json.loads(result.stdout)
+        report: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["platform"], "windows")
         self.assertEqual(
@@ -2647,7 +2805,7 @@ class TestWindowsOptionalTools(unittest.TestCase):
         }
         result = run_pwsh_harness(SELECTION_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.results = json.loads(result.stdout)
+        self.results: dict[str, Any] = json.loads(result.stdout)
 
     def test_the_default_selection_leaves_the_optional_tool_out(self) -> None:
         selected = self.results["default"]["selected"]
@@ -2872,7 +3030,7 @@ class TestWindowsUntrackedDotnetNote(unittest.TestCase):
                 case["listed"] = SDK11 if name == "listed next" else ""
             result = run_pwsh_harness(DOTNET_NOTE_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        notes = json.loads(result.stdout)
+        notes: dict[str, Any] = json.loads(result.stdout)
         self.assertEqual(len(notes["newer"]), 1, notes)
         self.assertTrue(notes["newer"][0].startswith("dotnet: dotnet --list-sdks holds 10.0.400,"))
         self.assertIn("newer than the 10.0.303 winget installed", notes["newer"][0])
@@ -3046,7 +3204,7 @@ BUSY_LOG = [
 class TestWindowsInstallFailureReason(unittest.TestCase):
     """The installer log's reason and a tool's install root."""
 
-    def run_cases(self) -> Any:
+    def run_cases(self) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory, "Example.Tool.1.2.3-26-01-02-03-04-05.log")
             log.write_text("\r\n".join([*INNO_LOG, ""]), encoding="utf-8", newline="")
@@ -3094,7 +3252,8 @@ class TestWindowsInstallFailureReason(unittest.TestCase):
             }
             result = run_pwsh_harness(FAILURE_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        results: dict[str, Any] = json.loads(result.stdout)
+        return results
 
     def test_the_log_entry_keeps_its_continuation_lines(self) -> None:
         results = self.run_cases()
@@ -3463,7 +3622,8 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
         }
         result = run_pwsh_harness(PATH_LENGTH_HARNESS, cases)
         self.assertEqual(result.returncode, 0, result.stderr)
-        rows = {row["length"]: row["warning"] for row in json.loads(result.stdout)}
+        warnings: list[dict[str, Any]] = json.loads(result.stdout)
+        rows = {row["length"]: row["warning"] for row in warnings}
         self.assertIsNone(rows[0])
         self.assertIsNone(rows[3700])
         self.assertIn("expand to 3701 characters", rows[3701])
@@ -3484,10 +3644,14 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
 
     def test_the_report_files_it_as_a_note(self) -> None:
         wanted = ("Show-Report", "Add-PathLengthNote", "note", "Get-NoteText")
-        over = json.loads(self.drive(WINDOWS_INSTALLER, "Show-Report", 3701, *wanted))
+        over: dict[str, Any] = json.loads(
+            self.drive(WINDOWS_INSTALLER, "Show-Report", 3701, *wanted)
+        )
         self.assertEqual(len(over["notes"]), 1, over["notes"])
         self.assertIn("expand to 3701 characters", over["notes"][0])
-        under = json.loads(self.drive(WINDOWS_INSTALLER, "Show-Report", 3700, *wanted))
+        under: dict[str, Any] = json.loads(
+            self.drive(WINDOWS_INSTALLER, "Show-Report", 3700, *wanted)
+        )
         self.assertEqual(under["notes"], [])
 
     def test_an_apply_measures_after_its_installs_and_prints_it(self) -> None:
@@ -3510,7 +3674,7 @@ class TestWindowsPathLengthWarning(unittest.TestCase):
     def test_the_length_is_the_expanded_registry_values_joined(self) -> None:
         for script in (WINDOWS_INSTALLER, WINDOWS_UPGRADER):
             with self.subTest(script=script.name):
-                lengths = json.loads(self.drive(script, "read"))
+                lengths: dict[str, Any] = json.loads(self.drive(script, "read"))
                 self.assertEqual(lengths["actual"], lengths["expected"])
 
 

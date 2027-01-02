@@ -145,6 +145,8 @@ Applies to code and workflow (`#`) comments alike.
   Self-evident code needs no comment.
 - State only the non-obvious *why*, for the human reading *this* project's code now. No
   cross-project references, no historic or design narrative, and no rule restated inline.
+  The ban on cross-project references excepts the comment naming a copy's source repository, which
+  `GOVERNANCE.md` "Design Before Code" requires.
   Governance lives in the fleet's own instruction set. A comment may name the instruction-set
   section holding its why, such as `D5.2`, and never echoes or paraphrases that section's text.
   An id unique across that set, such as a `WORKFLOW.md` D-id, may stand alone, and any other
@@ -316,16 +318,17 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
   - curly quotes (U+2018/U+2019/U+201C/U+201D) to straight `'` and `"`
   - ellipsis (U+2026) to `...`, bullet (U+2022) to `-`
   - no-break space (U+00A0) to a space, non-breaking hyphen (U+2011) to `-`
-- **Tier 2, legitimate only next to a number.** Relational and arithmetic operators: U+2264,
-  U+2265, U+2260, U+00B1, U+2212, U+00D7, U+00F7, U+00B7. Keep one when an adjacent non-space token
-  is a number, a tier-3 symbol, or another tier-2 operator. So a threshold table or a measured
-  range reads as the range it is. In flowing prose write the ASCII form: `<=`, `>=`, `!=`, `+/-`,
-  `-`, `x`, `/`. A tier-2 operator directly before a number in a table of thresholds is the range
-  it describes and stays. The same character between two words in a sentence is prose and takes
-  the ASCII form.
-- **Tier 3, always legitimate.** Scientific and unit symbols whose ASCII form would be a lie.
-  They are micro (U+00B5), degree (U+00B0), ohm (U+2126), pi (U+03C0), superscript two and three
-  (U+00B2, U+00B3), section (U+00A7). Keep the symbol, never approximate it away or spell it out.
+- **Tier 2, legitimate only next to a number.** Relational and arithmetic operators: U+2264, U+2265,
+  U+2260, U+2248, U+00B1, U+2212, U+00D7, U+00F7, U+00B7. Keep one when an adjacent non-space token
+  is a number, a tier-3 symbol, or another tier-2 operator. So a threshold table or a measured range
+  reads as the range it is. In flowing prose write the ASCII form: `<=`, `>=`, `!=`, `~`, `+/-`,
+  `-`, `x`, `/`. A tier-2 operator directly before a number in a table of thresholds is the range it
+  describes and stays. The same character between two words in a sentence is prose and takes the
+  ASCII form.
+- **Tier 3, always legitimate.** Scientific and unit symbols whose ASCII form would be a lie. They
+  are micro (U+00B5), degree (U+00B0), ohm (U+03A9 or U+2126), pi (U+03C0), superscript two and
+  three (U+00B2, U+00B3), section (U+00A7). Keep the symbol, never approximate it away or spell it
+  out.
 - **Tier 4, emoji callout markers.** Each is admitted alone or followed by VARIATION SELECTOR-16
   (U+FE0F). The markers are warning (U+26A0), information (U+2139), check mark (U+2705), cross mark
   (U+274C), memo as the note marker (U+1F4DD), and light bulb (U+1F4A1). The gate keeps reporting every other
@@ -333,7 +336,8 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
   to carry one, and an agent may write one only where it is mirroring a callout a developer typed.
 - **Unicode a developer deliberately typed** stays regardless of tier, such as emoji used for
   emphasis. Never strip a developer's own characters, this is developer authored text and not a
-  license for the agent to add its own. Among emoji the gate admits only the tier-4 markers, so
+  license for the agent to add its own. The one exception is test data in another script in a code
+  string, per its bullet below. Among emoji the gate admits only the tier-4 markers, so
   another developer-typed emoji is classified here before it passes.
 - **A letter in a recorded name keeps its actual spelling.** A person's or a place's name that a
   document records as data is written with its own letters and the marks they carry.
@@ -342,6 +346,10 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
 - **A Markdown code span is quoted data, as a fenced block is.** A string quoted verbatim from
   another source, such as a third party's output, keeps its bytes inside an inline code span. No
   tier judges it there. Outside Markdown a backtick is structural, so a code line is read whole.
+- **Test data in another script is written as escapes.** A string in a code file spells it
+  as `"\u6e2c"`, in the escape form its language has, whoever typed it. The program sees the same
+  string, and a comment may say what the text is. A fixture file in a format with no escapes, such
+  as plain text or CSV, can go in `.github/prose-gate-excludes`. That drops every prose rule for it.
 - **An unrecognized non-ASCII character is reported, not allowed.** Classify it into a tier above
   before using it. A letter of a recorded name and quoted data are the exceptions, per the bullets
   above.

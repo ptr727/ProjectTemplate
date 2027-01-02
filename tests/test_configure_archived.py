@@ -12,6 +12,7 @@ An archived entry exits before reaching the marker.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -52,21 +53,31 @@ def run_bash(script: str, *tools: str) -> subprocess.CompletedProcess[str]:
 
     The options are lifted rather than typed.
     That is because a harness running without them is blind to exactly the error handling the lines under test rely on.
+    The script goes to bash as a file rather than through `-c`.
+    Git Bash cuts a `-c` argument short at about 8 KiB, and a script of several lifted functions can be longer than that.
     """
     bash = require("bash", *tools)
     options = lift(r"^(set -[A-Za-z]+ [a-z]+)$")
-    return subprocess.run(
-        [bash, "-c", f"{options}\n{script}"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-        check=False,
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "lifted.sh"
+        path.write_bytes(f"{options}\n{script}".encode())
+        return subprocess.run(
+            [bash, str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+
+
+REGISTRY_REGION = "".join(
+    lift(pattern)
+    for pattern in (
+        r"^(jqr\(\) \{.*?\}\n)",
+        r'(if \[ -f "\$registry" \]; then\n    # shellcheck[^\n]*\n    if ! registered_name=.*?\n^fi\n)',
+        r'(if \[ -f "\$registry" \]; then\n    if ! archived_status=.*?\n^fi\n)',
     )
-
-
-REGISTRY_REGION = lift(r"^(jqr\(\) \{.*?\}\n)") + lift(
-    r'(if \[ -f "\$registry" \]; then\n    if ! archived_status=.*?\n^fi\n)'
 )
 
 
@@ -129,7 +140,7 @@ class ArchivedRepositoryCase(RegistryRegionCase):
             broken.write_text("not json", encoding="utf-8")
             result = self.harness(broken, "Fixture", "check")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("Failed to read status from", result.stderr)
+            self.assertIn("Failed to read the entry names from", result.stderr)
             self.assertNotIn("REACHED_NEXT", result.stdout)
 
     def test_a_trailing_carriage_return_from_jq_is_stripped(self) -> None:
@@ -180,23 +191,27 @@ class UnregisteredApplyCase(RegistryRegionCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "REACHED_NEXT\n")
 
-    def test_a_trailing_carriage_return_on_the_entry_count_is_stripped(self) -> None:
-        """A count read as `0\\r` would not equal 0, so an unlisted apply would fall through."""
+    def test_a_trailing_carriage_return_on_the_entry_name_is_stripped(self) -> None:
+        """A name read as `Fixture\\r` would match no later lookup, so an archived entry would fall through."""
+        require("jq")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
             stub = bin_dir / "jq"
-            stub.write_text("#!/bin/sh\nprintf '0\\r\\n'\n", encoding="utf-8")
+            stub.write_text(
+                f'#!/bin/sh\n{shlex.quote(str(shutil.which("jq")))} "$@" | awk \'{{printf "%s\\r\\n", $0}}\'\n',
+                encoding="utf-8",
+            )
             stub.chmod(0o755)
-            registry = self.registry(tmp, [{"name": "Other", "status": "cataloged"}])
+            registry = self.registry(tmp, [{"name": "Fixture", "status": "archived"}])
             script = (
                 f'PATH="$(cd {shlex.quote(str(bin_dir))} && pwd):$PATH"\n'
-                f"registry={shlex.quote(str(registry))}\nname=Fixture\ncmd=apply\nrepo=owner/Fixture\n"
+                f"registry={shlex.quote(str(registry))}\nname=fixture\ncmd=apply\nrepo=owner/fixture\n"
                 f"{REGISTRY_REGION}echo REACHED_NEXT\n"
             )
-            result = run_bash(script)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("owner/Fixture has no entry in", result.stderr)
+            result = run_bash(script, "awk")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("so apply makes none and stops here", result.stdout)
             self.assertNotIn("REACHED_NEXT", result.stdout)
 
 
@@ -240,12 +255,13 @@ class EndToEndCase(unittest.TestCase):
             return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
 
     def test_an_archived_target_never_calls_gh(self) -> None:
-        for cmd in ("check", "apply"):
-            with self.subTest(cmd=cmd):
+        for cmd, typed in itertools.product(("check", "apply"), ("Fixture", "fixture")):
+            with self.subTest(cmd=cmd, typed=typed):
                 result, calls = self.run_configure(
-                    [{"name": "Fixture", "status": "archived"}], [cmd, "owner/Fixture"]
+                    [{"name": "Fixture", "status": "archived"}], [cmd, f"owner/{typed}"]
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"owner/{typed} is archived", result.stdout)
                 self.assertEqual(calls, "")
 
     def test_an_unregistered_apply_with_a_checkout_writes_nothing(self) -> None:
