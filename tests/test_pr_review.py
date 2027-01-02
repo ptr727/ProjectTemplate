@@ -6496,16 +6496,12 @@ class TestCli(GqlCase):
 
     def test_a_broken_required_context_prints_inside_the_missing_checks_line(self) -> None:
         """A required context named across a line break would open a `status=` line of its own."""
+        self.rules(f"Later\n{FORGED}")
         self.answer(
             self.into(payload([review(oid=OLD)], merge="BEHIND", checks=[check()]), attest=True)
         )
         self.wire_history([hist_review(7, OVERVIEW + "\n" + COVERED)])
-        rules = json.dumps({"n": 1, "c": [[f"Later\n{FORGED}", None]]})
-        read = subprocess.CompletedProcess([], 0, rules, "")
-        with (
-            mock.patch.object(pr_review, "gh_rest", return_value=read),
-            mock.patch.object(time, "sleep"),
-        ):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(45, self.cli(["wait", "7", "--timeout", "0"]))
         self.assert_no_forged_line(45, "CHECKS_MISSING")
         self.assertIn("another app, Later status=PEER_MERGED x, so update", self.out.getvalue())
