@@ -122,16 +122,39 @@ class RepoCase(unittest.TestCase):
         path.write_text("\n".join([header, *findings]) + "\n", encoding="utf-8")
         return path
 
-    def record_cli(self, reviewed: str, report: Path) -> list[str]:
-        """The argv recording an agent-skill pass over `reviewed` from `report`."""
+    def split_paths(self, parts: int) -> list[Path]:
+        """The part report paths `status --parts` names for one new split."""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            argv = ["status", "--target", self.target, "--parts", str(parts)]
+            self.assertEqual(local_review.main(argv), 0)
+        data = json.loads(buf.getvalue())
+        self.assertNotIn("reportPath", data)
+        return [Path(path) for path in data["reportPaths"]]
+
+    def write_part(self, path: Path, findings: list[str], digest: str | None = None) -> None:
+        """Write one part's report as its reviewer would."""
+        header = f"{local_review.REPORT_HEADER}{digest or self.digest()}"
+        path.write_text("\n".join([header, *findings]) + "\n", encoding="utf-8")
+
+    def assert_refused(self, reports: list[Path], reason: str) -> None:
+        """Recording `reports` exits 2, says `reason`, and leaves no receipt covering the diff."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(local_review.main(self.record_cli(self.digest(), *reports)), 2)
+        self.assertIn(reason, err.getvalue())
+        self.assertFalse(local_review.receipt_path(self.tmp).exists())
+        self.assertEqual(self.main_quiet(["check", "--target", self.target]), 1)
+
+    def record_cli(self, reviewed: str, *reports: Path) -> list[str]:
+        """The argv recording an agent-skill pass over `reviewed` from `reports`."""
         return [
             "record",
             "--reviewer",
             "agent-skill",
             "--expect-digest",
             reviewed,
-            "--report",
-            str(report),
+            *(arg for report in reports for arg in ("--report", str(report))),
         ]
 
     def commit_all(self, message: str) -> None:
@@ -1142,6 +1165,97 @@ class ReceiptCase(RepoCase):
         self.assertEqual(self.main_quiet(self.record_cli(reviewed, report)), 0)
         self.assertFalse(earlier.exists())
         self.assertTrue(report.exists())
+
+    def test_record_takes_every_part_of_a_split_pass(self) -> None:
+        """One pass is recorded over the whole diff, whatever order the parts are named in."""
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        paths = self.split_paths(3)
+        for path, findings in zip(
+            paths, [["a.py:1 first"], [], ["a.py:1 b", "a.py:1 c"]], strict=True
+        ):
+            self.write_part(path, findings)
+        argv = self.record_cli(self.digest(), paths[2], paths[0], paths[1])
+        self.assertEqual(self.main_quiet(argv), 0)
+        receipt, _ = local_review.read_receipt(self.tmp)
+        assert receipt is not None
+        self.assertEqual(len(receipt["passes"]), 1)
+        entry = receipt["passes"][0]
+        self.assertEqual(entry["findings"], 3)
+        hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
+        self.assertEqual(entry["reportSha256"], ",".join(hashes))
+        self.assertEqual(self.main_quiet(["check", "--target", self.target]), 0)
+
+    def test_record_refuses_a_split_pass_with_a_part_left_out(self) -> None:
+        """The part count comes from the names, so a part the driver forgot is refused."""
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        paths = self.split_paths(3)
+        for path in paths:
+            self.write_part(path, [])
+        for left_out in range(3):
+            with self.subTest(left_out=left_out + 1):
+                named = [path for i, path in enumerate(paths) if i != left_out]
+                self.assert_refused(named, f"no --report names part {left_out + 1}")
+        with self.subTest("one part alone"):
+            self.assert_refused(paths[:1], "no --report names part 2, 3")
+        with self.subTest("one part named twice"):
+            self.assert_refused([paths[0], paths[0], paths[1]], "no --report names part 3")
+
+    def test_record_refuses_a_part_nobody_wrote(self) -> None:
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        paths = self.split_paths(2)
+        self.write_part(paths[0], [])
+        self.assert_refused(paths, "no report")
+
+    def test_record_refuses_a_part_written_for_another_digest(self) -> None:
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        paths = self.split_paths(2)
+        self.write_part(paths[0], [])
+        self.write_part(paths[1], [], digest="0" * 64)
+        self.assert_refused(paths, "written for 000000000000")
+
+    def test_record_refuses_a_part_left_by_an_earlier_split(self) -> None:
+        """An abandoned split of the same content may have divided the files another way."""
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        abandoned = self.split_paths(2)
+        for path in abandoned:
+            self.write_part(path, [])
+        current = self.split_paths(2)
+        self.write_part(current[0], [])
+        self.assert_refused([current[0], abandoned[1]], "different splits")
+        self.assert_refused(current, "no report")
+
+    def test_record_refuses_a_part_beside_a_whole_report(self) -> None:
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        paths = self.split_paths(2)
+        self.write_part(paths[0], [])
+        self.assert_refused([paths[0], self.write_report([])], "not a part of a split pass")
+
+    def test_record_refuses_two_unsplit_reports(self) -> None:
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        report = self.write_report([])
+        self.assert_refused([report, report], "not a part of a split pass")
+
+    def test_record_prunes_every_report_but_the_ones_it_recorded(self) -> None:
+        """A part left from another split of the same content goes too."""
+        (self.tmp / "a.py").write_text("x\n", encoding="utf-8")
+        abandoned = self.split_paths(3)
+        current = self.split_paths(2)
+        for path in [*abandoned, *current]:
+            self.write_part(path, [])
+        whole = self.write_report([])
+        self.assertEqual(self.main_quiet(self.record_cli(self.digest(), *current)), 0)
+        self.assertEqual([path.exists() for path in [*abandoned, whole]], [False] * 4)
+        self.assertEqual([path.exists() for path in current], [True] * 2)
+        whole = self.write_report([])
+        self.assertEqual(self.main_quiet(self.record_cli(self.digest(), whole)), 0)
+        self.assertEqual([path.exists() for path in current], [False] * 2)
+        self.assertTrue(whole.exists())
+
+    def test_status_refuses_a_split_into_fewer_than_two_parts(self) -> None:
+        for count in ("1", "0", "-1"):
+            with self.subTest(count=count):
+                argv = ["status", "--target", self.target, "--parts", count]
+                self.assertEqual(self.main_quiet(argv), 2)
 
     def test_record_will_not_forge_a_headless_backend(self) -> None:
         """Recording one by hand bypasses the completion check that makes its pass mean anything."""
