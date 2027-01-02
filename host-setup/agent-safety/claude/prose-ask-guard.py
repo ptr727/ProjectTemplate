@@ -7,7 +7,8 @@ and prints a block decision when that message holds one of these:
 - a question: one that ends the message, or one followed by its options or a recommendation. One
   that addresses the reader counts anywhere, such as "Should I" or "Do you want".
 - an offer: a sentence such as "Tell me if you want" or "Say the word".
-- an input-line command: a `!` command, fenced or inline, in a message that does not open on one.
+- an input-line command: a `!` command, in a fenced block or inline, in a message that does not open
+  on one. An inline one counts where it ends its line or the message says to run, type, or paste it.
 - a terminal command: a shell or untagged fenced block whose lead-in line says to run or paste it.
   An inline command counts where the message says to run it in a terminal or with `sudo`.
 
@@ -15,10 +16,11 @@ and prints a block decision when that message holds one of these:
 message that holds a command, a `!` block opening the message. Any question in that message follows
 the block as a numbered list, so a message of that shape passes whole.
 
-Code, quoted text, block quotes, and table rows are never read for a question or an offer. This
-misses an ask written as a statement, such as "the merge needs your go-ahead", since a report uses
-the same words. It also misses an inline command that says nothing on where to run it. A report
-describes what a tool runs in the same way.
+Code, quoted text, block quotes, and table rows are never read for a question or an offer. Each
+shape is matched by pattern, so a wording the patterns do not hold passes. This misses an ask
+written as a statement, such as "the merge needs your go-ahead", since a report uses the same words.
+It also misses an inline command that says nothing on where to run it. A report describes what a
+tool runs in the same way.
 
 It blocks once per turn, so a wrong match costs one more step and never a loop. Claude Code sets
 `stop_hook_active` on the stop that follows a block, and that stop passes. It leaves a seat with no
@@ -46,22 +48,27 @@ ATTENDED_ENV = "CLAUDE_CODE_SESSION_ATTENDED"
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 SHELL_INFO = re.compile(r"(?:sh|bash|shell|console|zsh|powershell|pwsh|ps1)?", re.IGNORECASE)
 INPUT_LINE = re.compile(r"\s*!\s*[\w./~$\"'({]")
-# In an untagged block, `!name` is as likely an ignore rule as a command, so the space decides.
-SPACED_INPUT_LINE = re.compile(r"\s*!\s")
-IMPERATIVE = r"(?:^|[.:;,!?*)\u2014-]\s*|\b(?:please|then|and|now|just|to|can|should|must|or)\s+)"
-RUN_LEAD = re.compile(
-    IMPERATIVE + r"(?:run|paste|execute)\b|\byour (?:own )?terminal\b", re.IGNORECASE
+# Outside a shell block, `!name` is as likely an ignore rule as a command, so the space decides.
+SPACED_INPUT_LINE = re.compile(r"\s*!\s+[\w./~$\"'({]")
+PLAIN_INFO = re.compile(r"(?:text|txt)?", re.IGNORECASE)
+# What puts a verb in the imperative, so "the CI run failed" and "the job will now run" are not read as instructions.
+TOLD = (
+    r"(?:^\s*(?:[-*+]\s+|\d+[.)]\s+)?|[.:;,!?)*\u2014]\s*|\bplease\s+|\band\s+"
+    r"|\byou(?:'ll| will)?\s+(?:can|must|should|may|need to|have to)\s+)"
+    r"(?:(?:to|then|now|just|please|also)\s+)*"
 )
+PLACE = r"\b(?:terminal|yourself|your (?:host|machine|clone|checkout))\b"
+RUN_LEAD = re.compile(TOLD + r"(?:run|paste|execute)\b|\byour (?:own )?terminal\b", re.IGNORECASE)
 INLINE_RUN = re.compile(
-    r"(?:^|[.:;,*)]\s*|\b(?:please|then)\s+)(?:run|paste|execute) "
-    r"(?:SUDO\b|CODE\b.*\b(?:terminal|yourself|your (?:host|machine|clone|checkout))\b)",
+    TOLD + rf"(?:run|paste|execute) (?:SUDO\b|CODE\b.*{PLACE})"
+    rf"|{PLACE}[^.?!]*,\s*(?:then )?(?:run|paste|execute) CODE\b",
     re.IGNORECASE,
 )
 INLINE_INPUT = re.compile(
-    r"\bBANG[.*]*$|(?:^|[.:;,*)]\s*|\b(?:please|then)\s+)run BANG\b", re.IGNORECASE
+    r"\bBANG[.*]*$|" + TOLD + r"(?:run|type|enter|paste) (?:BANG|NEGATED)\b", re.IGNORECASE
 )
 SET_ASIDE = re.compile(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d")
-LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
 RECOMMENDS = re.compile(r"\brecommend", re.IGNORECASE)
 CLOSERS = "\"')]*_\u201d"
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]*_\u201d]*\s+")
@@ -75,7 +82,8 @@ ADDRESSED = re.compile(
     re.IGNORECASE,
 )
 OFFER = re.compile(
-    r"\b(?:(?:let me know|tell me) (?:if|whether|which) (?:you\b|I should\b|to\b)"
+    r"\b(?:(?:let me know|tell me) (?:if|whether|which)"
+    r" (?:I should\b|to\b|you(?:'d| would| want| prefer| like| agree| approve| need)\b)"
     r"|(?:let me know|tell me) (?:how|what|which)(?: \w+){0,3} you(?:'d| would| want| prefer| like)\b"
     r"|say the word\b"
     r"|if you(?:'d| would) like(?: me to\b|,? I can\b|,? I'll\b)"
@@ -100,11 +108,13 @@ INPUT_TEXT = (
     "that turn, since a prompt covers the input line the command is typed at."
 )
 TERMINAL_TEXT = (
-    "Where you can run the command yourself, run it. Otherwise it goes one of two ways. Where this "
-    "session's input line can run it, send the message again opening on a fenced block that holds "
-    "it as a `!` line, with each question after it as a numbered list and no prompt open. Where it "
-    "cannot, as with a typed password or another host, put the exact command in the text of an "
-    "AskUserQuestion question, and ask any other question in that prompt too."
+    "Where the command is yours to run, run it. A step the rules keep with the maintainer, such as "
+    "a merge, a release, or a delete, stays theirs whatever your credentials allow. A command that "
+    "stays theirs goes one of two ways. Where this session's input line can run it, send the "
+    "message again opening on a fenced block that holds it as a `!` line, with each question after "
+    "it as a numbered list and no prompt open. Where it cannot, as with a typed password or another "
+    "host, put the exact command in the text of an AskUserQuestion question, and ask any other "
+    "question in that prompt too."
 )
 BACKGROUND_TEXT = (
     "Background work still running is no reason to ask in prose, and neither is a reminder on how "
@@ -134,11 +144,13 @@ def placeholder(span: re.Match[str]) -> str:
         return "QUOTE"
     if re.match(r"!\s+[\w./~]", text):
         return "BANG"
+    if re.match(r"![\w./~]", text):
+        return "NEGATED"
     return "SUDO" if text.startswith("sudo ") else "CODE"
 
 
 def read_message(text: str) -> tuple[list[str], list[Block]]:
-    """The message's prose lines and its fenced blocks. A block, a block quote, and a table row each leave a blank line."""
+    """The message's prose lines and its fenced blocks. A block, a block quote, and a table row each leave `CODE` in place."""
     prose: list[str] = []
     blocks: list[Block] = []
     lead = ""
@@ -161,16 +173,29 @@ def read_message(text: str) -> tuple[list[str], list[Block]]:
         if marker and not (marker[1][0] == "`" and "`" in marker[2]):
             fence, info, first = marker[1], marker[2].strip(), ""
             opens = not lead and not blocks
-            prose.append("")
+            prose.append("CODE")
             continue
         if line.strip():
             lead = line
         prose.append(
-            "" if line.lstrip().startswith((">", "|")) else SET_ASIDE.sub(placeholder, line).strip()
+            "CODE"
+            if line.lstrip().startswith((">", "|"))
+            else SET_ASIDE.sub(placeholder, line).rstrip()
         )
     if fence:
         blocks.append(Block(info, first, lead, opens))
     return prose, blocks
+
+
+def opens_list(line: str, after: str) -> bool:
+    """Whether `after` starts a list under `line`, rather than being the next item of the list `line` is in."""
+    if not LIST_ITEM.match(after):
+        return False
+    return not LIST_ITEM.match(line) or indent(after) > indent(line)
+
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def asks(prose: list[str]) -> bool:
@@ -179,13 +204,11 @@ def asks(prose: list[str]) -> bool:
     for number, line in enumerate(lines):
         if "?" not in line:
             continue
-        if line.rstrip(CLOSERS).endswith("?") and (
-            number + 1 == len(lines)
-            or (LIST_ITEM.match(lines[number + 1]) and not LIST_ITEM.match(line))
-        ):
+        after = lines[number + 1] if number + 1 < len(lines) else None
+        if line.rstrip(CLOSERS).endswith("?") and (after is None or opens_list(line, after)):
             return True
         questions = [s for s in SENTENCE_END.split(line) if s.rstrip(CLOSERS).endswith("?")]
-        if questions and RECOMMENDS.search(line):
+        if questions and RECOMMENDS.search(f"{line} {after or ''}"):
             return True
         if any(ADDRESSED.search(question) for question in questions):
             return True
@@ -204,7 +227,10 @@ def findings(text: str) -> list[str]:
         found.append(OFFERED)
     shell = [b for b in blocks if SHELL_INFO.fullmatch(b.info)]
     typed = [
-        b for b in shell if (INPUT_LINE if b.info else SPACED_INPUT_LINE).match(b.first) is not None
+        b
+        for b in blocks
+        if (PLAIN_INFO.fullmatch(b.info) and SPACED_INPUT_LINE.match(b.first))
+        or (b.info and SHELL_INFO.fullmatch(b.info) and INPUT_LINE.match(b.first))
     ]
     if typed or any(INLINE_INPUT.search(line) for line in prose):
         found.append(INPUT_COMMAND)

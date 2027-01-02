@@ -81,6 +81,8 @@ class TestProseAskGuard(unittest.TestCase):
             "The fix is pushed. May I merge it? The worker is still running.",
             "Which branch should this target?\n\n- develop, the usual base.\n- main.",
             "Merge it now? I recommend yes, since the suite passes.",
+            "Which branch should this target?\n\nI recommend develop.\n\nThe suite passes.",
+            "1. Which branch should this target?\n   - develop.\n   - main.\n\nThe suite passes.",
         ):
             with self.subTest(message=message):
                 self.assertBlocked(message, QUESTION)
@@ -89,6 +91,8 @@ class TestProseAskGuard(unittest.TestCase):
         for message in (
             "The reviewer checked one thing: does the parser loop? It does not.",
             "Did the reviewer approve? Yes, and the merge is done.",
+            "Why did it fail?\n\n```text\nValueError: bad header\n```",
+            "1. Did the lint pass?\n2. Did the tests pass?\n\nBoth did.",
         ):
             with self.subTest(message=message):
                 self.assertPasses(message)
@@ -115,6 +119,9 @@ class TestProseAskGuard(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertBlocked(message, OFFER, "AskUserQuestion")
 
+    def test_a_sign_off_that_offers_nothing_passes(self) -> None:
+        self.assertPasses("The fix is merged. Let me know if you hit a problem.")
+
     def test_code_and_quoted_text_are_not_read_for_an_ask(self) -> None:
         for message in (
             "The prompt now reads:\n\n```text\nShould I merge it?\n```",
@@ -133,6 +140,10 @@ class TestProseAskGuard(unittest.TestCase):
             "The clone is finished with.\n\n- Clean up:\n\n  ```sh\n  ! rm -r build\n  ```\n\nDone.",
             "To clean up: `! rm -r build`",
             "To finish, run `! gh auth login` here.",
+            "To finish, run `!gh auth login` here.",
+            "Type `! gh auth login` at the input line to sign in.",
+            "Please paste `! gh auth login` into this session.",
+            "To finish:\n\n```text\n! gh auth login\n```",
         ):
             with self.subTest(message=message):
                 self.assertBlocked(message, INPUT_COMMAND, "opening on a fenced block")
@@ -163,6 +174,10 @@ class TestProseAskGuard(unittest.TestCase):
         self.assertIn("each command for another terminal as a numbered list", reason)
         self.assertIn("Ask for a reply once the command has run", reason)
 
+    def test_a_step_kept_with_the_maintainer_is_never_handed_back_to_the_agent(self) -> None:
+        reason = self.reason("Run this:\n\n```sh\ngh pr merge 1 --merge\n```")
+        self.assertIn("a merge, a release, or a delete, stays theirs", reason)
+
     def test_a_block_says_when_the_message_may_stand(self) -> None:
         self.assertIn("end the turn again as it was", self.reason("Should I merge it?"))
 
@@ -182,6 +197,11 @@ class TestProseAskGuard(unittest.TestCase):
             "Then paste this on the other host:\n```\nmake install\n```\n\nIt takes a minute.",
             "Run this in your own terminal:\n\n```sh\nsudo make install",
             "Please run `make install` in your terminal.",
+            "In your terminal, run `make install`.",
+            "You will have to run `make install` in your terminal.",
+            "You need to run `sudo make install`.",
+            "- Run `sudo make install`",
+            "To install it yourself, run this:\n\n```sh\nmake install\n```",
             "The package is ready. Run `sudo make install` when you like.",
         ):
             with self.subTest(message=message):
@@ -193,6 +213,9 @@ class TestProseAskGuard(unittest.TestCase):
             "To run it, the config holds:\n\n```json\n{}\n```",
             "The CI run failed with:\n\n```\nError: missing file\n```",
             "I run the suite with:\n\n```sh\npytest\n```",
+            "The dry-run printed:\n\n```\n3 files\n```",
+            "The script I used to run the suite:\n\n```sh\npytest\n```",
+            "The CI job will now run:\n\n```sh\npytest\n```",
             "The ignore file now holds:\n\n```\n!keep.txt\n```",
             "I'll ask for `! sudo -v` when I reach that step.",
             "Both steps now run `make check` first.",
