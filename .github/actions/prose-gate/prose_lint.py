@@ -1541,10 +1541,35 @@ def prose_lines(unit: Unit) -> Iterable[tuple[int, str, str]]:
         yield line.number, txt, QUOTE_PREFIX.sub(lambda m: " " * len(m.group()), prose, count=1)
 
 
-def in_numeric_context(line: str, pos: int) -> bool:
-    """Whether a tier-2 character is flanked by a digit, a unit, or an operator, past any spaces."""
-    flanks = (line[:pos].rstrip()[-1:], line[pos + 1 :].lstrip()[:1])
-    return any(c and (c in "0123456789" or c in TIER3 or c in TIER2) for c in flanks)
+NUMERIC = f"0-9{''.join(sorted(TIER3))}"
+TIER2_CLASS = f"[{''.join(TIER2)}]"
+NUMBER_MARK = r"*_$\u00a2-\u00a5\u20a0-\u20cf\\"
+OPENING_MARK = rf"[{NUMBER_MARK}(\[+\-]*"
+NUMBER_AFTER = re.compile(
+    rf"\s*(?:{TIER2_CLASS}|{OPENING_MARK}(?:[\u00b1\u2212]{OPENING_MARK})?\.?[{NUMERIC}])"
+)
+NUMBER_BEFORE_REVERSED = re.compile(
+    rf"\s*(?:{TIER2_CLASS}|[{NUMBER_MARK}%]*[{NUMERIC}]"
+    rf"|[{NUMBER_MARK}%]*[)\]][{NUMBER_MARK}%]*[{NUMERIC}]"
+    rf"[{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*[(\[]"
+    rf"[{NUMBER_MARK}+\-\u00b1\u2212]*(?![^\s|]))"
+)
+
+
+def in_numeric_context(line: str, flipped: str, pos: int) -> bool:
+    """Whether a tier-2 character is flanked by a number, a unit, or an operator, past any spaces.
+
+    A number is found past the marks written onto it. Those are a sign, a decimal point, a currency
+    or percent sign, a bracket, emphasis, and a backslash escape. `flipped` is `line` reversed, so
+    the left flank is matched outward from the operator too. That keeps the check linear.
+
+    A bracket closing just before the operator counts only where it holds a number alone. It also
+    opens the line, a table cell, or a word of its own, past any marks. So a list marker, a link's
+    target, a subscript, and a footnote mark do not count.
+    """
+    return bool(
+        NUMBER_AFTER.match(line, pos + 1) or NUMBER_BEFORE_REVERSED.match(flipped, len(line) - pos)
+    )
 
 
 COMBINING_DIACRITICS = frozenset(map(chr, range(0x300, 0x370))) - {chr(0x34F)}
@@ -1554,6 +1579,7 @@ def charset_findings(lineno: int, line: str) -> list[Finding]:
     """Each non-ASCII character judged by its tier, a Latin letter and its diacritics passed."""
     out: list[Finding] = []
     carrier = marker = False
+    flipped = line[::-1]
     for pos, ch in enumerate(line):
         after_marker, marker = marker, ch in TIER4
         if ch.isascii():
@@ -1578,7 +1604,7 @@ def charset_findings(lineno: int, line: str) -> list[Finding]:
             fix = TIER1[ch]
             hint = "restructure the sentence" if fix == "restructure" else f"use '{fix}'"
             out.append(finding(lineno, "charset", name=name, code=code, hint=hint))
-        elif ch in TIER2 and not in_numeric_context(line, pos):
+        elif ch in TIER2 and not in_numeric_context(line, flipped, pos):
             out.append(
                 finding(lineno, "charset", "charset-tier2", name=name, code=code, fix=TIER2[ch])
             )
