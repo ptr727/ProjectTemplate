@@ -316,16 +316,17 @@ silent pass. A letter of a recorded name and quoted data are excepted, per the b
   - curly quotes (U+2018/U+2019/U+201C/U+201D) to straight `'` and `"`
   - ellipsis (U+2026) to `...`, bullet (U+2022) to `-`
   - no-break space (U+00A0) to a space, non-breaking hyphen (U+2011) to `-`
-- **Tier 2, legitimate only next to a number.** Relational and arithmetic operators: U+2264,
-  U+2265, U+2260, U+00B1, U+2212, U+00D7, U+00F7, U+00B7. Keep one when an adjacent non-space token
-  is a number, a tier-3 symbol, or another tier-2 operator. So a threshold table or a measured
-  range reads as the range it is. In flowing prose write the ASCII form: `<=`, `>=`, `!=`, `+/-`,
-  `-`, `x`, `/`. A tier-2 operator directly before a number in a table of thresholds is the range
-  it describes and stays. The same character between two words in a sentence is prose and takes
-  the ASCII form.
-- **Tier 3, always legitimate.** Scientific and unit symbols whose ASCII form would be a lie.
-  They are micro (U+00B5), degree (U+00B0), ohm (U+2126), pi (U+03C0), superscript two and three
-  (U+00B2, U+00B3), section (U+00A7). Keep the symbol, never approximate it away or spell it out.
+- **Tier 2, legitimate only next to a number.** Relational and arithmetic operators: U+2264, U+2265,
+  U+2260, U+2248, U+00B1, U+2212, U+00D7, U+00F7, U+00B7. Keep one when an adjacent non-space token
+  is a number, a tier-3 symbol, or another tier-2 operator. So a threshold table or a measured range
+  reads as the range it is. In flowing prose write the ASCII form: `<=`, `>=`, `!=`, `~`, `+/-`,
+  `-`, `x`, `/`. A tier-2 operator directly before a number in a table of thresholds is the range it
+  describes and stays. The same character between two words in a sentence is prose and takes the
+  ASCII form.
+- **Tier 3, always legitimate.** Scientific and unit symbols whose ASCII form would be a lie. They
+  are micro (U+00B5), degree (U+00B0), ohm (U+03A9 or U+2126), pi (U+03C0), superscript two and
+  three (U+00B2, U+00B3), section (U+00A7). Keep the symbol, never approximate it away or spell it
+  out.
 - **Tier 4, emoji callout markers.** Each is admitted alone or followed by VARIATION SELECTOR-16
   (U+FE0F). The markers are warning (U+26A0), information (U+2139), check mark (U+2705), cross mark
   (U+274C), memo as the note marker (U+1F4DD), and light bulb (U+1F4A1). The gate keeps reporting every other
