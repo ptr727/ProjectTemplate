@@ -86,7 +86,8 @@ def unpaired(pairs: list[dict[str, Any]], units: dict[str, str]) -> tuple[list[s
 
 def block_names() -> list[str]:
     """Every block file the installer renders into the host file."""
-    return [name for _, name in global_rules.load_kit().CLAUDE_MD_BLOCKS]
+    blocks: tuple[tuple[str, str], ...] = global_rules.load_kit().CLAUDE_MD_BLOCKS
+    return [name for _, name in blocks]
 
 
 def size_problems(sizes: dict[str, int], limits: dict[str, int]) -> list[str]:

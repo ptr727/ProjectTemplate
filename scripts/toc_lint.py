@@ -41,7 +41,7 @@ from types import FrameType, ModuleType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from markdown_toc import Finding
+    from markdown_toc import Finding, Heading
 
 CORE = (
     Path(__file__).resolve().parents[1] / ".github" / "actions" / "prose-gate" / "markdown_toc.py"
@@ -284,7 +284,9 @@ def main(argv: list[str]) -> int:
             continue
         real = Path(os.path.realpath(path.parent)) / path.name
         require = real == root / "README.md"
-        has_toc: bool = core.toc_index(core.headings(core.split(data)[0])) is not None
+        lines: list[str] = core.split(data)[0]
+        found: list[Heading] = core.headings(lines)
+        has_toc: bool = core.toc_index(found) is not None
         if not has_toc and not require and not named:
             continue
         if args.fix:

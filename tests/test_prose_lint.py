@@ -6940,7 +6940,7 @@ class TestChangedLines(unittest.TestCase):
         "-gone\n-also gone\n"
     )
 
-    def run_diff(self, stdout: str = "") -> Any:
+    def run_diff(self, stdout: str = "") -> dict[str, set[int]] | None:
         # Untracked files are a second source for the same map and are asserted separately.
         # The parse is read here alone rather than through whatever the tree happens to hold.
         # Bytes, matching the real call's capture: a str here would hide a decode-site regression.
@@ -6958,13 +6958,16 @@ class TestChangedLines(unittest.TestCase):
 
     def test_each_hunk_maps_to_the_lines_it_adds(self) -> None:
         """A single-line hunk carries no count, and a deletion-only hunk adds nothing."""
-        got: dict[str, set[int]] = self.run_diff(self.DIFF)
+        got = self.run_diff(self.DIFF)
+        assert got is not None
         self.assertEqual({1, 11, 12, 13}, got["a.md"])
         self.assertEqual(set(), got[".github/workflows/x.yml"])
 
     def test_a_dot_prefixed_path_survives_the_parse(self) -> None:
         """The key has to match `rel()`, or a finding under a dot directory is never in scope."""
-        self.assertIn(".github/workflows/x.yml", self.run_diff(self.DIFF))
+        got = self.run_diff(self.DIFF)
+        assert got is not None
+        self.assertIn(".github/workflows/x.yml", got)
 
     def test_a_hunk_before_its_file_header_is_not_attributed_to_the_previous_file(self) -> None:
         """Reading a stray hunk against whichever file came last invents a scope."""

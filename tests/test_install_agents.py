@@ -2652,10 +2652,11 @@ class TestInstallAgentsWindows(unittest.TestCase):
         self.assertEqual(herdr["path"], "%USERPROFILE%/.local/bin/herdr")
         self.assertTrue(any("previous binary" in n for n in herdr["notes"]))
 
-    def claude_notes(self) -> Any:
+    def claude_notes(self) -> list[str]:
         result = self.run_script("-Json", "claude")
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)["tools"][0]["notes"]
+        notes: list[str] = json.loads(result.stdout)["tools"][0]["notes"]
+        return notes
 
     def test_the_report_notes_a_claude_below_its_floor(self) -> None:
         self.native("claude", "2.1.280 (Claude Code)")
