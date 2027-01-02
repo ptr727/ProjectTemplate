@@ -1543,15 +1543,16 @@ def prose_lines(unit: Unit) -> Iterable[tuple[int, str, str]]:
 
 NUMERIC = f"0-9{''.join(sorted(TIER3))}"
 TIER2_CLASS = f"[{''.join(TIER2)}]"
-NUMBER_MARK = r"*_$\u00a2-\u00a5\u20a0-\u20cf"
-OPENING_MARK = rf"[{NUMBER_MARK}(\[+\-\\]*"
+NUMBER_MARK = r"*_$\u00a2-\u00a5\u20a0-\u20cf\\"
+OPENING_MARK = rf"[{NUMBER_MARK}(\[+\-]*"
 NUMBER_AFTER = re.compile(
     rf"\s*(?:{TIER2_CLASS}|{OPENING_MARK}(?:[\u00b1\u2212]{OPENING_MARK})?\.?[{NUMERIC}])"
 )
 NUMBER_BEFORE_REVERSED = re.compile(
     rf"\s*(?:{TIER2_CLASS}|[{NUMBER_MARK}%]*[{NUMERIC}]"
-    rf"|[*_]*[)\]][{NUMBER_MARK}%]*[{NUMERIC}]"
-    rf"[{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*[(\[](?![^\W_]|[)\]]))"
+    rf"|[{NUMBER_MARK}%]*[)\]][{NUMBER_MARK}%]*[{NUMERIC}]"
+    rf"[{NUMERIC}{NUMBER_MARK}%.,+\-\u00b1\u2212]*[(\[]"
+    rf"[{NUMBER_MARK}+\-\u00b1\u2212]*(?![^\s|]))"
 )
 
 
@@ -1563,7 +1564,8 @@ def in_numeric_context(line: str, flipped: str, pos: int) -> bool:
     the left flank is matched outward from the operator too. That keeps the check linear.
 
     A bracket closing just before the operator counts only where it holds a number alone. It also
-    follows no word. So a list marker, a link's target, a subscript, and a footnote mark do not count.
+    opens the line, a table cell, or a word of its own, past any marks. So a list marker, a link's
+    target, a subscript, and a footnote mark do not count.
     """
     return bool(
         NUMBER_AFTER.match(line, pos + 1) or NUMBER_BEFORE_REVERSED.match(flipped, len(line) - pos)

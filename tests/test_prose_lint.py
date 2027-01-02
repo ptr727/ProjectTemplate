@@ -400,6 +400,8 @@ class TestCharsetRule(BaitCase):
             "\u20ac5",
             "(5)",
             "[5]",
+            "(\\$5)",
+            "\\[5\\]",
             "(-$.5 each)",
             "**(\u00b15)**",
             "(\u03c0)",
@@ -419,6 +421,10 @@ class TestCharsetRule(BaitCase):
             "**(5)**",
             "_(5)_",
             "-(.5)",
+            "(\\$5)",
+            "\\[5\\]",
+            "5\\%",
+            "\\*5\\*",
         )
         for ch in prose_lint.TIER2:
             for number in after:
@@ -427,6 +433,8 @@ class TestCharsetRule(BaitCase):
             for number in before:
                 with self.subTest(codepoint=f"U+{ord(ch):04X}", before=ascii(number)):
                     self.assertEqual([], self.kinds(f"At {number} {ch} the limit\n", {"charset"}))
+                    self.assertEqual([], self.kinds(f"{number} {ch} the limit\n", {"charset"}))
+                    self.assertEqual([], self.kinds(f"|{number} {ch} x|\n", {"charset"}))
 
     def test_a_mark_beside_a_tier_two_operator_is_no_number_alone(self) -> None:
         """The marks a number wears admit nothing around a word, and nor does a digit past one."""
@@ -445,6 +453,13 @@ class TestCharsetRule(BaitCase):
             f"The check[^1] {le} the limit",
             f"The check[0] {le} the limit",
             f"The check(5) {le} the limit",
+            f"The **check**[5] {le} the limit",
+            f"The *check*(5) {le} the limit",
+            f"The check_(5) {le} the limit",
+            f"The `check`(5) {le} the limit",
+            f"The check.[5] {le} the limit",
+            f"The {{check}}[5] {le} the limit",
+            f"The check\\[5\\] {le} the limit",
             f"The [check](https://example.com/5) {le} the limit",
             f"The [5](5) {le} the limit",
             f"1) {le} the limit",
